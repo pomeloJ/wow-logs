@@ -19,7 +19,7 @@ export function foeLook(name, hs) {
   if (/迪菲亞|盜匪|強盜|土匪|劫匪|盜賊|海盜/.test(n)) return { head: "bandana", gear: "leather", weapon: ["sword", "dagger", "axe"][hs % 3] };
   if (/法師|術士|祭司|巫|薩滿|先知|學徒|侍僧|教徒|秘法|召喚/.test(n)) return { head: "hood", gear: "cloth", robe: true, weapon: "staff", orb: [0xb98cff, 0xff8a3c, 0x8fd8ff][hs % 3] };
   if (/衛兵|騎士|士兵|守衛|戰士|隊長|指揮官|哨兵/.test(n)) return { head: "helm", gear: "plate", weapon: "sword", shield: true };
-  return { head: ["none", "helm", "hood", "cap", "none"][hs % 5], gear: ["leather", "mail", "cloth"][hs % 3], weapon: ["sword", "axe", "mace", "dagger"][(hs >> 2) % 4] };
+  return { head: ["none", "helm", "hood", "cap", "none"][hs % 5], gear: ["leather", "mail", "cloth"][hs % 3], weapon: ["sword", "axe", "mace", "dagger"][(hs >>> 2) % 4] };
 }
 // how a player looks, from the class
 export function heroLook(cls) {

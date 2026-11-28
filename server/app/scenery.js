@@ -521,7 +521,7 @@ export function tunnel(segs, rooms, seed, theme) {
   };
   // boss halls: a ring of pillars, a throne room, or a grotto with a glowing pool
   rooms.forEach((c, i) => {
-    const kind = (hash(seed + ":" + i) >> 3) % 3, dx = c.dx || 0, dz = c.dz == null ? 1 : c.dz;
+    const kind = (hash(seed + ":" + i) >>> 3) % 3, dx = c.dx || 0, dz = c.dz == null ? 1 : c.dz;
     const fl = new THREE.Mesh(new THREE.CircleGeometry(14, 48), new THREE.MeshStandardMaterial({ map: stone, color: tint(theme.floor), roughness: 0.95 }));
     fl.rotation.x = -Math.PI / 2; fl.position.set(c.x, 0.02, c.z); fl.receiveShadow = true; group.add(fl);
     const rune = new THREE.Mesh(new THREE.RingGeometry(5.4, 5.9, 64), new THREE.MeshBasicMaterial({ color: theme.rune, transparent: true, opacity: 0.6, side: THREE.DoubleSide }));

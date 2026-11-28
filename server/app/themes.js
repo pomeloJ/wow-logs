@@ -95,7 +95,7 @@ export function biomeOf(name, continent) {
   if (key === "temperate") {                                       // unknown places still differ from one another
     const h = hashOf(name || "");
     b.sights = [["camp", "stones", "ruin", "sign"], ["tower", "camp", "sign", "well"], ["ruin", "stones", "bones", "camp"]][h % 3];
-    b.air = [null, AIR.leaves, AIR.motes][(h >> 3) % 3];
+    b.air = [null, AIR.leaves, AIR.motes][(h >>> 3) % 3];
   }
   return b;
 }
@@ -117,6 +117,6 @@ export function bossStyle(name, school, look) {
   const magic = [4, 16, 8, 32, 64, 2].find(b => school & b);
   const [armor, aura] = magic ? BOSS_COLOR[magic] : BOSS_PLAIN[hs % BOSS_PLAIN.length];
   const named = look && ["snout", "fish", "skull", "bandana"].includes(look.head);
-  const body = named ? { ...look, bulk: 1.25, scale: 2.2 * (look.scale || 1) } : look && look.robe ? { ...BOSS_BODY[hs % 2 ? 1 : 4], orb: aura } : BOSS_BODY[(hs >> 4) % BOSS_BODY.length];
-  return { ...body, orb: aura, armor, aura, orbs: 3 + (hs >> 9) % 3 };
+  const body = named ? { ...look, bulk: 1.25, scale: 2.2 * (look.scale || 1) } : look && look.robe ? { ...BOSS_BODY[hs % 2 ? 1 : 4], orb: aura } : BOSS_BODY[(hs >>> 4) % BOSS_BODY.length];
+  return { ...body, orb: aura, armor, aura, orbs: 3 + (hs >>> 9) % 3 };
 }

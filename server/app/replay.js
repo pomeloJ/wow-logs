@@ -108,7 +108,7 @@ function model(d, ctx, hitsJson) {
       byGuid.set(h.guid, m = { guid: h.guid, name: pvp ? short(h.enemy) : h.enemy, pvp, first: h.t, last: h.t, kill: null, by: null, total: 0, dmg: [], logged: true }); }
     m.last = h.t; h.mob = m;
     if (h.way === "in") { m.ins = (m.ins || 0) + 1; if (h.school > 1) { m.sch = m.sch || {}; m.sch[h.school] = (m.sch[h.school] || 0) + 1; } }
-    if (h.way === "out") { m.total += h.amount; m.dmg.push([h.t, m.total]); if (h.over != null && h.over >= 0 && m.kill == null) { m.kill = h.t; m.by = h.who; } }
+    if (h.way === "out") { m.total += h.amount; m.dmg.push([h.t, m.total]); if (!m.big || h.amount > m.big.amount) m.big = h; if (h.over != null && h.over >= 0 && m.kill == null) { m.kill = h.t; m.by = h.who; } }
   }
   const monsters = [...byGuid.values()];
   const held = {};                                                 // sheeped, frozen, rooted: when
@@ -452,7 +452,12 @@ function style() {
 .rp-sum{position:absolute;left:50%;top:45%;transform:translate(-50%,-50%) scale(.95);width:min(540px,calc(100% - 32px));background:#15110df2;border:1px solid #c040ff88;border-radius:16px;padding:22px 26px;font-size:16px;opacity:0;transition:opacity .35s,transform .35s;pointer-events:none;box-shadow:0 20px 60px #000a}
 .rp-sum.on{opacity:1;transform:translate(-50%,-50%);pointer-events:auto}.rp-sum b{display:block;font-size:26px;color:#e6a8ff}.rp-sum small{display:block;color:#cbbfa8;margin-bottom:12px}
 .rp-sum p{display:grid;grid-template-columns:120px 1fr auto;gap:10px;align-items:center;margin:8px 0}.rp-sum p span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.rp-sum p u{display:block;height:11px;border-radius:6px}.rp-sum em{display:block;font-style:normal;color:#e8d9bd;margin-top:10px}
+.rp-sum p u{display:block;height:11px;border-radius:6px}.rp-sum em{display:block;font-style:normal;color:#e8d9bd;margin-top:6px;font-size:14px}
+.rp-sum{max-height:calc(100% - 150px);overflow:auto}.rp-sum s{display:block;text-decoration:none;font-size:12px;letter-spacing:.25em;color:#c9a0e8;margin-bottom:2px}
+.rp-sum h5{margin:14px 0 4px;font-size:13px;font-weight:600;color:#cbbfa8}.rp-sum h5+p{margin-top:4px}.rp-sum p+em{margin-top:14px}
+.rp-bars{box-shadow:inset 0 0 0 0 #000;transition:box-shadow .6s}.rp.cine .rp-bars{box-shadow:inset 0 0 240px 30px #000000c0}
+.rp-cap{position:absolute;left:50%;bottom:150px;transform:translateX(-50%);text-align:center;pointer-events:none;opacity:0;transition:opacity .5s;text-shadow:0 2px 10px #000;width:max-content;max-width:calc(100% - 32px)}
+.rp-cap.on{opacity:1}.rp-cap b{display:block;font-size:clamp(20px,3.4vw,30px);letter-spacing:.3em;margin-right:-.3em;color:#f6e7c8}.rp-cap small{display:block;margin-top:4px;font-size:15px;color:#e8d9bd}
 .rp-sum .acts{display:flex;align-items:center;gap:8px;margin-top:14px}.rp-sum .acts i{flex:1;font-style:normal;color:#cbbfa8;font-size:15px;font-variant-numeric:tabular-nums}
 .rp-sum .ghost{background:transparent;border:1px solid #ffffff40}
 .rp-skip{position:absolute;left:50%;bottom:132px;transform:translateX(-50%);font:inherit;font-weight:600;color:#1c1710;background:#e0964a;border:0;border-radius:99px;padding:8px 18px;cursor:pointer;box-shadow:0 6px 20px #0008;white-space:nowrap}
@@ -536,7 +541,8 @@ export async function openReplay(d, ctx) {
   if (M.scenes.length > 1) bar.append(chips);
   bar.append(row);
   const endCard = h("div", "rp-end"), sum = h("div", "rp-sum"), skip = h("button", "rp-skip", "⏩ 跳到全隊開打"); skip.type = "button"; skip.hidden = true;
-  root.append(bars, curtain, top, slow, bossBox, side, tick, card, flash, wait, skip, sum, endCard, bar);
+  const cap = h("div", "rp-cap");
+  root.append(bars, curtain, top, slow, bossBox, side, tick, card, flash, wait, cap, skip, sum, endCard, bar);
   document.body.append(root);
   const prevOverflow = document.body.style.overflow; document.body.style.overflow = "hidden";
 
@@ -581,7 +587,7 @@ export async function openReplay(d, ctx) {
 
   const heroes = M.roster.map((p, i) => {
     const col = new THREE.Color(p.color), hs = hash(p.name);
-    const rig = F.humanoid({ ...F.heroLook(p.cls), armor: col.clone(), trim: col.clone().multiplyScalar(0.5), skin: SKIN[hs % SKIN.length], hair: HAIR[(hs >> 4) % HAIR.length],
+    const rig = F.humanoid({ ...F.heroLook(p.cls), armor: col.clone(), trim: col.clone().multiplyScalar(0.5), skin: SKIN[hs % SKIN.length], hair: HAIR[(hs >>> 4) % HAIR.length],
       cape: col.clone().multiplyScalar(0.38) });
     const g = new THREE.Group();
     const shadow = new THREE.Mesh(G.disc, shadowMat); shadow.rotation.x = -Math.PI / 2; shadow.position.y = 0.03;
@@ -873,13 +879,13 @@ export async function openReplay(d, ctx) {
       g.add(rig.root, shadow, ring, barRim, barBg, barFg);
       o = { key, kind, g, rig, crown, ring, barRim, barBg, barFg, label: null, act: null, flinch: 0, lungeDir: new THREE.Vector3(), phase: 0, h0: rig.height };
     }
-    const boss = !!m.boss, sc = (boss ? (look ? look.scale : 2.2) : (1.0 + (hs % 30) / 100) * (look && look.scale || 1)) * (kind === "beast" ? 1.15 : 1);
+    const boss = !!m.boss, sc = (boss ? (look && look.scale) || 2.2 : (1.0 + (hs % 30) / 100) * (look && look.scale || 1)) * (kind === "beast" ? 1.15 : 1);
     o.rig.root.scale.setScalar(sc); o.sc = sc; o.rig.root.visible = true; o.rig.root.position.y = 0; o.popped = false; o.riseAt = 0;
     o.end = boss ? hash((m.title || "") + m.kill) % 4 : 0;       // falls back, falls forward, sinks away, bursts
     const mats = o.rig.mats;
     if (kind === "humanoid") {
       const armor = boss ? style.armor : FOE_ARMOR[hs % FOE_ARMOR.length];
-      mats[0].color.set(armor); mats[1].color.set(armor).multiplyScalar(0.55); mats[2].color.set(look.skin || FOE_SKIN[(hs >> 3) % FOE_SKIN.length]); mats[3].color.set(HAIR[(hs >> 5) % HAIR.length]);
+      mats[0].color.set(armor); mats[1].color.set(armor).multiplyScalar(0.55); mats[2].color.set(look.skin || FOE_SKIN[(hs >>> 3) % FOE_SKIN.length]); mats[3].color.set(HAIR[(hs >>> 5) % HAIR.length]);
       mats[4].color.set(boss ? style.aura : look.head === "skull" ? 0x6ad8ff : 0x1a1410);
       o.crown.visible = boss;
     } else if (kind === "beast") { const c = new THREE.Color(shape === "spider" ? [0x2a2420, 0x3a3a2a, 0x4a2a1a][hs % 3] : BEAST_FUR[hs % BEAST_FUR.length]); mats[0].color.copy(c); mats[1].color.copy(c).multiplyScalar(0.5); }
@@ -1033,6 +1039,8 @@ export async function openReplay(d, ctx) {
     if (!playing || calm || !world) return false;
     if (cine ? cine.rank >= o.rank : now - cineAt < 4000 && o.rank < 3) return false;
     cine = { age: 0, yaw0: cam.heading + cam.yawOff + Math.PI, h: 1.2, ...o }; root.classList.add("cine");
+    if (!isFinite(cine.dist)) cine.dist = 8; if (!isFinite(cine.h)) cine.h = 1.2; if (!isFinite(cine.pitch)) cine.pitch = 0.25; if (!isFinite(cine.sweep)) cine.sweep = 1;
+    if (cine.label) cap.replaceChildren(h("b", null, cine.label.replace(/^\S+\s/, "")), h("small", null, cine.why || ""));
     return true;
   }
   const endCine = () => { if (!cine) return; cine = null; cineAt = now; root.classList.remove("cine"); };
@@ -1247,8 +1255,8 @@ export async function openReplay(d, ctx) {
       // the last blow on a boss: slow it right down and swing the camera round
       if (m.boss && playing && !m.fin && m.killR != null && g < m.killR && m.killR - g < 0.55) {
         // seen one of three ways: circling it, pushing in low, or turning high above
-        const shot = [{ sweep: Math.PI * 1.45, dist: Math.max(6.5, o.H * 1.7), pitch: 0.2 }, { sweep: 0.55, dist: Math.max(5, o.H * 1.25), pitch: 0.07, wide: 2.4 }, { sweep: 2.3, dist: Math.max(8, o.H * 2.1), pitch: 1.0 }][(hash(m.title || "") >> 5) % 3];
-        m.fin = stage({ rank: 3, dur: 5.4, slow: 0.2, focus: mobAt(m), h: o.H * 0.5, label: "🎬 最後一擊", ...shot }) || true;
+        const shot = [{ sweep: Math.PI * 1.45, dist: Math.max(6.5, o.H * 1.7), pitch: 0.2 }, { sweep: 0.55, dist: Math.max(5, o.H * 1.25), pitch: 0.07, wide: 2.4 }, { sweep: 2.3, dist: Math.max(8, o.H * 2.1), pitch: 1.0 }][(hash(m.title || "") >>> 5) % 3];
+        m.fin = stage({ rank: 3, dur: 5.4, slow: 0.2, focus: mobAt(m), h: o.H * 0.5, label: "🎬 最後一擊", why: `${m.title} 只剩最後一口氣——這一下就是致命一擊`, ...shot }) || true;
       }
       tint(o.rig, 0, (end === 2 ? clamp(1 - k / 1.2, 0, 1) : k > 0.7 ? Math.max(0, 1 - (k - 0.7) / 0.7) : 1) * nearK(o.g.position, o.H));
       const cc = m.cc && !dying ? (m.cc.find(([a, b]) => t >= a && t <= b) || [])[2] || null : null;
@@ -1413,9 +1421,11 @@ export async function openReplay(d, ctx) {
         // while they only walk, the view changes now and then: from the front, from the side, back behind
         const flying = owner && owner.alt > 0.5, since = (now - sceneAt0) / 1000 % 27;
         const shot = cat || !playing || calm || flying || travel || rest ? null : since > 9 && since < 14 ? [2.55, 8, 0.14] : since > 21 && since < 26 ? (world.tunnel ? [-0.95, 6, 0.2] : [-1.15, 15, 0.55]) : null;
-        cam.yawOff = angLerp(cam.yawOff, shot ? shot[0] : 0, Math.min(1, dt * 0.8));
-        cam.dist = lerp(cam.dist, shot ? shot[1] : flying ? 17 : travel ? clamp(8 + cam.pace * 0.35, 14, 34) : rest ? 7.5 : cat === 2 ? (world.tunnel ? 8 : 15) : cat === 1 ? 11 : 9.5, Math.min(1, dt * 0.6));
-        cam.pitch = lerp(cam.pitch, shot ? shot[2] : flying ? 0.42 : travel && !world.tunnel ? clamp(0.4 + cam.pace * 0.004, 0.48, 0.7) : world.tunnel ? (cat === 2 ? 0.62 : 0.5) : cat === 2 ? 0.45 : 0.3, Math.min(1, dt * 0.6));
+        if (cat === 2) { if (!cam.bossAt) cam.bossAt = now; } else cam.bossAt = 0;
+        const turn = cat === 2 && playing && !calm ? [[0, 0, 0], [1.25, 2, 0.08], [0, 0, 0], [-1.25, 2, 0.08], [0, 3, 0.3]][Math.floor((now - cam.bossAt) / 5500) % 5] : [0, 0, 0];
+        cam.yawOff = angLerp(cam.yawOff, shot ? shot[0] : turn[0], Math.min(1, dt * 0.8));
+        cam.dist = lerp(cam.dist, shot ? shot[1] : flying ? 17 : travel ? clamp(8 + cam.pace * 0.35, 14, 34) : rest ? 7.5 : cat === 2 ? (world.tunnel ? 8 : 15) + turn[1] : cat === 1 ? 11 : 9.5, Math.min(1, dt * 0.6));
+        cam.pitch = lerp(cam.pitch, shot ? shot[2] : flying ? 0.42 : travel && !world.tunnel ? clamp(0.4 + cam.pace * 0.004, 0.48, 0.7) : world.tunnel ? (cat === 2 ? 0.62 + turn[2] : 0.5) : cat === 2 ? 0.45 + turn[2] : 0.3, Math.min(1, dt * 0.6));
       }
       if (!cine) {
         behind(cam.target, 0.4, cam.heading + cam.yawOff + Math.PI, cam.pitch, cam.dist);
@@ -1425,7 +1435,7 @@ export async function openReplay(d, ctx) {
     torch.position.set(cam.target.x, cam.target.y + 3.5, cam.target.z);
     bossBox.classList.toggle("on", !!bossNow);
     if (bossNow) { bossName.textContent = bossNow.m.title; bossFill.style.width = (bossNow.hp * 100).toFixed(1) + "%"; bossPct.textContent = Math.round(bossNow.hp * 100) + "%"; }
-    const staged = cine && cine.label;
+    const staged = cine && cine.label; cap.classList.toggle("on", !!staged);
     slow.className = "rp-slow" + (cat || staged || rest ? " on" : "") + (cat === 2 || staged ? " boss" : "");
     slow.textContent = staged ? cine.label : rest && !cat ? "💤 休息中" : cat === 2 ? "⏱ 首領戰・慢動作" : "⏱ 戰鬥中・放慢";
     if (now - uiAt > 150) {
@@ -1520,11 +1530,17 @@ export async function openReplay(d, ctx) {
   const resume = () => { halt = null; sum.classList.remove("on"); };
   function tally(m, won) {
     const x = m.enc && m.enc.raw; if (!x) return;
-    const rows = (x.damage || []).filter(r => r.amount > 0).slice(0, 5), top = rows.length ? rows[0].amount : 1, best = list => (list || []).filter(r => r.amount > 0)[0];
-    const heal = best(x.healing), took = best(x.taken);
-    sum.replaceChildren(h("b", null, (won ? "擊敗 " : "失敗：") + m.title), h("small", null, `${x.duration || Math.round((m.enc.end - m.enc.start) / 1000)} 秒` + (won && m.by ? `・最後一擊 ${N(m.by)}` : "")),
-      ...rows.map(r => { const hr = heroOf.get(r.name), p = h("p"), bar = h("u"), box = h("div"); bar.style.width = Math.max(4, r.amount / top * 100) + "%"; bar.style.background = hr ? hr.color : "#e0964a"; box.append(bar); p.append(h("span", null, N(r.name)), box, h("span", null, fmt(r.amount))); return p; }),
-      h("em", null, [heal ? `治療 ${N(heal.name)} ${fmt(heal.amount)}` : "", took ? `承受 ${N(took.name)} ${fmt(took.amount)}` : ""].filter(Boolean).join("　")));
+    const secs = x.duration || Math.round((m.enc.end - m.enc.start) / 1000), all = (x.damage || []).filter(r => r.amount > 0), total = all.reduce((n, r) => n + r.amount, 0) || 1;
+    const bars = (list, n, color) => { const top = list.length ? list[0].amount : 1; return list.slice(0, n).map(r => { const hr = heroOf.get(r.name), p = h("p"), bar = h("u"), box = h("div");
+      bar.style.width = Math.max(4, r.amount / top * 100) + "%"; bar.style.background = color || (hr ? hr.color : "#e0964a"); box.append(bar);
+      p.append(h("span", null, N(r.name)), box, h("span", null, fmt(r.amount) + (color ? "" : `　${Math.round(r.amount / total * 100)}%`))); return p; }); };
+    const heals = (x.healing || []).filter(r => r.amount > 0), took = (x.taken || []).filter(r => r.amount > 0);
+    const fell = M.events.filter(e => e.kind === "death" && e.t >= m.enc.start - 1000 && e.t <= m.enc.end + 3000).map(e => N(e.who));
+    const facts = [m.big && m.big.amount ? `最大一擊　${N(m.big.who)} 的 ${m.big.spell || "攻擊"} ${fmt(m.big.amount)}${m.big.crit ? "（暴擊）" : ""}` : "", won && m.by ? `最後一擊　${N(m.by)}` : "", `倒下　${fell.length ? fell.join("、") : "無人倒下"}`].filter(Boolean);
+    sum.replaceChildren(h("s", null, "首領戰結算"), h("b", null, (won ? "擊敗 " : "失敗：") + m.title), h("small", null, `${clock(m.enc.end)}　打了 ${secs} 秒　全隊每秒傷害 ${fmt(total / Math.max(1, secs))}`),
+      h("h5", null, "傷害輸出（每人打了多少、佔全隊幾成）"), ...bars(all, 5),
+      ...(heals.length ? [h("h5", null, "治療量"), ...bars(heals, 3, "#7dff6a")] : []), ...(took.length ? [h("h5", null, "承受傷害（誰被打最多）"), ...bars(took, 3, "#ff6a5a")] : []),
+      ...facts.map(x2 => h("em", null, x2)));
     const count = h("i"), keep = h("button", "rp-btn ghost", "⏸ 停住"), go = h("button", "rp-btn", "繼續 ▶"), acts = h("div", "acts"); keep.type = go.type = "button";
     halt = { left: 5, kept: false, count };
     keep.addEventListener("click", () => { if (!halt) return; halt.kept = !halt.kept; keep.textContent = halt.kept ? "▶ 倒數" : "⏸ 停住"; });
@@ -1542,7 +1558,7 @@ export async function openReplay(d, ctx) {
     } else if (e.kind === "wipe") { showCard(`${e.m.title}　首領戰失敗`, clock(e.t)); due = { m: e.m, won: false }; }
     else if (e.kind === "pull") { showCard(`首領戰：${e.m.title}`, clock(e.t)); const o = world.mobs.get(e.m);
       // from one side and above the party's heads, swinging across its front
-      stage({ rank: 2, dur: 3, slow: 0.3, focus: mobAt(e.m), yaw0: cam.heading + Math.PI + 0.85, sweep: -1.1, dist: o ? Math.max(8.5, o.H * 2.1) : 9, pitch: 0.36, h: o ? o.H * 0.5 : 2, label: "⚔ 首領登場" }); }
+      stage({ rank: 2, dur: 3, slow: 0.3, focus: mobAt(e.m), yaw0: cam.heading + Math.PI + 0.85, sweep: -1.1, dist: o ? Math.max(8.5, o.H * 2.1) : 9, pitch: 0.36, h: o ? o.H * 0.5 : 2, label: "⚔ 首領登場", why: `首領戰開始：${e.m.title}` }); }
     else if (e.kind === "pvp") { showCard("⚔ 敵對玩家", e.m.name); }
     else if (e.kind === "note") {
       if (seen) {
@@ -1553,11 +1569,11 @@ export async function openReplay(d, ctx) {
       }
     }
     else if (e.kind === "best") { const o = world.mobs.get(e.m); showCard("本場最強一擊", e.text.replace(/^本場最強一擊：/, ""));
-      stage({ rank: 2, dur: 2.6, slow: 0.15, focus: mobAt(e.m), sweep: 0.8, dist: 6.5, pitch: 0.25, h: o ? o.H * 0.5 : 1.2, label: "💥 本場最強一擊" }); }
+      stage({ rank: 2, dur: 2.6, slow: 0.15, focus: mobAt(e.m), sweep: 0.8, dist: 6.5, pitch: 0.25, h: o ? o.H * 0.5 : 1.2, label: "💥 本場最強一擊", why: e.text.replace(/^本場最強一擊：/, "") + "——整場打得最重的一下" }); }
     else if (e.kind === "level") { beam(pos, 0xffd76a); number("升級！", lift(pos, 2.6), "#ffe08a", { big: true });
-      if (seen) stage({ rank: 1, dur: 2.6, slow: 0.4, focus: () => hr.g.position, sweep: 1.5, dist: 5.5, pitch: 0.22, label: "✨ 升級" }); }
+      if (seen) stage({ rank: 1, dur: 2.6, slow: 0.4, focus: () => hr.g.position, sweep: 1.5, dist: 5.5, pitch: 0.22, label: "✨ 升級", why: e.text }); }
     else if (e.kind === "death") { burst(lift(pos, 1), 0x9aa0a6, 30, 3, 1.2); number("☠", lift(pos, 2.6), "#e8e8e8", { big: true });
-      if (seen) stage({ rank: 1, dur: 2.2, slow: 0.3, focus: () => hr.g.position, sweep: 0.7, dist: 5, pitch: 0.5, h: 0.6, label: "☠ 倒下" }); }
+      if (seen) stage({ rank: 1, dur: 2.2, slow: 0.3, focus: () => hr.g.position, sweep: 0.7, dist: 5, pitch: 0.5, h: 0.6, label: "☠ 倒下", why: `${N(e.who)} 在戰鬥中倒下了` }); }
     else if (e.kind === "loot") { if (!fire.lootAt || now - fire.lootAt > 350) { fire.lootAt = now; spark(lift(pos, 1.2), 0xffd24a); number(e.text.replace(/^拾取 /, ""), lift(pos, 2.6), "#ffd86b", { small: true }); } }
     else if (e.kind === "quest") { burst(lift(pos, 1.2), 0xffe066, 40, 4, 1.1); number("！任務完成", lift(pos, 2.6), "#ffe066", { big: true }); }
     else if (e.kind === "achieve") { beam(pos, 0x8ad8ff); number("成就！", lift(pos, 2.6), "#bfe9ff", { big: true }); }
@@ -1595,6 +1611,9 @@ export async function openReplay(d, ctx) {
     cam.shake = calm ? 0 : Math.max(0, cam.shake - dt * 1.5);
     const j = cam.shake * cam.shake * 1.2, jit = () => (Math.random() - 0.5) * j;
     if (view === "chase" || cine) {
+      if (!isFinite(cam.pos.x + cam.pos.y + cam.pos.z)) cam.pos.set(cam.target.x, cam.target.y + 6, cam.target.z + 9);
+      if (!isFinite(cam.look.x + cam.look.y + cam.look.z)) cam.look.copy(cam.target);
+      if (!isFinite(camera.position.x + camera.position.y + camera.position.z)) camera.position.copy(cam.pos);
       const kp = first ? 1 : Math.min(1, dt * 7), kq = first ? 1 : Math.min(1, dt * (cine ? 7 : 3.5));   // height eased more than the rest
       camera.position.set(lerp(camera.position.x, cam.pos.x, kp) + jit(), lerp(camera.position.y, cam.pos.y, kq) + jit(), lerp(camera.position.z, cam.pos.z, kp));
       camera.lookAt(cam.look);
@@ -1603,6 +1622,8 @@ export async function openReplay(d, ctx) {
       camera.position.set(cam.target.x + cam.r * s * Math.sin(cam.theta) + jit(), cam.target.y + cam.r * Math.cos(cam.phi) + jit(), cam.target.z + cam.r * s * Math.cos(cam.theta) + jit());
       camera.lookAt(cam.target);
     }
+    const lens = cine && cine.label ? 44 : view === "chase" ? 58 : 48;
+    if (Math.abs(camera.fov - lens) > 0.1) { camera.fov = lerp(camera.fov, lens, Math.min(1, dt * 3)); camera.updateProjectionMatrix(); }
     renderer.render(scene, camera);
     raf = requestAnimationFrame(frame);
   }
