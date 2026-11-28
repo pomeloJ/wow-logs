@@ -526,11 +526,12 @@ export function tunnel(segs, rooms, seed, theme) {
     fl.rotation.x = -Math.PI / 2; fl.position.set(c.x, 0.02, c.z); fl.receiveShadow = true; group.add(fl);
     const rune = new THREE.Mesh(new THREE.RingGeometry(5.4, 5.9, 64), new THREE.MeshBasicMaterial({ color: theme.rune, transparent: true, opacity: 0.6, side: THREE.DoubleSide }));
     rune.rotation.x = -Math.PI / 2; rune.position.set(c.x, theme.water ? 0.2 : 0.05, c.z); group.add(rune); (group.userData.runes = group.userData.runes || []).push(rune);
-    const ringOf = (n, rad, each) => { for (let k = 0; k < n; k++) { const a = k / n * Math.PI * 2 + 0.26; each(c.x + Math.cos(a) * rad, c.z + Math.sin(a) * rad, a, k); } };
+    // around the hall, but not on the side the party comes in from: that is where the camera looks in
+    const ringOf = (n, rad, each) => { for (let k = 0; k < n; k++) { const a = k / n * Math.PI * 2 + 0.26; if (Math.cos(a) * -dx + Math.sin(a) * -dz > 0) continue; each(c.x + Math.cos(a) * rad, c.z + Math.sin(a) * rad, a, k); } };
     const pil = (x, z, h = 11) => { const p = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 1, h, 8), pillar); p.position.set(x, h / 2, z); p.castShadow = true; group.add(p); };
-    if (kind === 0) { ringOf(12, 13.5, (x, z) => pil(x, z)); ringOf(4, 9, (x, z) => brazier(x, z, theme.hall)); }
+    if (kind === 0) { ringOf(12, 14.5, (x, z) => pil(x, z)); ringOf(4, 9, (x, z) => brazier(x, z, theme.hall)); }
     else if (kind === 1) {                                         // a throne behind the boss, great fires beside it
-      ringOf(6, 13.5, (x, z) => pil(x, z, 13));
+      ringOf(6, 14.5, (x, z) => pil(x, z, 13));
       const bx0 = c.x + dx * 9.5, bz0 = c.z + dz * 9.5, ang = Math.atan2(dx, dz);
       const seat = new THREE.Mesh(new THREE.BoxGeometry(4.4, 1.2, 3), pillar); seat.position.set(bx0, 0.6, bz0); seat.rotation.y = ang; seat.castShadow = true; group.add(seat);
       const back = new THREE.Mesh(new THREE.BoxGeometry(3.4, 7, 0.8), pillar); back.position.set(bx0 + dx * 1.2, 3.5, bz0 + dz * 1.2); back.rotation.y = ang; back.castShadow = true; group.add(back);
@@ -540,7 +541,7 @@ export function tunnel(segs, rooms, seed, theme) {
       ringOf(6, 12.6, (x, z, a) => { const f = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 4.4), cloth); f.position.set(x, 6, z); f.rotation.y = -a + Math.PI / 2; group.add(f); });
     } else {                                                       // a grotto: tall crystals around a glowing pool
       const cm = new THREE.MeshStandardMaterial(lit(0.8));
-      ringOf(9, 13, (x, z, a, k) => { const h = 4 + (k * 37 % 5); const s = new THREE.Mesh(new THREE.OctahedronGeometry(1.1, 0), cm); s.scale.set(1, h / 1.6, 1); s.position.set(x, h * 0.55, z); s.rotation.set(0.12 * (k % 3 - 1), a, 0.1 * (k % 2 ? 1 : -1)); group.add(s); if (k % 3 === 0) lights.push({ p: new THREE.Vector3(x, 2.5, z), color: theme.glow, power: 16 }); });
+      ringOf(9, 15, (x, z, a, k) => { const h = 4 + (k * 37 % 5); const s = new THREE.Mesh(new THREE.OctahedronGeometry(0.8, 0), cm); s.scale.set(1, h / 1.6, 1); s.position.set(x, h * 0.55, z); s.rotation.set(0.12 * (k % 3 - 1), a, 0.1 * (k % 2 ? 1 : -1)); group.add(s); if (k % 3 === 0) lights.push({ p: new THREE.Vector3(x, 2.5, z), color: theme.glow, power: 16 }); });
       const pool = new THREE.Mesh(new THREE.CircleGeometry(4.8, 40), new THREE.MeshBasicMaterial({ color: theme.glow, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false }));
       pool.rotation.x = -Math.PI / 2; pool.position.set(c.x, theme.water ? 0.22 : 0.07, c.z); group.add(pool);
       ringOf(3, 8.5, (x, z) => brazier(x, z, theme.hall));
@@ -581,7 +582,8 @@ export function tunnel(segs, rooms, seed, theme) {
   // for keeping the camera inside: a distance to compare with W / 2, and the height of the roof
   const inside = (x, z) => { if (rooms.some(c => Math.hypot(x - c.x, z - c.z) < 12)) return 0; const w = where(x, z); return w.sec ? w.d * (W / 2 - 0.8) / (w.sec.hw - 1.2) : w.d; };
   const roofAt = (x, z) => { if (inRoom(x, z, -2)) return 60; const w = where(x, z); return w.sec ? w.sec.hh : H; };
-  return { group, lights, inside, roofAt, W, H, inRoom };
+  const roomAt = (x, z) => rooms.find(c => Math.hypot(x - c.x, z - c.z) < 13.5) || null;
+  return { group, lights, inside, roofAt, roomAt, W, H, inRoom };
 
   function along(s) { const k = Math.max(0, segs.findIndex(x => s >= x.s && s < x.s + x.l)), g = s >= total ? segs[segs.length - 1] : segs[k]; const f = clamp((s - g.s) / g.l, 0, 1), dx = (g.b.x - g.a.x) / g.l, dz = (g.b.z - g.a.z) / g.l, sc = secs[segs.indexOf(g)];
     return { x: lerp(g.a.x, g.b.x, f), z: lerp(g.a.z, g.b.z, f), dx, dz, ang: Math.atan2(dx, dz), sec: !!(sc && f > sc.f0 - 0.5 / g.l && f < sc.f1 + 0.5 / g.l) }; }

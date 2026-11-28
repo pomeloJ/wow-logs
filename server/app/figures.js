@@ -193,7 +193,7 @@ function weapon(kind, m, mk, g) {
   } else if (kind === "bow") { const bw = mk(g.bow, m.wood, 0, 0, 0, w); bw.rotation.y = Math.PI / 2; }
   return w;
 }
-function humanoidPose(rig, { walk = 0, phase = 0, act = null, f = 0, down = false, fall = 1, sit = 0, t = 0 }) {
+function humanoidPose(rig, { walk = 0, phase = 0, act = null, f = 0, down = false, fall = 1, dir = 1, sit = 0, t = 0 }) {
   const dn = down ? fall * fall * (3 - 2 * fall) : 0;              // falling over, eased
   const sw = Math.sin(phase) * 0.65 * walk;
   const [L, R] = rig.legs, [aL, aR] = rig.arms;
@@ -210,7 +210,7 @@ function humanoidPose(rig, { walk = 0, phase = 0, act = null, f = 0, down = fals
   rig.chest.scale.y = 1 + Math.sin(t * 1.6) * 0.012;
   rig.head.rotation.y = Math.sin(t * 0.4) * 0.12 * (1 - walk);
   if (rig.robe) rig.robe.rotation.x = sw * 0.12;
-  rig.body.rotation.x = -Math.PI / 2 * 0.95 * dn; rig.body.position.y = 0.22 * dn;
+  rig.body.rotation.x = -Math.PI / 2 * 0.95 * dn * dir; rig.body.position.y = 0.22 * dn;       // dir -1: onto the face
   if (sit && !down) {                                              // sitting on the ground, knees up
     for (const leg of rig.legs) { leg.hip.rotation.x = lerp(leg.hip.rotation.x, -1.5, sit); leg.knee.rotation.x = lerp(leg.knee.rotation.x, 1.7, sit); }
     rig.body.position.y = -0.5 * sit; rig.torso.rotation.x = 0.12 * sit;
@@ -258,14 +258,14 @@ export function beast(o) {
   if (o.ghost) for (const m of mats) m.opacity = 0.55;
   const S = o.scale || 1; root.scale.setScalar(S);
   const rig = { root, body, neck, legs, tail, mats, base: mats.map(m => m.color.clone()), kind: "beast", height: (P.neckY + hh / 2 + 0.1) * S, ghost: !!o.ghost };
-  rig.pose = ({ walk = 0, phase = 0, act = null, f = 0, down = false, fall = 1, sit = 0, t = 0 }) => {
+  rig.pose = ({ walk = 0, phase = 0, act = null, f = 0, down = false, fall = 1, dir = 1, sit = 0, t = 0 }) => {
     const s = Math.sin(phase * 1.3) * 0.6 * walk, dn = down ? fall * fall * (3 - 2 * fall) : 0;
     legs[0].rotation.x = s; legs[3].rotation.x = s; legs[1].rotation.x = -s; legs[2].rotation.x = -s;
     const bite = act === "swing" || act === "cast" ? Math.sin(f * Math.PI) : 0;
     neck.rotation.x = -bite * 0.6 + Math.sin(t * 2) * 0.04;
     neck.position.z = bl / 2 + 0.02 + bite * 0.25;
     tail.rotation.y = Math.sin(t * 4) * 0.4;
-    body.rotation.z = Math.PI / 2 * 0.95 * dn; body.position.y = down ? -0.2 * dn : Math.abs(s) * 0.05 - P.leg * 0.75 * sit;
+    body.rotation.z = Math.PI / 2 * 0.95 * dn * dir; body.position.y = down ? -0.2 * dn : Math.abs(s) * 0.05 - P.leg * 0.75 * sit;
     if (sit && !down) legs.forEach((l, i) => { l.rotation.x = (i < 2 ? -1.35 : 1.35) * sit; });   // lying down, legs folded
   };
   return rig;

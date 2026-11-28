@@ -198,13 +198,18 @@ function model(d, ctx, hitsJson) {
   const own = [];
   for (const m of d.maps) for (const p of m.points) own.push({ t: T(p[0]), x: p[1], y: p[2], map: m.map_id });
   own.sort((a, b) => a.t - b.t);
+  const flights = []; let flew = null;                             // on a flight path: from the timeline
+  for (const e of d.timeline) { if (e.type === "FLIGHT_STARTED") flew = e; else if (e.type === "FLIGHT_ENDED" && flew) { flights.push([T(flew.timestamp), T(e.timestamp), flew.zone_name, e.zone_name]); flew = null; } }
   let runs = [];
   for (const p of own) {
+    if (flights.some(([a, b]) => p.t > a && p.t < b)) continue;       // the maps flown over are not walked
     let r = runs[runs.length - 1];
     if (!r || r.map !== p.map || p.t - r.pts[r.pts.length - 1].t > GAP) { r = { map: p.map, pts: [] }; runs.push(r); }
     r.pts.push(p);
   }
   if (runs.some(r => r.pts.length > 1)) runs = runs.filter(r => r.pts.length > 1);
+  for (const f of flights) runs.push({ flight: f, pts: [{ t: f[0] }, { t: f[1] }] });
+  runs.sort((a, b) => a.pts[0].t - b.pts[0].t);
 
   // ---- scenes: runs, and the stretches between them that had something happen
   const busy = (a, b) => events.some(e => e.t > a && e.t <= b && e.kind !== "join" && e.kind !== "leave") || monsters.some(m => m.end > a && m.spawn < b);
@@ -227,7 +232,8 @@ function model(d, ctx, hitsJson) {
     if (a - cursor > 60000 && busy(cursor, a)) virtual(cursor, a);
     else if (last && a - cursor <= 60000) last.t1 = a;
     const prev = scenes[scenes.length - 1];
-    if (prev && prev.kind === "field" && prev.map === r.map && !busy(prev.t1, a)) { prev.t1 = b; prev.pts.push(...r.pts); }
+    if (r.flight) scenes.push({ kind: "virtual", theme: "flight", name: `飛行${r.flight[2] && r.flight[3] ? `：${r.flight[2]} → ${r.flight[3]}` : ""}`, t0: a, t1: b });
+    else if (prev && prev.kind === "field" && prev.map === r.map && !busy(prev.t1, a)) { prev.t1 = b; prev.pts.push(...r.pts); }
     else scenes.push({ kind: "field", map: r.map, t0: scenes.length || a - cursor > 60000 ? a : cursor, t1: b, pts: r.pts.slice() });
     cursor = b;
   }
@@ -237,7 +243,7 @@ function model(d, ctx, hitsJson) {
   for (const s of scenes) if (s.t1 - s.t0 < 1000) s.t1 = s.t0 + 1000;
   for (const s of scenes) {                                        // how the place looks
     if (s.kind === "virtual" && s.theme === "dungeon") s.look = TH.dungeonTheme(s.name);
-    else s.biome = TH.biomeOf(s.kind === "field" ? (d.maps.find(m => m.map_id === s.map) || {}).name : s.name, s.kind === "field" && !!CONTINENT[s.map]);
+    else s.biome = TH.biomeOf(s.kind === "field" ? (d.maps.find(m => m.map_id === s.map) || {}).name : s.name, s.theme === "flight" || (s.kind === "field" && !!CONTINENT[s.map]));
   }
 
   // ---- who was really with the recorder: around the moments the game placed them on the recorder's
@@ -280,8 +286,6 @@ function model(d, ctx, hitsJson) {
     }
   }
   events.sort((a, b) => a.t - b.t);
-  const flights = []; let flew = null;                             // on a flight path: from the timeline
-  for (const e of d.timeline) { if (e.type === "FLIGHT_STARTED") flew = T(e.timestamp); else if (e.type === "FLIGHT_ENDED" && flew != null) { flights.push([flew, T(e.timestamp)]); flew = null; } }
 
   // ---- replay time, warped: walking fast, fighting slower, a boss slowest
   const real = scenes.reduce((n, s) => n + s.t1 - s.t0, 0) || 1;
@@ -289,7 +293,8 @@ function model(d, ctx, hitsJson) {
   const fights = monsters.filter(m => !m.boss).map(m => [m.spawn, m.end]);
   const bosses = monsters.filter(m => m.boss).map(m => [m.enc ? m.enc.start : m.spawn, m.end]);
   for (const s of scenes) {
-    s.base = Math.max(10, target * (s.t1 - s.t0) / real) / ((s.t1 - s.t0) / 1000);     // replay s per real s
+    s.quiet = !monsters.some(m => m.end > s.t0 && m.spawn < s.t1);  // nothing fought here: only passed through
+    s.base = (s.theme === "flight" ? clamp((s.t1 - s.t0) / 60000 * 2.5, 6, 9) : Math.max(s.quiet ? 5 : 10, target * (s.t1 - s.t0) / real * (s.quiet ? 0.6 : 1))) / ((s.t1 - s.t0) / 1000);     // replay s per real s
     s.step = Math.max(250, (s.t1 - s.t0) / 6000); s.n = Math.ceil((s.t1 - s.t0) / s.step);
     s.cat = new Uint8Array(s.n);
     const mark = ([a, b], c) => { for (let i = Math.max(0, Math.floor((a - s.t0) / s.step)); i < Math.min(s.n, Math.ceil((b - s.t0) / s.step)); i++) s.cat[i] = Math.max(s.cat[i], c); };
@@ -313,8 +318,10 @@ function model(d, ctx, hitsJson) {
       s.rate[i] = s.cat[i] === 2 && bw ? bossRate(bw) : s.cat[i] === 1 ? Math.max(s.base, fightRate) : s.base;
       s.cum[i + 1] = s.cum[i] + s.rate[i] * s.step / 1000;
     }
-    if (s.cum[s.n] < 8) { const k = 8 / s.cum[s.n]; for (let i = 0; i < s.n; i++) { s.rate[i] *= k; s.cum[i + 1] = s.cum[i] + s.rate[i] * s.step / 1000; } }
+    const least = s.quiet ? 5 : 8;
+    if (s.cum[s.n] < least) { const k = least / s.cum[s.n]; for (let i = 0; i < s.n; i++) { s.rate[i] *= k; s.cum[i + 1] = s.cum[i] + s.rate[i] * s.step / 1000; } }
     s.dur = s.cum[s.n]; s.off = off; off += s.dur;
+    s.walk = 0; for (let i = 0; i < s.n; i++) if (!s.cat[i]) s.walk += s.cum[i + 1] - s.cum[i];       // replay seconds spent walking
   }
   const sceneOf = t => scenes.find(s => t >= s.t0 - 500 && t <= s.t1 + 500);
   const toReplay = (s, t) => { const i = clamp(Math.floor((t - s.t0) / s.step), 0, s.n - 1); return s.off + s.cum[i] + clamp((t - s.t0 - i * s.step) / 1000, 0, s.step / 1000) * s.rate[i]; };
@@ -330,6 +337,11 @@ function model(d, ctx, hitsJson) {
     m.spawnR = Math.min(m.endR - 0.6, toReplay(m.scene, Math.max(m.spawn, m.scene.t0)));
     m.peak = m.kill != null ? Math.max(1, m.total) : Math.max(1, m.total * 1.3);
   }
+  // the moment the party is together and fighting: most of those ever seen at once, at the start of a fight
+  const crowd = m => 1 + roster.filter(p => !p.owner && p.spans.some(([a, b]) => m.spawn >= a && m.spawn <= b) && (m.scene.near[p.name] == null || m.scene.near[p.name].some(([a, b]) => m.spawn >= a && m.spawn <= b))).length;
+  const fought = monsters.filter(m => m.scene && !m.pvp), most = fought.reduce((n, m) => Math.max(n, m.crowd = crowd(m)), 1);
+  const first = most > 1 ? fought.find(m => m.crowd >= Math.max(2, Math.ceil(most * 0.75))) : null;
+  const rally = first && first.spawnR > 18 ? first.spawnR - 10 : null;
   const H = hits.filter(h => h.way !== "death" && h.way !== "aura" && h.way !== "cast").map(h => { h.r = replayOf(h.t); return h; }).filter(h => h.r != null);
   for (const p of roster) {
     p.down = events.filter(e => e.kind === "death" && e.who === p.name && e.r != null).map(e => [e.r, Math.max(e.r + 2.5, replayOf(e.t + 30000) || 0)]);
@@ -345,7 +357,7 @@ function model(d, ctx, hitsJson) {
     if (i < 0 || t - minutes[i][0] > 90000) return 0;
     return (minutes[i][1][name] || 0) / peak;
   };
-  return { roster, scenes, events: events.filter(e => e.r != null), monsters: monsters.filter(m => m.scene), hits: H, hasHits, forms, flights, rests,
+  return { roster, scenes, events: events.filter(e => e.r != null), monsters: monsters.filter(m => m.scene), hits: H, hasHits, forms, flights, rests, rally,
     total: off, fury, hasMeter: minutes.length > 0, realOf, catOf, fightRate,
     mates: Object.fromEntries(d.maps.map(m => [m.map_id, m.members || {}])),
     mapInfo: Object.fromEntries(d.maps.map(m => [m.map_id, m])) };
@@ -437,11 +449,14 @@ function style() {
 .rp-chips button.on{background:#e0964a;border-color:#e0964a;color:#1c1710}
 .rp-card{position:absolute;left:50%;top:36%;transform:translate(-50%,-50%);text-align:center;pointer-events:none;opacity:0;transition:opacity .6s;text-shadow:0 2px 12px #000}
 .rp-card b{display:block;font-size:clamp(24px,5vw,42px);letter-spacing:.06em}.rp-card small{font-size:14px;color:#e8d9bd}
-.rp-sum{position:absolute;right:16px;bottom:128px;width:250px;background:#15110de6;border:1px solid #c040ff66;border-radius:10px;padding:10px 12px;font-size:12px;opacity:0;transform:translateY(8px);transition:opacity .4s,transform .4s;pointer-events:none}
-.rp-sum.on{opacity:1;transform:none}.rp-sum b{display:block;font-size:14px;color:#e6a8ff}.rp-sum small{display:block;color:#cbbfa8;margin-bottom:6px}
-.rp-sum p{display:grid;grid-template-columns:64px 1fr auto;gap:6px;align-items:center;margin:3px 0}.rp-sum p span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.rp-sum p u{display:block;height:6px;border-radius:3px}.rp-sum em{display:block;font-style:normal;color:#e8d9bd;margin-top:5px}
-@media (max-width:640px){.rp-sum{bottom:auto;top:64px;width:210px}}
+.rp-sum{position:absolute;left:50%;top:45%;transform:translate(-50%,-50%) scale(.95);width:min(540px,calc(100% - 32px));background:#15110df2;border:1px solid #c040ff88;border-radius:16px;padding:22px 26px;font-size:16px;opacity:0;transition:opacity .35s,transform .35s;pointer-events:none;box-shadow:0 20px 60px #000a}
+.rp-sum.on{opacity:1;transform:translate(-50%,-50%);pointer-events:auto}.rp-sum b{display:block;font-size:26px;color:#e6a8ff}.rp-sum small{display:block;color:#cbbfa8;margin-bottom:12px}
+.rp-sum p{display:grid;grid-template-columns:120px 1fr auto;gap:10px;align-items:center;margin:8px 0}.rp-sum p span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rp-sum p u{display:block;height:11px;border-radius:6px}.rp-sum em{display:block;font-style:normal;color:#e8d9bd;margin-top:10px}
+.rp-sum .acts{display:flex;align-items:center;gap:8px;margin-top:14px}.rp-sum .acts i{flex:1;font-style:normal;color:#cbbfa8;font-size:15px;font-variant-numeric:tabular-nums}
+.rp-sum .ghost{background:transparent;border:1px solid #ffffff40}
+.rp-skip{position:absolute;left:50%;bottom:132px;transform:translateX(-50%);font:inherit;font-weight:600;color:#1c1710;background:#e0964a;border:0;border-radius:99px;padding:8px 18px;cursor:pointer;box-shadow:0 6px 20px #0008;white-space:nowrap}
+.rp-skip[hidden]{display:none}
 .rp-flash{position:absolute;inset:0;background:#fff3d0;opacity:0;pointer-events:none;transition:opacity .5s}
 .rp-wait{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);color:#cbbfa8}
 .rp-help{color:#cbbfa8;font-size:12px;white-space:nowrap}
@@ -520,8 +535,8 @@ export async function openReplay(d, ctx) {
   row.append(play, track, speed, help);
   if (M.scenes.length > 1) bar.append(chips);
   bar.append(row);
-  const endCard = h("div", "rp-end"), sum = h("div", "rp-sum");
-  root.append(bars, curtain, top, slow, bossBox, side, tick, card, flash, wait, sum, endCard, bar);
+  const endCard = h("div", "rp-end"), sum = h("div", "rp-sum"), skip = h("button", "rp-skip", "⏩ 跳到全隊開打"); skip.type = "button"; skip.hidden = true;
+  root.append(bars, curtain, top, slow, bossBox, side, tick, card, flash, wait, skip, sum, endCard, bar);
   document.body.append(root);
   const prevOverflow = document.body.style.overflow; document.body.style.overflow = "hidden";
 
@@ -623,9 +638,9 @@ export async function openReplay(d, ctx) {
     const mobs = M.monsters.filter(m => m.scene === sc), rests = M.rests.filter(x => x.scene === sc);
     const N_ = 900, cum = new Float32Array(N_ + 1);
     for (let k = 1; k <= N_; k++) { const t = sc.t0 + (sc.t1 - sc.t0) * k / N_; cum[k] = cum[k - 1] + (mobs.some(m => t >= m.spawn && t <= m.end) || rests.some(x => t >= x.a && t <= x.b) ? 0 : 1); }
-    const L = clamp(24 + mobs.length * 3, 36, 420);               // not so long that the party has to dash between fights
+    const L = sc.theme === "flight" ? 80 : clamp(24 + mobs.length * 3, 36, 420);               // not so long that the party has to dash between fights
     const path = [{ x: 0, z: 0 }]; let ang = -Math.PI / 2, len = 0, turn = r() < 0.5 ? 1 : -1;
-    while (len < L + 40) { const seg = 16 + r() * 14; const p = path[path.length - 1]; path.push({ x: p.x + Math.cos(ang) * seg, z: p.z + Math.sin(ang) * seg }); len += seg; ang += turn * (Math.PI / 2) * (0.5 + r() * 0.5); turn = -turn; }
+    while (len < L + 40) { const seg = 16 + r() * 14; const p = path[path.length - 1]; path.push({ x: p.x + Math.cos(ang) * seg, z: p.z + Math.sin(ang) * seg }); len += seg; ang += turn * (Math.PI / 2) * (0.5 + r() * 0.5) * (sc.theme === "flight" ? 0.18 : 1); turn = -turn; }
     const segs = []; let acc = 0;
     for (let k = 1; k < path.length; k++) { const a = path[k - 1], b = path[k], l = Math.hypot(b.x - a.x, b.z - a.z); segs.push({ a, b, l, s: acc }); acc += l; }
     w.segs = segs;
@@ -669,7 +684,8 @@ export async function openReplay(d, ctx) {
       const span = clamp(ext * 1.3, 8, 100);
       const cx = (Math.max(...xs) + Math.min(...xs)) / 2, cy = (Math.max(...ys) + Math.min(...ys)) / 2;
       // the map view fits the walk on screen; the third-person view keeps the world about life size
-      const A = chase ? Math.min(1000, 1500 / Math.max(0.01, ext / 100)) : clamp(5000 / span, 50, 600);
+      let walked = 0; for (let k = 1; k < sc.pts.length; k++) { const a = sc.pts[k - 1], b = sc.pts[k]; if (b.t - a.t <= GAP) walked += Math.hypot(b.x - a.x, (b.y - a.y) * aspect); }
+      const A = chase ? clamp(Math.min(1000, 1500 / Math.max(0.01, ext / 100), 10 * Math.max(2, sc.walk) * 100 / Math.max(0.01, walked)), 40, 1000) : clamp(5000 / span, 50, 600);
       const X = x => (x - cx) / 100 * A, Z = y => (y - cy) / 100 * A * aspect;
       w.track = sc.pts.map(p => ({ t: p.t, X: X(p.x), Z: Z(p.y) }));
       w.mates = Object.fromEntries(Object.entries(mates).map(([n, pts]) => [n, pts.map(p => ({ t: p.t, X: X(p.x), Z: Z(p.y) }))]));
@@ -706,7 +722,7 @@ export async function openReplay(d, ctx) {
         const pts = []; for (const g of w.segs) pts.push([g.a.x, g.a.z]); pts.push([w.segs[w.segs.length - 1].b.x, w.segs[w.segs.length - 1].b.z]);
         const xs = pts.map(p => p[0]), zs = pts.map(p => p[1]);
         outdoors(w, { cx: (Math.max(...xs) + Math.min(...xs)) / 2, cz: (Math.max(...zs) + Math.min(...zs)) / 2, size: clamp(Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs)) + 260, 260, 1400),
-          seed, biome: sc.biome, avoid: pts, road: true, lush: 0.35, sample: null });
+          seed, biome: sc.biome, avoid: pts, road: sc.theme !== "flight", lush: 0.35, sample: null });
       } else if (sc.theme === "dungeon") dungeon(group, w.segs, w.rooms, r, seed, look); else forestRoad(group, w.segs, r, seed);
     }
     for (const l of lamps) l.intensity = 0;
@@ -858,7 +874,8 @@ export async function openReplay(d, ctx) {
       o = { key, kind, g, rig, crown, ring, barRim, barBg, barFg, label: null, act: null, flinch: 0, lungeDir: new THREE.Vector3(), phase: 0, h0: rig.height };
     }
     const boss = !!m.boss, sc = (boss ? (look ? look.scale : 2.2) : (1.0 + (hs % 30) / 100) * (look && look.scale || 1)) * (kind === "beast" ? 1.15 : 1);
-    o.rig.root.scale.setScalar(sc);
+    o.rig.root.scale.setScalar(sc); o.sc = sc; o.rig.root.visible = true; o.rig.root.position.y = 0; o.popped = false; o.riseAt = 0;
+    o.end = boss ? hash((m.title || "") + m.kill) % 4 : 0;       // falls back, falls forward, sinks away, bursts
     const mats = o.rig.mats;
     if (kind === "humanoid") {
       const armor = boss ? style.armor : FOE_ARMOR[hs % FOE_ARMOR.length];
@@ -1023,7 +1040,7 @@ export async function openReplay(d, ctx) {
   const raise = sc => {                                             // the curtain between two places
     const dg = sc.kind === "virtual" && sc.theme === "dungeon", glow = dg ? sc.look.glow : 0xe0964a;
     curtain.style.setProperty("--glow", "#" + glow.toString(16).padStart(6, "0"));
-    curtain.replaceChildren(h("small", null, dg ? "進入副本" : clock(sc.t0).slice(0, 5)), h("i"), h("b", null, fmtScene(sc)), h("i"), h("small", null, dg ? "INSTANCE" : sc.kind === "field" ? "" : "示意場景"));
+    curtain.replaceChildren(h("small", null, dg ? "進入副本" : clock(sc.t0).slice(0, 5)), h("i"), h("b", null, fmtScene(sc)), h("i"), h("small", null, dg ? "INSTANCE" : sc.kind === "field" ? "" : sc.theme === "flight" ? "飛行" : "示意場景"));
     curtain.classList.add("on");
   };
   const fmtScene = sc => (sc.kind === "field" ? (CONTINENT[sc.map] ? CONTINENT[sc.map] + "（移動中）" : (M.mapInfo[sc.map] && M.mapInfo[sc.map].name) || "地圖 " + sc.map) : sc.name);
@@ -1049,7 +1066,7 @@ export async function openReplay(d, ctx) {
     evAt = lowerBound(M.events, g, e => e.r); hitAt = lowerBound(M.hits, g, x => x.r);
     for (const hr of heroes) { hr.pend = null; hr.act = null; }
     for (const m of M.monsters) { m.pend = null; m.fin = false; }
-    endCard.classList.remove("on"); sum.classList.remove("on"); endCine();
+    endCard.classList.remove("on"); due = null; resume(); endCine();
   }
   const setPlaying = on => {
     playing = on; play.textContent = on ? "❚❚ 暫停" : "▶ 播放";
@@ -1058,6 +1075,7 @@ export async function openReplay(d, ctx) {
     lastNow = performance.now();
   };
   play.addEventListener("click", () => setPlaying(!playing));
+  skip.addEventListener("click", () => { seek(M.rally); setPlaying(true); });
   slider.addEventListener("input", () => { seek(slider.value / 1000 * M.total); });
   const onKey = e => {
     if (e.key === "Escape") { e.preventDefault(); shut(); }
@@ -1134,7 +1152,7 @@ export async function openReplay(d, ctx) {
           if (!w || building !== sc || view !== v) return;
           disposeWorld(world); dropFx(); world = w; scene.add(w.group); building = null; wait.style.display = "none";
           for (const s of M.scenes) s.chip && s.chip.classList.toggle("on", s === sc);
-          if (sc !== curScene) { curScene = sc; showCard(fmtScene(sc), sc.kind === "virtual" ? (sc.theme === "dungeon" ? "副本內沒有座標，這段以示意場景呈現" : "這段沒有位置紀錄，以示意場景呈現") : `${clock(sc.t0)} – ${clock(sc.t1)}`); }
+          if (sc !== curScene) { curScene = sc; showCard(fmtScene(sc), sc.kind === "virtual" ? (sc.theme === "dungeon" ? "副本內沒有座標，這段以示意場景呈現" : sc.theme === "flight" ? "搭乘飛行路線" : "這段沒有位置紀錄，以示意場景呈現") : `${clock(sc.t0)} – ${clock(sc.t1)}`); }
           title.textContent = fmtScene(sc);
           if (sc !== shownScene) { shownScene = sc; cam.phi = sc.kind === "virtual" && sc.theme === "dungeon" ? 0.72 : 0.92; intro = sc; }
           lastNow = performance.now(); first = true; sceneAt0 = lastNow; endCine();
@@ -1216,13 +1234,23 @@ export async function openReplay(d, ctx) {
       const foe = m.foe && present(m.foe, t, sc) ? m.foe.g.position : lead;
       o.rig.root.rotation.y = comeIn < 1 ? Math.atan2(lead.x - x, lead.z - z) : Math.atan2(foe.x - x, foe.z - z);
       o.phase += dt * (comeIn < 1 ? 14 : 0);
-      o.rig.pose({ walk: comeIn < 1 ? 1 : 0, phase: o.phase, act, f, down: k > 0, fall: clamp(k / 0.45, 0, 1), t: now / 1000 + (m.spawn % 997) });
+      const end = dying ? o.end : 0;
+      o.rig.pose({ walk: comeIn < 1 ? 1 : 0, phase: o.phase, act, f, down: k > 0 && end < 2, fall: clamp(k / 0.45, 0, 1), dir: end === 1 ? -1 : 1, t: now / 1000 + (m.spawn % 997) });
+      if (end === 2) {                                             // sinks into the ground in its own light
+        o.rig.root.position.y = -clamp(k / 1.2, 0, 1) * o.H * 0.9;
+        if (playing && now - o.riseAt > 110) { o.riseAt = now; rise(o.g.position, o.ring.material.color.getHex(), 10); }
+      } else if (end === 3) {                                      // swells, then bursts
+        if (k < 0.4) { o.rig.root.scale.setScalar(o.sc * (1 + k * 0.7 + Math.sin(now / 35) * 0.03)); o.flinch = 1; }
+        else if (!o.popped) { o.popped = true; o.rig.root.visible = false; const c = lift(o.g.position, o.H * 0.5), col = o.ring.material.color.getHex(); if (playing) { burst(c, col, 170, 11, 1.7); burst(c, 0xffffff, 70, 7, 1.1); ring(o.g.position, col, 14, 1.2); cam.shake = 0.7; } }
+      }
       if (o.aura) { o.aura.visible = k === 0; const n = o.aura.children.length, R = o.H * 0.42; o.aura.children.forEach((sp, i) => { const a = now / 650 + i / n * Math.PI * 2; sp.position.set(Math.cos(a) * R, o.H * 0.5 + Math.sin(now / 420 + i * 2) * o.H * 0.16, Math.sin(a) * R); }); }
       // the last blow on a boss: slow it right down and swing the camera round
       if (m.boss && playing && !m.fin && m.killR != null && g < m.killR && m.killR - g < 0.55) {
-        m.fin = stage({ rank: 3, dur: 5.4, slow: 0.2, focus: mobAt(m), sweep: Math.PI * 1.45, dist: Math.max(6.5, o.H * 1.7), pitch: 0.2, h: o.H * 0.5, label: "🎬 最後一擊" }) || true;
+        // seen one of three ways: circling it, pushing in low, or turning high above
+        const shot = [{ sweep: Math.PI * 1.45, dist: Math.max(6.5, o.H * 1.7), pitch: 0.2 }, { sweep: 0.55, dist: Math.max(5, o.H * 1.25), pitch: 0.07, wide: 2.4 }, { sweep: 2.3, dist: Math.max(8, o.H * 2.1), pitch: 1.0 }][(hash(m.title || "") >> 5) % 3];
+        m.fin = stage({ rank: 3, dur: 5.4, slow: 0.2, focus: mobAt(m), h: o.H * 0.5, label: "🎬 最後一擊", ...shot }) || true;
       }
-      tint(o.rig, 0, (k > 0.7 ? Math.max(0, 1 - (k - 0.7) / 0.7) : 1) * nearK(o.g.position, o.H));
+      tint(o.rig, 0, (end === 2 ? clamp(1 - k / 1.2, 0, 1) : k > 0.7 ? Math.max(0, 1 - (k - 0.7) / 0.7) : 1) * nearK(o.g.position, o.H));
       const cc = m.cc && !dying ? (m.cc.find(([a, b]) => t >= a && t <= b) || [])[2] || null : null;
       if (cc !== o.cc) { hold(o, cc); if (cc && playing && !first) spark(lift(o.g.position, o.H * 0.5), cc === "sheep" ? 0xff8ff0 : 0x8fd8ff, 3); }
       if (cc === "sheep") o.sheep.position.y = Math.abs(Math.sin(now / 260 + o.phase)) * 0.14;
@@ -1271,7 +1299,7 @@ export async function openReplay(d, ctx) {
         }
       }
       // on a flight path: up on a winged mount (the recorder, and whoever is placed close by)
-      const fly = sc.kind === "field" && here && (hr.owner || (real && Math.hypot(x - lead.x, z - lead.z) < 80)) && M.flights.some(([a, b]) => t >= a && t <= b);
+      const fly = here && (sc.theme === "flight" || (sc.kind === "field" && (hr.owner || (real && Math.hypot(x - lead.x, z - lead.z) < 80)) && M.flights.some(([a, b]) => t >= a && t <= b)));
       hr.alt = lerp(hr.alt, fly ? 1 : 0, first ? 1 : Math.min(1, dt * 1.6));
       const aloft = hr.alt > 0.03;
       if (aloft && !hr.mount) { hr.mount = F.bird(hr.base.clone().multiplyScalar(0.55)); hr.mount.root.scale.setScalar(1.25); hr.mountG = new THREE.Group(); hr.mountG.add(hr.mount.root); hr.g.add(hr.mountG); }
@@ -1359,10 +1387,13 @@ export async function openReplay(d, ctx) {
     // the camera at a distance behind a point, kept inside the walls and under the roof of a tunnel
     const behind = (c, lift0, yaw, pitch, d0) => {
       let dist = d0;
-      const place = dd => cam.pos.set(c.x + Math.sin(yaw) * Math.cos(pitch) * dd, c.y + lift0 + Math.sin(pitch) * dd, c.z + Math.cos(yaw) * Math.cos(pitch) * dd);
+      const place = (dd, pp = pitch) => cam.pos.set(c.x + Math.sin(yaw) * Math.cos(pp) * dd, c.y + lift0 + Math.sin(pp) * dd, c.z + Math.cos(yaw) * Math.cos(pp) * dd);
       place(dist);
       if (world.tunnel) {
         while (dist > 2.5 && world.tunnel.inside(cam.pos.x, cam.pos.z) > world.tunnel.W / 2 - 0.8) { dist *= 0.88; place(dist); }
+        // in a boss hall the camera stays inside the ring of pillars: closer first, then higher
+        const hall = world.tunnel.roomAt(c.x, c.z);
+        if (hall) { let pp = pitch; for (let n = 0; n < 50 && Math.hypot(cam.pos.x - hall.x, cam.pos.z - hall.z) > 12.2; n++) { if (dist > 4.5) dist *= 0.93; else if (pp < 1.25) pp = Math.min(1.25, pp + 0.06); else break; place(dist, pp); } }
         cam.pos.y = Math.min(cam.pos.y, world.tunnel.roofAt(cam.pos.x, cam.pos.z) - 0.7);
       }
       cam.pos.y = Math.max(cam.pos.y, ground(cam.pos.x, cam.pos.z) + 1.0);
@@ -1483,7 +1514,10 @@ export async function openReplay(d, ctx) {
     }, 150);
   }
 
-  // how a boss fight went, in a small window for five seconds: damage by member, most healing, most taken
+  // how a boss fight went: damage by member, most healing, most taken. Shown in the middle once the last blow
+  // has played out, with time held for five seconds (counted down; it can be kept open, or left at once).
+  let due = null, halt = null;
+  const resume = () => { halt = null; sum.classList.remove("on"); };
   function tally(m, won) {
     const x = m.enc && m.enc.raw; if (!x) return;
     const rows = (x.damage || []).filter(r => r.amount > 0).slice(0, 5), top = rows.length ? rows[0].amount : 1, best = list => (list || []).filter(r => r.amount > 0)[0];
@@ -1491,7 +1525,11 @@ export async function openReplay(d, ctx) {
     sum.replaceChildren(h("b", null, (won ? "擊敗 " : "失敗：") + m.title), h("small", null, `${x.duration || Math.round((m.enc.end - m.enc.start) / 1000)} 秒` + (won && m.by ? `・最後一擊 ${N(m.by)}` : "")),
       ...rows.map(r => { const hr = heroOf.get(r.name), p = h("p"), bar = h("u"), box = h("div"); bar.style.width = Math.max(4, r.amount / top * 100) + "%"; bar.style.background = hr ? hr.color : "#e0964a"; box.append(bar); p.append(h("span", null, N(r.name)), box, h("span", null, fmt(r.amount))); return p; }),
       h("em", null, [heal ? `治療 ${N(heal.name)} ${fmt(heal.amount)}` : "", took ? `承受 ${N(took.name)} ${fmt(took.amount)}` : ""].filter(Boolean).join("　")));
-    sum.classList.add("on"); clearTimeout(tally.t); tally.t = setTimeout(() => sum.classList.remove("on"), 5000);
+    const count = h("i"), keep = h("button", "rp-btn ghost", "⏸ 停住"), go = h("button", "rp-btn", "繼續 ▶"), acts = h("div", "acts"); keep.type = go.type = "button";
+    halt = { left: 5, kept: false, count };
+    keep.addEventListener("click", () => { if (!halt) return; halt.kept = !halt.kept; keep.textContent = halt.kept ? "▶ 倒數" : "⏸ 停住"; });
+    go.addEventListener("click", resume);
+    acts.append(count, keep, go); sum.append(acts); sum.classList.add("on");
   }
   function fire(e) {
     const hr = e.who ? heroOf.get(e.who) : null;
@@ -1500,8 +1538,8 @@ export async function openReplay(d, ctx) {
       const o = world.mobs.get(e.m), p = o ? lift(o.g.position, o.H * 0.5) : lift(pos, 0.8);
       burst(p, e.kind === "boss" ? 0xd36bff : 0xff7a3c, e.kind === "boss" ? 140 : 34, e.kind === "boss" ? 9 : 5, e.kind === "boss" ? 1.6 : 0.9);
       if (e.kind === "boss") { flash.style.transition = "none"; flash.style.opacity = 0.55; requestAnimationFrame(() => { flash.style.transition = "opacity .9s"; flash.style.opacity = 0; });
-        showCard(`擊敗 ${e.m.title}`, e.m.by ? `最後一擊：${N(e.m.by)}　${clock(e.t)}` : clock(e.t)); cam.shake = 0.6; ring(o ? o.g.position : pos, 0xffffff, 12, 1.2); tally(e.m, true); }
-    } else if (e.kind === "wipe") { showCard(`${e.m.title}　首領戰失敗`, clock(e.t)); tally(e.m, false); }
+        showCard(`擊敗 ${e.m.title}`, e.m.by ? `最後一擊：${N(e.m.by)}　${clock(e.t)}` : clock(e.t)); cam.shake = 0.6; ring(o ? o.g.position : pos, 0xffffff, 12, 1.2); due = { m: e.m, won: true }; }
+    } else if (e.kind === "wipe") { showCard(`${e.m.title}　首領戰失敗`, clock(e.t)); due = { m: e.m, won: false }; }
     else if (e.kind === "pull") { showCard(`首領戰：${e.m.title}`, clock(e.t)); const o = world.mobs.get(e.m);
       // from one side and above the party's heads, swinging across its front
       stage({ rank: 2, dur: 3, slow: 0.3, focus: mobAt(e.m), yaw0: cam.heading + Math.PI + 0.85, sweep: -1.1, dist: o ? Math.max(8.5, o.H * 2.1) : 9, pitch: 0.36, h: o ? o.H * 0.5 : 2, label: "⚔ 首領登場" }); }
@@ -1536,7 +1574,14 @@ export async function openReplay(d, ctx) {
     if (!alive_) return;
     now = ts;
     const dt = Math.min(0.1, (ts - lastNow) / 1000); lastNow = ts;
-    if (playing && !building && world && world.sc === sceneAt(g)) {
+    if (due && !cine) { const x = due; due = null; if (playing) tally(x.m, x.won); }
+    if (halt) {                                                    // the tally is up: time stands still
+      if (playing && !halt.kept) halt.left -= dt;
+      halt.count.textContent = halt.kept ? "已停住" : `${Math.max(1, Math.ceil(halt.left))} 秒後繼續`;
+      if (halt.left <= 0) resume();
+    }
+    if (M.rally != null) skip.hidden = !(g < M.rally - 3);
+    if (playing && !halt && !building && world && world.sc === sceneAt(g)) {
       g = Math.min(M.total, g + dt * (cine && cine.slow ? cine.slow : +speed.value));
       if (cine && (cine.age += dt) >= cine.dur) endCine();
       slider.value = Math.round(g / M.total * 1000);
