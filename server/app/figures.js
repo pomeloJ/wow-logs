@@ -193,7 +193,7 @@ function weapon(kind, m, mk, g) {
   } else if (kind === "bow") { const bw = mk(g.bow, m.wood, 0, 0, 0, w); bw.rotation.y = Math.PI / 2; }
   return w;
 }
-function humanoidPose(rig, { walk = 0, phase = 0, act = null, f = 0, down = false, fall = 1, t = 0 }) {
+function humanoidPose(rig, { walk = 0, phase = 0, act = null, f = 0, down = false, fall = 1, sit = 0, t = 0 }) {
   const dn = down ? fall * fall * (3 - 2 * fall) : 0;              // falling over, eased
   const sw = Math.sin(phase) * 0.65 * walk;
   const [L, R] = rig.legs, [aL, aR] = rig.arms;
@@ -211,6 +211,10 @@ function humanoidPose(rig, { walk = 0, phase = 0, act = null, f = 0, down = fals
   rig.head.rotation.y = Math.sin(t * 0.4) * 0.12 * (1 - walk);
   if (rig.robe) rig.robe.rotation.x = sw * 0.12;
   rig.body.rotation.x = -Math.PI / 2 * 0.95 * dn; rig.body.position.y = 0.22 * dn;
+  if (sit && !down) {                                              // sitting on the ground, knees up
+    for (const leg of rig.legs) { leg.hip.rotation.x = lerp(leg.hip.rotation.x, -1.5, sit); leg.knee.rotation.x = lerp(leg.knee.rotation.x, 1.7, sit); }
+    rig.body.position.y = -0.5 * sit; rig.torso.rotation.x = 0.12 * sit;
+  }
   if (rig.root.userData.cape) rig.root.userData.cape.rotation.x = 0.12 + walk * 0.4 + Math.sin(t * 3) * 0.04;
 }
 
@@ -254,14 +258,15 @@ export function beast(o) {
   if (o.ghost) for (const m of mats) m.opacity = 0.55;
   const S = o.scale || 1; root.scale.setScalar(S);
   const rig = { root, body, neck, legs, tail, mats, base: mats.map(m => m.color.clone()), kind: "beast", height: (P.neckY + hh / 2 + 0.1) * S, ghost: !!o.ghost };
-  rig.pose = ({ walk = 0, phase = 0, act = null, f = 0, down = false, fall = 1, t = 0 }) => {
+  rig.pose = ({ walk = 0, phase = 0, act = null, f = 0, down = false, fall = 1, sit = 0, t = 0 }) => {
     const s = Math.sin(phase * 1.3) * 0.6 * walk, dn = down ? fall * fall * (3 - 2 * fall) : 0;
     legs[0].rotation.x = s; legs[3].rotation.x = s; legs[1].rotation.x = -s; legs[2].rotation.x = -s;
     const bite = act === "swing" || act === "cast" ? Math.sin(f * Math.PI) : 0;
     neck.rotation.x = -bite * 0.6 + Math.sin(t * 2) * 0.04;
     neck.position.z = bl / 2 + 0.02 + bite * 0.25;
     tail.rotation.y = Math.sin(t * 4) * 0.4;
-    body.rotation.z = Math.PI / 2 * 0.95 * dn; body.position.y = down ? -0.2 * dn : Math.abs(s) * 0.05;
+    body.rotation.z = Math.PI / 2 * 0.95 * dn; body.position.y = down ? -0.2 * dn : Math.abs(s) * 0.05 - P.leg * 0.75 * sit;
+    if (sit && !down) legs.forEach((l, i) => { l.rotation.x = (i < 2 ? -1.35 : 1.35) * sit; });   // lying down, legs folded
   };
   return rig;
 }
@@ -317,6 +322,16 @@ export function formRig(form) {
   if (form === "ghostwolf") return beast({ color: 0x8ac8ff, shape: "wolf", ghost: true, scale: 1.15 });
   const look = { cat: [0x3a3046, "cat", 1.1], bear: [0x5a3a24, "bear", 1.15], seal: [0x6a7a8a, "seal", 1.0], stag: [0x8a6a44, "stag", 1.05] }[form] || [0x6b5034, "wolf", 1];
   return beast({ color: look[0], shape: look[1], scale: look[2] });
+}
+
+// What a polymorphed enemy turns into.
+export function sheep() {
+  const g = new THREE.Group(), wool = new THREE.MeshStandardMaterial({ color: 0xf2efe6, roughness: 1, flatShading: true }), dark = new THREE.MeshStandardMaterial({ color: 0x2a2420, roughness: 0.9 });
+  const mk = (geo, m, x, y, z) => { const n = new THREE.Mesh(geo, m); n.position.set(x, y, z); n.castShadow = true; g.add(n); return n; };
+  mk(new THREE.IcosahedronGeometry(0.42, 1), wool, 0, 0.55, 0).scale.set(1, 0.85, 1.25);
+  mk(new THREE.SphereGeometry(0.17, 10, 8), dark, 0, 0.66, 0.5).scale.set(1, 1.1, 1.2);
+  for (const [x, z] of [[-0.2, 0.3], [0.2, 0.3], [-0.2, -0.3], [0.2, -0.3]]) mk(new THREE.CylinderGeometry(0.05, 0.05, 0.3, 5), dark, x, 0.15, z);
+  return g;
 }
 
 // A winged mount for a flight path: flap() beats the wings.

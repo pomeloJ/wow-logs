@@ -28,6 +28,12 @@ const SCHOOL = { 1: "#f4efe6", 2: "#ffe680", 4: "#ff8a3c", 8: "#7dff6a", 16: "#8
 const MISS = { MISS: "未擊中", DODGE: "閃躲", PARRY: "招架", BLOCK: "格擋", RESIST: "抵抗", IMMUNE: "免疫", ABSORB: "吸收", EVADE: "閃避", DEFLECT: "偏斜", REFLECT: "反射" };
 const WEAPON = { WARRIOR: "sword", PALADIN: "mace", ROGUE: "dagger", SHAMAN: "mace", DRUID: "staff", HUNTER: "bow", MAGE: "staff", WARLOCK: "staff", PRIEST: "staff" };
 const ORB = { DRUID: 0x7dff6a, MAGE: 0x8fd8ff, WARLOCK: 0xb98cff, PRIEST: 0xffe680 };
+// what the combat log tells besides blows: enemies held (and as what), and casts worth a word
+const CC = { "變形術": "sheep", "冰凍陷阱": "ice", "休眠": "ice", "束縛亡靈": "ice", "悶棍": "ice", "冰霜新星": "snare", "糾纏根鬚": "snare" };
+const NOTES = [[/^(法術反制|腳踢|拳擊|盾擊|地震術|沉默)$/, "⚡", "stop"], [/^(復活|復活術|救贖|先祖之魂|起死回生)$/, "✚", "res"], [/繃帶$|^急救$/, "🩹", "rest"], [/藥水$/, "🧪", "potion"],
+  [/^造水術$/, "💧", "rest"], [/^造食術$/, "🍞", "rest"], [/^(秘法智慧|野性印記|荊棘術|真言術|堅韌禱言|精神禱言|.+祝福|魔甲術|冰甲術)/, "✨", "buff"]];
+const DRINK = /^(喝水|飲水|進食|食物|飲料|飲用)/;
+const noteOf = spell => NOTES.find(n => n[0].test(spell || ""));
 const T = s => new Date(s).getTime();
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const lerp = (a, b, f) => a + (b - a) * f;
@@ -45,7 +51,9 @@ function parseHits(json, me) {
   const out = [];
   for (const r of json.rows) {
     const way = r[ix.way];
-    if (way === "aura") { if (!FORMS[r[ix.spell]] && !VEILS[r[ix.spell]]) continue; }      // shape-shifts and stealth only
+    const sp = r[ix.spell];
+    if (way === "aura") { if (!FORMS[sp] && !VEILS[sp] && !CC[sp] && !DRINK.test(sp || "")) continue; }      // shapes, stealth, holds, drinking
+    else if (way === "cast") { if (!noteOf(sp)) continue; }
     else if (way !== "out" && way !== "in" && way !== "heal" && way !== "death") continue;
     out.push({ t: r[ix.ts], way, who: r[ix.who] || me, pet: !!r[ix.pet], unit: r[ix.unit], enemy: r[ix.enemy], guid: r[ix.guid],
       spell: r[ix.spell], school: r[ix.school], kind: r[ix.kind], amount: +r[ix.amount] || 0, over: r[ix.overkill], crit: !!r[ix.crit], miss: r[ix.miss] });
@@ -78,6 +86,7 @@ function model(d, ctx, hitsJson) {
   for (const h of hits) {
     if (h.way !== "aura") continue;
     const key = FORMS[h.spell] || VEILS[h.spell], id = h.who + "|" + key;
+    if (!key) continue;
     if (h.kind === "APPLIED") { if (open[id] == null) open[id] = h.t; }
     else if (h.kind === "REMOVED") { (forms[h.who] = forms[h.who] || []).push([open[id] ?? S - 60000, h.t, key]); delete open[id]; }
   }
@@ -95,12 +104,19 @@ function model(d, ctx, hitsJson) {
   for (const h of hits) {
     if ((h.way !== "out" && h.way !== "in") || !h.guid || inParty.has(short(h.enemy))) continue;
     let m = byGuid.get(h.guid);
-    if (!m) byGuid.set(h.guid, m = { guid: h.guid, name: h.enemy, first: h.t, last: h.t, kill: null, by: null, total: 0, dmg: [], logged: true });
+    if (!m) { const pvp = h.guid.startsWith("Player-");            // another player fought: not a monster
+      byGuid.set(h.guid, m = { guid: h.guid, name: pvp ? short(h.enemy) : h.enemy, pvp, first: h.t, last: h.t, kill: null, by: null, total: 0, dmg: [], logged: true }); }
     m.last = h.t; h.mob = m;
     if (h.way === "in") { m.ins = (m.ins || 0) + 1; if (h.school > 1) { m.sch = m.sch || {}; m.sch[h.school] = (m.sch[h.school] || 0) + 1; } }
     if (h.way === "out") { m.total += h.amount; m.dmg.push([h.t, m.total]); if (h.over != null && h.over >= 0 && m.kill == null) { m.kill = h.t; m.by = h.who; } }
   }
   const monsters = [...byGuid.values()];
+  const held = {};                                                 // sheeped, frozen, rooted: when
+  for (const h of hits) {
+    if (h.way !== "aura" || !CC[h.spell]) continue;
+    const m = byGuid.get(h.guid), id = h.guid + h.spell; if (!m) continue;
+    if (h.kind === "APPLIED") held[id] = h.t; else if (h.kind === "REMOVED" && held[id] != null) { (m.cc = m.cc || []).push([held[id], h.t, CC[h.spell]]); delete held[id]; }
+  }
   const kills = (d.kill_times || []).map(T);
   const covered = new Set();
   for (const t of kills) {
@@ -122,6 +138,7 @@ function model(d, ctx, hitsJson) {
     let boss = inside.find(m => m.name === e.name) || inside.sort((a, b) => b.total - a.total)[0];
     if (!boss) { boss = { guid: null, name: e.name, first: e.start, last: e.end, kill: e.success ? e.end : null, total: 0, dmg: [], logged: false, spawn: e.start, end: e.end + (e.success ? 0 : 2500) }; monsters.push(boss); }
     boss.boss = true; boss.enc = e; boss.title = e.name;
+    boss.spawn = Math.min(boss.spawn, e.start - 1500);              // there from the start of the fight, not from the first blow logged
     const magic = Object.entries(boss.sch || {}).sort((a, b) => b[1] - a[1])[0];          // the damage it dealt most, if not plain blows
     boss.school = magic && magic[1] >= (boss.ins || 1) * 0.2 ? +magic[0] : 0;
     if (e.success && boss.kill == null) { boss.kill = e.end; boss.end = e.end; }
@@ -133,13 +150,22 @@ function model(d, ctx, hitsJson) {
   const events = [];
   for (const m of monsters) {
     if (m.kill != null) events.push({ t: m.kill, kind: m.boss ? "boss" : "kill", m,
-      text: m.boss ? `擊敗首領 ${m.title}！` : `擊殺 ${m.name || "怪物"}` + (m.by && m.by !== me ? `（${N(m.by)}）` : "") });
+      text: m.boss ? `擊敗首領 ${m.title}！` : (m.pvp ? `擊敗玩家 ${m.name}` : `擊殺 ${m.name || "怪物"}`) + (m.by && m.by !== me ? `（${N(m.by)}）` : "") });
+    if (m.pvp) events.push({ t: m.first, kind: "pvp", m, text: `⚔ 遭遇敵對玩家 ${m.name}` });
     else if (m.boss) events.push({ t: m.end, kind: "wipe", m, text: `首領戰失敗：${m.title}` });
     if (m.boss) events.push({ t: m.enc.start, kind: "pull", m, text: `首領戰開始：${m.title}` });
   }
   let best = null;                                                 // the hardest hit of the session gets its moment
   for (const h of hits) if (h.way === "out" && h.mob && inParty.has(h.who) && (!best || h.amount > best.amount)) best = h;
   if (best && best.amount > 0) events.push({ t: best.t, kind: "best", who: best.who, m: best.mob, text: `本場最強一擊：${N(best.who)} 的 ${best.spell || "攻擊"} ${fmt(best.amount)}` });
+  const said = {};                                                 // casts worth a word: quiet ones only float over the caster
+  for (const h of hits) {
+    if (h.way !== "cast" || !inParty.has(h.who)) continue;
+    const n = noteOf(h.spell), id = h.who + n[2];
+    if (said[id] != null && h.t - said[id] < (n[2] === "buff" ? 25000 : 6000)) continue;
+    said[id] = h.t;
+    events.push({ t: h.t, kind: "note", sub: n[2], who: h.who, m: byGuid.get(h.guid), icon: n[1], spell: h.spell, quiet: n[2] !== "res", text: `${N(h.who)} 施放${h.spell}` });
+  }
   for (const h of hits) if (h.way === "death" && !h.pet && inParty.has(h.who)) events.push({ t: h.t, kind: "death", who: h.who, text: `${N(h.who)} 倒下了` });
   for (const h of d.highlights) {
     if (!h.timestamp) continue;
@@ -155,6 +181,8 @@ function model(d, ctx, hitsJson) {
   }
   for (const e of d.timeline) {
     const t = T(e.timestamp);
+    if (e.type === "SKILL_UP") { const x = /你的(.+?)技能提高到了?\s*(\d+)/.exec(e.text || ""); if (x) events.push({ t, kind: "note", sub: "skill", who: me, icon: "📈", spell: `${x[1]} ${x[2]}`, quiet: true, text: e.text }); }
+    else if (e.type === "QUEST_ACCEPTED" && e.quest_name) events.push({ t, kind: "note", sub: "quest", who: me, icon: "❗", spell: e.quest_name, text: `接受任務 ${e.quest_name}` });
     if (e.type === "ITEM_LOOTED" && e.item_name) events.push({ t, kind: "loot", who: me, text: `拾取 ${e.item_name}` + (e.count > 1 ? ` ×${e.count}` : "") });
     else if (e.type === "QUEST_COMPLETED") events.push({ t, kind: "quest", who: me, text: `完成任務 ${e.quest_name || ""}` });
   }
@@ -231,6 +259,27 @@ function model(d, ctx, hitsJson) {
       s.near[p.name] = stretches(ts, field ? 5 * 60000 : 10 * 60000, 20000, field ? 90000 : 120000);
     }
   }
+  // ---- rests: a lull between fights where the party stayed put, and what they did meanwhile
+  const rests = [], mending = hits.filter(h => inParty.has(h.who) && (h.way === "cast" ? ["rest", "res", "potion"].includes(noteOf(h.spell)[2]) : h.way === "aura" && DRINK.test(h.spell || "")));
+  for (const s of scenes) {
+    const busyIv = monsters.filter(m => m.end >= s.t0 && m.spawn <= s.t1).map(m => [m.spawn, m.end]).sort((a, b) => a[0] - b[0]);
+    let until = null;
+    for (const [a, b] of busyIv) {
+      const lull = until == null ? 0 : a - until;
+      if (lull >= 45000 && lull <= 20 * 60000) {
+        const did = [...new Set(mending.filter(h => h.t > until && h.t < a).map(h => h.spell))].slice(0, 3);
+        let still = true;
+        if (s.kind === "field") { const ps = s.pts.filter(q => q.t >= until && q.t <= a); if (ps.length > 1) { const xs = ps.map(q => q.x), ys = ps.map(q => q.y); still = Math.hypot(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) < 1.2; } }
+        if (still && (did.length || lull >= 75000)) {
+          const icon = did.some(x => /水/.test(x)) ? "💧" : did.some(x => /食/.test(x)) ? "🍞" : did.some(x => /繃帶|急救/.test(x)) ? "🩹" : "💤", sec = Math.round(lull / 1000);
+          rests.push({ a: until + 2000, b: a - 3000, scene: s, icon, did });
+          events.push({ t: until + 2500, kind: "rest", text: `${icon} 休息 ${sec >= 60 ? Math.floor(sec / 60) + " 分 " : ""}${sec % 60} 秒` + (did.length ? `（${did.join("、")}）` : "") });
+        }
+      }
+      until = Math.max(until == null ? b : until, b);
+    }
+  }
+  events.sort((a, b) => a.t - b.t);
   const flights = []; let flew = null;                             // on a flight path: from the timeline
   for (const e of d.timeline) { if (e.type === "FLIGHT_STARTED") flew = T(e.timestamp); else if (e.type === "FLIGHT_ENDED" && flew != null) { flights.push([flew, T(e.timestamp)]); flew = null; } }
 
@@ -281,7 +330,7 @@ function model(d, ctx, hitsJson) {
     m.spawnR = Math.min(m.endR - 0.6, toReplay(m.scene, Math.max(m.spawn, m.scene.t0)));
     m.peak = m.kill != null ? Math.max(1, m.total) : Math.max(1, m.total * 1.3);
   }
-  const H = hits.filter(h => h.way !== "death" && h.way !== "aura").map(h => { h.r = replayOf(h.t); return h; }).filter(h => h.r != null);
+  const H = hits.filter(h => h.way !== "death" && h.way !== "aura" && h.way !== "cast").map(h => { h.r = replayOf(h.t); return h; }).filter(h => h.r != null);
   for (const p of roster) {
     p.down = events.filter(e => e.kind === "death" && e.who === p.name && e.r != null).map(e => [e.r, Math.max(e.r + 2.5, replayOf(e.t + 30000) || 0)]);
     p.pet = hits.some(h => h.pet && h.who === p.name);
@@ -296,7 +345,7 @@ function model(d, ctx, hitsJson) {
     if (i < 0 || t - minutes[i][0] > 90000) return 0;
     return (minutes[i][1][name] || 0) / peak;
   };
-  return { roster, scenes, events: events.filter(e => e.r != null), monsters: monsters.filter(m => m.scene), hits: H, hasHits, forms, flights,
+  return { roster, scenes, events: events.filter(e => e.r != null), monsters: monsters.filter(m => m.scene), hits: H, hasHits, forms, flights, rests,
     total: off, fury, hasMeter: minutes.length > 0, realOf, catOf, fightRate,
     mates: Object.fromEntries(d.maps.map(m => [m.map_id, m.members || {}])),
     mapInfo: Object.fromEntries(d.maps.map(m => [m.map_id, m])) };
@@ -381,7 +430,8 @@ function style() {
 .rp-marks i{position:absolute;top:0;width:3px;height:7px;border-radius:2px;transform:translateX(-50%)}
 .rp-marks i.scene{background:#ffffff55;width:1px;height:20px;top:2px}
 .rp-btn{font:inherit;color:#fff;background:#e0964a;border:0;border-radius:99px;padding:6px 16px;cursor:pointer;font-weight:600;white-space:nowrap}
-.rp-row select{font:inherit;color:#fff;background:#00000080;border:1px solid #ffffff40;border-radius:6px;padding:4px 6px}
+.rp-row select,.rp-mo{font:inherit;color:#fff;background:#00000080;border:1px solid #ffffff40;border-radius:6px;padding:4px 6px}
+.rp-mo{font-size:12px;cursor:pointer;white-space:nowrap}
 .rp-chips{display:flex;gap:6px;overflow-x:auto;margin-bottom:12px;scrollbar-width:none}
 .rp-chips button{font:inherit;font-size:12px;color:#f3ead9;background:#00000080;border:1px solid #ffffff30;border-radius:99px;padding:3px 11px;cursor:pointer;white-space:nowrap}
 .rp-chips button.on{background:#e0964a;border-color:#e0964a;color:#1c1710}
@@ -499,10 +549,15 @@ export async function openReplay(d, ctx) {
   const G = { ring: new THREE.RingGeometry(0.55, 0.72, 40), disc: new THREE.CircleGeometry(0.7, 24), bolt: new THREE.SphereGeometry(0.13, 10, 8),
     beam: new THREE.CylinderGeometry(0.9, 0.9, 14, 24, 1, true), arrow: new THREE.CylinderGeometry(0.025, 0.025, 0.8, 5).rotateX(Math.PI / 2),
     slash: new THREE.TorusGeometry(0.8, 0.045, 4, 24, Math.PI * 0.85), pet: new THREE.CapsuleGeometry(0.2, 0.45, 3, 8).rotateX(Math.PI / 2),
-    petHead: new THREE.SphereGeometry(0.16, 12, 10), crown: new THREE.ConeGeometry(0.07, 0.28, 5) };
+    petHead: new THREE.SphereGeometry(0.16, 12, 10), crown: new THREE.ConeGeometry(0.07, 0.28, 5), ice: new THREE.BoxGeometry(1, 1, 1), log: new THREE.CylinderGeometry(0.07, 0.07, 0.9, 5).rotateX(Math.PI / 2) };
   const shared = new Set(Object.values(G));
   const shadowMat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.32, depthWrite: false });
   const GREY = new THREE.Color(0x555555);
+  const iceMat = new THREE.MeshStandardMaterial({ color: 0x9adcff, transparent: true, opacity: 0.45, roughness: 0.1, emissive: 0x3a8ad8, emissiveIntensity: 0.4, depthWrite: false });
+  // a fire the party sits by when it rests
+  const camp = new THREE.Group(), campFlame = new THREE.Sprite(new THREE.SpriteMaterial({ map: GLOW, color: 0xff9a40, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false })), campLight = new THREE.PointLight(0xff9a40, 0, 12, 1.5);
+  for (let k = 0; k < 3; k++) { const lg = new THREE.Mesh(G.log, new THREE.MeshStandardMaterial({ color: 0x5a3d26, roughness: 1 })); lg.position.y = 0.1; lg.rotation.y = k * 2.1; camp.add(lg); }
+  campFlame.position.y = 0.55; campLight.position.y = 1; camp.add(campFlame, campLight); camp.visible = false; scene.add(camp);
 
   const heroes = M.roster.map((p, i) => {
     const col = new THREE.Color(p.color), hs = hash(p.name);
@@ -560,12 +615,12 @@ export async function openReplay(d, ctx) {
   // a made-up walk for a stretch without positions: the party advances while nothing is up, and stops to fight
   function walkway(sc, r) {
     const w = {};
-    const mobs = M.monsters.filter(m => m.scene === sc);
+    const mobs = M.monsters.filter(m => m.scene === sc), rests = M.rests.filter(x => x.scene === sc);
     const N_ = 900, cum = new Float32Array(N_ + 1);
-    for (let k = 1; k <= N_; k++) { const t = sc.t0 + (sc.t1 - sc.t0) * k / N_; cum[k] = cum[k - 1] + (mobs.some(m => t >= m.spawn && t <= m.end) ? 0 : 1); }
+    for (let k = 1; k <= N_; k++) { const t = sc.t0 + (sc.t1 - sc.t0) * k / N_; cum[k] = cum[k - 1] + (mobs.some(m => t >= m.spawn && t <= m.end) || rests.some(x => t >= x.a && t <= x.b) ? 0 : 1); }
     const L = clamp(24 + mobs.length * 5, 36, 700);
     const path = [{ x: 0, z: 0 }]; let ang = -Math.PI / 2, len = 0, turn = r() < 0.5 ? 1 : -1;
-    while (len < L + 30) { const seg = 16 + r() * 14; const p = path[path.length - 1]; path.push({ x: p.x + Math.cos(ang) * seg, z: p.z + Math.sin(ang) * seg }); len += seg; ang += turn * (Math.PI / 2) * (0.5 + r() * 0.5); turn = -turn; }
+    while (len < L + 40) { const seg = 16 + r() * 14; const p = path[path.length - 1]; path.push({ x: p.x + Math.cos(ang) * seg, z: p.z + Math.sin(ang) * seg }); len += seg; ang += turn * (Math.PI / 2) * (0.5 + r() * 0.5); turn = -turn; }
     const segs = []; let acc = 0;
     for (let k = 1; k < path.length; k++) { const a = path[k - 1], b = path[k], l = Math.hypot(b.x - a.x, b.z - a.z); segs.push({ a, b, l, s: acc }); acc += l; }
     w.segs = segs;
@@ -575,7 +630,7 @@ export async function openReplay(d, ctx) {
       const f = (s - g.s) / g.l, dx = (g.b.x - g.a.x) / g.l, dz = (g.b.z - g.a.z) / g.l;
       return { x: lerp(g.a.x, g.b.x, f), z: lerp(g.a.z, g.b.z, f), dx, dz };
     };
-    w.progress = t => { const k = clamp((t - sc.t0) / (sc.t1 - sc.t0), 0, 1) * N_; const i = Math.floor(k); const c = lerp(cum[i], cum[Math.min(N_, i + 1)], k - i); return 6 + (cum[N_] ? c / cum[N_] : k / N_) * L; };
+    w.progress = t => { const k = clamp((t - sc.t0) / (sc.t1 - sc.t0), 0, 1) * N_; const i = Math.floor(k); const c = lerp(cum[i], cum[Math.min(N_, i + 1)], k - i); return 14 + (cum[N_] ? c / cum[N_] : k / N_) * L; };   // well inside, so the view behind them stays in the tunnel
     w.spot = m => {
       if (!m._spot || m._spotOf !== w) {
         const j = rng(hash(m.guid || m.kill || m.spawn));
@@ -768,8 +823,8 @@ export async function openReplay(d, ctx) {
   // ---- monsters: jointed figures by kind (people dressed by name, beasts shaped by name, oozes), kept in pools
   const pools = {};
   function takeMob(m) {
-    const arch = F.archetype(m.name), kind = m.boss && arch !== "beast" ? "humanoid" : arch, hs = hash(m.name || "");
-    let look = kind === "humanoid" ? F.foeLook(m.name, hs) : null; const shape = kind === "beast" ? F.beastShape(m.name) : null;
+    const arch = m.pvp ? "humanoid" : F.archetype(m.name), kind = m.boss && arch !== "beast" ? "humanoid" : arch, hs = hash(m.name || "");
+    let look = m.pvp ? F.heroLook(Object.keys(WEAPON)[hs % 9]) : kind === "humanoid" ? F.foeLook(m.name, hs) : null; const shape = kind === "beast" ? F.beastShape(m.name) : null;
     // a boss has a look of its own: body, colours and a glow after its name and the damage it dealt
     const style = m.boss ? TH.bossStyle(m.title || m.name, m.school, look) : null;
     if (style && look) look = style;
@@ -820,13 +875,22 @@ export async function openReplay(d, ctx) {
     o.barBg.scale.set(bw, 0.15, 1); o.barBg.position.set(-bw / 2, by, 0);
     o.barRim.scale.set(bw + 0.08, 0.23, 1); o.barRim.position.set(-bw / 2 - 0.04, by, 0);
     o.barFg.position.copy(o.barBg.position); o.barFg.scale.copy(o.barBg.scale); o.barW = bw;
-    if (boss || heroes.length <= 5) { o.label = textSprite((boss ? m.title : m.name) || "怪物", { color: boss ? "#e6a8ff" : "#ffb3a8", size: boss ? 30 : 22, scale: boss ? 0.016 : 0.011 }); o.label.position.y = by + (boss ? 0.65 : 0.4); o.g.add(o.label); }
-    o.act = null; o.flinch = 0;
+    if (boss || m.pvp || heroes.length <= 5) { o.label = textSprite((boss ? m.title : m.pvp ? "⚔ " + m.name : m.name) || "怪物", { color: boss ? "#e6a8ff" : m.pvp ? "#ff7a6a" : "#ffb3a8", size: boss ? 30 : 22, scale: boss ? 0.016 : 0.011 }); o.label.position.y = by + (boss ? 0.65 : 0.4); o.g.add(o.label); }
+    o.act = null; o.flinch = 0; o.cc = null;
     scene.add(o.g);
     return o;
   }
+  // held: a sheep in its place, a block of ice round it, or ice at its feet
+  function hold(o, kind) {
+    o.cc = kind; o.rig.root.visible = kind !== "sheep";
+    if (kind === "sheep" && !o.sheep) { o.sheep = F.sheep(); o.g.add(o.sheep); }
+    if (o.sheep) o.sheep.visible = kind === "sheep";
+    const icy = kind === "ice" || kind === "snare";
+    if (icy && !o.ice) { o.ice = new THREE.Mesh(G.ice, iceMat); o.g.add(o.ice); }
+    if (o.ice) { o.ice.visible = icy; if (icy) { const hh = kind === "ice" ? o.H * 1.05 : 0.45; o.ice.scale.set(o.H * 0.6, hh, o.H * 0.6); o.ice.position.y = hh / 2; } }
+  }
   function releaseMob(o) {
-    scene.remove(o.g);
+    scene.remove(o.g); if (o.cc) hold(o, null);
     if (o.label) { o.g.remove(o.label); o.label.material.map.dispose(); o.label.material.dispose(); o.label = null; }
     if (o.aura) { o.g.remove(o.aura); for (const sp of o.aura.children) sp.material.dispose(); o.aura = null; }
     pools[o.key].push(o);
@@ -935,7 +999,14 @@ export async function openReplay(d, ctx) {
   // ---- staged moments: time slows and the camera swings round whoever it is about.
   // o: { rank, dur (s), slow (replay s per s; none: the chosen speed), focus() -> position, sweep, dist, pitch, h, label }
   let cine = null, cineAt = -1e9;
-  const calm = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  const TICK = M.events.filter(e => !e.quiet);                      // the lines of the ticker
+  // 運鏡: the staged moments, the changing views and the shaking can be turned off for a steady picture
+  let calm = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  try { const v = localStorage.getItem("rp-motion"); if (v) calm = v === "calm"; } catch (e) { /* the default */ }
+  const motion = h("button", "rp-mo"); motion.type = "button"; motion.title = "運鏡：慢動作特寫、自動換視角與震動。關掉後畫面保持平穩";
+  const showMotion = () => { motion.textContent = calm ? "🎬 運鏡：關" : "🎬 運鏡：開"; };
+  motion.addEventListener("click", () => { calm = !calm; try { localStorage.setItem("rp-motion", calm ? "calm" : "full"); } catch (e) { /* not kept */ } showMotion(); if (calm) endCine(); });
+  showMotion(); row.insertBefore(motion, help);
   function stage(o) {
     if (!playing || calm || !world) return false;
     if (cine ? cine.rank >= o.rank : now - cineAt < 4000 && o.rank < 3) return false;
@@ -1038,6 +1109,8 @@ export async function openReplay(d, ctx) {
   const hpOf = (m, t) => { if (m.kill != null && t >= m.kill) return 0; if (!m.dmg.length) return m.kill != null ? clamp(1 - (t - m.spawn) / (m.kill - m.spawn), 0.05, 1) : 1;
     const i = lowerBound(m.dmg, t, x => x[0]) - 1; return clamp(1 - (i >= 0 ? m.dmg[i][1] : 0) / m.peak, 0.02, 1); };
   const SHADOW = new THREE.Color(0x3a1a5a);
+  // whoever stands right in front of the lens goes see-through instead of blocking the view
+  const nearK = (p, tall) => clamp((camera.position.distanceTo(V3.set(p.x, p.y + tall * 0.5, p.z)) - tall * 0.45) / 1.6, 0.1, 1);
   const tint = (rig, grey, opacity, veil) => rig.mats.forEach((m, k) => { m.color.copy(rig.base[k]); if (veil === "shadow") m.color.lerp(SHADOW, 0.55); m.color.lerp(GREY, grey);
     m.opacity = opacity * (rig.ghost ? 0.55 : 1) * (veil === "stealth" ? 0.32 : 1); });
   // the shape and veil someone has at a moment, from the combat log's auras
@@ -1052,7 +1125,7 @@ export async function openReplay(d, ctx) {
         building = sc; wait.style.display = "";
         if (playing && sc !== curScene && !calm) { raise(sc); wait.style.display = "none"; }
         const v = view;
-        build(sc).then(w => {
+        build(sc).catch(e => { console.error("replay: scene failed", e); curtain.classList.remove("on"); wait.textContent = "這段場景載入失敗"; wait.style.display = ""; return null; }).then(w => {
           if (!w || building !== sc || view !== v) return;
           disposeWorld(world); dropFx(); world = w; scene.add(w.group); building = null; wait.style.display = "none";
           for (const s of M.scenes) s.chip && s.chip.classList.toggle("on", s === sc);
@@ -1127,7 +1200,7 @@ export async function openReplay(d, ctx) {
       const dying = m.killR != null && g >= m.killR, fled = m.kill == null && g >= m.endR, k = dying ? g - m.killR : fled ? g - m.endR : 0;
       if (!dying && !fled) alive.push({ m, o, p: [x, z] });
       // coming in: they run up from further out
-      const comeIn = clamp((g - m.spawnR) / 0.7, 0, 1);
+      const comeIn = m.boss ? 1 : clamp((g - m.spawnR) / 0.7, 0, 1);
       if (comeIn < 1) { const ax = x - lead.x, az = z - lead.z, l = Math.hypot(ax, az) || 1; x += ax / l * (1 - comeIn) * 9; z += az / l * (1 - comeIn) * 9; }
       o.flinch = Math.max(0, o.flinch - dt * 6);
       let act = null, f = 0;
@@ -1144,7 +1217,10 @@ export async function openReplay(d, ctx) {
       if (m.boss && playing && !m.fin && m.killR != null && g < m.killR && m.killR - g < 0.55) {
         m.fin = stage({ rank: 3, dur: 5.4, slow: 0.2, focus: mobAt(m), sweep: Math.PI * 1.45, dist: Math.max(6.5, o.H * 1.7), pitch: 0.2, h: o.H * 0.5, label: "🎬 最後一擊" }) || true;
       }
-      tint(o.rig, 0, k > 0.7 ? Math.max(0, 1 - (k - 0.7) / 0.7) : 1);
+      tint(o.rig, 0, (k > 0.7 ? Math.max(0, 1 - (k - 0.7) / 0.7) : 1) * nearK(o.g.position, o.H));
+      const cc = m.cc && !dying ? (m.cc.find(([a, b]) => t >= a && t <= b) || [])[2] || null : null;
+      if (cc !== o.cc) { hold(o, cc); if (cc && playing && !first) spark(lift(o.g.position, o.H * 0.5), cc === "sheep" ? 0xff8ff0 : 0x8fd8ff, 3); }
+      if (cc === "sheep") o.sheep.position.y = Math.abs(Math.sin(now / 260 + o.phase)) * 0.14;
       for (const mt of o.rig.mats) if (mt.emissive && o.kind !== "blob") mt.emissive.setRGB(o.flinch * 0.45, o.flinch * 0.12, o.flinch * 0.06);
       o.ring.material.opacity = k > 0 ? 0 : 0.7;
       const hp = hpOf(m, t);
@@ -1155,6 +1231,9 @@ export async function openReplay(d, ctx) {
     }
     const nearest = (x, z) => { let best = null, bd = 1e9; for (const a of alive) { const dd = Math.hypot(a.p[0] - x, a.p[1] - z); if (dd < bd) { bd = dd; best = a; } } return best; };
     const right = { x: -dir.z, z: dir.x };
+    const rest = alive.length ? null : M.rests.find(x => x.scene === sc && t >= x.a && t <= x.b) || null;
+    camp.visible = !!rest;
+    if (rest) { const cx = lead.x + dir.x * 1.7, cz = lead.z + dir.z * 1.7; camp.position.set(cx, ground(cx, cz), cz); campFlame.scale.setScalar(1.5 + Math.sin(now / 90) * 0.15 + Math.random() * 0.1); campLight.intensity = 14; }
     let order = 0;
     for (const hr of heroes) {
       const here = present(hr, t, sc);
@@ -1196,7 +1275,9 @@ export async function openReplay(d, ctx) {
       const moved = Math.hypot(x - hr.g.position.x, z - hr.g.position.z);
       if (first || moved > 6) hr.g.position.set(x, 0, z);
       else hr.g.position.set(lerp(hr.g.position.x, x, Math.min(1, dt * 8)), 0, lerp(hr.g.position.z, z, Math.min(1, dt * 8)));
-      hr.g.position.y = ground(hr.g.position.x, hr.g.position.z) + hr.alt * 15;
+      const gy = ground(hr.g.position.x, hr.g.position.z);           // aloft, the height follows the land only slowly: no bobbing
+      hr.sky = aloft ? (hr.sky == null || first ? gy + 15 : lerp(hr.sky, gy + 15, Math.min(1, dt * 0.45))) : null;
+      hr.g.position.y = aloft ? lerp(gy, hr.sky, hr.alt) : gy;
       const step = Math.hypot(hr.g.position.x - hr.last.x, hr.g.position.z - hr.last.z);
       const want = fight && !down ? Math.atan2(fight.p[0] - hr.g.position.x, fight.p[1] - hr.g.position.z) : step > 0.01 ? Math.atan2(hr.g.position.x - hr.last.x, hr.g.position.z - hr.last.z) : hr.face;
       hr.face = first ? want : angLerp(hr.face, want, Math.min(1, dt * 10));
@@ -1208,9 +1289,13 @@ export async function openReplay(d, ctx) {
       const lunge = act === "swing" ? Math.sin(Math.min(1, f * 1.4) * Math.PI) * 0.5 : 0;
       hr.cur.root.rotation.y = hr.face;
       hr.cur.root.position.set(Math.sin(hr.face) * lunge, aloft ? 0.75 : 0, Math.cos(hr.face) * lunge);
-      hr.cur.pose({ walk: hr.walk, phase: hr.phase, act, f, down, t: now / 1000 + hr.i });
+      const sitting = !!rest && here && !down && !aloft;
+      hr.sit = lerp(hr.sit || 0, sitting ? 1 : 0, first ? 1 : Math.min(1, dt * 4));
+      if (sitting && (!hr.bub || hr.bub.icon !== rest.icon)) { if (hr.bub) { hr.g.remove(hr.bub.s); dispose(hr.bub.s); } const bs = textSprite(rest.icon, { size: 30, scale: 0.012 }); hr.g.add(bs); hr.bub = { icon: rest.icon, s: bs }; }
+      if (hr.bub) { hr.bub.s.visible = hr.sit > 0.5 && (hr.i + Math.floor(now / 1500)) % 2 === 0; hr.bub.s.position.y = hr.cur.height + 0.35 + Math.sin(now / 300 + hr.i) * 0.06; }
+      hr.cur.pose({ walk: hr.walk, phase: hr.phase, act, f, down, sit: hr.sit, t: now / 1000 + hr.i });
       if (hr.cur.glow) hr.cur.glow.scale.setScalar(0.6 + (act === "cast" ? Math.sin(f * Math.PI) * 2.2 : 0));
-      tint(hr.cur, down ? 0.7 : 0, hr.shown, fm.veil);
+      tint(hr.cur, down ? 0.7 : 0, hr.shown * nearK(hr.g.position, 2), fm.veil);
       hr.ring.material.opacity = (down ? 0.15 : hr.owner ? 0.95 : 0.6) * hr.shown * (chase ? 0.6 : 1);
       hr.label.material.opacity = (down ? 0.5 : 1) * hr.shown;
       if (hr.pet) {
@@ -1259,7 +1344,12 @@ export async function openReplay(d, ctx) {
     cam.aim.set(focus.x, focus.y + (chase ? 1.4 : 0.8), focus.z);
     const fightNow = alive.length && cat ? (alive.find(a => a.m.boss) || nearest(focus.x, focus.z)) : null;
     if (!chase && fightNow) { cam.aim.x = lerp(cam.aim.x, fightNow.p[0], 0.4); cam.aim.z = lerp(cam.aim.z, fightNow.p[1], 0.4); }
-    cam.target.lerp(cam.aim, first ? 1 : Math.min(1, dt * (chase ? 6 : 3)));
+    // sideways it keeps up; up and down it follows slowly, so hills at speed do not shake the view
+    const kt = first ? 1 : Math.min(1, dt * (chase ? 6 : 3)), ky = first ? 1 : Math.min(1, dt * 1.5);
+    cam.target.set(lerp(cam.target.x, cam.aim.x, kt), lerp(cam.target.y, cam.aim.y, ky), lerp(cam.target.z, cam.aim.z, kt));
+    const pace = first ? 0 : Math.min(400, Math.hypot(focus.x - cam.fx, focus.z - cam.fz) / Math.max(dt, 0.001)); cam.fx = focus.x; cam.fz = focus.z;
+    cam.pace = first ? 0 : lerp(cam.pace || 0, pace, Math.min(1, dt * 2));
+    const travel = cam.pace > 16 && !cat;                            // hurried along between fights: a calmer, wider view
     const idle = now - cam.touched > (chase ? 3500 : 6000);
     // the camera at a distance behind a point, kept inside the walls and under the roof of a tunnel
     const behind = (c, lift0, yaw, pitch, d0) => {
@@ -1268,11 +1358,12 @@ export async function openReplay(d, ctx) {
       place(dist);
       if (world.tunnel) {
         while (dist > 2.5 && world.tunnel.inside(cam.pos.x, cam.pos.z) > world.tunnel.W / 2 - 0.8) { dist *= 0.88; place(dist); }
-        if (!world.tunnel.inRoom(cam.pos.x, cam.pos.z, -2)) cam.pos.y = Math.min(cam.pos.y, world.tunnel.H - 0.7);
+        cam.pos.y = Math.min(cam.pos.y, world.tunnel.roofAt(cam.pos.x, cam.pos.z) - 0.7);
       }
       cam.pos.y = Math.max(cam.pos.y, ground(cam.pos.x, cam.pos.z) + 1.0);
     };
     if (intro === sc && !first) { intro = null; if (!cat) stage({ rank: 0, dur: 3.4, focus: () => focus, sweep: 1.5, dist: world.tunnel ? 7 : 13, pitch: world.tunnel ? 0.3 : 0.42, h: 1.4, wide: 1.5 }); }
+    if (cine) { const q = cine.focus(); if (q && Math.hypot(q.x - cam.target.x, q.z - cam.target.z) > 40) endCine(); }   // never off to somewhere empty
     if (cine) {
       const f = clamp(cine.age / cine.dur, 0, 1), e = f * f * (3 - 2 * f), p = cine.focus() || cam.target;
       behind(p, cine.h, cine.yaw0 + cine.sweep * e, cine.pitch, lerp(cine.dist * (cine.wide || 1.3), cine.dist, e));
@@ -1281,14 +1372,14 @@ export async function openReplay(d, ctx) {
     if (chase) {
       // facing: where they walk, or the fight when there is one
       const hw = fightNow ? Math.atan2(fightNow.p[0] - focus.x, fightNow.p[1] - focus.z) : Math.atan2(dir.x, dir.z);
-      cam.heading = first ? hw : angLerp(cam.heading, hw, Math.min(1, dt * (fightNow ? 1.5 : 2.2)));
+      cam.heading = first ? hw : angLerp(cam.heading, hw, Math.min(1, dt * (fightNow ? 1.5 : travel ? 0.8 : 2.2)));
       if (idle) {
         // while they only walk, the view changes now and then: from the front, from the side, back behind
         const flying = owner && owner.alt > 0.5, since = (now - sceneAt0) / 1000 % 27;
-        const shot = cat || !playing || calm || flying ? null : since > 9 && since < 14 ? [2.55, 8, 0.14] : since > 21 && since < 26 ? (world.tunnel ? [-0.95, 6, 0.2] : [-1.15, 15, 0.55]) : null;
+        const shot = cat || !playing || calm || flying || travel || rest ? null : since > 9 && since < 14 ? [2.55, 8, 0.14] : since > 21 && since < 26 ? (world.tunnel ? [-0.95, 6, 0.2] : [-1.15, 15, 0.55]) : null;
         cam.yawOff = angLerp(cam.yawOff, shot ? shot[0] : 0, Math.min(1, dt * 0.8));
-        cam.dist = lerp(cam.dist, shot ? shot[1] : flying ? 17 : cat === 2 ? (world.tunnel ? 8 : 15) : cat === 1 ? 11 : 9.5, Math.min(1, dt * 0.6));
-        cam.pitch = lerp(cam.pitch, shot ? shot[2] : flying ? 0.42 : world.tunnel ? (cat === 2 ? 0.62 : 0.5) : cat === 2 ? 0.45 : 0.3, Math.min(1, dt * 0.6));
+        cam.dist = lerp(cam.dist, shot ? shot[1] : flying ? 17 : travel ? 14 : rest ? 7.5 : cat === 2 ? (world.tunnel ? 8 : 15) : cat === 1 ? 11 : 9.5, Math.min(1, dt * 0.6));
+        cam.pitch = lerp(cam.pitch, shot ? shot[2] : flying ? 0.42 : travel && !world.tunnel ? 0.48 : world.tunnel ? (cat === 2 ? 0.62 : 0.5) : cat === 2 ? 0.45 : 0.3, Math.min(1, dt * 0.6));
       }
       if (!cine) {
         behind(cam.target, 0.4, cam.heading + cam.yawOff + Math.PI, cam.pitch, cam.dist);
@@ -1299,15 +1390,15 @@ export async function openReplay(d, ctx) {
     bossBox.classList.toggle("on", !!bossNow);
     if (bossNow) { bossName.textContent = bossNow.m.title; bossFill.style.width = (bossNow.hp * 100).toFixed(1) + "%"; bossPct.textContent = Math.round(bossNow.hp * 100) + "%"; }
     const staged = cine && cine.label;
-    slow.className = "rp-slow" + (cat || staged ? " on" : "") + (cat === 2 || staged ? " boss" : "");
-    slow.textContent = staged ? cine.label : cat === 2 ? "⏱ 首領戰・慢動作" : "⏱ 戰鬥中・放慢";
+    slow.className = "rp-slow" + (cat || staged || rest ? " on" : "") + (cat === 2 || staged ? " boss" : "");
+    slow.textContent = staged ? cine.label : rest && !cat ? "💤 休息中" : cat === 2 ? "⏱ 首領戰・慢動作" : "⏱ 戰鬥中・放慢";
     if (now - uiAt > 150) {
       uiAt = now;
       sub.textContent = `${clock(t)}${M.scenes.length > 1 ? `　第 ${M.scenes.indexOf(sc) + 1} / ${M.scenes.length} 段` : ""}`;
-      const k = lowerBound(M.events, g, e => e.r) - 1;
+      const k = lowerBound(TICK, g, e => e.r) - 1;
       if (k !== tickShown) {
         tickShown = k;
-        tick.replaceChildren(...M.events.slice(Math.max(0, k - 4), k + 1).map(e => { const n = h("div"); n.append(h("time", null, clock(e.t).slice(0, 5)), e.text); return n; }));
+        tick.replaceChildren(...TICK.slice(Math.max(0, k - 4), k + 1).map(e => { const n = h("div"); n.append(h("time", null, clock(e.t).slice(0, 5)), e.text); return n; }));
       }
       for (const hr of heroes) {
         const here = present(hr, t, sc), member = inGroup(hr, t);
@@ -1389,7 +1480,7 @@ export async function openReplay(d, ctx) {
 
   function fire(e) {
     const hr = e.who ? heroOf.get(e.who) : null;
-    const pos = hr ? hr.g.position.clone() : cam.target.clone();
+    const seen = hr && hr.g.visible, pos = seen ? hr.g.position.clone() : cam.target.clone();
     if (e.kind === "kill" || e.kind === "boss") {
       const o = world.mobs.get(e.m), p = o ? lift(o.g.position, o.H * 0.5) : lift(pos, 0.8);
       burst(p, e.kind === "boss" ? 0xd36bff : 0xff7a3c, e.kind === "boss" ? 140 : 34, e.kind === "boss" ? 9 : 5, e.kind === "boss" ? 1.6 : 0.9);
@@ -1397,13 +1488,23 @@ export async function openReplay(d, ctx) {
         showCard(`擊敗 ${e.m.title}`, e.m.by ? `最後一擊：${N(e.m.by)}　${clock(e.t)}` : clock(e.t)); cam.shake = 0.6; ring(o ? o.g.position : pos, 0xffffff, 12, 1.2); }
     } else if (e.kind === "wipe") { showCard(`${e.m.title}　首領戰失敗`, clock(e.t)); }
     else if (e.kind === "pull") { showCard(`首領戰：${e.m.title}`, clock(e.t)); const o = world.mobs.get(e.m);
-      stage({ rank: 2, dur: 3, slow: 0.3, focus: mobAt(e.m), sweep: 0.9, dist: o ? Math.max(6.5, o.H * 1.6) : 8, pitch: 0.16, h: o ? o.H * 0.55 : 2, label: "⚔ 首領登場" }); }
+      // from one side and above the party's heads, swinging across its front
+      stage({ rank: 2, dur: 3, slow: 0.3, focus: mobAt(e.m), yaw0: cam.heading + Math.PI + 0.85, sweep: -1.1, dist: o ? Math.max(8.5, o.H * 2.1) : 9, pitch: 0.36, h: o ? o.H * 0.5 : 2, label: "⚔ 首領登場" }); }
+    else if (e.kind === "pvp") { showCard("⚔ 敵對玩家", e.m.name); }
+    else if (e.kind === "note") {
+      if (seen) {
+        number(`${e.icon} ${e.spell}`, above(hr), e.sub === "stop" ? "#ffe680" : e.sub === "skill" || e.sub === "quest" ? "#ffd86b" : "#bfe9ff", { small: true });
+        const o = e.m && world.mobs.get(e.m);
+        if (e.sub === "stop" && o) { spark(lift(o.g.position, o.H * 0.7), 0xffe680, 2.5); number("打斷！", overMob(o), "#ffe680"); }
+        else if (e.sub === "res") beam(pos, 0xfff0a0); else if (e.sub === "buff") ring(hr.g.position, 0x8fd8ff, 2.2, 0.6);
+      }
+    }
     else if (e.kind === "best") { const o = world.mobs.get(e.m); showCard("本場最強一擊", e.text.replace(/^本場最強一擊：/, ""));
       stage({ rank: 2, dur: 2.6, slow: 0.15, focus: mobAt(e.m), sweep: 0.8, dist: 6.5, pitch: 0.25, h: o ? o.H * 0.5 : 1.2, label: "💥 本場最強一擊" }); }
     else if (e.kind === "level") { beam(pos, 0xffd76a); number("升級！", lift(pos, 2.6), "#ffe08a", { big: true });
-      if (hr) stage({ rank: 1, dur: 2.6, slow: 0.4, focus: () => hr.g.position, sweep: 1.5, dist: 5.5, pitch: 0.22, label: "✨ 升級" }); }
+      if (seen) stage({ rank: 1, dur: 2.6, slow: 0.4, focus: () => hr.g.position, sweep: 1.5, dist: 5.5, pitch: 0.22, label: "✨ 升級" }); }
     else if (e.kind === "death") { burst(lift(pos, 1), 0x9aa0a6, 30, 3, 1.2); number("☠", lift(pos, 2.6), "#e8e8e8", { big: true });
-      if (hr) stage({ rank: 1, dur: 2.2, slow: 0.3, focus: () => hr.g.position, sweep: 0.7, dist: 5, pitch: 0.5, h: 0.6, label: "☠ 倒下" }); }
+      if (seen) stage({ rank: 1, dur: 2.2, slow: 0.3, focus: () => hr.g.position, sweep: 0.7, dist: 5, pitch: 0.5, h: 0.6, label: "☠ 倒下" }); }
     else if (e.kind === "loot") { if (!fire.lootAt || now - fire.lootAt > 350) { fire.lootAt = now; spark(lift(pos, 1.2), 0xffd24a); number(e.text.replace(/^拾取 /, ""), lift(pos, 2.6), "#ffd86b", { small: true }); } }
     else if (e.kind === "quest") { burst(lift(pos, 1.2), 0xffe066, 40, 4, 1.1); number("！任務完成", lift(pos, 2.6), "#ffe066", { big: true }); }
     else if (e.kind === "achieve") { beam(pos, 0x8ad8ff); number("成就！", lift(pos, 2.6), "#bfe9ff", { big: true }); }
@@ -1431,10 +1532,11 @@ export async function openReplay(d, ctx) {
       const e = fx[k]; e.age += dt; const f = Math.min(1, e.age / e.life); e.step(dt, f);
       if (f >= 1) { fx.splice(k, 1); if (e.done) e.done(); scene.remove(e.o); dispose(e.o); }
     }
-    cam.shake = Math.max(0, cam.shake - dt * 1.5);
+    cam.shake = calm ? 0 : Math.max(0, cam.shake - dt * 1.5);
     const j = cam.shake * cam.shake * 1.2, jit = () => (Math.random() - 0.5) * j;
     if (view === "chase" || cine) {
-      camera.position.lerp(cam.pos, first ? 1 : Math.min(1, dt * 7)); camera.position.x += jit(); camera.position.y += jit();
+      const kp = first ? 1 : Math.min(1, dt * 7), kq = first ? 1 : Math.min(1, dt * (cine ? 7 : 3.5));   // height eased more than the rest
+      camera.position.set(lerp(camera.position.x, cam.pos.x, kp) + jit(), lerp(camera.position.y, cam.pos.y, kq) + jit(), lerp(camera.position.z, cam.pos.z, kp));
       camera.lookAt(cam.look);
     } else {
       const s = Math.sin(cam.phi);
@@ -1457,6 +1559,7 @@ export async function openReplay(d, ctx) {
     dropFx(); disposeWorld(world);
     for (const list of Object.values(pools)) for (const o of list) dispose(o.g);
     for (const hr of heroes) { dispose(hr.g); if (hr.pet) dispose(hr.pet); }
+    dispose(camp); iceMat.dispose();
     dispose(motes); sky.dispose();
     for (const geo of shared) geo.dispose();
     shadowMat.dispose();
