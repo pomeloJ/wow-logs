@@ -174,7 +174,7 @@ class Worker(threading.Thread):
         self._saves: Optional[tuple] = None           # the game's saves when the characters were last read
         self._next_saves = 0.0
 
-    def ask(self, what: str, cfg: Optional[Config] = None) -> None:
+    def ask(self, what: str, cfg: Any = None) -> None:
         self.requests.put((what, cfg))
 
     def _say(self, **report: Any) -> None:
@@ -205,13 +205,23 @@ class Worker(threading.Thread):
                 self._wow = cfg.wow_path
             if isinstance(cfg, Config) and cfg.url.startswith(("http://", "https://")) and cfg.url != self._url:
                 self._url, next_check = cfg.url, 0.0            # another server: ask it right away
+            manual = what == "update" and cfg == "manual"      # the 更新 button: the answer is told either way
+            if manual and not self._url:
+                self._say(checked=None, message="還沒設定伺服器網址，到「設定」分頁填好再按「更新」。", ok=False)
             if self._url and (what == "update" or (what == "tick" and time.monotonic() >= next_check)):
                 next_check = time.monotonic() + CHECK_EVERY
                 try:
-                    self._say(update=update.check(self._url))
-                    self._say(addon=update.check_addon(self._url, game_folders(self._wow)))
+                    program = update.check(self._url)
+                    addon = update.check_addon(self._url, game_folders(self._wow))
+                    self._say(update=program)
+                    self._say(addon=addon)
+                    if manual:
+                        self._say(addons=update.installed_addons(game_folders(self._wow)))
+                        self._say(checked={"program": program, "addon": addon})
                 except Exception as e:                          # no answer now: nothing to offer, ask again later
                     log.debug("could not ask for a newer version: %s", e)
+                    if manual:
+                        self._say(checked=None, message=f"檢查更新失敗：{e}", ok=False)
             if what in ("update", "addon"):
                 self._say(addons=update.installed_addons(game_folders(self._wow)))
             if what == "update":
@@ -536,6 +546,15 @@ def main(config: Optional[str] = None) -> int:
 
     auto_button = ttk.Button(head, text="開始自動同步", style="Accent.TButton", command=toggle)
     auto_button.pack(side="right")
+
+    # 更新: asks the server now for both this program and the addon in the game, and brings
+    # whichever is behind up to date (the addon in place, the program downloaded and opened)
+    def check_now() -> None:
+        update_button.configure(text="檢查中…", state="disabled")
+        worker.ask("update", "manual")
+
+    update_button = ttk.Button(head, text="更新", command=check_now)
+    update_button.pack(side="right", padx=(0, px(8)))
     pill = ttk.Label(head, text="● 已停止", style="Pill.TLabel")
     pill.pack(side="right", padx=(0, px(14)))
 
@@ -957,6 +976,8 @@ def main(config: Optional[str] = None) -> int:
         box.see("end")
         box.configure(state="disabled")
 
+    last_addons: List[Dict[str, Any]] = []
+
     def poll() -> None:
         try:
             while True:
@@ -975,9 +996,27 @@ def main(config: Optional[str] = None) -> int:
                     offer(r["update"])
                 if "addon" in r:
                     offer_addon(r["addon"])
+                if "checked" in r:
+                    update_button.configure(text="更新", state="normal")
+                    found = r["checked"]
+                    if found is not None:
+                        said = []
+                        if found["addon"]:
+                            said.append(f"插件 {found['addon']['installed']} → {found['addon']['version']}，更新中")
+                            get_addon()
+                        if found["program"]:
+                            said.append(f"程式 {__version__} → {found['program']['version']}，" +
+                                        ("下載中，好了會自己開新版" if update.can_fetch(found["program"]) else "用瀏覽器下載"))
+                            get_update()
+                        if not said:
+                            have = sorted({a["version"] or "版本不明" for a in last_addons})
+                            said.append(f"都已是最新：程式 {__version__}" + (f"、插件 {'、'.join(have)}" if have else "（遊戲裡還沒有插件）"))
+                        note("；".join(said) + "。", True)
+                        write("；".join(said))
                 if r.get("addon_failed"):
                     addon_button.configure(text="再試一次", state="normal")
                 if "addons" in r:
+                    last_addons[:] = r["addons"]
                     shown["addon"].configure(text="、".join(sorted({a["version"] or "版本不明" for a in r["addons"]}))
                                              if r["addons"] else "還沒安裝（到「設定」分頁按「安裝插件到遊戲」）")
                 if "fetching" in r:

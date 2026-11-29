@@ -542,3 +542,28 @@ def test_a_dungeon_is_carried_over_to_lines_naming_no_creature():
     assert m._place(line(me, pet, me, "-250.00", 0), 9)[4:] == [0, 48]          # players only: still inside
     assert m._place(line(pet, me, pet, "4254.00", 1414), 9)[4:] == [1414, None]  # outside: a pet's id says nothing
     assert m._place(line(me, pet, me, "-250.00", 0), 9)[5] is None
+
+
+def test_the_update_button_checks_the_program_and_the_addon_and_always_answers(monkeypatch):
+    from adventuresync import gui, update
+    newer = {"version": "9.9.9", "kind": "build", "url": "http://x/b"}
+    monkeypatch.setattr(update, "check", lambda url: newer)
+    monkeypatch.setattr(update, "check_addon", lambda url, dirs: None)
+    monkeypatch.setattr(update, "installed_addons", lambda dirs: [{"version": "0.3.9"}])
+
+    def answers(url):
+        w = gui.Worker()
+        w._url = url
+        w.ask("update", "manual")
+        w.ask("quit")
+        w.run()                                        # in this thread: it returns on "quit"
+        got = []
+        while not w.reports.empty():
+            got.append(w.reports.get())
+        return got
+    got = answers("http://hub")
+    checked = [r for r in got if "checked" in r]
+    assert checked[-1]["checked"] == {"program": newer, "addon": None}
+    assert [i for i, r in enumerate(got) if "addons" in r][0] < got.index(checked[-1])   # what is installed comes first
+    told = [r for r in answers("") if "checked" in r]
+    assert told[0]["checked"] is None and "伺服器網址" in told[0]["message"]
