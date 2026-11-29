@@ -371,6 +371,49 @@ a.btn2 { display: inline-block; text-decoration: none; }
 .tk-head .count { font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 99px; padding: 0 8px; }
 .tk-item { border: 1px solid var(--line); border-radius: 10px; background: var(--bg); padding: 12px 14px; margin: 10px 0;
   display: flex; flex-direction: column; gap: 9px; }
+.sheet.notes { max-width: 780px; }
+.kb-tools { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0 2px; }
+.kb-tools input { flex: 1 1 200px; margin: 0; min-width: 0; }
+.kb-tools select { margin: 0; flex: 0 1 auto; }
+.kb-item { cursor: pointer; gap: 6px; }
+.kb-item:hover, .kb-item:focus-visible { border-color: var(--accent); outline: none; }
+.kb-item .tk-title b { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.kb-sum { font-size: 13px; overflow-wrap: anywhere; }
+.kb-snip { font-size: 12px; color: var(--muted); background: var(--panel); border-radius: 6px; padding: 4px 8px; overflow-wrap: anywhere; }
+.kb-st { font-size: 11px; padding: 1px 8px; border-radius: 99px; border: 1px solid currentColor; white-space: nowrap; }
+.kb-st.game_data, .kb-st.confirmed { color: var(--ok); }
+.kb-st.experience { color: var(--accent); }
+.kb-st.inference, .kb-st.unverified { color: var(--muted); }
+.kb-st.refuted { color: var(--warn); text-decoration: line-through; }
+.kb-back { margin: 10px 0 4px; }
+.kb-note h3 { font-size: 18px; margin: 6px 0; overflow-wrap: anywhere; }
+.kb-body { font-size: 14px; line-height: 1.7; overflow-wrap: anywhere; border-top: 1px solid var(--line); margin-top: 10px; padding-top: 6px; }
+.kb-body h4 { font-size: 15px; margin: 14px 0 4px; } .kb-body h5 { font-size: 14px; margin: 12px 0 4px; }
+.kb-body a { color: var(--accent); }
+.kb-body p { margin: 6px 0; } .kb-body ul, .kb-body ol { margin: 6px 0; padding-left: 22px; }
+.kb-body blockquote { margin: 6px 0; padding: 2px 10px; border-left: 3px solid var(--line); color: var(--muted); }
+.kb-body code { font-size: 12.5px; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+.kb-body pre { background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; overflow-x: auto; font-size: 12.5px; }
+.kb-body pre code { border: 0; padding: 0; background: none; }
+.kb-facts { display: grid; grid-template-columns: 6em minmax(0, 1fr); gap: 4px 10px; font-size: 13px; margin-top: 10px; }
+.kb-facts > span:nth-child(odd) { color: var(--muted); font-size: 12px; padding-top: 1px; }
+.kb-facts > span { overflow-wrap: anywhere; min-width: 0; }
+.kb-pics { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; margin-top: 10px; }
+.kb-pic { margin: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--bg); cursor: zoom-in; }
+.kb-pic img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; background: var(--line); }
+.kb-pic figcaption { font-size: 12px; padding: 5px 8px; overflow-wrap: anywhere; }
+.kb-pic figcaption small { display: block; color: var(--muted); }
+.kb-big { position: fixed; inset: 0; z-index: 60; background: rgba(0, 0, 0, .85); display: flex; flex-direction: column; align-items: center;
+  justify-content: center; gap: 8px; padding: 16px; cursor: zoom-out; }
+.kb-big img { max-width: 100%; max-height: calc(100vh - 80px); object-fit: contain; }
+.kb-big div { color: #eee; font-size: 13px; text-align: center; overflow-wrap: anywhere; }
+.kb-more { margin-top: 12px; }
+.kb-more summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+.kb-more pre { font-size: 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px; overflow-x: auto; }
+.kb-ver { border-top: 1px dashed var(--line); padding: 6px 0; font-size: 13px; }
+.kb-ver > summary { cursor: pointer; }
+.kb-ver .kb-body { border-top: 0; margin-top: 4px; font-size: 13px; }
+.kb-link { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; text-decoration: underline; font: inherit; }
 .tk-item.fresh { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .tk-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .tk-title b { font-size: 15px; }
@@ -432,6 +475,7 @@ header .btn2 { padding: 4px 12px; font-size: 13px; }
   <header>
     <h1>Adventure Hub</h1>
     <span class="sync" id="sync"></span>
+    <button type="button" class="btn2 nav" id="notes" hidden>知識庫</button>
     <button type="button" class="btn2 nav" id="friends" hidden>好友</button>
     <button type="button" class="btn2 nav" id="tokens" hidden>管理權杖</button>
     <span class="me" id="me" hidden></span>
@@ -591,6 +635,7 @@ function showLogin(failed, me) {
   document.getElementById("logout").hidden = true;
   document.getElementById("tokens").hidden = true;
   document.getElementById("friends").hidden = true;
+  document.getElementById("notes").hidden = true;
   if (SHARED) {                                     // a sharing link that no longer works: no form to type into
     state.friend = null;
     document.getElementById("sync").textContent = "";
@@ -706,6 +751,248 @@ const button2 = (label, run, cls) => { const b = el("button", { type: "button", 
 // the name as the game shows it ("亞克 斯迪") when the server knows it, else the short one
 const shownName = c => c.full_name || c.name || c.id;
 const chipsOf = (names, empty) => el("div", { class: "pchips" }, ...(names.length ? names.map(n => el("span", { class: "pchip", text: n })) : [el("span", { class: "pchip none", text: empty })]));
+
+// ---- the AI's notebook (knowledge.py): what an AI assistant keeps for this person across
+// conversations. Shown here to read; the AI writes it (with a sync token, or a voice token once
+// allowed), and nothing in it is ever deleted. Always the person's own notebook: the sign-in
+// cookie when signed in (even while looking at a friend or a link), else the token this page uses.
+document.getElementById("notes").addEventListener("click", () => notesPanel());
+const KB_STATUS = { game_data: "遊戲資料", confirmed: "已確認", experience: "實際經驗", inference: "AI 推論", unverified: "未查證", refuted: "已知錯誤" };
+const KB_SCOPE = { player: "玩家", character: "角色", world: "遊戲世界" };
+const KB_SOURCE = { upload: "上傳", ai_generated: "AI 產生", ai_edited: "AI 修改", screenshot: "截圖", processed: "伺服器加工", map: "地圖", chart: "圖表" };
+const kbAuth = () => session ? {} : token ? { Authorization: "Bearer " + token } : {};
+async function kbGet(path) {
+  const r = await fetch(API + path, { headers: kbAuth() });
+  if (r.status === 401 || r.status === 403) throw new Error("這個登入方式沒有 AI 知識庫：請用 Google 帳號登入，或用自己的同步權杖開啟。");
+  if (!r.ok) throw new Error("讀取失敗（HTTP " + r.status + "）");
+  return r.json();
+}
+const kbPics = new Map();
+function kbPicture(path) {
+  if (!kbPics.has(path)) kbPics.set(path, fetch(API + path, { headers: kbAuth() })
+    .then(r => r.ok ? r.blob() : Promise.reject(new Error("HTTP " + r.status))).then(b => URL.createObjectURL(b)).catch(() => null));
+  return kbPics.get(path);
+}
+// Markdown as the AI writes it, built as elements (never as HTML: what is stored is data)
+function kbInline(text) {
+  const out = document.createDocumentFragment();
+  const re = /(\*\*([^*]+)\*\*|`([^`]+)`|\[([^\]]+)\]\((https?:\/\/[^)\s]+)\))/g;
+  let at = 0, m;
+  while ((m = re.exec(text))) {
+    if (m.index > at) out.append(text.slice(at, m.index));
+    if (m[2] != null) out.append(el("b", { text: m[2] }));
+    else if (m[3] != null) out.append(el("code", { text: m[3] }));
+    else out.append(el("a", { href: m[5], target: "_blank", rel: "noopener noreferrer", text: m[4] }));
+    at = re.lastIndex;
+  }
+  if (at < text.length) out.append(text.slice(at));
+  return out;
+}
+function kbMarkdown(text) {
+  const box = el("div", { class: "kb-body" });
+  const lines = String(text || "").replace(/\r/g, "").split("\n");
+  let list = null, para = null;
+  const end = () => { list = null; para = null; };
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (/^```/.test(line)) {
+      const code = [];
+      while (++i < lines.length && !/^```/.test(lines[i])) code.push(lines[i]);
+      box.append(el("pre", null, el("code", { text: code.join("\n") }))); end(); continue;
+    }
+    let m;
+    if (!line.trim()) { end(); continue; }
+    if ((m = line.match(/^(#{1,6})\s+(.*)/))) { box.append(el(m[1].length <= 2 ? "h4" : "h5", null, kbInline(m[2]))); end(); continue; }
+    if ((m = line.match(/^\s*([-*+]|\d+[.)])\s+(.*)/))) {
+      const kind = /\d/.test(m[1]) ? "ol" : "ul";
+      if (!list || list.tagName.toLowerCase() !== kind) { list = el(kind); box.append(list); }
+      list.append(el("li", null, kbInline(m[2]))); para = null; continue;
+    }
+    if ((m = line.match(/^>\s?(.*)/))) { box.append(el("blockquote", null, kbInline(m[1]))); end(); continue; }
+    if (para) para.append(el("br"), kbInline(line));
+    else { para = el("p", null, kbInline(line)); box.append(para); list = null; }
+  }
+  return box;
+}
+function kbBigPicture(img) {
+  const shade = el("div", { class: "kb-big", role: "dialog", "aria-label": img.title || "圖片" });
+  const pic = el("img", { alt: img.title || "" });
+  kbPicture(img.file).then(u => { if (u) pic.src = u; });
+  shade.append(pic, el("div", { text: [img.title, img.description, `${img.width || "?"}×${img.height || "?"}`].filter(Boolean).join("　") }));
+  const close = e => { e.stopPropagation(); shade.remove(); document.removeEventListener("keydown", esc, true); };
+  const esc = e => { if (e.key === "Escape") close(e); };
+  shade.addEventListener("click", close);
+  document.addEventListener("keydown", esc, true);
+  document.body.append(shade);
+}
+function kbPicCard(img, onOpen) {
+  const pic = el("img", { alt: img.title || "", loading: "lazy" });
+  kbPicture(img.file + "?max_width=480").then(u => { if (u) pic.src = u; });
+  const fig = el("figure", { class: "kb-pic", tabindex: "0", title: img.description || img.title || "" }, pic,
+    el("figcaption", null, img.title || img.id, el("small", { text: [KB_SOURCE[img.source] || img.source, img.created_at ? ago(img.created_at) : null].filter(Boolean).join(" · ") })));
+  const open = () => (onOpen || kbBigPicture)(img);
+  fig.addEventListener("click", open);
+  fig.addEventListener("keydown", e => { if (e.key === "Enter") open(); });
+  return fig;
+}
+
+async function notesPanel() {
+  const s = sheet("AI 知識庫");
+  s.box.classList.add("notes");
+  const say = el("div", { class: "say" });
+  let tab = "notes";
+  const q = el("input", { type: "search", placeholder: "搜尋標題、內容、標籤…", "aria-label": "搜尋" });
+  const status = el("select", { "aria-label": "可信度" }, el("option", { value: "", text: "全部可信度" }),
+    ...Object.entries(KB_STATUS).map(([k, v]) => el("option", { value: k, text: v })));
+  const scope = el("select", { "aria-label": "範圍" }, el("option", { value: "", text: "全部範圍" }),
+    ...Object.entries(KB_SCOPE).map(([k, v]) => el("option", { value: k, text: v })));
+  const tools = el("div", { class: "kb-tools" }, q, status, scope);
+  const list = el("div");
+  const bar = el("div", { class: "tk-tabs", role: "tablist", "aria-label": "知識庫" });
+  const tabs = [["notes", "筆記"], ["images", "圖片"], ["archived", "已封存"]];
+  for (const [key, label] of tabs) {
+    const b = el("button", { type: "button", role: "tab", "data-key": key }, label, el("small"));
+    b.addEventListener("click", () => { tab = key; showList(); });
+    bar.append(b);
+  }
+  const count = (key, n) => { const b = bar.querySelector(`[data-key="${key}"] small`); if (b) b.textContent = n == null ? "" : String(n); };
+  const intro = el("p", { class: "tk-meta", text: "AI 助理在對話中替你記下的筆記與圖片，下次對話還找得到。這裡只能檢視；內容由 AI 寫入（語音 API 權杖要在「管理權杖」允許寫入），永遠不會被刪除，每次修改都保留舊版本。" });
+  const listView = el("div", null, intro, bar, tools, list);
+
+  // ---- a note in full
+  async function openNote(id) {
+    const view = el("div", null, el("div", { class: "loading", role: "status" }, el("i"), "讀取中…"));
+    const back = button2("← 回到列表", () => { s.box.replaceChildren(s.head, listView, say); }, "quiet kb-back");
+    s.box.replaceChildren(s.head, back, view, say);
+    let n;
+    try { n = await kbGet("/knowledge/" + encodeURIComponent(id)); }
+    catch (e) { view.replaceChildren(el("p", { class: "detail", text: e.message })); return; }
+    const facts = el("div", { class: "kb-facts" });
+    const fact = (k, v) => { if (v != null && v !== "") facts.append(el("span", { text: k }), typeof v === "string" ? el("span", { text: v }) : el("span", null, v)); };
+    fact("範圍", (KB_SCOPE[n.scope] || n.scope) + (n.character_id ? "：" + n.character_id : ""));
+    fact("可信度", (KB_STATUS[n.status] || n.status) + (n.confidence != null ? `（${Math.round(n.confidence * 100)}%）` : ""));
+    fact("來源", n.source);
+    fact("遊戲版本", n.game_version);
+    if (n.place) {
+      const pl = n.place;
+      fact("位置", pl.system === "map" ? `地圖 ${pl.ui_map}：${pl.x.toFixed(1)}, ${pl.y.toFixed(1)}` : `世界座標（地圖 ${pl.game_map}）：${pl.x.toFixed(1)}, ${pl.y.toFixed(1)}${pl.z != null ? ", " + pl.z.toFixed(1) : ""}`
+        + (pl.floor ? `，${pl.floor}` : "") + (pl.source ? `（${pl.source}）` : ""));
+    }
+    if (n.refs.length) fact("相關", el("div", { class: "pchips" }, ...n.refs.map(r => {
+      if (r.type === "knowledge") { const b = el("button", { type: "button", class: "pchip kb-link", text: "筆記 " + r.id }); b.addEventListener("click", () => openNote(r.id)); return b; }
+      return el("span", { class: "pchip", text: `${r.type} ${r.id}` });
+    })));
+    if (n.linked_from.length) fact("被引用", el("div", { class: "pchips" }, ...n.linked_from.map(r => {
+      const b = el("button", { type: "button", class: "pchip kb-link", text: r.title }); b.addEventListener("click", () => openNote(r.id)); return b;
+    })));
+    fact("建立", `${full(n.created_at)}${n.created_by ? "，" + n.created_by : ""}`);
+    fact("最後修改", `${full(n.updated_at)}${n.updated_by ? "，" + n.updated_by : ""}（第 ${n.version} 版）`);
+    if (n.archived) fact("已封存", `${full(n.archived_at)}${n.archive_reason ? "：" + n.archive_reason : ""}`);
+    const history = el("details", { class: "kb-more" }, el("summary", { text: `修改紀錄（${n.versions} 個版本）` }));
+    history.addEventListener("toggle", async () => {
+      if (!history.open || history.dataset.done) return;
+      history.dataset.done = "1";
+      try {
+        const h = await kbGet("/knowledge/" + encodeURIComponent(id) + "/history");
+        for (const v of h.versions) {
+          const d = v.data || {};
+          history.append(el("details", { class: "kb-ver" },
+            el("summary", { text: `第 ${v.version} 版　${full(v.changed_at)}　${v.changed_by || ""}${v.note ? "　— " + v.note : ""}` }),
+            el("div", { class: "tk-meta", text: [d.title, KB_STATUS[d.status] || d.status, d.summary].filter(Boolean).join("　·　") }), kbMarkdown(d.body)));
+        }
+      } catch (e) { history.append(el("p", { class: "detail", text: e.message })); }
+    });
+    view.replaceChildren(el("div", { class: "kb-note" },
+      el("div", { class: "tk-title" }, el("span", { class: "kb-st " + n.status, text: KB_STATUS[n.status] || n.status }), el("span", { class: "pchip", text: n.kind }),
+        ...n.tags.map(t => el("span", { class: "pchip", text: "#" + t }))),
+      el("h3", { text: n.title }), n.summary ? el("div", { class: "kb-sum", text: n.summary }) : null,
+      n.body ? kbMarkdown(n.body) : null,
+      n.images.length ? el("div", { class: "kb-pics" }, ...n.images.map(img => kbPicCard(img))) : null,
+      facts,
+      n.extra ? el("details", { class: "kb-more" }, el("summary", { text: "其他資料（JSON）" }), el("pre", { text: JSON.stringify(n.extra, null, 2) })) : null,
+      history));
+  }
+
+  // ---- a picture's details: which notes use it
+  async function openPicture(img) {
+    kbBigPicture(img);
+  }
+
+  // ---- the lists
+  let seq = 0;
+  async function showList(more) {
+    for (const b of bar.children) b.setAttribute("aria-selected", String(b.dataset.key === tab));
+    status.hidden = scope.hidden = tab === "images";
+    q.placeholder = tab === "images" ? "搜尋圖片標題、說明、標籤…" : "搜尋標題、內容、標籤…";
+    const mine = ++seq;
+    const offset = more ? list.querySelectorAll(".kb-item, .kb-pic").length : 0;
+    if (!more) list.replaceChildren(el("div", { class: "loading", role: "status" }, el("i"), "讀取中…"));
+    const args = new URLSearchParams({ limit: "30", offset: String(offset) });
+    if (q.value.trim()) args.set("q", q.value.trim());
+    let d;
+    try {
+      if (tab === "images") d = await kbGet("/images?" + args);
+      else {
+        if (status.value) args.set("status", status.value);
+        if (scope.value) args.set("scope", scope.value);
+        if (tab === "archived") args.set("archived", "true");
+        d = await kbGet("/knowledge?" + args);
+      }
+    } catch (e) { if (mine === seq) list.replaceChildren(el("p", { class: "detail", text: e.message })); return; }
+    if (mine !== seq) return;
+    if (!q.value.trim() && !status.value && !scope.value) count(tab, d.total);
+    const old = list.querySelector(".kb-more-btn");
+    if (old) old.remove();
+    if (!more) list.replaceChildren();
+    if (!d.items.length && !offset) {
+      list.append(el("p", { class: "detail", text: q.value.trim() || status.value || scope.value ? "沒有符合的項目。"
+        : tab === "images" ? "還沒有圖片。" : tab === "archived" ? "沒有封存的筆記。" : "還沒有筆記。讓 AI 助理在對話中記下來，例如：「幫我記住…」。" }));
+      return;
+    }
+    if (tab === "images") {
+      let grid = list.querySelector(".kb-pics");
+      if (!grid) { grid = el("div", { class: "kb-pics" }); list.append(grid); }
+      grid.append(...d.items.map(img => kbPicCard(img, openPicture)));
+    } else {
+      for (const n of d.items) {
+        const item = el("div", { class: "tk-item kb-item", tabindex: "0", role: "button" },
+          el("div", { class: "tk-title" }, el("b", { text: n.title }), el("span", { class: "kb-st " + n.status, text: KB_STATUS[n.status] || n.status })),
+          n.summary ? el("div", { class: "kb-sum", text: n.summary }) : null,
+          n.snippet ? el("div", { class: "kb-snip", text: n.snippet }) : null,
+          el("div", { class: "pchips" }, el("span", { class: "pchip", text: n.kind }), ...n.tags.slice(0, 6).map(t => el("span", { class: "pchip", text: "#" + t })),
+            n.image_ids.length ? el("span", { class: "pchip", text: `🖼 ${n.image_ids.length}` }) : null),
+          el("div", { class: "tk-meta", text: [`${ago(n.updated_at)}更新`, n.updated_by, `第 ${n.version} 版`,
+            KB_SCOPE[n.scope] + (n.character_id ? "：" + n.character_id : ""), n.archived && n.archive_reason ? "封存原因：" + n.archive_reason : null].filter(Boolean).join(" · ") }));
+        item.addEventListener("click", () => openNote(n.id));
+        item.addEventListener("keydown", e => { if (e.key === "Enter") openNote(n.id); });
+        list.append(item);
+      }
+    }
+    const shown = list.querySelectorAll(".kb-item, .kb-pic").length;
+    if (shown < d.total) list.append(button2(`載入更多（還有 ${d.total - shown} 筆）`, () => showList(true), "kb-more-btn kb-more"));
+  }
+  let wait;
+  q.addEventListener("input", () => { clearTimeout(wait); wait = setTimeout(() => showList(), 300); });
+  status.addEventListener("change", () => showList());
+  scope.addEventListener("change", () => showList());
+
+  // a copy of everything, as JSON
+  const exportBtn = button2("匯出 JSON", async () => {
+    exportBtn.disabled = true;
+    try {
+      const d = await kbGet("/knowledge/export");
+      const a = el("a", { href: URL.createObjectURL(new Blob([JSON.stringify(d, null, 2)], { type: "application/json" })), download: `knowledge-${new Date().toISOString().slice(0, 10)}.json` });
+      document.body.append(a); a.click(); a.remove();
+    } catch (e) { say.textContent = e.message; }
+    exportBtn.disabled = false;
+  }, "mini");
+  s.head.append(el("div", { class: "sheet-tools" }, exportBtn, s.head.lastChild));
+  s.box.replaceChildren(s.head, listView, say);
+  showList();
+  // the other tabs' counts, once
+  kbGet("/images?limit=1").then(d => count("images", d.total)).catch(() => {});
+  kbGet("/knowledge?archived=true&limit=1").then(d => count("archived", d.total)).catch(() => {});
+}
 
 // ---- the signed-in person's tokens: the one their sync program uses, and read-only ones to share
 document.getElementById("tokens").addEventListener("click", () => tokensPanel());
@@ -1918,6 +2205,7 @@ async function load(quiet) {
   }
   document.getElementById("tokens").hidden = !session;   // only a Google account bound to a token manages tokens
   document.getElementById("friends").hidden = !session;
+  document.getElementById("notes").hidden = SHARED || !(session || token);   // a person's own notebook, never through a sharing link
   const busy = document.getElementById("busy");
   if (!quiet) busy.classList.add("on");
   const slow = setTimeout(() => { const n = document.getElementById("slow"); if (n) n.hidden = false; }, 4000);
