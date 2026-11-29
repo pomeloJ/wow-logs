@@ -264,7 +264,7 @@ function describe(e) {
 }
 
 // fold: show only the first that many rows, the rest behind a button (see folding)
-function rank(title, rows, unit, empty, fold) {
+function rank(title, rows, unit, empty, fold, foldUnit = "種") {
   const max = Math.max(...rows.map(r => r.n), 1);
   const list = rows.length ? el("ul", { class: "rank" }, ...rows.map(r => {
     const fill = el("i"); fill.style.width = (r.n / max * 100).toFixed(1) + "%";
@@ -273,7 +273,7 @@ function rank(title, rows, unit, empty, fold) {
       el("span", { class: "num", text: r.n.toLocaleString() + unit + (r.extra || "") }));
   })) : null;
   return el("section", { class: "card c-half" }, el("h2", { text: title }), list || el("div", { class: "small", text: empty }),
-    list && fold ? folding(list, fold, "種") : null);
+    list && fold ? folding(list, fold, foldUnit) : null);
 }
 
 // A long list folded to its first n lines, with a button to show the rest and fold it again.
@@ -1595,7 +1595,7 @@ function render(d) {
   d.meter = d.meter || { fight_seconds: 0, members: [] }; d.encounters = d.encounters || []; d.damage_minutes = d.damage_minutes || [];
   const total = d.kills_by.reduce((a, k) => a + k.kills, 0) || 1;
   const killCard = rank("誰補的最後一擊", d.kills_by.map(k => ({ name: k.name, n: k.kills, color: colorOf[k.name], extra: `（${Math.round(k.kills / total * 100)}%）`,
-    sub: k.monsters.map(m => `${m.name} ${m.count}`).join("、") })), " 隻", "這次沒有擊殺紀錄。");
+    sub: k.monsters.map(m => `${m.name} ${m.count}`).join("、") })), " 隻", "這次沒有擊殺紀錄。", 3, "人");
   const monsterCard = rank("打了什麼", d.monsters.map(m => ({ name: m.name, n: m.count, sub: [m.level ? m.level + " 級" : null, m.rank].filter(Boolean).join(" · ") })), " 隻", "這次沒有擊殺紀錄。", 8);
   // Loot: one person at a time (or everyone together), most valuable first, gear marked; a few
   // lines at first, the rest on request.
