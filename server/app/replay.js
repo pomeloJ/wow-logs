@@ -467,10 +467,16 @@ function style() {
 .rp-sum h5{margin:14px 0 4px;font-size:13px;font-weight:600;color:#cbbfa8}.rp-sum h5+p{margin-top:4px}.rp-sum p+em{margin-top:14px}
 .rp-bars{box-shadow:inset 0 0 0 0 #000;transition:box-shadow .6s}.rp.cine .rp-bars{box-shadow:inset 0 0 240px 30px #000000c0}
 .rp-cap{position:absolute;left:50%;bottom:150px;transform:translateX(-50%);text-align:center;pointer-events:none;opacity:0;transition:opacity .5s;text-shadow:0 2px 10px #000;width:max-content;max-width:calc(100% - 32px)}
-.rp-cap.on{opacity:1}.rp-cap b{display:block;font-size:clamp(20px,3.4vw,30px);letter-spacing:.3em;margin-right:-.3em;color:#f6e7c8}.rp-cap small{display:block;margin-top:4px;font-size:15px;color:#e8d9bd}
+.rp-cap.on{opacity:1}.rp-cap b{display:block;font-size:clamp(34px,6vw,58px);line-height:1.15;letter-spacing:.3em;margin-right:-.3em;color:#f6e7c8;text-shadow:0 0 26px #e0964a,0 3px 10px #000}.rp-cap small{display:block;margin-top:8px;font-size:clamp(17px,2.4vw,24px);color:#f3ead9;white-space:normal}
+.rp-rest{position:absolute;left:50%;top:30%;transform:translate(-50%,-50%);text-align:center;pointer-events:none;opacity:0;transition:opacity .6s;text-shadow:0 2px 12px #000;width:max-content;max-width:calc(100% - 32px)}
+.rp-rest.on{opacity:1}.rp-rest.on b{animation:rpblink 1.5s ease-in-out infinite alternate}
+.rp-rest b{display:block;font-size:clamp(28px,5vw,46px);letter-spacing:.3em;margin-right:-.3em;color:#bfe9ff}.rp-rest small{display:block;margin-top:6px;font-size:16px;color:#e8d9bd;white-space:normal}
+@keyframes rpblink{from{opacity:.25}to{opacity:1}}
 .rp-sum .acts{display:flex;align-items:center;gap:8px;margin-top:14px}.rp-sum .acts i{flex:1;font-style:normal;color:#cbbfa8;font-size:15px;font-variant-numeric:tabular-nums}
 .rp-sum .ghost{background:transparent;border:1px solid #ffffff40}
-.rp-skip{position:absolute;left:50%;bottom:132px;transform:translateX(-50%);font:inherit;font-weight:600;color:#1c1710;background:#e0964a;border:0;border-radius:99px;padding:8px 18px;cursor:pointer;box-shadow:0 6px 20px #0008;white-space:nowrap}
+.rp-skipbox{position:absolute;left:50%;bottom:132px;transform:translateX(-50%);display:flex;gap:8px;align-items:center;max-width:calc(100% - 24px)}.rp-skipbox[hidden]{display:none}
+.rp-skipno{font:inherit;font-weight:600;color:#fff;background:#000000a0;border:1px solid #ffffff50;border-radius:99px;padding:8px 14px;cursor:pointer;white-space:nowrap}.rp-skipno[hidden]{display:none}
+.rp-skip{font:inherit;font-variant-numeric:tabular-nums;font-weight:600;color:#1c1710;background:#e0964a;border:0;border-radius:99px;padding:8px 18px;cursor:pointer;box-shadow:0 6px 20px #0008;white-space:nowrap}
 .rp-skip[hidden]{display:none}
 .rp-flash{position:absolute;inset:0;background:#fff3d0;opacity:0;pointer-events:none;transition:opacity .5s}
 .rp-wait{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);color:#cbbfa8}
@@ -561,14 +567,20 @@ export async function openReplay(d, ctx) {
   row.append(play, track, speed, help);
   if (M.scenes.length > 1) bar.append(chips);
   bar.append(row);
-  const endCard = h("div", "rp-end"), sum = h("div", "rp-sum"), skip = h("button", "rp-skip", "⏩ 跳到全隊開打"); skip.type = "button"; skip.hidden = true;
+  const endCard = h("div", "rp-end"), sum = h("div", "rp-sum"), skip = h("button", "rp-skip", "⏩ 跳到全隊開打"); skip.type = "button";
+  // opened, it goes on its own to where the whole party starts fighting, eight seconds in, unless that is called off
+  const skipBox = h("div", "rp-skipbox"), skipNo = h("button", "rp-skipno", "✕ 取消，從頭看"); skipNo.type = "button"; skipBox.hidden = true; skipBox.append(skip, skipNo);
+  let auto = M.rally != null ? 8 : null;
+  skipNo.addEventListener("click", () => { auto = null; });
+  const restBox = h("div", "rp-rest"); let restShown = null;
+  const openedAt = performance.now();
   const cap = h("div", "rp-cap"), kills = h("div", "rp-kills"), combo = h("div", "rp-combo"), mile = h("div", "rp-mile"); kills.hidden = true;
   // every kill has its number; kills within ten seconds of the one before make a run
   const KILLS = M.events.filter(e => e.kind === "kill" || e.kind === "boss");
   KILLS.forEach((e, i) => { e.n = i + 1; e.run = i && e.t - KILLS[i - 1].t <= 10000 ? KILLS[i - 1].run + 1 : 1; });
   const pop = el => { el.classList.remove("hit"); void el.offsetWidth; el.classList.add("hit"); };
   let killsShown = -1;
-  root.append(bars, curtain, slow, bossBox, kills, combo, side, tick, card, mile, flash, wait, cap, skip, sum, endCard, bar, top);
+  root.append(bars, curtain, slow, bossBox, kills, combo, side, tick, card, mile, restBox, flash, wait, cap, skipBox, sum, endCard, bar, top);
   document.body.append(root);
   const prevOverflow = document.body.style.overflow; document.body.style.overflow = "hidden";
 
@@ -1044,7 +1056,7 @@ export async function openReplay(d, ctx) {
   const up = e => { pointers.delete(e.pointerId); if (pointers.size < 2) pinch = 0; };
   const zoom = k => { if (view === "chase") cam.dist = clamp(cam.dist * k, 3.5, 40); else cam.r = clamp(cam.r * k, 6, 160); };
   cv.addEventListener("pointerup", up); cv.addEventListener("pointercancel", up);
-  cv.addEventListener("wheel", e => { e.preventDefault(); touch(); zoom(Math.exp(e.deltaY * 0.0012)); }, { passive: false });
+  cv.addEventListener("wheel", e => { e.preventDefault(); if (performance.now() - openedAt < 2500) return; touch(); zoom(Math.exp(e.deltaY * 0.0012)); }, { passive: false });
   const angLerp = (a, b, f) => { let d = (b - a) % (Math.PI * 2); if (d > Math.PI) d -= Math.PI * 2; if (d < -Math.PI) d += Math.PI * 2; return a + d * f; };
 
   // ---- state
@@ -1084,7 +1096,7 @@ export async function openReplay(d, ctx) {
   const sceneAt = v => { let k = M.scenes.length - 1; while (k > 0 && M.scenes[k].off > v) k--; return M.scenes[k]; };
   M.scenes.forEach(sc => {
     const b = h("button", null, `${clock(sc.t0).slice(0, 5)} ${fmtScene(sc)}${sc.kind === "virtual" && sc.theme === "dungeon" ? " ⚔" : ""}`); b.type = "button";
-    b.addEventListener("click", () => seek(sc.off + 0.01)); sc.chip = b; chips.append(b);
+    b.addEventListener("click", () => { auto = null; seek(sc.off + 0.01); }); sc.chip = b; chips.append(b);
   });
   const showCard = (big, small) => { card.replaceChildren(h("b", null, big), h("small", null, small)); card.style.opacity = 1; clearTimeout(showCard.t); showCard.t = setTimeout(() => card.style.opacity = 0, 2200); };
   const setView = v => {
@@ -1112,8 +1124,8 @@ export async function openReplay(d, ctx) {
     lastNow = performance.now();
   };
   play.addEventListener("click", () => setPlaying(!playing));
-  skip.addEventListener("click", () => { seek(M.rally); setPlaying(true); });
-  slider.addEventListener("input", () => { seek(slider.value / 1000 * M.total); });
+  skip.addEventListener("click", () => { auto = null; seek(M.rally); setPlaying(true); });
+  slider.addEventListener("input", () => { auto = null; seek(slider.value / 1000 * M.total); });
   const onKey = e => {
     if (e.key === "Escape") { e.preventDefault(); shut(); }
     else if (e.key === " " && e.target.tagName !== "SELECT") { e.preventDefault(); setPlaying(!playing); }
@@ -1339,7 +1351,7 @@ export async function openReplay(d, ctx) {
       const fly = here && (sc.theme === "flight" || (sc.kind === "field" && (hr.owner || (real && Math.hypot(x - lead.x, z - lead.z) < 80)) && M.flights.some(([a, b]) => t >= a && t <= b)));
       hr.alt = lerp(hr.alt, fly ? 1 : 0, first ? 1 : Math.min(1, dt * 1.6));
       const aloft = hr.alt > 0.03;
-      if (aloft && !hr.mount) { hr.mount = F.bird(hr.base.clone().multiplyScalar(0.55)); hr.mount.root.scale.setScalar(1.25); hr.mountG = new THREE.Group(); hr.mountG.add(hr.mount.root); hr.g.add(hr.mountG); }
+      if (aloft && !hr.mount) { hr.mount = F.bird(hr.base.clone().multiplyScalar(0.55)); hr.mount.root.scale.setScalar(1.6); hr.mountG = new THREE.Group(); hr.mountG.add(hr.mount.root); hr.g.add(hr.mountG); }
       if (hr.mount) { hr.mountG.visible = aloft; if (aloft) { hr.mount.flap(now / 1000 + hr.i); hr.mountG.rotation.y = hr.face; hr.mountG.position.y = 0.35; for (const mt of hr.mount.mats) mt.opacity = hr.shown; } }
       hr.ring.visible = hr.shadow.visible = hr.alt < 0.3;
       const moved = Math.hypot(x - hr.g.position.x, z - hr.g.position.z);
@@ -1411,7 +1423,8 @@ export async function openReplay(d, ctx) {
     // camera
     const owner = heroes.find(x => x.owner);
     const focus = sc.kind === "field" && owner && owner.g.visible ? owner.g.position : lead;
-    cam.aim.set(focus.x, focus.y + (chase ? 1.4 : 0.8), focus.z);
+    const aloftY = owner && owner.g.visible && owner.alt > 0.03 ? owner.g.position.y : -1e9;   // on a flight the view goes up with the bird, not along the ground under it
+    cam.aim.set(focus.x, Math.max(focus.y, aloftY) + (chase ? 1.4 : 0.8), focus.z);
     const fightNow = alive.length && cat ? (alive.find(a => a.m.boss) || nearest(focus.x, focus.z)) : null;
     if (!chase && fightNow) { cam.aim.x = lerp(cam.aim.x, fightNow.p[0], 0.4); cam.aim.z = lerp(cam.aim.z, fightNow.p[1], 0.4); }
     // sideways it keeps up; up and down it follows slowly, so hills at speed do not shake the view
@@ -1454,8 +1467,8 @@ export async function openReplay(d, ctx) {
         const sway = camera.aspect < 0.8 ? 0.5 : 1.25;                // a tall screen is narrow: from the side the boss would be off it
         const turn = cat === 2 && playing && !calm ? [[0, 0, 0], [sway, 2, 0.08], [0, 0, 0], [-sway, 2, 0.08], [0, 3, 0.3]][Math.floor((now - cam.bossAt) / 5500) % 5] : [0, 0, 0];
         cam.yawOff = angLerp(cam.yawOff, shot ? shot[0] : turn[0], Math.min(1, dt * 0.8));
-        cam.dist = lerp(cam.dist, shot ? shot[1] : flying ? 17 : travel ? clamp(8 + cam.pace * 0.35, 14, 34) : rest ? 7.5 : cat === 2 ? (world.tunnel ? 8 : 15) + turn[1] : cat === 1 ? 11 : 9.5, Math.min(1, dt * 0.6));
-        cam.pitch = lerp(cam.pitch, shot ? shot[2] : flying ? 0.42 : travel && !world.tunnel ? clamp(0.4 + cam.pace * 0.004, 0.48, 0.7) : world.tunnel ? (cat === 2 ? 0.62 + turn[2] : 0.5) : cat === 2 ? 0.45 + turn[2] : 0.3, Math.min(1, dt * 0.6));
+        cam.dist = lerp(cam.dist, shot ? shot[1] : flying ? 12 : travel ? clamp(8 + cam.pace * 0.35, 14, 34) : rest ? 7.5 : cat === 2 ? (world.tunnel ? 8 : 15) + turn[1] : cat === 1 ? 11 : 9.5, Math.min(1, dt * 0.6));
+        cam.pitch = lerp(cam.pitch, shot ? shot[2] : flying ? 0.3 : travel && !world.tunnel ? clamp(0.4 + cam.pace * 0.004, 0.48, 0.7) : world.tunnel ? (cat === 2 ? 0.62 + turn[2] : 0.5) : cat === 2 ? 0.45 + turn[2] : 0.3, Math.min(1, dt * 0.6));
       }
       if (!cine) {
         behind(cam.target, 0.4, cam.heading + cam.yawOff + Math.PI, cam.pitch, cam.dist);
@@ -1469,6 +1482,8 @@ export async function openReplay(d, ctx) {
     bossBox.classList.toggle("on", !!bossNow);
     if (bossNow) { bossName.textContent = bossNow.m.title; bossFill.style.width = (bossNow.hp * 100).toFixed(1) + "%"; bossPct.textContent = Math.round(bossNow.hp * 100) + "%"; }
     const staged = cine && cine.label; cap.classList.toggle("on", !!staged);
+    const resting = rest && !cat && !staged ? rest : null; restBox.classList.toggle("on", !!resting);
+    if (resting && restShown !== resting) { restShown = resting; restBox.replaceChildren(h("b", null, `${resting.icon} 休息中`), h("small", null, resting.did && resting.did.length ? resting.did.join("、") : "隊伍停下來喘口氣")); }
     slow.className = "rp-slow" + (cat || staged || rest ? " on" : "") + (cat === 2 || staged ? " boss" : "");
     slow.textContent = staged ? cine.label : rest && !cat ? "💤 休息中" : cat === 2 ? "⏱ 首領戰・慢動作" : "⏱ 戰鬥中・放慢";
     if (now - uiAt > 150) {
@@ -1644,7 +1659,12 @@ export async function openReplay(d, ctx) {
       halt.count.textContent = halt.kept ? "已停住" : `${Math.max(1, Math.ceil(halt.left))} 秒後繼續`;
       if (halt.left <= 0) resume();
     }
-    if (M.rally != null) skip.hidden = !(g < M.rally - 3);
+    if (M.rally != null) {
+      const before = g < M.rally - 3; skipBox.hidden = !before; if (!before) auto = null;
+      if (auto != null && playing && !building && world) { auto -= dt; if (auto <= 0) { auto = null; seek(M.rally); } }
+      const label = auto != null ? `⏩ ${Math.max(1, Math.ceil(auto))} 秒後跳到全隊開打` : "⏩ 跳到全隊開打";
+      if (skip.textContent !== label) skip.textContent = label; skipNo.hidden = auto == null;
+    }
     if (playing && !halt && !building && world && world.sc === sceneAt(g)) {
       g = Math.min(M.total, g + dt * (cine && cine.slow ? cine.slow : +speed.value));
       if (cine && (cine.age += dt) >= cine.dur) endCine();

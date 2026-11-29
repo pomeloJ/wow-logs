@@ -298,16 +298,36 @@ function albumCard(d) {
 
 // The 3D replay: a script of its own, fetched only when asked for. It has an address of its own,
 // this page's ending in #replay, so it can be passed on, and Back closes it onto this page.
-let replayShut = null, replayPushed = false, replayOpening = false;
+let replayShut = null, replayPushed = false, replayOpening = false, replayPrep = null, replayCancelled = false;
+// While it loads the page is held still under a notice, so nobody starts scrolling a page that is about to be
+// covered (the wheel would then pull the replay's view about); the notice has the way out.
+function showPrep() {
+  if (replayPrep) return;
+  replayCancelled = false;
+  const box = document.createElement("div"), b = document.createElement("b"), s = document.createElement("small"), no = document.createElement("button");
+  box.style.cssText = "position:fixed;inset:0;z-index:999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;background:#0d0b09f5;color:#f3ead9;text-align:center;touch-action:none";
+  b.textContent = "🎬 準備進入戰鬥回放…"; b.style.cssText = "font-size:clamp(22px,4.5vw,34px);letter-spacing:.12em";
+  s.textContent = "正在載入場景，馬上開始"; s.style.cssText = "color:#cbbfa8;font-size:15px";
+  no.type = "button"; no.textContent = "✕ 取消回放"; no.style.cssText = "font:inherit;font-weight:600;color:#fff;background:transparent;border:1px solid #ffffff60;border-radius:99px;padding:9px 22px;cursor:pointer;margin-top:8px";
+  no.addEventListener("click", () => {
+    replayCancelled = true; hidePrep();
+    if (location.hash === "#replay" && !replayPushed) { try { history.replaceState(null, "", location.pathname + location.search); } catch (e) { /* fine */ } }
+  });
+  for (const ev of ["wheel", "touchmove"]) box.addEventListener(ev, e => e.preventDefault(), { passive: false });
+  box.append(b, s, no); document.body.append(box); replayPrep = box;
+}
+function hidePrep() { if (replayPrep) { replayPrep.remove(); replayPrep = null; } }
+if (location.hash === "#replay") showPrep();
 function openReplayHere(d, b) {
   if (replayShut || replayOpening) return;
-  replayOpening = true;
+  replayOpening = true; showPrep();
   if (b) { b.disabled = true; b.textContent = "載入中…"; }
   const link = location.origin + location.pathname + "#replay";
   return import("/assets/replay.js")
     .then(m => m.openReplay(d, { api: API, name: N, color: COLOR, link,
       onOpen: shut => {
-        replayShut = shut;
+        replayShut = shut; hidePrep();
+        if (replayCancelled) { shut(); return; }                // called off while it was loading
         if (location.hash !== "#replay") { try { history.pushState({ replay: 1 }, "", "#replay"); replayPushed = true; } catch (e) { /* fine */ } }
       },
       onClose: () => {
@@ -321,7 +341,7 @@ function openReplayHere(d, b) {
       } }))
     .then(ok => { if (b) { if (ok) b.replaceChildren(...replayLabel()); else b.textContent = "沒有可以回放的內容"; } return ok; })
     .catch(() => { if (b) b.textContent = "載入失敗，再試一次"; })
-    .finally(() => { replayOpening = false; if (b) b.disabled = false; });
+    .finally(() => { replayOpening = false; hidePrep(); if (b) b.disabled = false; });
 }
 const replayLabel = () => [document.createTextNode("🎬 3D 回放"), el("span", { class: "beta", text: "BETA" })];
 function canReplay(d) { return !!(d.maps.length || (d.kill_times || []).length || (d.encounters || []).length); }
@@ -336,6 +356,7 @@ function replayFromAddress(d) {
   const check = () => {
     if (location.hash === "#replay" && !replayShut && canReplay(d)) { replayPushed = false; openReplayHere(d, null); }
     else if (location.hash !== "#replay" && replayShut) { replayPushed = false; replayShut(); }
+    else if (!replayOpening) hidePrep();                       // nothing to replay after all
   };
   window.addEventListener("popstate", check);
   check();
