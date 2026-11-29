@@ -62,6 +62,58 @@ function parseHits(json, me) {
   return out;
 }
 
+// Where the units of a fight stood, from the combat log: on many lines the game says where one unit on the
+// line was (world yards, x north and y west, and which way it faced). Whose place it is is told by its id;
+// a player's or a pet's id is matched to a name by the lines it mostly comes with (its own hits and casts,
+// the hits it takes). Returns { heroes: name -> samples, pets: owner -> samples, mobs: id -> samples,
+// anchor: the recorder's own place, smoothed over a quarter of a minute }, samples being [{ t, x, y, f }].
+function parsePlaces(json, me, from, to) {
+  if (!json || !Array.isArray(json.columns) || !Array.isArray(json.rows)) return null;
+  const ix = Object.fromEntries(json.columns.map((c, i) => [c, i]));
+  if (ix.p_guid == null || ix.x == null || ix.y == null) return null;
+  const units = new Map(), votes = new Map();
+  for (const r of json.rows) {
+    const id = r[ix.p_guid], t = r[ix.ts], x = r[ix.x], y = r[ix.y];
+    if (!id || typeof x !== "number" || typeof y !== "number" || t < from || t > to) continue;
+    let list = units.get(id); if (!list) units.set(id, list = []);
+    const last = list[list.length - 1];
+    if (!last || t - last.t >= 200) list.push({ t, x, y, f: +r[ix.facing] || 0 });
+    const kind = id.startsWith("Player-") ? 0 : id.startsWith("Pet-") ? 1 : 2, way = r[ix.way];
+    if (kind < 2 && (way === "out" || way === "cast" || way === "in") && !!r[ix.pet] === (kind === 1)) {
+      let v = votes.get(id); if (!v) votes.set(id, v = new Map());
+      const who = r[ix.who] || me; v.set(who, (v.get(who) || 0) + 1);
+    }
+  }
+  const heroes = new Map(), pets = new Map(), mobs = new Map();
+  for (const [id, list] of units) {
+    list.sort((a, b) => a.t - b.t);
+    const v = votes.get(id);
+    if (!v) { if (!id.startsWith("Player-") && !id.startsWith("Pet-")) mobs.set(id, list); continue; }
+    const name = [...v].sort((a, b) => b[1] - a[1])[0][0], into = id.startsWith("Pet-") ? pets : heroes;
+    into.set(name, into.has(name) ? into.get(name).concat(list).sort((a, b) => a.t - b.t) : list);
+  }
+  const own = heroes.get(me);
+  if (!own || own.length < 2) return null;
+  const anchor = []; let lo = 0, hi = 0, sx = 0, sy = 0;              // the mean of the recorder's places within 8 seconds either side
+  for (const p of own) {
+    while (hi < own.length && own[hi].t <= p.t + 8000) { sx += own[hi].x; sy += own[hi].y; hi++; }
+    while (own[lo].t < p.t - 8000) { sx -= own[lo].x; sy -= own[lo].y; lo++; }
+    anchor.push({ t: p.t, x: sx / (hi - lo), y: sy / (hi - lo), f: 0 });
+  }
+  return { heroes, pets, mobs, anchor };
+}
+// A unit's place at a moment: between two samples no more than `gap` apart, else the nearer one if within `hold`.
+function placeAt(list, t, gap, hold) {
+  if (!list || !list.length) return null;
+  const i = lowerBound(list, t, p => p.t), a = list[i - 1], b = list[i];
+  if (a && b && b.t - a.t <= gap) {
+    const k = (t - a.t) / Math.max(1, b.t - a.t); let df = (b.f - a.f) % (Math.PI * 2); if (df > Math.PI) df -= Math.PI * 2; if (df < -Math.PI) df += Math.PI * 2;
+    return [lerp(a.x, b.x, k), lerp(a.y, b.y, k), a.f + df * k];
+  }
+  const n = !a ? b : !b ? a : t - a.t <= b.t - t ? a : b;
+  return Math.abs(n.t - t) <= hold ? [n.x, n.y, n.f] : null;
+}
+
 // ------------------------------------------------------------------ the session as scenes and events
 function model(d, ctx, hitsJson) {
   const N = ctx.name, me = d.owner.name;
@@ -360,7 +412,7 @@ function model(d, ctx, hitsJson) {
     return (minutes[i][1][name] || 0) / peak;
   };
   return { roster, scenes, events: events.filter(e => e.r != null), monsters: monsters.filter(m => m.scene), hits: H, hasHits, forms, flights, rests, rally,
-    total: off, fury, hasMeter: minutes.length > 0, realOf, catOf, fightRate,
+    total: off, fury, hasMeter: minutes.length > 0, realOf, catOf, fightRate, places: parsePlaces(hitsJson, me, S - 60000, E + 60000),
     mates: Object.fromEntries(d.maps.map(m => [m.map_id, m.members || {}])),
     mapInfo: Object.fromEntries(d.maps.map(m => [m.map_id, m])) };
 }
@@ -1369,10 +1421,25 @@ export async function openReplay(d, ctx) {
       return m._spot;
     };
     if (world.dwell) dwellers(dt, now, lead);
+    // In a fight out in the open, everyone stands where the combat log says they stood, relative to the
+    // recorder (whose own place, smoothed, is where the party is in the scene); a yard is YARD of the scene's
+    // measure, as the fights are staged. Further than 45 yards away is not part of this fight.
+    const PL = sc.kind === "field" ? M.places : null, anchor = PL ? placeAt(PL.anchor, t, 12000, 6000) : null, YARD = 0.5, apart = [];
+    const stood = (list, hold) => {
+      const p = anchor && list ? placeAt(list, t, 10000, hold) : null; if (!p) return null;
+      const north = p[0] - anchor[0], west = p[1] - anchor[1]; if (Math.hypot(north, west) > 45) return null;
+      return [lead.x - west * YARD, lead.z - north * YARD, Math.atan2(-Math.sin(p[2]), -Math.cos(p[2]))];
+    };
     const alive = []; let bossNow = null;
     for (const m of up) {
       let o = world.mobs.get(m); if (!o) { o = takeMob(m); world.mobs.set(m, o); }
       let [x, z] = spot(m);
+      const mp = PL && m.guid ? stood(PL.mobs.get(m.guid), 1e12) : null;
+      if (mp) { x = mp[0]; z = mp[1]; }
+      if (PL) {                                                    // no jump between the staged spot and the real one
+        if (o.sx == null || first || Math.hypot(x - o.sx, z - o.sz) > 30) { o.sx = x; o.sz = z; } else { const far = Math.hypot(x - o.sx, z - o.sz), k2 = far < 1e-4 ? 1 : Math.min(1, dt * 6, 12 * dt / far); o.sx = lerp(o.sx, x, k2); o.sz = lerp(o.sz, z, k2); }   // at a run, no faster
+        x = o.sx; z = o.sz;
+      }
       const dying = m.killR != null && g >= m.killR, fled = m.kill == null && g >= m.endR, k = dying ? g - m.killR : fled ? g - m.endR : 0;
       if (!dying && !fled) alive.push({ m, o, p: [x, z] });
       // coming in: they run up from further out
@@ -1440,8 +1507,16 @@ export async function openReplay(d, ctx) {
         const pts = world.mates[hr.name], i = lowerBound(pts, t, p => p.t);
         if (Math.min(i > 0 ? t - pts[i - 1].t : 1e12, i < pts.length ? pts[i].t - t : 1e12) < 5 * 60000) { [x, z] = at(pts, t); real = true; }
       }
+      const hp = PL && here ? stood(PL.heroes.get(hr.name), 5000) : null;
+      if (hp) { x = hp[0]; z = hp[1]; real = true; }
       const down = isDown(hr);
       const fight = hr.foe && alive.find(a => a.m === hr.foe) || (alive.length ? nearest(lead.x, lead.z) : null);
+      if (hp) {                                                    // figures are wider than a yard: not inside the monster, nor inside each other
+        const out = (px, pz, min) => { let ax = x - px, az = z - pz, l = Math.hypot(ax, az); if (l >= min) return; if (l < 0.05) { ax = Math.sin(hp[2] + Math.PI + hr.i); az = Math.cos(hp[2] + Math.PI + hr.i); l = 1; } x = px + ax / l * min; z = pz + az / l * min; };
+        for (const a of alive) out(a.p[0], a.p[1], a.m.boss ? 2.6 : 1.3);
+        for (const q of apart) out(q[0], q[1], 0.85);
+        apart.push([x, z]);
+      }
       if (!real) {
         const k = sc.kind === "field" ? ++order : order++;
         const [sx, sf] = slot(k); x = lead.x + right.x * sx + dir.x * sf; z = lead.z + right.z * sx + dir.z * sf;
@@ -1459,13 +1534,16 @@ export async function openReplay(d, ctx) {
       if (hr.mount) { hr.mountG.visible = aloft; if (aloft) { hr.mount.flap(now / 1000 + hr.i); hr.mountG.rotation.y = hr.face; hr.mountG.position.y = 0.35; for (const mt of hr.mount.mats) mt.opacity = hr.shown; } }
       hr.ring.visible = hr.shadow.visible = hr.alt < 0.3;
       const moved = Math.hypot(x - hr.g.position.x, z - hr.g.position.z);
-      if (first || moved > 6) hr.g.position.set(x, 0, z);
-      else hr.g.position.set(lerp(hr.g.position.x, x, Math.min(1, dt * 8)), 0, lerp(hr.g.position.z, z, Math.min(1, dt * 8)));
+      // going over to where they really stood, and back again afterwards, is walked, not jumped
+      if (first) hr.blend = 0; else if (!!hp !== hr.stood) hr.blend = 1.5; else hr.blend = Math.max(0, (hr.blend || 0) - dt);
+      hr.stood = !!hp;
+      if (first || (moved > 6 && !hp && !hr.blend)) hr.g.position.set(x, 0, z);
+      else { const k8 = Math.min(1, dt * 8, hp || hr.blend ? 14 * dt / Math.max(moved, 1e-4) : 1); hr.g.position.set(lerp(hr.g.position.x, x, k8), 0, lerp(hr.g.position.z, z, k8)); }
       const gy = ground(hr.g.position.x, hr.g.position.z);           // aloft, the height follows the land only slowly: no bobbing
       hr.sky = aloft ? (hr.sky == null || first ? gy + 15 : lerp(hr.sky, gy + 15, Math.min(1, dt * 0.45))) : null;
       hr.g.position.y = aloft ? lerp(gy, hr.sky, hr.alt) : gy;
       const step = Math.hypot(hr.g.position.x - hr.last.x, hr.g.position.z - hr.last.z);
-      const want = fight && !down ? Math.atan2(fight.p[0] - hr.g.position.x, fight.p[1] - hr.g.position.z) : step > 0.01 ? Math.atan2(hr.g.position.x - hr.last.x, hr.g.position.z - hr.last.z) : hr.face;
+      const want = hp && !down ? hp[2] : fight && !down ? Math.atan2(fight.p[0] - hr.g.position.x, fight.p[1] - hr.g.position.z) : step > 0.01 ? Math.atan2(hr.g.position.x - hr.last.x, hr.g.position.z - hr.last.z) : hr.face;
       hr.face = first ? want : angLerp(hr.face, want, Math.min(1, dt * 10));
       hr.last.copy(hr.g.position);
       const walking = step / Math.max(dt, 0.001) > 0.6 && !down && !aloft;
@@ -1485,10 +1563,11 @@ export async function openReplay(d, ctx) {
       hr.ring.material.opacity = (down ? 0.15 : hr.owner ? 0.95 : 0.6) * hr.shown * (chase ? 0.6 : 1);
       hr.label.material.opacity = (down ? 0.5 : 1) * hr.shown;
       if (hr.pet) {
-        const pa = fight && !down ? [fight.p[0] + Math.sin(hr.face + 2.2) * 1.4, fight.p[1] + Math.cos(hr.face + 2.2) * 1.4] : [hr.g.position.x + right.x * 1.1 - dir.x * 0.4, hr.g.position.z + right.z * 1.1 - dir.z * 0.4];
+        const pp = PL && here ? stood(PL.pets.get(hr.name), 5000) : null;
+        const pa = pp ? pp : fight && !down ? [fight.p[0] + Math.sin(hr.face + 2.2) * 1.4, fight.p[1] + Math.cos(hr.face + 2.2) * 1.4] : [hr.g.position.x + right.x * 1.1 - dir.x * 0.4, hr.g.position.z + right.z * 1.1 - dir.z * 0.4];
         hr.pet.position.set(lerp(hr.pet.position.x, pa[0], first ? 1 : Math.min(1, dt * 6)), 0, lerp(hr.pet.position.z, pa[1], first ? 1 : Math.min(1, dt * 6)));
         hr.pet.position.y = ground(hr.pet.position.x, hr.pet.position.z); if (aloft) hr.pet.visible = false;
-        hr.pet.rotation.y = fight ? Math.atan2(fight.p[0] - hr.pet.position.x, fight.p[1] - hr.pet.position.z) : hr.face;
+        hr.pet.rotation.y = pp ? pp[2] : fight ? Math.atan2(fight.p[0] - hr.pet.position.x, fight.p[1] - hr.pet.position.z) : hr.face;
       }
       if (playing && fight && !fight.m.logged && !down && here && !hr.act) {
         hr.charge += dt * (0.6 + (M.hasMeter ? M.fury(hr.name, t) : 0.5) * 2.2) * Math.min(2, +speed.value);
