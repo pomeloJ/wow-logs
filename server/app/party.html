@@ -160,6 +160,10 @@ table.cmp td.down { background: color-mix(in srgb, #b5404f calc(var(--tint) * 1%
 table.cmp td.thin { color: var(--muted); } table.cmp tr.pickable { cursor: pointer; } table.cmp tr.pickable:hover td, table.cmp tr.pickable:hover th { background: var(--accent-soft); }
 table.cmp thead th.sort { cursor: pointer; text-decoration: underline dotted; } table.cmp td.l { text-align: left; }
 .badge { display: inline-block; font-size: 11px; padding: 0 6px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); margin-left: 6px; vertical-align: middle; }
+.pick-two { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+.pick-two label { display: flex; align-items: center; gap: 8px; flex: 1 1 280px; min-width: 0; }
+.pick-two label .small { margin: 0; white-space: nowrap; }
+.pick-two select { flex: 1 1 auto; min-width: 0; width: auto; margin: 0; }
 html { scroll-behavior: smooth; }
 .grid > section { scroll-margin-top: 54px; }
 .nav { position: sticky; top: 0; z-index: 20; display: flex; gap: 6px; overflow-x: auto; padding: 8px 16px; margin: 0 -16px 12px;
@@ -1256,13 +1260,128 @@ function guardCard(R, P) {
     el("div", { class: "small", text: "敵人對每個隊員出手的結果。「被致命」「被碾壓」是佔打中次數的比例，其餘佔被攻擊次數。" + STAR }));
 }
 
-function healCard2(R, P) {
+// Healing per ability, for the whole run or one fight, and one fight set beside another: the
+// fights are the boss fights and every fight the threat readings saw (an enemy the recorder
+// targeted), each a stretch of time the server sums the combat log over.
+function healCard2(R, P, d) {
   if (!R.heals.length) return null;
+  const spans = [{ label: "整場", start: null, end: null, seconds: d.meter.fight_seconds || null, heals: R.heals }];
+  const groups = [["首領戰", []], ["戰鬥", []]];
+  for (const e of d.encounters) {
+    const end = new Date(e.timestamp).getTime() + 2000;
+    groups[0][1].push({ label: `${hm(e.timestamp)}　${e.name}`, start: end - (e.duration || 30) * 1000 - 6000, end, seconds: e.duration || null });
+  }
+  const A = el("select", { "aria-label": "範圍" }), B = el("select", { "aria-label": "比較" });
+  const options = (sel, none) => {
+    const was = sel.value;
+    sel.replaceChildren(...(none ? [el("option", { value: "", text: "不比較" })] : []), el("option", { value: "0", text: "整場" }));
+    let i = 1;
+    for (const [name, list] of groups) if (list.length) sel.append(el("optgroup", { label: name }, ...list.map(s => el("option", { value: String(i++), text: s.label }))));
+    if ([...sel.options].some(o => o.value === was)) sel.value = was;
+  };
+  const all = () => [spans[0], ...groups.flatMap(g => g[1])];
+  const fill = () => { options(A, false); options(B, true); };
+  fill();
+  // every pull the threat readings saw, oldest first, added once they arrive: enemies fought at
+  // the same time (their fights overlap, or follow within 3 seconds) are one pull
+  early.aggro.then(X => {
+    const seen = (X.fights || []).filter(f => f.started && f.duration > 0)
+      .map(f => { const t = new Date(f.started).getTime(); return { from: t, to: t + f.duration * 1000, name: !f.mob_name ? "看不到名字的目標" : f.mob_name + (f.mob_guessed ? "？" : "") }; })
+      .sort((a, b) => a.from - b.from);
+    const pulls = [];
+    for (const f of seen) {
+      const last = pulls[pulls.length - 1];
+      if (last && f.from <= last.to + 3000) { last.to = Math.max(last.to, f.to); last.names.push(f.name); }
+      else pulls.push({ from: f.from, to: f.to, names: [f.name] });
+    }
+    groups[1][1].push(...pulls.filter(p => p.to - p.from >= 5000).map(p => {
+      const counts = new Map(); for (const n of p.names) counts.set(n, (counts.get(n) || 0) + 1);
+      const who = [...counts].sort((x, y) => y[1] - x[1]).map(([n, c]) => c > 1 ? `${n}×${c}` : n);
+      const seconds = (p.to - p.from) / 1000;
+      return { label: `${hm(new Date(p.from).toISOString())}　${who.slice(0, 3).join("、")}${who.length > 3 ? " 等" : ""}　${Math.round(seconds)} 秒`,
+        start: p.from - 1000, end: p.to + 1000, seconds };
+    }));
+    fill();
+  }).catch(() => {});
+  const asked = new Map();
+  const heals = s => s.heals ? Promise.resolve(s.heals) : (asked.get(s) || asked.set(s, fetch(`${API}/heals?start=${Math.round(s.start)}&end=${Math.round(s.end)}`)
+    .then(r => r.ok ? r.json() : Promise.reject(new Error("HTTP " + r.status))).then(x => x.heals)).get(s));
+  const body = el("div");
+  const pctOf = h => h.overheal == null ? "—" : (h.overheal * 100).toFixed(1) + "%";
+  const perSec = (v, s) => s ? v / s : null;
+  let mine = 0;
+  const show = async () => {
+    const n = ++mine, a = all()[A.value], b = B.value === "" ? null : all()[B.value];
+    body.replaceChildren(el("div", { class: "small", text: "讀取中…" }));
+    let ha, hb;
+    try { [ha, hb] = await Promise.all([heals(a), b ? heals(b) : null]); }
+    catch (e) { if (n === mine) body.replaceChildren(el("div", { class: "small", text: "讀不到這段的治療：" + e.message })); return; }
+    if (n !== mine) return;
+    // each healer's total first, then their abilities
+    const total = list => { const by = new Map();
+      for (const h of list) { const t = by.get(h.who) || by.set(h.who, { who: h.who, healing: 0, gross: 0, count: 0 }).get(h.who);
+        t.healing += h.healing; t.count += h.count; t.gross += h.overheal == null ? h.healing : h.healing / Math.max(1e-9, 1 - h.overheal); }
+      return by; };
+    if (!b) {
+      if (!ha.length) { body.replaceChildren(el("div", { class: "small", text: "這段時間沒有治療。" })); return; }
+      const sums = total(ha);
+      const rows = [];
+      for (const t of [...sums.values()].sort((x, y) => y.healing - x.healing)) {
+        rows.push(el("tr", { style: "font-weight:700" }, whoCell(P, t.who), el("td", { class: "l", text: "合計" }), el("td", { text: t.count.toLocaleString() }),
+          el("td", { text: t.healing.toLocaleString() }), el("td", { text: num(perSec(t.healing, a.seconds) && +perSec(t.healing, a.seconds).toFixed(1)) }),
+          el("td", { text: "" }), el("td", { text: "" }), el("td", { text: t.gross ? ((1 - t.healing / t.gross) * 100).toFixed(1) + "%" : "—" }), el("td", { text: "" })));
+        for (const h of ha.filter(h => h.who === t.who)) rows.push(el("tr", null, whoCell(P, h.who), el("td", { class: "l", text: h.spell + (h.periodic ? "（持續）" : "") }),
+          el("td", { text: h.count.toLocaleString() }), el("td", { text: h.healing.toLocaleString() }), el("td", { text: num(perSec(h.healing, a.seconds) && +perSec(h.healing, a.seconds).toFixed(1)) }),
+          el("td", { text: num(h.avg) }), el("td", { text: num(h.max) }), el("td", { text: pctOf(h) }), h.crit ? rateCell(h.crit) : el("td", { text: "不適用" })));
+      }
+      body.replaceChildren(table(["誰", "技能", "次數", "有效治療", "每秒治療", "平均", "最大", "過量治療", "致命率"], rows));
+      return;
+    }
+    // two stretches side by side: A → B, with the change in healing per second (so a long fight
+    // and a short one compare fairly) coloured
+    const key = h => h.who + "|" + h.spell + "|" + (h.periodic ? 1 : 0);
+    const ma = new Map(ha.map(h => [key(h), h])), mb = new Map(hb.map(h => [key(h), h]));
+    const sa = total(ha), sb = total(hb);
+    const two = (x, y, fmt) => el("td", null, fmt(x), el("small", { text: "→ " + fmt(y) }));
+    const fmtN = v => v == null ? "—" : (+v.toFixed(1)).toLocaleString();
+    const change = (x, y) => {
+      if (x == null || y == null) return el("td", { text: "—" });
+      if (!x) return el("td", { class: y ? "thin" : "", text: y ? "新增" : "—" });
+      if (!y) return el("td", { class: "thin", text: "沒用到" });
+      const c = (y - x) / x;
+      return el("td", { class: c > 0.05 ? "up" : c < -0.05 ? "down" : "", style: `--tint:${Math.min(45, Math.round(Math.abs(c) * 60))}`, text: (c > 0 ? "+" : "") + (c * 100).toFixed(0) + "%" });
+    };
+    const over = t => t && t.gross ? 1 - t.healing / t.gross : null;
+    const fmtP = v => v == null ? "—" : (v * 100).toFixed(1) + "%";
+    const rows = [];
+    const whos = [...new Set([...sa.keys(), ...sb.keys()])].sort((x, y) => ((sb.get(y) || sa.get(y)).healing) - ((sb.get(x) || sa.get(x)).healing));
+    for (const w of whos) {
+      const x = sa.get(w), y = sb.get(w);
+      rows.push(el("tr", { style: "font-weight:700" }, whoCell(P, w), el("td", { class: "l", text: "合計" }),
+        two(x && x.count, y && y.count, v => v == null ? "—" : v.toLocaleString()), two(x && x.healing, y && y.healing, v => v == null ? "—" : v.toLocaleString()),
+        two(x && perSec(x.healing, a.seconds), y && perSec(y.healing, b.seconds), fmtN), change(x ? perSec(x.healing, a.seconds) || 0 : 0, y ? perSec(y.healing, b.seconds) || 0 : 0),
+        two(over(x), over(y), fmtP), el("td", { text: "" })));
+      const keys = [...new Set([...ha, ...hb].filter(h => h.who === w).map(key))]
+        .sort((k1, k2) => ((mb.get(k2) || ma.get(k2)).healing) - ((mb.get(k1) || ma.get(k1)).healing));
+      for (const k of keys) {
+        const p = ma.get(k), q = mb.get(k), h = q || p;
+        rows.push(el("tr", null, whoCell(P, w), el("td", { class: "l", text: h.spell + (h.periodic ? "（持續）" : "") }),
+          two(p && p.count, q && q.count, v => v == null ? "—" : v.toLocaleString()), two(p && p.healing, q && q.healing, v => v == null ? "—" : v.toLocaleString()),
+          two(p && perSec(p.healing, a.seconds), q && perSec(q.healing, b.seconds), fmtN), change(p ? perSec(p.healing, a.seconds) || 0 : 0, q ? perSec(q.healing, b.seconds) || 0 : 0),
+          two(p && p.overheal, q && q.overheal, fmtP),
+          two(p && p.crit, q && q.crit, c => c && c.of ? c.pct.toFixed(1) + "%" + (c.of < 30 ? "＊" : "") : h.periodic ? "不適用" : "—")));
+      }
+    }
+    body.replaceChildren(el("div", { class: "small", text: `上面是「${a.label.replace("　", " ")}」${a.seconds ? `（${Math.round(a.seconds)} 秒）` : ""}，→ 後面是「${b.label.replace("　", " ")}」${b.seconds ? `（${Math.round(b.seconds)} 秒）` : ""}。` }),
+      table(["誰", "技能", "次數", "有效治療", "每秒治療", "每秒變化", "過量治療", "致命率"], rows));
+  };
+  A.addEventListener("change", show);
+  B.addEventListener("change", show);
+  show();
   return el("section", { class: "card c-full" }, el("h2", { text: "治療分析" }),
-    table(["誰", "技能", "次數", "有效治療", "平均", "最大", "過量治療", "致命率"], R.heals.map(h => el("tr", null, whoCell(P, h.who), el("td", { class: "l", text: h.spell + (h.periodic ? "（持續）" : "") }),
-      el("td", { text: h.count.toLocaleString() }), el("td", { text: h.healing.toLocaleString() }), el("td", { text: num(h.avg) }), el("td", { text: num(h.max) }),
-      el("td", { text: h.overheal == null ? "—" : (h.overheal * 100).toFixed(1) + "%" }), h.crit ? rateCell(h.crit) : el("td", { text: "不適用" })))),
-    el("div", { class: "small", text: "過量治療是補到滿血之後浪費掉的比例。持續治療的每一跳算一次，不會致命。" }));
+    el("div", { class: "pick pick-two" }, el("label", null, el("span", { class: "small", text: "範圍" }), A), el("label", null, el("span", { class: "small", text: "和這場比較" }), B)), body,
+    el("div", { class: "small", text: "過量治療是補到滿血之後浪費掉的比例。持續治療的每一跳算一次，不會致命。每秒治療是有效治療除以那段戰鬥的長度（整場用戰鬥中的時間），長短不同的戰鬥用它比較才公平。"
+      + `戰鬥清單裡的「首領戰」來自首領紀錄，「戰鬥」是 ${N(d.owner.name)} 選取過的每一隻怪；同一段時間裡的治療都會算進去，包括補給打別隻怪的人。` + STAR }));
 }
 
 function activityCard(R, P) {
@@ -1453,7 +1572,7 @@ function render(d) {
   place();
   // The research cards need their own, heavier, numbers: fetched once the page is up.
   if ((d.skills || []).length) early.research.then(R => {
-    const more = [["治療", healCard2(R, P), "a"], ["活躍", activityCard(R, P), "a"],
+    const more = [["治療", healCard2(R, P, d), "a"], ["活躍", activityCard(R, P), "a"],
       ["防禦", defenceCard(R, P), "r"], ["怪物", npcCard(R), "r"], ["跨目標", acrossCard(d, P), "r"], ["等級差", gapCard(R), "r"], ["持續傷害", dotCard(R, P), "r"], ["隊員防禦", guardCard(R, P), "r"],
       ["增益", buffCard(R, P), "r"], ["減益", debuffCard(R, P), "r"], ["寵物", petFightCard(R, P), "r"], ["射擊", shotCard(R, P), "r"], ["資源", costCard(R, P), "r"]].filter(([, card]) => card);
     parts.push(...more);

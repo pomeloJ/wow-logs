@@ -367,6 +367,10 @@ def test_research_on_targets_pets_and_costs(client):
     assert (me_guard["dodge"]["n"], me_guard["block"]["n"], me_guard["crit"]["n"], me_guard["hit"]["pct"]) == (1, 1, 1, 75.0)
     touch, rejuv = r["heals"]
     assert (touch["spell"], touch["healing"], touch["overheal"], touch["crit"]["n"], rejuv["periodic"], rejuv["crit"]) == ("治療之觸", 70, 0.3, 1, True, None)
+    # the healing of one stretch alone, to set fights side by side: only the touch falls in it
+    part = client.get(f"/api/v1/shared/party/{tok}/heals?start={t + 2900}&end={t + 3100}").json()
+    assert [h["spell"] for h in part["heals"]] == ["治療之觸"] and (part["start"], part["end"]) == (t + 2900, t + 3100)
+    assert len(client.get(f"/api/v1/shared/party/{tok}/heals").json()["heals"]) == 2
     busy = {x["who"]: x for x in r["activity"]}
     assert busy["波波"]["share"] == 1.0 and busy["小德"]["active_seconds"] == 5 and busy["小德"]["active_dps"] == round((40 + 30 + 90 + 60 + 26) / 5, 1)
     cost, = r["casts"]

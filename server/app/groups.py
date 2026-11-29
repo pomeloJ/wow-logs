@@ -781,6 +781,14 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
                     "guard": combat.guard(conn, cid, a, b, me),
                     "heals": combat.heals(conn, cid, a, b, me), "activity": combat.activity(conn, cid, a, b, me)}
 
+    @app.get("/api/v1/shared/party/{token}/heals")
+    def shared_heals(token: str, start: Optional[int] = None, end: Optional[int] = None):
+        """For the session's page: each healing ability within a stretch of the session (ms), to
+        set one fight beside another."""
+        with db() as conn:
+            cid, a, b, me = window(conn, token, start, end)
+            return {"heals": combat.heals(conn, cid, a, b, me), "start": a, "end": b}
+
     @app.get("/api/v1/shared/party/{token}/across")
     def shared_across(token: str, who: str, spell: str, pet: bool = False):
         """For the session's page: one member's ability against each kind of enemy."""
