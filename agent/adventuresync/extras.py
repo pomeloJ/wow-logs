@@ -257,6 +257,29 @@ def amount_index(fields: List[str], start: int) -> Optional[int]:
     return None
 
 
+INSTANCED = re.compile(r"^(?:Creature|Vehicle|GameObject)-\d+-\d+-(\d+)-")
+
+
+def place(f: List[str], start: int) -> List[Any]:
+    """Where the unit the advanced block describes stood: [its id, x, y, facing, map, instance].
+    The game writes world coordinates (x = north, y = west, in yards) even inside dungeons,
+    where the map id is 0; the game's own map (0 Eastern Kingdoms, 1 Kalimdor, 48 Blackfathom
+    Deeps) is read from a creature's id on the line (not a pet's: a pet keeps the id it was summoned with). All None without the block."""
+    if start < 0 or start >= len(f) or not GUIDISH.match(f[start]) or f[start].startswith("0000"):
+        return [None] * 6
+    for i in range(start + 8, min(start + 22, len(f) - 4)):
+        if _is_float(f[i]) and _is_float(f[i + 1]) and f[i + 2].lstrip("-").isdigit() \
+                and _is_float(f[i + 3]) and f[i + 4].lstrip("-").isdigit():
+            inst = None
+            for g in (f[start], f[1], f[5] if len(f) > 5 else ""):
+                m = INSTANCED.match(g)
+                if m:
+                    inst = int(m.group(1))
+                    break
+            return [f[start], float(f[i]), float(f[i + 1]), float(f[i + 3]), int(f[i + 2]), inst]
+    return [None] * 6
+
+
 def _num(v: str) -> Optional[float]:
     try:
         return float(v)
@@ -303,6 +326,7 @@ class Meter:
         self.rows: Optional[List[List[Any]]] = None
         self.cuts: List[Tuple[int, str]] = []                        # (row index, character) where whose log it is changed
         self.pos = 0
+        self.inst: Optional[int] = None      # the game's map last read from a creature while inside
         self.starts: Dict[Any, float] = {}                           # casts under way: (caster, ability) -> began
         # finished minutes not sent yet (kept while it is still unknown whose log this is)
         self.done: List[Tuple[int, Dict[str, float], Dict[str, float]]] = [tuple(x) for x in state.get("done") or []]
@@ -390,7 +414,21 @@ class Meter:
                 unit[:4] = [hp, top, armor, level]
             elif f[start] == f[1]:
                 unit[4] = ap
-        self.rows.append(row + unit + [f[enemy] if GUIDISH.match(f[enemy]) else None])
+        self.rows.append(row + unit + [f[enemy] if GUIDISH.match(f[enemy]) else None] + self._place(f, start))
+
+    def _place(self, f: List[str], start: int) -> List[Any]:
+        """place(), with the dungeon carried over to lines inside it that name no creature
+        (players and pets only): the UI map stays 0 until the group is outside again."""
+        p = place(f, start)
+        if p[0] is None:
+            return p
+        if p[4] != 0:
+            self.inst = None
+        elif p[5] is not None:
+            self.inst = p[5]
+        elif self.inst is not None:
+            p[5] = self.inst
+        return p
 
     def _cast(self, epoch: float, f: List[str], who: str, pet: bool) -> None:
         """A finished cast as a row: what it was aimed at and what it cost."""
@@ -402,7 +440,7 @@ class Meter:
         self.rows.append([self.pos, round(epoch * 1000), "cast", who, int(pet), f[2], f[6] if f[6] != "nil" else None,
                           int(npc.group(1)) if npc else None, int(f[9]) if f[9].isdigit() else 0, f[10],
                           int(f[11], 16) if f[11].startswith("0x") else None, f[22],     # kind of power spent
-                          _num(f[25]), took, *[None] * 13, f[5] if npc else None])
+                          _num(f[25]), took, *[None] * 13, f[5] if npc else None, *self._place(f, 12)])
 
     def _note(self, epoch: float, f: List[str], way: str, who: str, pet: bool, kind: Optional[str] = None,
               other: Optional[str] = None, stacks: Optional[int] = None) -> None:
@@ -415,7 +453,7 @@ class Meter:
         self.rows.append([self.pos, round(epoch * 1000), way, who, int(pet), f[2] if aura and f[2] != "nil" else f[6],
                           other, int(npc.group(1)) if npc else None,
                           int(f[9]) if aura and f[9].isdigit() else None, f[10] if aura else None, None, kind,
-                          stacks, *[None] * 8, f[12] if aura and len(f) > 12 else None, *[None] * 5, f[5]])
+                          stacks, *[None] * 8, f[12] if aura and len(f) > 12 else None, *[None] * 5, f[5], *[None] * 6])
 
     def _became(self, guid: str) -> None:
         """The log is someone else's from here on. The game keeps writing the same file when

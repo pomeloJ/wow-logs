@@ -366,7 +366,7 @@ def test_every_hit_miss_and_heal_is_sent_as_a_row(tmp_path):
     assert (character, source, len(rows)) == (ME, "WoWCombatLog.txt", 11)
     names = ("pos", "ts", "way", "who", "pet", "unit", "enemy", "npc_id", "spell_id", "spell", "school", "kind",
              "amount", "raw", "overkill", "resisted", "blocked", "absorbed", "crit", "glancing", "crushing", "miss",
-             "t_hp", "t_maxhp", "t_armor", "t_level", "s_ap", "guid")
+             "t_hp", "t_maxhp", "t_armor", "t_level", "s_ap", "guid", "p_guid", "x", "y", "facing", "map_id", "inst")
     shot, swing, dodge, resist, taken, heal, bitten, cast, sting, mark, died = [dict(zip(names, r)) for r in sorted(rows, key=lambda r: (r[2] in ("aura", "death"), r[0]))]
     assert cast["raw"] == 500                                          # half a second from start to finish
     assert (sting["way"], sting["who"], sting["spell"], sting["kind"], sting["miss"], sting["enemy"], sting["guid"]) == \
@@ -386,6 +386,12 @@ def test_every_hit_miss_and_heal_is_sent_as_a_row(tmp_path):
     assert (swing["who"], swing["spell"], swing["kind"], swing["amount"], swing["raw"], swing["crit"], swing["glancing"]) == \
         ("", "近戰", "swing", 52, 69, 0, 1)
     assert swing["s_ap"] == 354 and swing["t_armor"] is None          # that line describes the attacker
+    # where the unit the line describes stood: world yards even inside a dungeon (map 0), the
+    # game's own map read from a creature's id
+    assert (shot["p_guid"], shot["x"], shot["y"], shot["facing"], shot["map_id"], shot["inst"]) == (mob, 2558.76, -1215.10, 0.3656, 1440, 0)
+    assert (swing["p_guid"], swing["x"], swing["y"], swing["map_id"]) == (ME, -42.59, 209.80, 0)
+    assert (cast["p_guid"], cast["x"], cast["map_id"]) == ("Player-1-00AAAAAA", -568.27, 1414)
+    assert dodge["p_guid"] is None and dodge["x"] is None and sting["x"] is None and died["x"] is None
     assert (dodge["miss"], dodge["amount"], dodge["spell"], dodge["way"]) == ("DODGE", 0, "近戰", "out")
     assert (resist["way"], resist["who"], resist["enemy"], resist["miss"], resist["spell"]) == ("in", "", "雷鱗巫師", "RESIST", "閃電箭")
     assert (taken["way"], taken["who"], taken["enemy"], taken["amount"], taken["blocked"]) == ("in", "小鈴", "雷鱗巫師", 36, 5)
@@ -524,3 +530,15 @@ def test_aura_stacks_and_broken_auras_are_sent(tmp_path):
     assert auras == [("", "破甲攻擊", "APPLIED", None, "DEBUFF", None), ("", "破甲攻擊", "APPLIED_DOSE", 2, "DEBUFF", None),
                      ("", "破甲攻擊", "REMOVED_DOSE", 1, "DEBUFF", None), ("", "休眠", "APPLIED", None, "DEBUFF", "雷鱗巫師"),
                      ("小鈴", "休眠", "REMOVED", None, "DEBUFF", "雷鱗巫師")]       # broken by a shot: it ends there
+
+
+def test_a_dungeon_is_carried_over_to_lines_naming_no_creature():
+    # inside a dungeon the UI map is 0; the game's map (48) is only on a creature's id
+    m = extras.Meter()
+    block = lambda guid, x, ui: [guid, "0000000000000000"] + ["1"] * 12 + [x, "10.00", str(ui), "1.0000", "20"]  # noqa: E731
+    line = lambda src, dst, guid, x, ui: ["SWING_DAMAGE", src, "a", "0x0", "0x0", dst, "b", "0x0", "0x0"] + block(guid, x, ui) + ["5"]  # noqa: E731
+    mob, me, pet = "Creature-0-1-48-1-4821-000A", "Player-1-0000ABCD", "Pet-0-1-48-1-165-000B"
+    assert m._place(line(me, mob, me, "-255.68", 0), 9)[5] == 48
+    assert m._place(line(me, pet, me, "-250.00", 0), 9)[4:] == [0, 48]          # players only: still inside
+    assert m._place(line(pet, me, pet, "4254.00", 1414), 9)[4:] == [1414, None]  # outside: a pet's id says nothing
+    assert m._place(line(me, pet, me, "-250.00", 0), 9)[5] is None

@@ -12,7 +12,13 @@ from pydantic import BaseModel, Field
 
 COLUMNS = ("pos", "ts", "way", "who", "pet", "unit", "enemy", "npc_id", "spell_id", "spell", "school", "kind",
            "amount", "raw", "overkill", "resisted", "blocked", "absorbed", "crit", "glancing", "crushing", "miss",
-           "t_hp", "t_maxhp", "t_armor", "t_level", "s_ap", "guid")
+           "t_hp", "t_maxhp", "t_armor", "t_level", "s_ap", "guid",
+           # where a unit on the line stood (the one the game's advanced block describes, p_guid):
+           # world yards, x north and y west, facing in radians, the UI map (0 inside dungeons) and
+           # the game's own map read from a creature's or pet's id (0 Eastern Kingdoms, 1 Kalimdor,
+           # 48 Blackfathom Deeps), so a dungeon's positions can be told apart from another's
+           "p_guid", "x", "y", "facing", "map_id", "inst")
+POSITION = ("p_guid", "x", "y", "facing", "map_id", "inst")
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS combat_hits (
     source TEXT NOT NULL, pos INTEGER NOT NULL, character_id TEXT NOT NULL, ts INTEGER NOT NULL,
@@ -20,6 +26,7 @@ CREATE TABLE IF NOT EXISTS combat_hits (
     spell_id INTEGER, spell TEXT, school INTEGER, kind TEXT, amount REAL, raw REAL, overkill REAL,
     resisted REAL, blocked REAL, absorbed REAL, crit INTEGER, glancing INTEGER, crushing INTEGER, miss TEXT,
     t_hp REAL, t_maxhp REAL, t_armor REAL, t_level REAL, s_ap REAL, guid TEXT,
+    p_guid TEXT, x REAL, y REAL, facing REAL, map_id INTEGER, inst INTEGER,
     PRIMARY KEY (character_id, source, pos));
 CREATE INDEX IF NOT EXISTS ix_hits_time ON combat_hits(character_id, ts);
 -- Full names of the players seen in a character's combat log ("亞克-斯迪-PvP-KR" -> "亞克 斯迪"),
@@ -675,8 +682,11 @@ def heals(conn, character_id: str, start_ms: int, end_ms: int, me: str) -> List[
 def register(app, db, can_write, claim=lambda writer, character_id: None) -> None:
     with db() as conn:
         conn.executescript(SCHEMA)
-        if "guid" not in [r["name"] for r in conn.execute("PRAGMA table_info(combat_hits)")]:
-            conn.execute("ALTER TABLE combat_hits ADD COLUMN guid TEXT")      # tables made before it existed
+        have = [r["name"] for r in conn.execute("PRAGMA table_info(combat_hits)")]
+        for col, kind in (("guid", "TEXT"), ("p_guid", "TEXT"), ("x", "REAL"), ("y", "REAL"), ("facing", "REAL"),
+                          ("map_id", "INTEGER"), ("inst", "INTEGER")):
+            if col not in have:
+                conn.execute(f"ALTER TABLE combat_hits ADD COLUMN {col} {kind}")     # tables made before it existed
         if not conn.execute("SELECT 1 FROM player_names LIMIT 1").fetchone():
             for r in conn.execute("SELECT DISTINCT character_id, unit FROM combat_hits WHERE unit LIKE '%-%-%-%'").fetchall():
                 note_names(conn, r["character_id"], [r["unit"]])      # the rows from before the table
@@ -688,8 +698,9 @@ def register(app, db, can_write, claim=lambda writer, character_id: None) -> Non
         claim(writer, batch.character_id)
         clean = []
         for row in batch.rows:
-            if len(row) == len(COLUMNS) - 1:
-                row = row + [None]                   # an agent from before the last column was added
+            short = len(COLUMNS) - len(row)
+            if short in (len(POSITION), len(POSITION) + 1):
+                row = row + [None] * short           # an agent from before the positions (or the guid) were kept
             if len(row) != len(COLUMNS) or not isinstance(row[0], int) or not isinstance(row[1], int) \
                     or row[2] not in ("out", "in", "heal", "cast", "aura", "death") or not isinstance(row[3], str):
                 raise HTTPException(422, "bad row")

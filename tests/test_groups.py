@@ -382,6 +382,16 @@ def test_research_on_targets_pets_and_costs(client):
     assert (ac[0]["enemy"], ac[0]["n"], ac[0]["armor"], ac[0]["reduced"]) == ("迪菲亞盜賊", 25, 400, 0.15) and ac[0]["ci"][0] < ac[0]["avg"] < ac[0]["ci"][1]
     db = client.get("/api/v1/combat/npcs?character_id=c1", headers=READ).json()["items"]
     assert db[0]["name"] == "迪菲亞盜賊" and client.get("/api/v1/combat/npcs?character_id=c1").status_code == 401
+    # an agent that keeps where the unit stood: world yards, the UI map (0 inside a dungeon), the game's map
+    placed = row("out", "", "swing", "近戰", 1, 2600) + ["Creature-0-1-48-1-589-AAA", -800.84, -90.56, 6.1988, 0, 48]
+    assert client.post("/api/v1/combat/hits", headers=AUTH, json={"character_id": "c1", "source": "l", "rows": [placed]}).status_code == 200
+    assert client.post("/api/v1/combat/hits", headers=AUTH, json={"character_id": "c1", "source": "l", "rows": [placed[:-1]]}).status_code == 422
+    dump = client.get(f"/api/v1/shared/party/{tok}/hits.json").json()
+    got = [dict(zip(dump["columns"], r)) for r in dump["rows"]]
+    where = next(x for x in got if x["ts"] == placed[1])
+    assert (where["p_guid"], where["x"], where["y"], where["facing"], where["map_id"], where["inst"]) == \
+        ("Creature-0-1-48-1-589-AAA", -800.84, -90.56, 6.1988, 0, 48)
+    assert next(x for x in got if x["ts"] == rows[0][1])["x"] is None        # rows from before: no position
 
 
 def test_fighting_alone_is_cut_into_sessions_with_the_same_pages_as_a_group(client):
