@@ -776,7 +776,7 @@ export async function openReplay(d, ctx) {
       const tr = S.terrain(o);
       const trees = S.scatter(tr, o), sg = S.sights(tr, o, o.biome || {});
       group.add(tr.group, trees, sg.group);
-      w.ground = tr.ground; w.terrain = tr; w.trees = trees; w.flames = sg.flames; w.lights = sg.lights; w.biome = o.biome || {}; w.air = w.biome.air || null;
+      w.ground = tr.ground; w.terrain = tr; w.trees = trees; w.flames = sg.flames; w.lights = sg.lights; w.biome = o.biome || {}; w.air = w.airBase = w.biome.air || null; w.mapped = !!o.sample; w.local = { snow: 0, water: 0, forest: 0 };
       if (w.biome.grass !== false) { w.grass = S.grass(tr, windTime); scene.add(w.grass.group); }
       w.outdoors = true;
       scene.background = null; sun.castShadow = true; torch.intensity = 0;
@@ -1219,7 +1219,16 @@ export async function openReplay(d, ctx) {
       const bio = world.biome, cv = bio.cavern;
       const fogC = cv ? new THREE.Color(cv.fog) : skyNow.horizon.clone().lerp(new THREE.Color(0x000000), skyNow.night * 0.3);
       if (bio.fog && !cv) fogC.lerp(new THREE.Color(bio.fog[0]).multiplyScalar(0.3 + skyNow.light * 0.55), bio.fog[1]);
-      const near = cv ? 14 : bio.near || 60, far = cv ? 120 : bio.near ? 230 : 330;
+      // what the map says is right here goes into the air: snow falls on the snow, mist by the water, fireflies in the woods at night
+      const loc = world.local;
+      if (world.mapped && !cv) {
+        const lb = world.terrain.info(cam.target.x, cam.target.z).b, kl = first ? 1 : Math.min(1, dt * 0.5);
+        loc.snow = lerp(loc.snow, lb.snow, kl); loc.water = lerp(loc.water, lb.water, kl); loc.forest = lerp(loc.forest, lb.forest, kl);
+        world.air = loc.snow > 0.45 ? TH.AIR.snow : loc.water > 0.3 ? TH.AIR.wisps : !world.airBase && loc.forest > 0.7 && skyNow.night > 0.5 ? TH.AIR.fireflies : world.airBase;
+        fogC.lerp(new THREE.Color(0xe6eef4).multiplyScalar(0.3 + skyNow.light * 0.6), loc.snow * 0.4).lerp(new THREE.Color(0x8fb0c8).multiplyScalar(0.3 + skyNow.light * 0.5), loc.water * 0.3);
+      }
+      const haze = world.mapped && !cv ? Math.max(loc.snow, loc.water * 0.7) : 0;
+      const near = cv ? 14 : lerp(bio.near || 60, 30, haze * 0.7), far = cv ? 120 : lerp(bio.near ? 230 : 330, 200, haze * 0.7);
       if (!scene.fog || !scene.fog.isFog) scene.fog = new THREE.Fog(fogC, near, far); else { scene.fog.color.copy(fogC); scene.fog.near = near; scene.fog.far = far; }
       if (cv) {                                                    // a city under a mountain: no sky, its own light
         sky.group.visible = false; scene.background = fogC;

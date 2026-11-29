@@ -115,22 +115,37 @@ export function imageSampler(img) {
   const W = 256, H = Math.round(256 * img.height / img.width);
   const c = document.createElement("canvas"); c.width = W; c.height = H;
   const x = c.getContext("2d", { willReadFrequently: true });
-  try { x.filter = "blur(2.5px)"; x.drawImage(img, 0, 0, W, H); var d = x.getImageData(0, 0, W, H).data; } catch (e) { return null; }
-  return (u, v) => {                                              // u, v in 0..1 over the whole map
+  let d, tex;
+  try {
+    x.drawImage(img, 0, 0, W, H); const raw = x.getImageData(0, 0, W, H).data, L = new Float32Array(W * H);
+    for (let k = 0; k < W * H; k++) L[k] = (0.3 * raw[k * 4] + 0.59 * raw[k * 4 + 1] + 0.11 * raw[k * 4 + 2]) / 255;
+    // how much the brightness varies in the 5 x 5 around each point, then smoothed
+    const sd = new Float32Array(W * H);
+    for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) { let s = 0, s2 = 0; for (let b = -2; b <= 2; b++) for (let a = -2; a <= 2; a++) { const v = L[clamp(j + b, 0, H - 1) * W + clamp(i + a, 0, W - 1)]; s += v; s2 += v * v; } sd[j * W + i] = Math.sqrt(Math.max(0, s2 / 25 - s * s / 625)); }
+    tex = new Float32Array(W * H);
+    for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) { let s = 0; for (let b = -2; b <= 2; b++) for (let a = -2; a <= 2; a++) s += sd[clamp(j + b, 0, H - 1) * W + clamp(i + a, 0, W - 1)]; tex[j * W + i] = s / 25; }
+    x.filter = "blur(2.5px)"; x.drawImage(img, 0, 0, W, H); d = x.getImageData(0, 0, W, H).data;
+  } catch (e) { return null; }
+  return (u, v) => {                                              // u, v in 0..1 over the whole map: [r, g, b, roughness]
     const fx = clamp(u, 0, 1) * (W - 1), fy = clamp(v, 0, 1) * (H - 1), i = Math.floor(fx), j = Math.floor(fy), a = fx - i, b = fy - j;
-    const px = (ii, jj) => { const o = (Math.min(H - 1, jj) * W + Math.min(W - 1, ii)) * 4; return [d[o] / 255, d[o + 1] / 255, d[o + 2] / 255]; };
+    const px = (ii, jj) => { const q = Math.min(H - 1, jj) * W + Math.min(W - 1, ii), o = q * 4; return [d[o] / 255, d[o + 1] / 255, d[o + 2] / 255, tex[q]]; };
     const p00 = px(i, j), p10 = px(i + 1, j), p01 = px(i, j + 1), p11 = px(i + 1, j + 1);
-    return [0, 1, 2].map(k => lerp(lerp(p00[k], p10[k], a), lerp(p01[k], p11[k], a), b));
+    return [0, 1, 2, 3].map(k => lerp(lerp(p00[k], p10[k], a), lerp(p01[k], p11[k], a), b));
   };
 }
 const segDist = (x, z, a, b) => { const dx = b[0] - a[0], dz = b[1] - a[1], l = dx * dx + dz * dz || 1; const t = clamp(((x - a[0]) * dx + (z - a[1]) * dz) / l, 0, 1); return Math.hypot(x - a[0] - dx * t, z - a[1] - dz * t); };
 
-// What the ground is like at a map colour: water, snow, forest, dry or grass.
+// What the ground is like where the map is this colour: water, snow, forest (green lowland), mount (drawn
+// ridges), dry (little grows). The maps are drawn on parchment, everything yellow-brown, so a colour is read
+// against the paper: greener than it is lowland, grey-blue is water, pale is snow, a ridged drawing is mountain.
 function biome(rgb) {
-  if (!rgb) return { water: 0, snow: 0, forest: 0.45, dry: 0 };
-  const [r, g, b] = rgb, lum = 0.3 * r + 0.59 * g + 0.11 * b, sat = Math.max(r, g, b) - Math.min(r, g, b);
-  return { water: clamp((b - Math.max(r, g * 0.92) - 0.04) * 8, 0, 1) * (lum < 0.8 ? 1 : 0), snow: clamp((lum - 0.72) * 6, 0, 1) * clamp(1 - sat * 5, 0, 1),
-    forest: clamp((g - (r + b) / 2) * 6, 0, 1) * clamp((0.55 - lum) * 4, 0, 1), dry: clamp((r - b - 0.12) * 4, 0, 1) * clamp((r - g + 0.08) * 6, 0, 1) };
+  if (!rgb) return { water: 0, snow: 0, forest: 0.45, mount: 0.1, dry: 0 };
+  const [r, g, b, tex = 0] = rgb, lum = 0.3 * r + 0.59 * g + 0.11 * b, sat = Math.max(r, g, b) - Math.min(r, g, b), br = b / Math.max(r, 0.05);
+  const water = clamp((br - 0.5) * 8, 0, 1) * clamp((0.3 - sat) * 10, 0, 1) * clamp((0.62 - lum) * 20, 0, 1);
+  const snow = clamp((lum - 0.6) * 8, 0, 1) * clamp((br - 0.4) * 6, 0, 1);
+  const forest = clamp((g - r + 0.11) * 12, 0, 1) * clamp((0.62 - br) * 6, 0, 1) * (1 - water);
+  const mount = clamp((tex - 0.04) * 30, 0, 1) * (1 - forest) * (1 - water);
+  return { water, snow, forest, mount, dry: mount * 0.8 };
 }
 
 // opts: { cx, cz, size, seed, sample(x, z) -> map rgb or null, avoid: [[x, z], ...] polyline to keep clear, road }
@@ -150,10 +165,15 @@ export function terrain(opts) {
     return lerp(lerp(grid[j * (G + 1) + i], grid[j * (G + 1) + i + 1], a), lerp(grid[(j + 1) * (G + 1) + i], grid[(j + 1) * (G + 1) + i + 1], a), b); };
   const base = new THREE.Color(), c = new THREE.Color(), rock = new THREE.Color(0x7a7266), snow = new THREE.Color(0xeef2f6), dirt = new THREE.Color(0x8a6c47), sand = new THREE.Color(0xb8a27a);
   const fallback = opts.palette || [0.3, 0.46, 0.2], avg = new THREE.Color(0, 0, 0);
-  const info = (x, z) => { const rgb = opts.sample ? opts.sample(x, z) : null; return { rgb, b: biome(rgb) }; };
+  // the ground is painted in the zone's own colours, by what the map says is there: grass on the lowland,
+  // the zone's bare earth elsewhere, rock on the mountains, white where it is snow
+  const gr = opts.biome && opts.biome.ground, cG = new THREE.Color(gr ? gr[0] : 0x5a8c3a), cB = new THREE.Color(gr ? gr[1] : 0x858846), cR = new THREE.Color(0x7d7263), cS = new THREE.Color(0xe8eef2), tmp = new THREE.Color();
+  const flat = !!(opts.biome && opts.biome.dense);                  // in a town the drawing is of buildings, not of ridges
+  const paint = b => { tmp.copy(cB).lerp(cG, b.forest).lerp(cR, b.mount * 0.7).lerp(cS, b.snow * 0.85).convertLinearToSRGB(); return [tmp.r, tmp.g, tmp.b]; };
+  const info = (x, z) => { const raw = opts.sample ? opts.sample(x, z) : null, b = biome(raw); if (flat) b.mount = b.dry = 0; return { rgb: raw || gr ? paint(b) : null, b }; };
   const heightRaw = (x, z, b) => {
     const hills = (n2(x * 0.006, z * 0.006, 4) - 0.45) * 26 + (n3(x * 0.03, z * 0.03, 3) - 0.5) * 2.2;
-    let h = hills * (0.55 + b.snow * 0.9);
+    let h = hills * (0.45 + b.mount * 0.6 + b.snow * 0.2);
     h = lerp(h, -3.2, b.water);
     const pd = pathDist(x, z);                                       // the way walked stays fairly level
     if (pd < 14) h = lerp(h, h * 0.35 + 0.4, 1 - pd / 14);
@@ -220,10 +240,10 @@ export function scatter(T, opts) {
     if (T.pathDist(x, z) < 4.5) continue;
     const { b } = T.info(x, z);
     if (b.water > 0.25) continue;
-    const dense = 0.08 + b.forest * 0.9 + (opts.lush || 0) + (bio.lush || 0) - b.dry * 0.06;
+    const dense = 0.06 + b.forest * 0.8 + (opts.lush || 0) + (bio.lush || 0) - b.mount * 0.08 - b.snow * 0.03;
     if (r() > dense) continue;
     grown++;
-    const kind = weights ? byBiome() : b.snow > 0.3 || (b.forest > 0.5 && r() < 0.55) ? "pine" : b.dry > 0.5 ? (r() < 0.7 ? "bush" : "broad") : r() < 0.35 ? "pine" : r() < 0.82 ? "broad" : "bush";
+    const kind = !bio.mesa && b.snow > 0.4 && r() < 0.8 ? "pine" : b.mount > 0.6 && r() < 0.5 ? (bio.mesa ? (r() < 0.6 ? "dead" : "bush") : r() < 0.6 ? "pine" : "dead") : weights ? byBiome() : b.snow > 0.3 || (b.forest > 0.5 && r() < 0.55) ? "pine" : b.dry > 0.5 ? (r() < 0.7 ? "bush" : "broad") : r() < 0.35 ? "pine" : r() < 0.82 ? "broad" : "bush";
     picks[kind].push([x, T.height(x, z), z, 0.7 + r() * 0.8, r() * 6, b]);
   }
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), c = new THREE.Color();
@@ -247,9 +267,9 @@ export function scatter(T, opts) {
   // rocks
   const rocks = new THREE.InstancedMesh(new THREE.DodecahedronGeometry(0.7, 0), new THREE.MeshStandardMaterial({ color: 0x8a8378, roughness: 0.9, flatShading: true }), 420);
   let n = 0;
-  for (let k = 0; k < 1500 && n < 420; k++) {
-    const x = cx + (r() - 0.5) * size, z = cz + (r() - 0.5) * size;
-    if (T.pathDist(x, z) < 2.5 || T.info(x, z).b.water > 0.3) continue;
+  for (let k = 0; k < 4000 && n < 420; k++) {
+    const x = cx + (r() - 0.5) * size, z = cz + (r() - 0.5) * size, rb = T.info(x, z).b;
+    if (T.pathDist(x, z) < 2.5 || rb.water > 0.3 || r() > 0.35 + rb.mount) continue;      // more of them on the mountains
     const sc = 0.4 + r() * r() * 2.4; q.setFromEuler(new THREE.Euler(r() * 3, r() * 3, r() * 3));
     m.compose(p.set(x, T.height(x, z) - sc * 0.3, z), q, s.set(sc, sc * 0.6, sc)); rocks.setMatrixAt(n++, m);
   }

@@ -52,6 +52,7 @@ const DUNGEON_BY_NAME = [
   [/修道院|教堂|大教堂|聖/, "cathedral"], [/通靈|斯坦索姆|納克薩|墓|陵|亡/, "crypt"], [/黑石|熔火|怒焰|火|熔/, "lava"], [/諾姆瑞根|諾莫瑞根|機|工廠/, "tech"],
   [/剃刀|荊棘/, "thorn"], [/奧達曼|祖爾法拉克|厄運|遺跡|廢墟/, "ruins"], [/神廟|神殿|祖爾/, "temple"],
 ];
+export { AIR };
 export function dungeonTheme(name) {
   const n = name || "";
   const hit = DUNGEON_BY_NAME.find(([re]) => re.test(n));
@@ -64,15 +65,15 @@ export function dungeonTheme(name) {
 // sights: what stands near the way; cavern: a city under a mountain, no sky
 const BIOME = {
   temperate: { trees: null, sights: ["camp", "stones", "ruin", "sign", "tower"], air: null },
-  elven: { trees: { giant: 3, broad: 2, pine: 1, bush: 1 }, leaf: [0x4a6a9a, 0.4], lush: 0.12, sights: ["moonwell", "lantern", "ruin", "stones"], air: AIR.fireflies, fog: [0x3a4a7a, 0.3] },
-  coast: { trees: { pine: 3, dead: 2, bush: 1, broad: 1 }, leaf: [0x4a5a6a, 0.35], sights: ["ruin", "stones", "bones", "camp"], air: AIR.wisps, fog: [0x5a6a8a, 0.45], near: 40 },
-  snow: { trees: { pine: 5, dead: 1 }, leaf: [0xdfe8ee, 0.35], sights: ["camp", "stones", "tower", "sign"], air: AIR.snow, fog: [0xdfe8f2, 0.4] },
-  swamp: { trees: { dead: 3, broad: 3, bush: 2 }, leaf: [0x5a6a3a, 0.4], lush: 0.1, sights: ["bones", "ruin", "totem", "camp"], air: AIR.rain, fog: [0x4a5a4a, 0.5], near: 35 },
-  haunted: { trees: { dead: 5, pine: 2, bush: 1 }, leaf: [0x3a3a4a, 0.5], sights: ["tomb", "tomb", "ruin", "lantern"], air: AIR.ash, fog: [0x2a3040, 0.55], near: 35 },
-  savanna: { trees: { broad: 2, bush: 4, dead: 1 }, leaf: [0xa89a4a, 0.45], lush: -0.03, sights: ["bones", "totem", "camp", "stones"], air: AIR.motes },
-  desert: { trees: { cactus: 4, bush: 2, dead: 1, palm: 1 }, leaf: [0x8a9a5a, 0.3], lush: -0.04, sights: ["bones", "ruin", "obelisk", "camp"], air: AIR.sand, mesa: true, fog: [0xe0c890, 0.3] },
-  scorched: { trees: { dead: 6 }, leaf: [0x2a2420, 0.7], lush: -0.04, sights: ["bones", "obelisk", "ruin"], air: AIR.embers, mesa: true, fog: [0x4a2a1a, 0.5] },
-  jungle: { trees: { palm: 4, broad: 3, bush: 2, giant: 1 }, leaf: [0x2a8a3a, 0.3], lush: 0.25, sights: ["ruin", "totem", "stones", "camp"], air: AIR.leaves, fog: [0x4a7a4a, 0.25] },
+  elven: { ground: [0x4a9a6a, 0x5f8068], trees: { giant: 3, broad: 2, pine: 1, bush: 1 }, leaf: [0x4a6a9a, 0.4], lush: 0.12, sights: ["moonwell", "lantern", "ruin", "stones"], air: AIR.fireflies, fog: [0x3a4a7a, 0.3] },
+  coast: { ground: [0x5a7048, 0x8a8468], trees: { pine: 3, dead: 2, bush: 1, broad: 1 }, leaf: [0x4a5a6a, 0.35], sights: ["ruin", "stones", "bones", "camp"], air: AIR.wisps, fog: [0x5a6a8a, 0.45], near: 40 },
+  snow: { ground: [0xb8ccc0, 0xe2eaf0], trees: { pine: 5, dead: 1 }, leaf: [0xdfe8ee, 0.35], sights: ["camp", "stones", "tower", "sign"], air: AIR.snow, fog: [0xdfe8f2, 0.4] },
+  swamp: { ground: [0x55803c, 0x6a6a42], trees: { dead: 3, broad: 3, bush: 2 }, leaf: [0x5a6a3a, 0.4], lush: 0.1, sights: ["bones", "ruin", "totem", "camp"], air: AIR.rain, fog: [0x4a5a4a, 0.5], near: 35 },
+  haunted: { ground: [0x5a6650, 0x6a6250], trees: { dead: 5, pine: 2, bush: 1 }, leaf: [0x3a3a4a, 0.5], sights: ["tomb", "tomb", "ruin", "lantern"], air: AIR.ash, fog: [0x2a3040, 0.55], near: 35 },
+  savanna: { ground: [0x9a9a48, 0xb89a58], trees: { broad: 2, bush: 4, dead: 1 }, leaf: [0xa89a4a, 0.45], lush: -0.03, sights: ["bones", "totem", "camp", "stones"], air: AIR.motes },
+  desert: { ground: [0xa8a060, 0xcfb27a], trees: { cactus: 4, bush: 2, dead: 1, palm: 1 }, leaf: [0x8a9a5a, 0.3], lush: -0.04, sights: ["bones", "ruin", "obelisk", "camp"], air: AIR.sand, mesa: true, fog: [0xe0c890, 0.3] },
+  scorched: { ground: [0x4a3a30, 0x3a2c26], trees: { dead: 6 }, leaf: [0x2a2420, 0.7], lush: -0.04, sights: ["bones", "obelisk", "ruin"], air: AIR.embers, mesa: true, fog: [0x4a2a1a, 0.5] },
+  jungle: { ground: [0x2f7a34, 0x5a6a34], trees: { palm: 4, broad: 3, bush: 2, giant: 1 }, leaf: [0x2a8a3a, 0.3], lush: 0.25, sights: ["ruin", "totem", "stones", "camp"], air: AIR.leaves, fog: [0x4a7a4a, 0.25] },
   town: { trees: { broad: 2, bush: 1 }, lush: -0.05, sights: ["house", "lamp", "house", "well", "lamp", "sign"], dense: 2.2, air: AIR.motes },
   elftown: { trees: { giant: 3, broad: 1 }, leaf: [0x5a6aa8, 0.4], sights: ["moonwell", "lantern", "house", "lantern"], dense: 2, air: AIR.fireflies, fog: [0x3a4a7a, 0.3], roof: 0x5a4a8a },
   forge: { trees: {}, grass: false, sights: ["brazier", "column", "brazier", "house", "column"], dense: 2.4, air: AIR.embers, roof: 0x4a4a52,
