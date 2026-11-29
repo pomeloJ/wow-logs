@@ -291,7 +291,9 @@ def register(app, db, can_read, can_write, claim, folder: str) -> Shots:
         keep = settings_of(writer)["keep_screenshots"]
         where, args = scope_of(writer)
         with db() as conn:
-            gone = [r["id"] for r in conn.execute(f"SELECT id FROM screenshots WHERE {where} ORDER BY taken_at DESC "
+            # a screenshot the AI notebook uses (knowledge.py) is kept and not counted
+            kept = " AND COALESCE(kept, 0)=0" if "kept" in {r[1] for r in conn.execute("PRAGMA table_info(screenshots)")} else ""
+            gone = [r["id"] for r in conn.execute(f"SELECT id FROM screenshots WHERE {where}{kept} ORDER BY taken_at DESC "
                                                   "LIMIT -1 OFFSET ?", (*args, keep))]
             conn.executemany("DELETE FROM screenshots WHERE id=?", [(i,) for i in gone])
         for shot_id in gone:

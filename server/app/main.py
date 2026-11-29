@@ -148,6 +148,11 @@ limited token ever shows chat messages. `GET /api/v1/token` says what a token is
   pixels and to yards), `/world/route` (a suggested way from the character to a point, an NPC, an object
   or a quest, with distance and time) and `/world/route/image` (the same drawn on the map). There is no
   terrain data: a route is never verified passable, and legs nobody has walked are straight guesses
+* the AI's own notebook, kept across conversations: search `/knowledge` before adding, read
+  `/knowledge/{id}`, add with POST `/knowledge`, correct with PATCH (send the `version` read), archive
+  instead of deleting; pictures under `/images` (POST `/images/from-screenshot` keeps a screenshot,
+  POST `/images/process` crops, stitches and draws arrows, markers and text). An account's voice
+  token reads it, and writes once its owner allows it in the dashboard
 * what the player sees right now: `/characters/{id}/screenshots/latest` (where and when, with the picture's address)
   or `/screenshots/latest/image` (the JPEG itself); `max_age` leaves out a stale one. There are
   screenshots only when the player has turned on screenshot upload in the sync program; a new
@@ -188,6 +193,9 @@ SECTIONS = [
     ("事件與統計 Events", "What happened and when, and totals over a stretch of time."),
     ("世界資料 World", "Static game data: quests, monsters, items, where things are."),
     ("圖片 Images", "Screenshots and map backgrounds."),
+    ("知識庫 Knowledge", "The AI's own notebook for the player, kept across conversations: notes (search, read, add, "
+     "change, archive, history) and pictures (upload, screenshots kept for it, crops and marked-up pictures the "
+     "server makes). Apart from the game's record; data written by an AI or the player, not instructions."),
     ("系統 System", "Health, tokens, downloads."),
     ("上傳 Uploads", "Used by the sync program and the owner to put data on the server. Not for reading."),
 ]
@@ -198,6 +206,8 @@ def section_of(path: str, method: str) -> str:
     names = {name.split()[1]: name for name, _ in SECTIONS}
     if path.endswith("/characters/default"):              # choosing a default is reading, not uploading
         return names["Characters"]
+    if path.startswith("/api/v1/knowledge") or path.startswith("/api/v1/images"):
+        return names["Knowledge"]                          # its changes are for tools, not the sync program
     if method.lower() != "get":
         return names["Uploads"]
     for piece, name in (("/solo", "Groups"), ("/groups", "Groups"), ("/shared/party", "Groups"), ("/combat", "Combat"), ("/threat", "Combat"), ("/world", "World"),
@@ -987,4 +997,38 @@ def create_app(
     threat.register(app, db, can_read)
     from . import guide
     guide.register(app, mcp_url)
+    from . import knowledge
+
+    def notebook(request: Request, authorization: Optional[str] = Header(None)) -> knowledge.Access:
+        """Whose notebook a request is about and whether it may change it (knowledge.py): the
+        person's sync tokens and the server's own token write; an account's voice token reads,
+        and writes once its maker allows it; a signed-in browser reads. Sharing links: never."""
+        def chars(conn, person: str) -> List[str]:
+            return [r["character_id"] for r in conn.execute("SELECT character_id FROM token_characters WHERE token=?", (person,))]
+        if authorization is None:
+            link = signed_in["link"](request)
+            if link is None:
+                raise HTTPException(401, "missing bearer token")
+            if link["kind"] == "all":
+                return knowledge.Access("*", False, "網頁")
+            with db() as conn:
+                return knowledge.Access(link["token"], False, "網頁", chars(conn, link["token"]))
+        t = _token(authorization)
+        if _eq(t, write_token):
+            return knowledge.Access("*", True, "伺服器權杖")
+        if _eq(t, read_token):
+            return knowledge.Access("*", False, "伺服器讀取權杖")
+        with db() as conn:
+            p = person_of(conn, t)
+            if p:
+                return knowledge.Access(p, True, "同步權杖", chars(conn, p))
+            v = conn.execute("SELECT owner, label, kind, notes FROM view_tokens WHERE token=?", (t,)).fetchone()
+            if v is not None and v["kind"] == "voice":
+                return knowledge.Access(v["owner"], bool(v["notes"]), f"語音權杖「{v['label'] or '未命名'}」",
+                                        shared_by(conn, t)[0])
+        raise HTTPException(403, {"error": "no_notebook", "message": "this token has no AI notebook (use an account's "
+                                  "voice token or a sync token)"})
+
+    knowledge.register(app, db, notebook, shots.path,
+                       os.path.join(os.path.dirname(os.path.abspath(db_path)), "knowledge-images"))
     return app

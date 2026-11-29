@@ -118,6 +118,10 @@ class PickIn(BaseModel):
     id: str = Field(min_length=1, max_length=64)        # a token's fingerprint, never the token itself
 
 
+class NotesIn(PickIn):
+    on: bool
+
+
 class SectionsIn(BaseModel):
     id: str = Field(min_length=1, max_length=64)
     sections: List[str] = Field(max_length=20)          # the parts it shows (sections.py); all of them: no limit
@@ -204,6 +208,9 @@ def register(app, db, settings: Optional[Dict[str, str]] = None,
         if "kind" not in {r[1] for r in conn.execute("PRAGMA table_info(view_tokens)")}:
             conn.execute("ALTER TABLE view_tokens ADD COLUMN kind TEXT")
         parts.split_items(conn, "view_tokens")       # trades and the bank became parts of their own
+        # a voice token whose maker lets the AI write in the notebook (knowledge.py); off at first
+        if "notes" not in {r[1] for r in conn.execute("PRAGMA table_info(view_tokens)")}:
+            conn.execute("ALTER TABLE view_tokens ADD COLUMN notes INTEGER NOT NULL DEFAULT 0")
 
     def account_of(request: Request) -> Optional[Dict[str, Any]]:
         sid = request.cookies.get(SESSION_COOKIE)
@@ -304,14 +311,15 @@ def register(app, db, settings: Optional[Dict[str, str]] = None,
                     "WHERE o.token=? ORDER BY o.claimed_at", (me,))]
             owned = owned_by(conn, link)
             view, voice = [], []
-            for r in conn.execute("SELECT token, label, sections, characters, kind, created_at, last_used_at FROM view_tokens "
+            for r in conn.execute("SELECT token, label, sections, characters, kind, notes, created_at, last_used_at FROM view_tokens "
                                   "WHERE owner=? ORDER BY created_at", (owner_key(link),)):
                 shown = parts.parse(r["sections"])
                 (voice if r["kind"] == "voice" else view).append({
                     "id": fingerprint(r["token"]), "token": r["token"], "label": r["label"],
                     "created_at": r["created_at"], "last_used_at": r["last_used_at"],
                     "sections": [k for k, _ in parts.PARTS if shown is None or k in shown],
-                    "characters": json.loads(r["characters"]) if r["characters"] else None})
+                    "characters": json.loads(r["characters"]) if r["characters"] else None,
+                    **({"notes": bool(r["notes"])} if r["kind"] == "voice" else {})})
         return {"kind": link["kind"], "sync": sync if link["kind"] == "personal" else None, "characters": names,
                 "owned": owned, "view": view, "voice": voice, "max_voice": MAX_VOICE_TOKENS,
                 "max_sync": MAX_SYNC_TOKENS, "max_view": MAX_VIEW_TOKENS,
@@ -468,6 +476,15 @@ def register(app, db, settings: Optional[Dict[str, str]] = None,
         old = pick(tokens_of(link)["view"], body.id)
         with db() as conn:
             conn.execute("UPDATE view_tokens SET sections=? WHERE token=?", (chosen(body.sections), old["token"]))
+        return answer(link)
+
+    @app.post("/api/v1/me/tokens/notes", include_in_schema=False)
+    def set_voice_notes(body: NotesIn, request: Request):
+        """Whether a voice token may write in the AI's notebook (knowledge.py), besides reading it."""
+        link = bound(request)
+        old = pick(tokens_of(link)["voice"], body.id)
+        with db() as conn:
+            conn.execute("UPDATE view_tokens SET notes=? WHERE token=?", (int(body.on), old["token"]))
         return answer(link)
 
     @app.post("/api/v1/me/tokens/regenerate", include_in_schema=False)
