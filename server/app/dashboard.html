@@ -769,7 +769,8 @@ async function kbGet(path) {
 }
 const kbPics = new Map();
 function kbPicture(path) {
-  if (!kbPics.has(path)) kbPics.set(path, fetch(API + path, { headers: kbAuth() })
+  // the server gives each picture's full address ("/api/v1/images/…/file"): used as it is
+  if (!kbPics.has(path)) kbPics.set(path, fetch(path.startsWith("/") ? path : API + "/" + path, { headers: kbAuth() })
     .then(r => r.ok ? r.blob() : Promise.reject(new Error("HTTP " + r.status))).then(b => URL.createObjectURL(b)).catch(() => null));
   return kbPics.get(path);
 }
