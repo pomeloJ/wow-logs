@@ -8,6 +8,7 @@ outside the session's time window and never any chat.
 import json
 import os
 import secrets
+import sqlite3
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional
@@ -949,6 +950,48 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
                     out["spawns"].append([kind[0], eid, round(x, 2), round(y, 2)])
         for key in ("npcs", "objects"):
             out[key] = {k: v for k, v in out[key].items() if v is not None}
+        return out
+
+    @app.get("/api/v1/shared/party/{token}/sky/{map_id}")
+    def shared_sky(token: str, map_id: int):
+        """For the session's replay: the sky and fog the game shows over one of the session's maps.
+        `lights` are the game's own, [x, y in map percent, full within (yards), gone beyond (yards),
+        set]; the one that reaches 0 is seen wherever no other is. `sets` give each set at its times
+        of the day (0..2880, noon 1440): [time, the sky from the top down to the horizon in five
+        colours, fog, sun, sunlight, shade, how far the fog lets one see (yards, 0 unknown), where it
+        begins as a share of that, clouds]. `size` is the map across and down in yards.
+        Nothing when the world database has no lights or does not know where the map lies."""
+        with db() as conn:
+            if not any(m["map_id"] == map_id for m in detail(conn, by_token(conn, token))["maps"]):
+                raise HTTPException(404, "the session was not on this map")
+        out: Dict[str, Any] = {"map_id": map_id, "size": None, "lights": [], "sets": {}}
+        if world is None or not world.available():
+            return out
+        with world.conn() as c:
+            try:
+                m = c.execute("SELECT instance_id, x_min, x_max, y_min, y_max FROM world_uimaps WHERE ui_map_id=? "
+                              "AND x_min IS NOT NULL", (map_id,)).fetchone()
+                rows = c.execute("SELECT * FROM world_lights WHERE instance_id=?", (m["instance_id"],)).fetchall() if m else []
+            except sqlite3.OperationalError:         # a world database from before these tables
+                return out
+            if not rows:
+                return out
+            wide, tall = m["y_max"] - m["y_min"], m["x_max"] - m["x_min"]
+            out["size"] = [round(wide, 1), round(tall, 1)]
+            for r in rows:
+                end = r["falloff_end"] or 0
+                # a light far above or below the ground is some other place's (a cave, a room in the sky)
+                if end and (not -300 <= r["z"] <= 500 or end < 50 or not m["x_min"] - end < r["x"] < m["x_max"] + end
+                            or not m["y_min"] - end < r["y"] < m["y_max"] + end):
+                    continue
+                out["lights"].append([round((m["y_max"] - r["y"]) / wide * 100, 2) if end else 0,
+                                      round((m["x_max"] - r["x"]) / tall * 100, 2) if end else 0,
+                                      round(min(r["falloff_start"] or 0, end), 1), round(end, 1), r["params_id"]])
+            for pid in sorted({light[4] for light in out["lights"]}):
+                out["sets"][pid] = [[k["time"], k["sky_top"], k["sky_middle"], k["sky_band1"], k["sky_band2"], k["sky_smog"],
+                                     k["sky_fog"], k["sun"], k["direct"], k["ambient"], k["fog_end"],
+                                     round(k["fog_scaler"], 3), round(k["cloud"], 2)]
+                                    for k in c.execute("SELECT * FROM world_light_keys WHERE params_id=? ORDER BY time", (pid,))]
         return out
 
     @app.get("/api/v1/shared/party/{token}/shot/{shot_id}")

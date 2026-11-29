@@ -673,6 +673,13 @@ export async function openReplay(d, ctx) {
       new Promise(res => setTimeout(() => res(null), 6000))]));
     return arounds.get(id);
   };
+  const skies = new Map();
+  const loadSky = id => {                                         // the game's own sky and fog over a map, if the server has them
+    if (!ctx.api) return Promise.resolve(null);
+    if (!skies.has(id)) skies.set(id, Promise.race([fetch(`${ctx.api}/sky/${id}`).then(r => r.ok ? r.json() : null).then(j => j && Array.isArray(j.lights) && j.lights.length ? j : null, () => null),
+      new Promise(res => setTimeout(() => res(null), 6000))]));
+    return skies.get(id);
+  };
   const dispose = o => o.traverse(x => {
     if (x.geometry && !shared.has(x.geometry)) x.geometry.dispose();
     if (x.material && x.material !== shadowMat) for (const m of [].concat(x.material)) { if (m.map && m.map !== GLOW && !loaded.has(m.map)) m.map.dispose(); m.dispose(); }
@@ -723,8 +730,8 @@ export async function openReplay(d, ctx) {
     let w = { sc, group, mobs: new Map(), view, ground: () => 0 };
     const chase = view === "chase";
     if (sc.kind === "field") {
-      const asked = chase ? loadAround(sc.map) : null;
-      const tex = await loadImage(sc.map), ar = await asked;
+      const asked = chase ? loadAround(sc.map) : null, askedSky = chase ? loadSky(sc.map) : null;
+      const tex = await loadImage(sc.map), ar = await asked, skyData = await askedSky;
       if (my !== ticket) return null;
       const aspect = tex && tex.image ? tex.image.height / tex.image.width : 2 / 3;
       const mates = {};
@@ -744,6 +751,7 @@ export async function openReplay(d, ctx) {
       w.track = sc.pts.map(p => ({ t: p.t, X: X(p.x), Z: Z(p.y) }));
       w.mates = Object.fromEntries(Object.entries(mates).map(([n, pts]) => [n, pts.map(p => ({ t: p.t, X: X(p.x), Z: Z(p.y) }))]));
       w.place = k => k ? [X(k.x), Z(k.y)] : null;
+      w.zoneSky = chase ? S.zoneSky(skyData) : null; w.mapAt = (wx, wz) => [cx + wx / A * 100, cy + wz / (A * aspect) * 100];
       if (chase) {
         const sample = S.imageSampler(tex && tex.image);
         const xs2 = w.track.map(p => p.X).concat(...Object.values(w.mates).map(l => l.map(p => p.X))), zs2 = w.track.map(p => p.Z).concat(...Object.values(w.mates).map(l => l.map(p => p.Z)));
@@ -1248,7 +1256,7 @@ export async function openReplay(d, ctx) {
   };
   const drawTo = (geo, pts, t) => geo.setDrawRange(0, Math.max(0, lowerBound(pts, t, p => p.t) - 1) * 6);
   const slot = k => k === 0 ? [0, 0] : [((k - 1) % 3 - 1) * 1.6, -(1 + Math.floor((k - 1) / 3)) * 1.5];
-  const V = new THREE.Vector3(), V2 = new THREE.Vector3(), V3 = new THREE.Vector3();
+  const V = new THREE.Vector3(), V2 = new THREE.Vector3(), V3 = new THREE.Vector3(), V3c = new THREE.Color();
   const inGroup = (hr, t) => hr.spans.some(([a, b]) => t >= a && t <= b);
   // in the group and really there (see the model: sc.near)
   const present = (hr, t, sc) => { if (!inGroup(hr, t)) return false; if (hr.owner) return true; const n = sc.near[hr.name]; return n == null || n.some(([a, b]) => t >= a && t <= b); };
@@ -1290,20 +1298,27 @@ export async function openReplay(d, ctx) {
     // sky and light by the hour of the moment shown, outdoors in the third-person view
     if (world.outdoors) {
       const d0 = new Date(t), hour = d0.getHours() + d0.getMinutes() / 60, skyNow = S.skyAt(hour);
-      sky.set(skyNow); sky.follow(camera.position, dt);
       const bio = world.biome, cv = bio.cavern;
-      const fogC = cv ? new THREE.Color(cv.fog) : skyNow.horizon.clone().lerp(new THREE.Color(0x000000), skyNow.night * 0.3);
-      if (bio.fog && !cv) fogC.lerp(new THREE.Color(bio.fog[0]).multiplyScalar(0.3 + skyNow.light * 0.55), bio.fog[1]);
+      // where the game's own sky is known for this spot and hour, it is the sky: its bands, its fog, its light
+      let zs = null;
+      if (world.zoneSky && !cv) { const at = world.mapAt(cam.target.x, cam.target.z); zs = world.zoneSky.at(at[0], at[1], hour, first ? 1 : dt * 0.6); }
+      if (zs) { skyNow.zenith = zs.c[0]; skyNow.horizon = zs.c[5]; skyNow.sun = zs.c[6]; skyNow.bands = [zs.c[4], zs.c[3], zs.c[2], zs.c[1], zs.c[0]]; skyNow.cloud = zs.cloud; }
+      sky.set(skyNow); sky.follow(camera.position, dt);
+      const fogC = cv ? new THREE.Color(cv.fog) : zs ? skyNow.horizon.clone() : skyNow.horizon.clone().lerp(new THREE.Color(0x000000), skyNow.night * 0.3);
+      if (bio.fog && !cv && !zs) fogC.lerp(new THREE.Color(bio.fog[0]).multiplyScalar(0.3 + skyNow.light * 0.55), bio.fog[1]);
       // what the map says is right here goes into the air: snow falls on the snow, mist by the water, fireflies in the woods at night
       const loc = world.local;
       if (world.mapped && !cv) {
         const lb = world.terrain.info(cam.target.x, cam.target.z).b, kl = first ? 1 : Math.min(1, dt * 0.5);
         loc.snow = lerp(loc.snow, lb.snow, kl); loc.water = lerp(loc.water, lb.water, kl); loc.forest = lerp(loc.forest, lb.forest, kl);
         world.air = loc.snow > 0.45 ? TH.AIR.snow : loc.water > 0.3 ? TH.AIR.wisps : !world.airBase && loc.forest > 0.7 && skyNow.night > 0.5 ? TH.AIR.fireflies : world.airBase;
-        fogC.lerp(new THREE.Color(0xe6eef4).multiplyScalar(0.3 + skyNow.light * 0.6), loc.snow * 0.4).lerp(new THREE.Color(0x8fb0c8).multiplyScalar(0.3 + skyNow.light * 0.5), loc.water * 0.3);
+        if (!zs) fogC.lerp(new THREE.Color(0xe6eef4).multiplyScalar(0.3 + skyNow.light * 0.6), loc.snow * 0.4).lerp(new THREE.Color(0x8fb0c8).multiplyScalar(0.3 + skyNow.light * 0.5), loc.water * 0.3);
       }
       const haze = world.mapped && !cv ? Math.max(loc.snow, loc.water * 0.7) : 0;
-      const near = cv ? 14 : lerp(bio.near || 60, 30, haze * 0.7), far = cv ? 120 : lerp(bio.near ? 230 : 330, 200, haze * 0.7);
+      // how far the game lets one see there (500 yards in plain country) stretches or shortens the view
+      const reach = zs && zs.end != null ? 330 * clamp(Math.pow(zs.end / 500, 0.6), 0.45, 1.25) : 0;
+      const near = cv ? 14 : reach ? lerp(reach * clamp(zs.start, 0.04, 0.6), 30, haze * 0.5) : lerp(bio.near || 60, 30, haze * 0.7);
+      const far = cv ? 120 : reach ? lerp(reach, Math.min(reach, 200), haze * 0.5) : lerp(bio.near ? 230 : 330, 200, haze * 0.7);
       if (!scene.fog || !scene.fog.isFog) scene.fog = new THREE.Fog(fogC, near, far); else { scene.fog.color.copy(fogC); scene.fog.near = near; scene.fog.far = far; }
       if (cv) {                                                    // a city under a mountain: no sky, its own light
         sky.group.visible = false; scene.background = fogC;
@@ -1312,6 +1327,10 @@ export async function openReplay(d, ctx) {
       } else {
         hemi.color.copy(skyNow.horizon).lerp(new THREE.Color(0xffffff), 0.4); hemi.groundColor.copy(world.terrain.avgColor).multiplyScalar(0.6); hemi.intensity = 0.35 + skyNow.light * 0.55;
         sun.color.copy(skyNow.sun); sun.intensity = skyNow.light * 1.9;
+        if (zs) {                                                  // the colour of its sunlight and of its shade; how bright stays with the hour
+          const hue = (c, keep) => { const m = Math.max(c.r, c.g, c.b, 0.02); return V3c.copy(c).multiplyScalar(lerp(1, Math.min(1, m / 0.75), keep) / m); };
+          sun.color.copy(hue(zs.c[7], 0.5)).lerp(new THREE.Color(0xffffff), 0.4); hemi.color.copy(hue(zs.c[8], 0.3)).lerp(new THREE.Color(0xffffff), 0.35);
+        }
         sun.position.copy(cam.target).addScaledVector(skyNow.dir, 120); sun.target.position.copy(cam.target);
       }
       if (world.trees && world.trees.userData.tint) world.trees.userData.tint(cv ? { horizon: fogC } : skyNow);

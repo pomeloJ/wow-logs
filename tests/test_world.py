@@ -438,3 +438,45 @@ def test_shared_session_lists_what_stands_near_its_way(world_client, make_client
     # no world data installed: the replay goes without
     tok = client.get("/api/v1/groups?character_id=c1", headers=READ).json()["items"][0]["token"]
     assert client.get(f"/api/v1/shared/party/{tok}/around/1436").json()["spawns"] == []
+
+
+def test_shared_session_is_told_the_sky_over_its_map(world_client, tmp_path):
+    from datetime import timedelta
+    from test_groups import T0, seed
+    from test_navigate import ASSIGN, UIMAP
+    seed(world_client)
+    step = {"event_id": "c1:0900", "character_id": "c1", "event_type": "LOCATION_SAMPLE",
+            "timestamp": (T0 + timedelta(minutes=11)).isoformat(),
+            "payload": {"map_id": 1436, "x": 51.0, "y": 53.0, "zone_name": "西部荒野"}}
+    world_client.post("/api/v1/events/batch", headers=AUTH, json={"schema_version": 1, "device_id": "mac", "events": [step]})
+    tok = world_client.get("/api/v1/groups?character_id=c1", headers=READ).json()["items"][0]["token"]
+    sky = lambda: world_client.get(f"/api/v1/shared/party/{tok}/sky/1436").json()  # noqa: E731
+    assert sky() == {"map_id": 1436, "size": None, "lights": [], "sets": {}}       # a world database without lights
+    csvs = tmp_path / "csv"
+    csvs.mkdir()
+    (csvs / "UiMap.csv").write_text(UIMAP, encoding="utf-8")
+    (csvs / "UiMapAssignment.csv").write_text(ASSIGN, encoding="utf-8")
+    # Westfall lies X -11733..-9400, Y -483..3017 on continent 0
+    head = "ID,GameCoords_0,GameCoords_1,GameCoords_2,GameFalloffStart,GameFalloffEnd,ContinentID,LightParamsID_0,LightParamsID_1\n"
+    (csvs / "Light.csv").write_text(head + "1,0,0,0,0,0,0,70,71\n"               # seen wherever no other is
+                                    "2,-10566.6665,1266.6665,0,300,500,0,72,0\n"    # the middle of Westfall
+                                    "3,-10566,1266,900,300,500,0,73,0\n"            # a room in the sky
+                                    "4,-5000,1266,0,300,500,0,73,0\n"               # far to the north
+                                    "5,-10566,1266,0,300,500,1,73,0\n"              # another continent
+                                    "6,-10566,1266,0,300,500,0,0,0\n", encoding="utf-8")
+    cols = ("ID,LightParamID,Time,DirectColor,AmbientColor,SkyTopColor,SkyMiddleColor,SkyBand1Color,SkyBand2Color,"
+            "SkySmogColor,SkyFogColor,SunColor,FogEnd,FogScaler,CloudDensity\n")
+    (csvs / "LightData.csv").write_text(cols + "1,70,1440,8,9,1,2,3,4,5,6,7,18000,0.25,0.5\n"
+                                        "2,72,0,8,9,1,2,3,4,5,6,7,0,0,0.5\n3,72,1440,16777215,9,1,2,3,4,5,6,7,6480,-0.2,0.75\n"
+                                        "4,73,0,8,9,1,2,3,4,5,6,7,0,0,0.5\n5,99,0,8,9,1,2,3,4,5,6,7,0,0,0.5\n", encoding="utf-8")
+    out = str(tmp_path / "world.db")
+    assert importer_main(["lights", "--dir", str(csvs), "--out", out]) == 0
+    assert sky()["lights"] == []                                                   # where the map lies is not known yet
+    assert importer_main(["uimaps", "--dir", str(csvs), "--out", out]) == 0
+    r = sky()                                                                      # the link is enough, no token
+    assert r["size"] == [3500.0, 2333.3]
+    assert r["lights"] == [[0, 0, 0, 0, 70], [50.0, 50.0, 300.0, 500.0, 72]]
+    assert r["sets"] == {"70": [[1440, 1, 2, 3, 4, 5, 6, 7, 8, 9, 500.0, 0.25, 0.5]],
+                         "72": [[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0.0, 0.0, 0.5], [1440, 1, 2, 3, 4, 5, 6, 7, 0xFFFFFF, 9, 180.0, -0.2, 0.75]]}
+    assert world_client.get(f"/api/v1/shared/party/{tok}/sky/1429").status_code == 404   # not a map of the session
+    assert importer_main(["lights", "--out", out]) == 2

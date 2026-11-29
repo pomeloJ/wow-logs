@@ -75,10 +75,14 @@ export function skyAt(hour) {
 export function makeSky() {
   const group = new THREE.Group();
   const mat = new THREE.ShaderMaterial({
-    uniforms: { top: { value: new THREE.Color() }, horizon: { value: new THREE.Color() }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, sunColor: { value: new THREE.Color() } },
+    uniforms: { top: { value: new THREE.Color() }, horizon: { value: new THREE.Color() }, sunDir: { value: new THREE.Vector3(0, 1, 0) }, sunColor: { value: new THREE.Color() },
+      bands: { value: [0, 1, 2, 3, 4].map(() => new THREE.Color()) }, banded: { value: 0 } },
     vertexShader: "varying vec3 vDir; void main(){ vDir = normalize(position); vec4 p = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position = p.xyww; }",
-    fragmentShader: "uniform vec3 top; uniform vec3 horizon; uniform vec3 sunDir; uniform vec3 sunColor; varying vec3 vDir;" +
+    fragmentShader: "uniform vec3 top; uniform vec3 horizon; uniform vec3 sunDir; uniform vec3 sunColor; uniform vec3 bands[5]; uniform float banded; varying vec3 vDir;" +
       "void main(){ float h = vDir.y; vec3 c = h > 0.0 ? mix(horizon, top, pow(h, 0.55)) : mix(horizon, horizon * 0.55, pow(-h, 0.5));" +
+      // the game's sky: the fog at the horizon, then four bands up to the top
+      "if (banded > 0.5) { c = horizon; if (h > 0.0) { c = mix(c, bands[0], smoothstep(0.0, 0.035, h)); c = mix(c, bands[1], smoothstep(0.035, 0.11, h));" +
+      "c = mix(c, bands[2], smoothstep(0.11, 0.24, h)); c = mix(c, bands[3], smoothstep(0.24, 0.52, h)); c = mix(c, bands[4], smoothstep(0.52, 1.0, h)); } }" +
       "float s = max(dot(normalize(vDir), normalize(sunDir)), 0.0); c += sunColor * (pow(s, 900.0) * 3.0 + pow(s, 10.0) * 0.22); gl_FragColor = vec4(pow(c, vec3(1.0 / 2.2)), 1.0); }",
     side: THREE.BackSide, depthWrite: false, fog: false });
   const dome = new THREE.Mesh(new THREE.SphereGeometry(1000, 32, 16), mat); dome.renderOrder = -2; dome.frustumCulled = false;
@@ -101,11 +105,66 @@ export function makeSky() {
     set(sky) {
       mat.uniforms.top.value.copy(sky.zenith); mat.uniforms.horizon.value.copy(sky.horizon);
       mat.uniforms.sunDir.value.copy(sky.dir); mat.uniforms.sunColor.value.copy(sky.sun);
+      mat.uniforms.banded.value = sky.bands ? 1 : 0; if (sky.bands) sky.bands.forEach((c, k) => mat.uniforms.bands.value[k].copy(c));
       stars.material.opacity = sky.night;
-      for (const c of clouds) { c.material.color.copy(sky.horizon).lerp(new THREE.Color(0xffffff), 0.55).multiplyScalar(0.4 + sky.light * 0.5); c.material.opacity = 0.75 - sky.night * 0.45; }
+      const thick = sky.cloud == null ? 1 : clamp(sky.cloud * 2, 0, 1.3);
+      for (const c of clouds) { c.material.color.copy(sky.horizon).lerp(new THREE.Color(0xffffff), 0.55).multiplyScalar(0.4 + sky.light * 0.5); c.material.opacity = Math.min(1, (0.75 - sky.night * 0.45) * thick); }
     },
     follow(pos, dt) { group.position.set(pos.x, 0, pos.z); for (const c of clouds) { c.position.x += dt * 2; if (c.position.x > 650) c.position.x -= 1300; } },
     dispose() { group.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); }); ct.dispose(); },
+  };
+}
+
+// ---------------------------------------------------------------- the game's own sky over a map
+// data is what the server's /sky gives: the game's lights over the map (where, how far each reaches) and
+// what each shows through the day. at(x, y in map percent, hour, k) is the sky there at that hour, moved
+// towards by k (1 at once) so that walking from one light into another is a slow change:
+// { c: [top, middle, band1, band2, smog, fog, sun, sunlight, shade], end (how far the fog lets one see,
+// yards, or null), start (where it begins, as a share), cloud }. Null when there is nothing to go by.
+export function zoneSky(data) {
+  if (!data || !Array.isArray(data.lights) || !Array.isArray(data.size)) return null;
+  const [wide, tall] = data.size, DAY = 2880, sets = new Map();
+  for (const [id, keys] of Object.entries(data.sets || {})) {
+    if (!Array.isArray(keys) || !keys.length) continue;
+    const all = keys.map(k => ({ t: k[0], c: k.slice(1, 10).map(v => new THREE.Color().setHex(v)), end: k[10], start: k[11], cloud: k[12] }));
+    sets.set(+id, { all, fog: all.filter(k => k.end > 0) });      // the fog's reach is only known at some of the times
+  }
+  const lights = data.lights.filter(l => sets.has(l[4])).sort((a, b) => (b[3] || 1e9) - (a[3] || 1e9));   // the widest first, the local ones over them
+  if (!lights.length) return null;
+  const around = (keys, time) => {                                // the two times a moment lies between, and how far along
+    if (keys.length < 2) return [keys[0], keys[0], 0];
+    let k = keys.length - 1; for (let i = 0; i < keys.length && keys[i].t <= time; i++) k = i;
+    const a = keys[k], b = keys[(k + 1) % keys.length], span = (b.t - a.t + DAY) % DAY || DAY;
+    return [a, b, ((time - a.t + DAY) % DAY) / span];
+  };
+  const mk = () => ({ c: Array.from({ length: 9 }, () => new THREE.Color()), end: null, start: 0.25, cloud: 0.5 });
+  const one = mk(), want = mk(), cur = mk(); let fresh = true;
+  const read = (set, time, o) => {
+    const [a, b, f] = around(set.all, time); for (let k = 0; k < 9; k++) o.c[k].copy(a.c[k]).lerp(b.c[k], f);
+    o.cloud = lerp(a.cloud, b.cloud, f); o.end = null;
+    if (set.fog.length) { const [fa, fb, ff] = around(set.fog, time); o.end = lerp(fa.end, fb.end, ff); o.start = lerp(fa.start, fb.start, ff); }
+  };
+  return {
+    at(px, py, hour, k) {
+      const time = ((hour % 24) + 24) % 24 * 120; let any = false;
+      for (const l of lights) {
+        const d = l[3] ? Math.hypot((px - l[0]) / 100 * wide, (py - l[1]) / 100 * tall) : 0;
+        const wt = !l[3] ? 1 : d <= l[2] ? 1 : d >= l[3] ? 0 : (l[3] - d) / (l[3] - l[2]);
+        if (wt <= 0) continue;
+        read(sets.get(l[4]), time, one); const f = any ? wt : 1;
+        for (let i = 0; i < 9; i++) want.c[i].lerp(one.c[i], f);
+        want.cloud = lerp(want.cloud, one.cloud, f);
+        if (one.end != null) { if (want.end == null || !any) { want.end = one.end; want.start = one.start; } else { want.end = lerp(want.end, one.end, f); want.start = lerp(want.start, one.start, f); } }
+        else if (!any) want.end = null;
+        any = true;
+      }
+      if (!any) return null;
+      const m = fresh ? 1 : clamp(k, 0, 1); fresh = false;
+      for (let i = 0; i < 9; i++) cur.c[i].lerp(want.c[i], m);
+      cur.cloud = lerp(cur.cloud, want.cloud, m);
+      if (want.end == null) cur.end = null; else if (cur.end == null) { cur.end = want.end; cur.start = want.start; } else { cur.end = lerp(cur.end, want.end, m); cur.start = lerp(cur.start, want.start, m); }
+      return cur;
+    },
   };
 }
 
