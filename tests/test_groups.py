@@ -252,6 +252,8 @@ def test_party_page_data_from_members(client):
     assert [i["name"] for i in loot[0]["items"]] == ["綠色法杖", "亞麻布"]            # most valuable first
     assert "組隊後的東西" not in str(d)
     assert "買來的子彈" not in str(d["member_loot"]) and d["stats"]["items_looted"] == 3    # bought or crafted is not loot
+    # the recorder's own loot, whole and valued like the members': not the crafted bandages, not the roll
+    assert [(i["name"], i["count"], i["value"]) for i in d["my_loot"]] == [("亞麻布", 3, 39)]
     assert [m["level"] for m in d["members"] if m["name"] == "波波"] == [22]                # the level they ended on
     assert d["damage"] == [{"name": "波波", "amount": 500}, {"name": "小德", "amount": 400}]   # "" is the recorder
     assert d["healing"] == [{"name": "艾莉", "amount": 250}]

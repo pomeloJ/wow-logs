@@ -199,6 +199,7 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
         kills_of: Dict[str, Counter] = {}             # member -> what they landed the kill on
         monster_ids: Dict[str, int] = {}
         loot_of: Dict[str, Dict[Any, Dict[str, Any]]] = {}
+        my_loot: Dict[Any, Dict[str, Any]] = {}
         deaths_of: Counter = Counter()
         damage: Counter = Counter()
         healing: Counter = Counter()
@@ -256,6 +257,14 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
                 n = p.get("count") or 1
                 it["count"] += n
                 it["value"] += (p.get("sell_price") or 0) * n
+            elif kind == "ITEM_LOOTED" and p.get("how") not in ("created", "received") \
+                    and p.get("item_name") not in ROLL_LINES and (p.get("item_id") or p.get("item_name")):
+                # the recorder's own loot, kept whole like the members' (top_items is only the most frequent)
+                it = my_loot.setdefault(p.get("item_id") or p.get("item_name"),
+                                        {"id": p.get("item_id"), "name": p.get("item_name"), "count": 0, "value": 0})
+                n = p.get("count") if isinstance(p.get("count"), int) and p.get("count") > 0 else 1
+                it["count"] += n
+                it["value"] += (p.get("sell_price") if isinstance(p.get("sell_price"), int) else 0) * n
             elif kind == "PARTY_MEMBER_DIED" and p.get("name"):
                 deaths_of[p["name"]] += 1
             elif kind == "PLAYER_DIED":
@@ -360,9 +369,11 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
                      "avg_fight_seconds": round(act["combat_seconds"] / act["fights"], 1) if act["fights"] else None,
                      "combat_share": round(min(1, act["combat_seconds"] / max(s["duration"], 1)), 3)},
             "quests": quests, "skill_ups": list(skills.values()), "highlights": highlights,
-            "member_loot": [{"name": n, "items": sorted(b.values(), key=lambda i: (-i["value"], -i["count"]))[:12],
+            "member_loot": [{"name": n, "items": kinds(sorted(b.values(), key=lambda i: (-i["value"], -i["count"]))[:LOOT_SHOWN]),
                              "value": sum(i["value"] for i in b.values()),
                              "count": sum(i["count"] for i in b.values())} for n, b in loot_of.items()],
+            # the recorder's, the same way: every item, most valuable first
+            "my_loot": kinds(sorted(my_loot.values(), key=lambda i: (-i["value"], -i["count"]))[:LOOT_SHOWN]),
             "deaths_by": [{"name": n, "deaths": c} for n, c in deaths_of.most_common()],
             "screenshots": shots.between(conn, cid, s["started_at"], s["ended_at"]) if shots else [],
             "damage": [{"name": n, "amount": int(v)} for n, v in damage.most_common()],
@@ -387,6 +398,23 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
                 *(n for m in member_route.values() for n in m)}
         out["full_names"] = shown_names(conn, cid, seen, out["owner"])
         return out
+
+    LOOT_SHOWN = 40                                   # items listed per person on the page
+
+    def kinds(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Each item marked `kind` from the world database's item class: gear (weapons and armour),
+        quest, or other; nothing when no world data is installed or the item is unknown there."""
+        ids = [i["id"] for i in items if isinstance(i.get("id"), int)]
+        if not ids or world is None or not world.available():
+            return items
+        with world.conn() as c:
+            cls = {r["item_id"]: r["class"] for r in c.execute(
+                "SELECT item_id, class FROM world_items WHERE item_id IN (%s)" % ",".join("?" * len(ids)), ids)}
+        for i in items:
+            k = cls.get(i.get("id"))
+            if k is not None:
+                i["kind"] = "gear" if k in (2, 4) else "quest" if k == 12 else "other"
+        return items
 
     def shown_names(conn, cid: str, seen, owner: Optional[Dict[str, Any]] = None) -> Dict[str, str]:
         """{short name: name as the game shows it} for the names on a page. The page keeps every

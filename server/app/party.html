@@ -76,6 +76,15 @@ select { font: inherit; color: var(--ink); background: var(--panel); border: 1px
 .loading i { display: block; width: 38px; height: 38px; margin: 0 auto 14px; border-radius: 50%;
   border: 4px solid var(--line); border-top-color: var(--accent); animation: spin .9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
+.lines > li[hidden], .events > li[hidden] { display: none; }
+.loot-who { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.loot-pill { display: inline-flex; align-items: center; gap: 2px 6px; flex-wrap: wrap; padding: 5px 12px; border-radius: 10px; border: 1px solid var(--line);
+  background: var(--bg); color: var(--ink); font: inherit; font-size: 13px; cursor: pointer; text-align: left; }
+.loot-pill small { color: var(--muted); font-size: 11px; }
+.loot-pill[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.lines.loot li.gear .grow { font-weight: 600; }
+.lines.loot .badge { color: var(--accent); border-color: var(--accent); }
+.loot-by { display: block; font-size: 11px; color: var(--muted); }
 .more { background: none; border: 1px solid var(--line); color: var(--ink); border-radius: 99px; padding: 5px 14px; font: inherit;
   font-size: 13px; cursor: pointer; margin-top: 10px; }
 .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; background: var(--muted); flex: none; }
@@ -263,6 +272,70 @@ function rank(title, rows, unit, empty) {
       return el("li", null, el("span", { class: "name", title: N(r.name) }, N(r.name), r.sub ? el("small", { text: r.sub }) : null), el("span", { class: "track" }, fill),
         el("span", { class: "num", text: r.n.toLocaleString() + unit + (r.extra || "") }));
     })) : el("div", { class: "small", text: empty }));
+}
+
+// A long list folded to its first n lines, with a button to show the rest and fold it again.
+function folding(list, n, unit) {
+  const box = el("div");
+  const total = list.children.length;
+  if (total <= n) return box;
+  let open = false;
+  const btn = el("button", { class: "more", type: "button" });
+  const set = () => {
+    [...list.children].forEach((li, i) => { li.hidden = !open && i >= n; });
+    btn.textContent = open ? "收合" : `顯示全部 ${total} ${unit}（還有 ${total - n} ${unit}）`;
+  };
+  btn.addEventListener("click", () => { open = !open; set(); if (!open) list.scrollIntoView({ block: "nearest" }); });
+  set();
+  box.append(btn);
+  return box;
+}
+
+// Loot: a row of people (everyone, the recorder, each member: how many items, worth what at a
+// vendor), then the chosen one's items, most valuable first, gear marked (the world database's item
+// class) with a switch to see only gear; a few lines at first.
+function lootPanel(d, s, P) {
+  const KIND = { gear: "裝備", quest: "任務" };
+  const own = d.my_loot || d.top_items.slice().sort((a, b) => (b.value || 0) - (a.value || 0) || b.count - a.count);
+  const people = [{ name: d.owner.name, items: own, count: s.items_looted, value: s.loot_value }, ...d.member_loot]
+    .filter((p, i) => i === 0 || p.items.length);
+  const merged = new Map();
+  for (const p of people) for (const it of p.items) {
+    const k = it.id || it.name, m = merged.get(k) || merged.set(k, { ...it, count: 0, value: 0, who: [] }).get(k);
+    m.count += it.count; m.value += it.value || 0; m.who.push(p.name);
+  }
+  const everyone = { name: null, items: [...merged.values()].sort((a, b) => (b.value || 0) - (a.value || 0) || b.count - a.count),
+    count: people.reduce((n, p) => n + (p.count || 0), 0), value: people.reduce((n, p) => n + (p.value || 0), 0) };
+  const choices = people.length > 1 ? [everyone, ...people] : people;
+  let chosen = choices[0];
+  const pills = el("div", { class: "loot-who" });
+  const gearOnly = el("input", { type: "checkbox" });
+  const hasGear = choices.some(c => c.items.some(i => i.kind === "gear"));
+  const list = el("ul", { class: "lines loot" }), fold = el("div"), note = el("div", { class: "small" });
+  const draw = () => {
+    for (const b of pills.children) b.setAttribute("aria-pressed", String(b._choice === chosen));
+    const items = gearOnly.checked ? chosen.items.filter(i => i.kind === "gear") : chosen.items;
+    list.replaceChildren(...items.map(i => el("li", { class: i.kind === "gear" ? "gear" : "" },
+      el("span", { class: "grow" }, i.name || "#" + i.id, KIND[i.kind] ? el("span", { class: "badge", text: KIND[i.kind] }) : null,
+        chosen === everyone && i.who.length ? el("small", { class: "loot-by", text: i.who.map(N).join("、") }) : null),
+      el("span", { class: "num", text: (i.count > 1 ? "×" + i.count : "") + (i.value ? "　" + money(i.value) : "") }))));
+    if (!items.length) list.append(el("li", null, el("span", { class: "grow small", text: gearOnly.checked ? "沒有撿到裝備。" : "沒有拾取紀錄。" })));
+    fold.replaceChildren(folding(list, 8, "件"));
+  };
+  for (const c of choices) {
+    const b = el("button", { type: "button", class: "loot-pill" },
+      c.name ? dot(P(c.name)) : null, el("b", { text: c.name ? N(c.name) : "全部" }),
+      el("small", { text: `${(c.count || 0).toLocaleString()} 件` + (c.value ? ` · ${money(c.value)}` : "") }));
+    b._choice = c;
+    b.addEventListener("click", () => { chosen = c; draw(); });
+    pills.append(b);
+  }
+  gearOnly.addEventListener("change", draw);
+  draw();
+  if (!d.member_loot.length && !d.solo) note.textContent = "隊友的拾取要用新版插件記錄，之後的組隊才會出現。";
+  else note.textContent = "價錢是賣給商人的價格。" + (hasGear ? "「裝備」是武器與護甲（依遊戲資料）。" : "");
+  return el("section", { class: "card c-half" }, el("h2", { text: "戰利品" }), pills,
+    hasGear ? el("div", { class: "heal-filter" }, el("label", null, gearOnly, "只看裝備")) : null, list, fold, note);
 }
 
 // A full-screen viewer for a list of pictures; srcOf(item) resolves to an image address.
@@ -1522,15 +1595,9 @@ function render(d) {
   const killCard = rank("誰補的最後一擊", d.kills_by.map(k => ({ name: k.name, n: k.kills, color: colorOf[k.name], extra: `（${Math.round(k.kills / total * 100)}%）`,
     sub: k.monsters.map(m => `${m.name} ${m.count}`).join("、") })), " 隻", "這次沒有擊殺紀錄。");
   const monsterCard = rank("打了什麼", d.monsters.map(m => ({ name: m.name, n: m.count, sub: [m.level ? m.level + " 級" : null, m.rank].filter(Boolean).join(" · ") })), " 隻", "這次沒有擊殺紀錄。");
-  // Loot: the recorder's own, most valuable first, then what each member picked up.
-  const lootRow = i => el("li", null, el("span", { class: "grow", text: i.name || "#" + i.id }), el("span", { class: "num", text: "×" + i.count + (i.value ? "　" + money(i.value) : "") }));
-  const mine = d.top_items.slice().sort((a, b) => (b.value || 0) - (a.value || 0) || b.count - a.count);
-  const lootCard = el("section", { class: "card c-half" }, el("h2", { text: "戰利品" }),
-    el("div", { class: "subhead", text: `${N(d.owner.name)}（${s.items_looted} 件` + (s.loot_value ? `，賣店約 ${money(s.loot_value)}` : "") + "）" }),
-    mine.length ? el("ul", { class: "lines" }, ...mine.slice(0, 12).map(lootRow)) : el("div", { class: "small", text: "沒有拾取紀錄。" }));
-  for (const m of d.member_loot) lootCard.append(el("div", { class: "subhead", text: `${N(m.name)}（${m.count} 件` + (m.value ? `，賣店約 ${money(m.value)}` : "") + "）" }),
-    el("ul", { class: "lines" }, ...m.items.map(lootRow)));
-  if (!d.member_loot.length && !d.solo) lootCard.append(el("div", { class: "small", text: "隊友的拾取要用新版插件記錄，之後的組隊才會出現。" }));
+  // Loot: one person at a time (or everyone together), most valuable first, gear marked; a few
+  // lines at first, the rest on request.
+  const lootCard = lootPanel(d, s, P);
   // Damage and healing, when the client let the addon read the combat log.
   const meter = (title, rows, unit) => rank(title, rows.map(r => ({ name: r.name, n: r.amount, color: colorOf[r.name],
     extra: `（${Math.round(r.amount / (rows.reduce((a, x) => a + x.amount, 0) || 1) * 100)}%）`,
@@ -1544,27 +1611,36 @@ function render(d) {
     INSTANCE_ENTERED: h => `進入副本 ${h.name || ""}`, ENCOUNTER_END: h => `首領戰 ${h.name || ""}　${h.success ? "擊敗" : "失敗"}`,
     RARE_KILL: h => `擊殺${h.rank}怪 ${h.name}` + (h.count > 1 ? ` ×${h.count}` : "") };
   const hl = d.highlights.filter(h => HL[h.type]);
+  const hlList = el("ul", { class: "lines" }, ...hl.map(h => el("li", null, el("time", { text: h.timestamp ? hm(h.timestamp) : "" }), el("span", { class: "grow", text: HL[h.type](h) }))));
   const hlCard = el("section", { class: "card c-half" }, el("h2", { text: "精華時刻" }),
-    hl.length ? el("ul", { class: "lines" }, ...hl.map(h => el("li", null, el("time", { text: h.timestamp ? hm(h.timestamp) : "" }), el("span", { class: "grow", text: HL[h.type](h) }))))
-      : el("div", { class: "small", text: "這次很平順：沒有人升級、死亡，也沒遇到稀有怪。" }));
-  if (d.deaths_by.length) hlCard.append(el("div", { class: "small", text: "死亡次數：" + d.deaths_by.map(x => `${x.name} ${x.deaths}`).join("、") }));
+    hl.length ? hlList : el("div", { class: "small", text: "這次很平順：沒有人升級、死亡，也沒遇到稀有怪。" }));
+  if (hl.length) hlCard.append(folding(hlList, 8, "則"));
+  if (d.deaths_by.length) hlCard.append(el("div", { class: "small", text: "死亡次數：" + d.deaths_by.map(x => `${N(x.name)} ${x.deaths}`).join("、") }));
   const questCard = d.quests.length || d.skill_ups.length ? el("section", { class: "card c-half" }, el("h2", { text: `${N(d.owner.name)} 完成的任務與技能` }),
     d.quests.length ? el("ul", { class: "lines" }, ...d.quests.map(q => el("li", null, el("span", { class: "grow", text: q.name }),
       el("span", { class: "num", text: [q.xp ? q.xp.toLocaleString() + " 經驗" : null, q.money ? money(q.money) : null].filter(Boolean).join("　") })))) : null,
     d.skill_ups.length ? el("div", { class: "small", text: d.skill_ups.join(" ") }) : null) : null;
+  // The timeline, newest first: the latest few, more on request; the routine entries (each pick-up,
+  // zone change, talking to an NPC) hidden at first, saying how many
+  const ROUTINE = new Set(["ITEM_LOOTED", "ZONE_CHANGED", "NPC_INTERACTION", "SESSION_START", "MAP_RECT", "SKILL_UP", "QUEST_ACCEPTED", "QUEST_REMOVED"]);
   const list = el("ul", { class: "events" });
   const rows = d.timeline.slice().reverse();
-  const add = from => { for (const e of rows.slice(from, from + 60)) list.append(el("li", null, el("time", { datetime: e.timestamp, text: hm(e.timestamp) }),
-    el("div", null, el("span", { class: "tag", text: LABEL[e.type] || e.type }), describe(e)))); };
-  add(0);
-  const evCard = el("section", { class: "card c-side" }, el("h2", { text: "經過（由新到舊）" }), list);
-  if (rows.length > 60) {
-    let shown = 60;
-    const more = el("button", { class: "more", type: "button", text: "顯示更多" });
-    more.addEventListener("click", () => { add(shown); shown += 60; if (shown >= rows.length) more.remove(); });
-    evCard.append(more);
-  }
-  if (!rows.length) list.append(el("li", null, el("span"), el("span", { class: "small", text: "沒有事件。" })));
+  const keyOnly = el("input", { type: "checkbox" });
+  keyOnly.checked = true;
+  const evNote = el("span", { class: "small heal-filter-note" });
+  const evFold = el("div");
+  const drawEvents = () => {
+    const shownRows = keyOnly.checked ? rows.filter(e => !ROUTINE.has(e.type)) : rows;
+    list.replaceChildren(...shownRows.map(e => el("li", null, el("time", { datetime: e.timestamp, text: hm(e.timestamp) }),
+      el("div", null, el("span", { class: "tag", text: LABEL[e.type] || e.type }), describe(e)))));
+    if (!shownRows.length) list.append(el("li", null, el("span"), el("span", { class: "small", text: rows.length ? "沒有重要事件；取消勾選可以看全部。" : "沒有事件。" })));
+    evNote.textContent = keyOnly.checked && rows.length > shownRows.length ? `已篩選：隱藏 ${rows.length - shownRows.length} 筆拾取、換區等日常紀錄` : "";
+    evFold.replaceChildren(folding(list, 15, "筆"));
+  };
+  keyOnly.addEventListener("change", drawEvents);
+  drawEvents();
+  const evCard = el("section", { class: "card c-side" }, el("h2", { text: "經過（由新到舊）" }),
+    rows.length ? el("div", { class: "heal-filter" }, el("label", null, keyOnly, "只看重要事件"), evNote) : null, list, evFold);
   // Every card gets a short name; the names become a row of jump links that stays on screen.
   // Cards belong to one of three views; each view has its own row of jump links.
   const parts = [["成果", tiles, "o"], ["稱號", d.solo ? null : awardsCard(d, P), "o"], ["傷害", raceCard(d, P), "o"], ["統計", meterCard(d, P), "o"], ["首領", bossCard(d, P), "o"],
