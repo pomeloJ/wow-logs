@@ -1162,10 +1162,48 @@ function aggroCard(A, P, d) {
       : "這隻怪從頭到尾沒有換過坦。";
   };
   pick.addEventListener("change", show);
-  const card = el("section", { class: "card c-full" }, el("h2", { text: "仇恨" }), el("div", { class: "pick" }, pick), keys, box, moves, body,
+  const card = el("section", { class: "card c-full" }, el("h2", { text: "仇恨" }), aggroSummary(fights, who, P), el("h3", { text: "單場" }), el("div", { class: "pick" }, pick), keys, box, moves, body,
     el("div", { class: "small", text: `數字是遊戲自己算的仇恨，由 ${N(d.owner.name)} 的插件在戰鬥中讀取。遊戲只讓插件讀「目前選取的目標」，所以每隻怪只有被選取那段時間的資料（「看到 N 秒」），沒選過的怪沒有仇恨紀錄。副本裡遊戲會把目標名字藏起來，這時用同一段時間的戰鬥紀錄推測（「可能是」，後面有「？」代表另一隻怪也被打得差不多多）。平均每秒是看到的這段時間內增加的仇恨；最高每秒是任何 3 秒以上區間裡最快的。最高仇恨比例到 100% 代表拉到或快拉到仇恨。` }));
   setTimeout(show);
   return card;
+}
+
+// The whole run at once, fights with two or more players only (a fight alone says nothing about
+// who tanks): per player or pet, how often they were first on threat, how many fights they took
+// the enemy in and how many of those they still held it at the end, and how long they held it.
+function aggroSummary(fights, who, P) {
+  const group = fights.filter(f => f.units.filter(u => !u.pet).length > 1);
+  if (!group.length) return el("div", { class: "small", text: "整場排行只算兩人以上的戰鬥，這次沒有。" });
+  const key = u => who(u) + (u.pet ? "（寵物）" : "");
+  const by = new Map();
+  const row = k => by.get(k) || by.set(k, { k, fights: 0, first: 0, took: 0, held: 0, tank: 0, seen: 0, lost: 0, gained: 0, top: 0 }).get(k);
+  const named = n => n || who({});                 // an aggro change names the recorder ""
+  for (const f of group) {
+    // who had the enemy at the end: the last one it went to, else the only one who ever had it
+    const last = f.aggro_changes.length ? named(f.aggro_changes[f.aggro_changes.length - 1].to) : null;
+    const lone = f.units.filter(u => u.tanking_seconds > 0).sort((a, b) => b.tanking_seconds - a.tanking_seconds)[0];
+    const holder = last != null ? last : lone ? who(lone) : null;
+    for (const u of f.units) {
+      const r = row(key(u));
+      r.fights++; r.seen += f.seen_seconds; r.tank += u.tanking_seconds || 0; r.top += u.top_percent >= 100 ? 1 : 0;
+      if (u.rank === 1) r.first++;
+      if (u.tanking_seconds > 0) { r.took++; if (holder === who(u)) r.held++; }
+    }
+    const rowOf = n => { const u = f.units.find(x => who(x) === named(n)); return u ? row(key(u)) : null; };
+    for (const c of f.aggro_changes) {
+      const from = rowOf(c.from), to = rowOf(c.to);
+      if (from) from.lost++;
+      if (to) to.gained++;
+    }
+  }
+  const rows = [...by.values()].sort((a, b) => b.tank - a.tank || b.first - a.first);
+  return el("div", null, el("h3", { text: `整場排行（兩人以上的戰鬥 ${group.length} 場）` }),
+    table(["誰", "戰鬥", "仇恨第一", "坦過怪", "守到最後", "坦怪成功率", "坦怪時間", "被搶走", "搶到", "拉到 100%"], rows.map(r => el("tr", null,
+      whoCell(P, r.k), el("td", { text: r.fights }), el("td", { text: `${r.first}（${pct(r.first, r.fights, 0)}）` }), el("td", { text: r.took }),
+      el("td", { text: r.held }), el("td", { text: r.took ? pct(r.held, r.took, 0) : "—" }),
+      el("td", { text: r.tank ? `${dur(Math.round(r.tank))}（${pct(r.tank, r.seen, 0)}）` : "—" }),
+      el("td", { text: r.lost || "—" }), el("td", { text: r.gained || "—" }), el("td", { text: r.top || "—" })))),
+    el("div", { class: "small", text: "仇恨第一：戰鬥結束時仇恨最高的場數。坦過怪：怪曾經打過他的場數；守到最後：其中戰鬥結束時怪還在打他的場數，坦怪成功率就是這兩個相除。坦怪時間：怪在打他的總時間，括號是佔他參與戰鬥看到的時間比例。被搶走／搶到：怪從他身上換到別人／從別人換到他的次數。拉到 100%：仇恨比例曾經到 100%（拉到或差點拉到）的場數。只看得到被選取過的怪，單人的戰鬥不算。" }));
 }
 
 // Every buff and debuff on one member, from when to when, over the whole run.
