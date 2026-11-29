@@ -1154,16 +1154,18 @@ function aggroCard(A, P, d) {
     });
     keys.replaceChildren(el("div", { class: "legend" }, ...series.map(x => el("span", null, swatch(x), N(x.name)))));
     redraw = lineChart(box, series, 0, step * 1000, t => (from + t / 1000).toFixed(1) + " 秒", "仇恨");
-    body.replaceChildren(table(["誰", "排名", "最終仇恨", "最高仇恨", "平均每秒", "最高每秒", "坦怪秒數", "最高仇恨比例"], f.units.map(u => el("tr", null,
+    const holder = holderAtEnd(f, who);
+    body.replaceChildren(table(["誰", "排名", "最終仇恨", "最高仇恨", "平均每秒", "最高每秒", "坦怪秒數", "坦怪成功率", "最高仇恨比例"], f.units.map(u => el("tr", null,
       whoCell(P, who(u) + (u.pet ? "（寵物）" : "")), el("td", { text: "#" + u.rank }), el("td", { text: u.final_threat.toLocaleString() }), el("td", { text: u.peak_threat.toLocaleString() }),
       el("td", { text: num(u.avg_tps) }), el("td", { text: num(u.peak_tps) }), el("td", { text: u.tanking_seconds ? u.tanking_seconds.toFixed(1) : "—" }),
+      el("td", { text: !(u.tanking_seconds > 0) ? "—" : holder === who(u) ? "100%（守到最後）" : "0%（被搶走）" }),
       el("td", { text: u.top_percent + "%" })))));
     moves.textContent = f.aggro_changes.length ? "拉走仇恨：" + f.aggro_changes.map(c => `第 ${c.t.toFixed(1)} 秒 ${N(c.from || d.owner.name)} → ${N(c.to || d.owner.name)}`).join("、")
       : "這隻怪從頭到尾沒有換過坦。";
   };
   pick.addEventListener("change", show);
   const card = el("section", { class: "card c-full" }, el("h2", { text: "仇恨" }), aggroSummary(fights, who, P), el("h3", { text: "單場" }), el("div", { class: "pick" }, pick), keys, box, moves, body,
-    el("div", { class: "small", text: `數字是遊戲自己算的仇恨，由 ${N(d.owner.name)} 的插件在戰鬥中讀取。遊戲只讓插件讀「目前選取的目標」，所以每隻怪只有被選取那段時間的資料（「看到 N 秒」），沒選過的怪沒有仇恨紀錄。副本裡遊戲會把目標名字藏起來，這時用同一段時間的戰鬥紀錄推測（「可能是」，後面有「？」代表另一隻怪也被打得差不多多）。平均每秒是看到的這段時間內增加的仇恨；最高每秒是任何 3 秒以上區間裡最快的。最高仇恨比例到 100% 代表拉到或快拉到仇恨。` }));
+    el("div", { class: "small", text: `數字是遊戲自己算的仇恨，由 ${N(d.owner.name)} 的插件在戰鬥中讀取。遊戲只讓插件讀「目前選取的目標」，所以每隻怪只有被選取那段時間的資料（「看到 N 秒」），沒選過的怪沒有仇恨紀錄。副本裡遊戲會把目標名字藏起來，這時用同一段時間的戰鬥紀錄推測（「可能是」，後面有「？」代表另一隻怪也被打得差不多多）。平均每秒是看到的這段時間內增加的仇恨；最高每秒是任何 3 秒以上區間裡最快的。最高仇恨比例到 100% 代表拉到或快拉到仇恨。坦怪成功率在單場只有兩種：怪打過他、戰鬥結束時還在打他是 100%，被搶走是 0%。` }));
   setTimeout(show);
   return card;
 }
@@ -1171,6 +1173,13 @@ function aggroCard(A, P, d) {
 // The whole run at once, fights with two or more players only (a fight alone says nothing about
 // who tanks): per player or pet, how often they were first on threat, how many fights they took
 // the enemy in and how many of those they still held it at the end, and how long they held it.
+// who had the enemy when the fight ended: the last one it went to, else the only one who ever had it
+function holderAtEnd(f, who) {
+  const c = f.aggro_changes[f.aggro_changes.length - 1];
+  if (c) return c.to || who({});                   // an aggro change names the recorder ""
+  const lone = f.units.filter(u => u.tanking_seconds > 0).sort((a, b) => b.tanking_seconds - a.tanking_seconds)[0];
+  return lone ? who(lone) : null;
+}
 function aggroSummary(fights, who, P) {
   const group = fights.filter(f => f.units.filter(u => !u.pet).length > 1);
   if (!group.length) return el("div", { class: "small", text: "整場排行只算兩人以上的戰鬥，這次沒有。" });
@@ -1179,10 +1188,7 @@ function aggroSummary(fights, who, P) {
   const row = k => by.get(k) || by.set(k, { k, fights: 0, first: 0, took: 0, held: 0, tank: 0, seen: 0, lost: 0, gained: 0, top: 0 }).get(k);
   const named = n => n || who({});                 // an aggro change names the recorder ""
   for (const f of group) {
-    // who had the enemy at the end: the last one it went to, else the only one who ever had it
-    const last = f.aggro_changes.length ? named(f.aggro_changes[f.aggro_changes.length - 1].to) : null;
-    const lone = f.units.filter(u => u.tanking_seconds > 0).sort((a, b) => b.tanking_seconds - a.tanking_seconds)[0];
-    const holder = last != null ? last : lone ? who(lone) : null;
+    const holder = holderAtEnd(f, who);
     for (const u of f.units) {
       const r = row(key(u));
       r.fights++; r.seen += f.seen_seconds; r.tank += u.tanking_seconds || 0; r.top += u.top_percent >= 100 ? 1 : 0;
