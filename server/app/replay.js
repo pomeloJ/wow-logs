@@ -66,7 +66,9 @@ function parseHits(json, me) {
 // line was (world yards, x north and y west, and which way it faced). Whose place it is is told by its id;
 // a player's or a pet's id is matched to a name by the lines it mostly comes with (its own hits and casts,
 // the hits it takes). Returns { heroes: name -> samples, pets: owner -> samples, mobs: id -> samples,
-// anchor: the recorder's own place, smoothed over a quarter of a minute }, samples being [{ t, x, y, f }].
+// anchor: the recorder's own place, smoothed over a quarter of a minute, bouts }, samples being [{ t, x, y, f }].
+// A bout is a stretch the recorder's place is known without a break: { a, b, n, w }, n and w being the way
+// (north, west) from where the party stood in it to where the monsters stood, for scenes that have no north.
 function parsePlaces(json, me, from, to) {
   if (!json || !Array.isArray(json.columns) || !Array.isArray(json.rows)) return null;
   const ix = Object.fromEntries(json.columns.map((c, i) => [c, i]));
@@ -100,7 +102,18 @@ function parsePlaces(json, me, from, to) {
     while (own[lo].t < p.t - 8000) { sx -= own[lo].x; sy -= own[lo].y; lo++; }
     anchor.push({ t: p.t, x: sx / (hi - lo), y: sy / (hi - lo), f: 0 });
   }
-  return { heroes, pets, mobs, anchor };
+  const bouts = [];
+  for (const p of own) { const last = bouts[bouts.length - 1]; if (last && p.t - last.b <= 12000) last.b = p.t; else bouts.push({ a: p.t, b: p.t, us: [0, 0, 0], them: [0, 0, 0], face: [0, 0] }); }
+  const into = (list, key) => { for (const p of list) { const i = lowerBound(bouts, p.t, q => q.a) - 1, q = bouts[i]; if (q && p.t <= q.b) { q[key][0] += p.x; q[key][1] += p.y; q[key][2]++; } } };
+  for (const list of heroes.values()) into(list, "us");
+  for (const list of mobs.values()) into(list, "them");
+  for (const p of own) { const q = bouts[lowerBound(bouts, p.t, x => x.a) - 1]; if (q) { q.face[0] += Math.cos(p.f); q.face[1] += Math.sin(p.f); } }
+  for (const q of bouts) {
+    let n = q.them[2] ? q.them[0] / q.them[2] - q.us[0] / q.us[2] : 0, w = q.them[2] ? q.them[1] / q.them[2] - q.us[1] / q.us[2] : 0;
+    if (Math.hypot(n, w) < 0.8) { n = q.face[0]; w = q.face[1]; }           // all on one spot: the way the recorder mostly faced
+    const l = Math.hypot(n, w); q.n = l > 1e-6 ? n / l : 1; q.w = l > 1e-6 ? w / l : 0; delete q.us; delete q.them; delete q.face;
+  }
+  return { heroes, pets, mobs, anchor, bouts };
 }
 // A unit's place at a moment: between two samples no more than `gap` apart, else the nearer one if within `hold`.
 function placeAt(list, t, gap, hold) {
@@ -1421,18 +1434,28 @@ export async function openReplay(d, ctx) {
       return m._spot;
     };
     if (world.dwell) dwellers(dt, now, lead);
-    // In a fight out in the open, everyone stands where the combat log says they stood, relative to the
-    // recorder (whose own place, smoothed, is where the party is in the scene); a yard is YARD of the scene's
-    // measure, as the fights are staged. Further than 45 yards away is not part of this fight.
-    const PL = sc.kind === "field" ? M.places : null, anchor = PL ? placeAt(PL.anchor, t, 12000, 6000) : null, YARD = 0.5, apart = [];
+    // In a fight, everyone stands where the combat log says they stood, relative to the recorder (whose own
+    // place, smoothed, is where the party is in the scene); a yard is YARD of the scene's measure, as the
+    // fights are staged. Further than 45 yards away is not part of this fight. On a map north is up. A
+    // dungeon's passage is made up and has no north: there the fight is turned so that the monsters are
+    // ahead, and kept within the walls (pressed together towards them, the order kept).
+    const PL = sc.theme === "flight" ? null : M.places, anchor = PL ? placeAt(PL.anchor, t, 12000, 6000) : null, YARD = 0.5, apart = [];
+    let fwd = [0, -1], wideMax = 0, longMax = 0, bn = 1, bw = 0;      // fwd: the scene's direction for "north" (or for "towards the monsters")
+    if (anchor && sc.kind !== "field") {
+      const i = lowerBound(PL.bouts, t + 6000, q => q.a) - 1, q = PL.bouts[i];
+      if (q) { bn = q.n; bw = q.w; } fwd = [dir.x, dir.z]; wideMax = sc.theme === "dungeon" ? 2.8 : 7; longMax = sc.theme === "dungeon" ? 9 : 16;
+    }
     const stood = (list, hold) => {
       const p = anchor && list ? placeAt(list, t, 10000, hold) : null; if (!p) return null;
       const north = p[0] - anchor[0], west = p[1] - anchor[1]; if (Math.hypot(north, west) > 45) return null;
-      return [lead.x - west * YARD, lead.z - north * YARD, Math.atan2(-Math.sin(p[2]), -Math.cos(p[2]))];
+      let ahead = (north * bn + west * bw) * YARD, side = (north * bw - west * bn) * YARD;
+      if (wideMax) { side = wideMax * Math.tanh(side / wideMax); ahead = longMax * Math.tanh(ahead / longMax); }
+      const fa = Math.cos(p[2]) * bn + Math.sin(p[2]) * bw, fs = Math.cos(p[2]) * bw - Math.sin(p[2]) * bn;
+      return [lead.x + fwd[0] * ahead - fwd[1] * side, lead.z + fwd[1] * ahead + fwd[0] * side, Math.atan2(fwd[0] * fa - fwd[1] * fs, fwd[1] * fa + fwd[0] * fs)];
     };
     const alive = []; let bossNow = null;
     for (const m of up) {
-      let o = world.mobs.get(m); if (!o) { o = takeMob(m); world.mobs.set(m, o); }
+      let o = world.mobs.get(m); if (!o) { o = takeMob(m); o.sx = null; world.mobs.set(m, o); }
       let [x, z] = spot(m);
       const mp = PL && m.guid ? stood(PL.mobs.get(m.guid), 1e12) : null;
       if (mp) { x = mp[0]; z = mp[1]; }
@@ -1487,7 +1510,7 @@ export async function openReplay(d, ctx) {
     const rest = alive.length ? null : M.rests.find(x => x.scene === sc && t >= x.a && t <= x.b) || null;
     camp.visible = !!rest;
     if (rest) { const cx = lead.x + dir.x * 1.7, cz = lead.z + dir.z * 1.7; camp.position.set(cx, ground(cx, cz), cz); campFlame.scale.setScalar(1.5 + Math.sin(now / 90) * 0.15 + Math.random() * 0.1); campLight.intensity = 14; }
-    let order = 0;
+    let order = anchor && sc.kind !== "field" ? 1 : 0;             // the recorder stands where the log says: the first place of the line is theirs
     for (const hr of heroes) {
       const here = present(hr, t, sc);
       hr.shown = lerp(hr.shown, here ? 1 : 0, first ? 1 : Math.min(1, dt * 4));
@@ -1525,6 +1548,8 @@ export async function openReplay(d, ctx) {
           const dd = Math.hypot(x - mx, z - mz);
           if (meleeStand(hr) || dd > reach) { x = lerp(x, mx + Math.sin(a) * reach, 0.85); z = lerp(z, mz + Math.cos(a) * reach, 0.85); }
         }
+        // someone the log does not place does not stand inside someone it does
+        if (anchor) for (const q of apart) { let ax = x - q[0], az = z - q[1], l = Math.hypot(ax, az); if (l < 0.85) { if (l < 0.05) { ax = Math.sin(hr.i * 2.4); az = Math.cos(hr.i * 2.4); l = 1; } x = q[0] + ax / l * 0.85; z = q[1] + az / l * 0.85; } }
       }
       // on a flight path: up on a winged mount (the recorder, and whoever is placed close by)
       const fly = here && (sc.theme === "flight" || (sc.kind === "field" && (hr.owner || (real && Math.hypot(x - lead.x, z - lead.z) < 80)) && M.flights.some(([a, b]) => t >= a && t <= b)));
@@ -1640,7 +1665,8 @@ export async function openReplay(d, ctx) {
     }
     if (chase) {
       // facing: where they walk, or the fight when there is one
-      const hw = fightNow ? Math.atan2(fightNow.p[0] - focus.x, fightNow.p[1] - focus.z) : Math.atan2(dir.x, dir.z);
+      // (in a passage with everyone where the log has them, the monster may be at their side: the view stays along the passage, not into the wall)
+      const hw = fightNow && !(world.tunnel && anchor) ? Math.atan2(fightNow.p[0] - focus.x, fightNow.p[1] - focus.z) : Math.atan2(dir.x, dir.z);
       cam.heading = first ? hw : angLerp(cam.heading, hw, Math.min(1, dt * (fightNow ? 1.5 : travel ? 0.8 : 2.2)));
       if (idle) {
         // while they only walk, the view changes now and then: from the front, from the side, back behind
