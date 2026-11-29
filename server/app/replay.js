@@ -407,6 +407,16 @@ function style() {
 .rp-x,.rp-view{pointer-events:auto;height:38px;border-radius:99px;border:1px solid #ffffff33;background:#00000080;color:#fff;font:inherit;cursor:pointer}
 .rp-x{margin-left:auto;width:38px;font-size:18px}.rp-view{padding:0 14px;font-size:13px;font-weight:600;margin-left:auto}
 .rp-view+.rp-x,.rp-view+.rp-link{margin-left:0}
+.rp-top{z-index:5}.rp-menu{display:flex;gap:12px;margin-left:auto}.rp-menu .rp-view{margin-left:0}.rp-menu~.rp-x{margin-left:0}.rp-more{display:none}
+.rp-kills{position:absolute;left:16px;top:64px;padding:3px 12px;border-radius:99px;background:#00000080;border:1px solid #ffffff30;font-size:13px;font-weight:600;pointer-events:none;font-variant-numeric:tabular-nums}
+.rp-kills[hidden]{display:none}.rp-kills.hit,.rp-combo.hit{animation:rppop .3s}
+@keyframes rppop{40%{transform:scale(1.3)}}
+.rp-combo{position:absolute;left:16px;top:98px;font-size:22px;font-weight:800;font-style:italic;color:#ffd24a;text-shadow:0 2px 8px #000,0 0 14px #ff7a3c;pointer-events:none;opacity:0;transition:opacity .7s;transform-origin:left center;white-space:nowrap}
+.rp-combo.on{opacity:1;transition:none}
+.rp-mile{position:absolute;left:50%;top:32%;transform:translate(-50%,-50%);text-align:center;pointer-events:none;opacity:0;text-shadow:0 4px 18px #000,0 0 30px #ff7a3c}
+.rp-mile b{display:block;font-size:clamp(70px,18vw,140px);line-height:1;font-style:italic;font-weight:800;color:#ffd24a}.rp-mile small{display:block;font-size:18px;letter-spacing:.4em;margin-right:-.4em;color:#f6e7c8}
+.rp-mile.on{animation:rpmile 2.8s ease-out}
+@keyframes rpmile{0%{opacity:0;transform:translate(-50%,-50%) scale(2.6)}12%{opacity:1;transform:translate(-50%,-50%) scale(1)}75%{opacity:1}100%{opacity:0;transform:translate(-50%,-50%) scale(1.08)}}
 .rp-x:hover,.rp-view:hover{background:#000000b0}
 .rp-link{margin-left:0;padding:0 12px;font-size:13px}
 .rp-slow{position:absolute;left:50%;top:14px;transform:translateX(-50%);padding:4px 14px;border-radius:99px;background:#00000090;border:1px solid #ffffff30;font-size:13px;font-weight:600;letter-spacing:.04em;opacity:0;transition:opacity .4s;pointer-events:none;white-space:nowrap}
@@ -476,7 +486,13 @@ function style() {
 .rp-end .best{font-size:13px;color:#e8d9bd;margin-bottom:14px}
 .rp-end .acts{display:flex;gap:8px;justify-content:flex-end}
 .rp-end .ghost{background:transparent;border:1px solid #ffffff40}
-@media (max-width:640px){.rp-side{top:auto;bottom:124px;right:16px;width:130px}.rp-tick{max-width:calc(100% - 170px)}.rp-help{display:none}.rp-view{padding:0 10px}.rp-link{font-size:0;width:38px;padding:0}.rp-link::before{content:"🔗";font-size:15px}}
+@media (max-width:640px){.rp-side{top:auto;bottom:124px;right:16px;width:130px}.rp-tick{max-width:calc(100% - 170px)}.rp-help{display:none}
+.rp-menu~.rp-more{display:block;margin-left:auto}.rp-top{gap:8px}
+.rp-menu{display:none;position:absolute;right:0;top:46px;flex-direction:column;align-items:stretch;gap:6px;padding:8px;background:#15110df5;border:1px solid #ffffff30;border-radius:12px;box-shadow:0 12px 30px #000a;pointer-events:auto}
+.rp-menu.open{display:flex}.rp-menu .rp-view,.rp-menu .rp-mo{height:40px;padding:0 14px;font-size:14px;border-radius:8px;text-align:left;font-weight:600}
+.rp-tick div:nth-last-child(n+4){display:none}
+.rp-slow{top:58px}.rp-boss{top:92px;width:calc(100% - 32px)}.rp-kills{top:58px}.rp-combo{top:124px}.rp-cap{bottom:auto;top:176px}
+.rp-sum{padding:16px 16px;font-size:14px;max-height:calc(100% - 60px)}.rp-sum b{font-size:21px}.rp-sum p{grid-template-columns:84px 1fr auto;gap:8px;margin:6px 0}}
 @media (prefers-reduced-motion:reduce){.rp-tick div{animation:none}.rp-bars::before,.rp-bars::after{transition:none}}`;
   document.head.append(s);
 }
@@ -512,7 +528,12 @@ export async function openReplay(d, ctx) {
   const top = h("div", "rp-top"), titleBox = h("div"), title = h("h3"), sub = h("small"), close = h("button", "rp-x", "✕");
   const viewBtn = h("button", "rp-view"); viewBtn.type = "button";
   close.type = "button"; close.setAttribute("aria-label", "關閉回放");
-  titleBox.append(title, sub); top.append(titleBox, viewBtn);
+  // on a phone the buttons fold into a menu under "⋯", so nothing at the top lies under anything else
+  const menu = h("div", "rp-menu"), more = h("button", "rp-x rp-more", "⋯"); more.type = "button"; more.setAttribute("aria-label", "功能選單");
+  more.addEventListener("click", () => menu.classList.toggle("open"));
+  menu.addEventListener("click", () => menu.classList.remove("open"));
+  root.addEventListener("pointerdown", e => { if (!top.contains(e.target)) menu.classList.remove("open"); });
+  titleBox.append(title, sub); top.append(titleBox, menu, more); menu.append(viewBtn);
   // the replay has an address of its own (the party page's, ending in #replay): one press copies it
   if (ctx.link) {
     const link = h("button", "rp-view rp-link", "🔗 複製連結"); link.type = "button"; link.title = "複製這個回放的網址，傳給別人可以直接打開";
@@ -521,7 +542,7 @@ export async function openReplay(d, ctx) {
       catch (e) { window.prompt("複製這個網址：", ctx.link); }
       setTimeout(() => { link.textContent = "🔗 複製連結"; }, 2000);
     });
-    top.append(link);
+    menu.append(link);
   }
   top.append(close);
   const slow = h("div", "rp-slow");
@@ -541,8 +562,13 @@ export async function openReplay(d, ctx) {
   if (M.scenes.length > 1) bar.append(chips);
   bar.append(row);
   const endCard = h("div", "rp-end"), sum = h("div", "rp-sum"), skip = h("button", "rp-skip", "⏩ 跳到全隊開打"); skip.type = "button"; skip.hidden = true;
-  const cap = h("div", "rp-cap");
-  root.append(bars, curtain, top, slow, bossBox, side, tick, card, flash, wait, cap, skip, sum, endCard, bar);
+  const cap = h("div", "rp-cap"), kills = h("div", "rp-kills"), combo = h("div", "rp-combo"), mile = h("div", "rp-mile"); kills.hidden = true;
+  // every kill has its number; kills within ten seconds of the one before make a run
+  const KILLS = M.events.filter(e => e.kind === "kill" || e.kind === "boss");
+  KILLS.forEach((e, i) => { e.n = i + 1; e.run = i && e.t - KILLS[i - 1].t <= 10000 ? KILLS[i - 1].run + 1 : 1; });
+  const pop = el => { el.classList.remove("hit"); void el.offsetWidth; el.classList.add("hit"); };
+  let killsShown = -1;
+  root.append(bars, curtain, slow, bossBox, kills, combo, side, tick, card, mile, flash, wait, cap, skip, sum, endCard, bar, top);
   document.body.append(root);
   const prevOverflow = document.body.style.overflow; document.body.style.overflow = "hidden";
 
@@ -1034,7 +1060,10 @@ export async function openReplay(d, ctx) {
   const motion = h("button", "rp-mo"); motion.type = "button"; motion.title = "運鏡：慢動作特寫、自動換視角與震動。關掉後畫面保持平穩";
   const showMotion = () => { motion.textContent = calm ? "🎬 運鏡：關" : "🎬 運鏡：開"; };
   motion.addEventListener("click", () => { calm = !calm; try { localStorage.setItem("rp-motion", calm ? "calm" : "full"); } catch (e) { /* not kept */ } showMotion(); if (calm) endCine(); });
-  showMotion(); row.insertBefore(motion, help);
+  showMotion();
+  const phone = window.matchMedia ? window.matchMedia("(max-width:640px)") : null;
+  const placeMotion = () => { if (phone && phone.matches) menu.append(motion); else row.insertBefore(motion, help); };
+  placeMotion(); if (phone && phone.addEventListener) phone.addEventListener("change", placeMotion);
   function stage(o) {
     if (!playing || calm || !world) return false;
     if (cine ? cine.rank >= o.rank : now - cineAt < 4000 && o.rank < 3) return false;
@@ -1410,7 +1439,7 @@ export async function openReplay(d, ctx) {
     if (cine) { const q = cine.focus(); if (q && Math.hypot(q.x - cam.target.x, q.z - cam.target.z) > 40) endCine(); }   // never off to somewhere empty
     if (cine) {
       const f = clamp(cine.age / cine.dur, 0, 1), e = f * f * (3 - 2 * f), p = cine.focus() || cam.target;
-      behind(p, cine.h, cine.yaw0 + cine.sweep * e, cine.pitch, lerp(cine.dist * (cine.wide || 1.3), cine.dist, e));
+      behind(p, cine.h, cine.yaw0 + cine.sweep * e, cine.pitch, lerp(cine.dist * (cine.wide || 1.3), cine.dist, e) * (camera.aspect < 0.8 ? 1.3 : 1));
       cam.look.set(p.x, p.y + cine.h, p.z);
     }
     if (chase) {
@@ -1422,14 +1451,18 @@ export async function openReplay(d, ctx) {
         const flying = owner && owner.alt > 0.5, since = (now - sceneAt0) / 1000 % 27;
         const shot = cat || !playing || calm || flying || travel || rest ? null : since > 9 && since < 14 ? [2.55, 8, 0.14] : since > 21 && since < 26 ? (world.tunnel ? [-0.95, 6, 0.2] : [-1.15, 15, 0.55]) : null;
         if (cat === 2) { if (!cam.bossAt) cam.bossAt = now; } else cam.bossAt = 0;
-        const turn = cat === 2 && playing && !calm ? [[0, 0, 0], [1.25, 2, 0.08], [0, 0, 0], [-1.25, 2, 0.08], [0, 3, 0.3]][Math.floor((now - cam.bossAt) / 5500) % 5] : [0, 0, 0];
+        const sway = camera.aspect < 0.8 ? 0.5 : 1.25;                // a tall screen is narrow: from the side the boss would be off it
+        const turn = cat === 2 && playing && !calm ? [[0, 0, 0], [sway, 2, 0.08], [0, 0, 0], [-sway, 2, 0.08], [0, 3, 0.3]][Math.floor((now - cam.bossAt) / 5500) % 5] : [0, 0, 0];
         cam.yawOff = angLerp(cam.yawOff, shot ? shot[0] : turn[0], Math.min(1, dt * 0.8));
         cam.dist = lerp(cam.dist, shot ? shot[1] : flying ? 17 : travel ? clamp(8 + cam.pace * 0.35, 14, 34) : rest ? 7.5 : cat === 2 ? (world.tunnel ? 8 : 15) + turn[1] : cat === 1 ? 11 : 9.5, Math.min(1, dt * 0.6));
         cam.pitch = lerp(cam.pitch, shot ? shot[2] : flying ? 0.42 : travel && !world.tunnel ? clamp(0.4 + cam.pace * 0.004, 0.48, 0.7) : world.tunnel ? (cat === 2 ? 0.62 + turn[2] : 0.5) : cat === 2 ? 0.45 + turn[2] : 0.3, Math.min(1, dt * 0.6));
       }
       if (!cine) {
         behind(cam.target, 0.4, cam.heading + cam.yawOff + Math.PI, cam.pitch, cam.dist);
-        cam.look.set(cam.target.x + Math.sin(cam.heading + cam.yawOff) * 2.5, cam.target.y + 0.4, cam.target.z + Math.cos(cam.heading + cam.yawOff) * 2.5);
+        const bp = cat === 2 && fightNow && fightNow.m.boss ? fightNow.p : null;
+        if (bp) { const bd = Math.hypot(bp[0] - cam.target.x, bp[1] - cam.target.z) || 1, bk = Math.min(0.5, 6 / bd);   // party and boss both in the picture, whichever way it is turned
+          cam.look.set(cam.target.x + (bp[0] - cam.target.x) * bk, cam.target.y + 1.1, cam.target.z + (bp[1] - cam.target.z) * bk); }
+        else cam.look.set(cam.target.x + Math.sin(cam.heading + cam.yawOff) * 2.5, cam.target.y + 0.4, cam.target.z + Math.cos(cam.heading + cam.yawOff) * 2.5);
       }
     } else if (idle && playing) { cam.theta += dt * (cat === 2 ? 0.12 : 0.04); cam.want = cat === 2 ? 17 : cat === 1 ? 20 : 25; cam.r = lerp(cam.r, cam.want, Math.min(1, dt * 0.8)); }
     torch.position.set(cam.target.x, cam.target.y + 3.5, cam.target.z);
@@ -1441,6 +1474,8 @@ export async function openReplay(d, ctx) {
     if (now - uiAt > 150) {
       uiAt = now;
       sub.textContent = `${clock(t)}${M.scenes.length > 1 ? `　第 ${M.scenes.indexOf(sc) + 1} / ${M.scenes.length} 段` : ""}`;
+      const kn = lowerBound(KILLS, g, e => e.r);
+      if (kn !== killsShown) { killsShown = kn; kills.hidden = !kn; kills.textContent = `⚔ 擊殺 ${kn}`; }
       const k = lowerBound(TICK, g, e => e.r) - 1;
       if (k !== tickShown) {
         tickShown = k;
@@ -1525,7 +1560,7 @@ export async function openReplay(d, ctx) {
   }
 
   // how a boss fight went: damage by member, most healing, most taken. Shown in the middle once the last blow
-  // has played out, with time held for five seconds (counted down; it can be kept open, or left at once).
+  // has played out, with time held for eight seconds (counted down; it can be kept open, or left at once).
   let due = null, halt = null;
   const resume = () => { halt = null; sum.classList.remove("on"); };
   function tally(m, won) {
@@ -1542,7 +1577,7 @@ export async function openReplay(d, ctx) {
       ...(heals.length ? [h("h5", null, "治療量"), ...bars(heals, 3, "#7dff6a")] : []), ...(took.length ? [h("h5", null, "承受傷害（誰被打最多）"), ...bars(took, 3, "#ff6a5a")] : []),
       ...facts.map(x2 => h("em", null, x2)));
     const count = h("i"), keep = h("button", "rp-btn ghost", "⏸ 停住"), go = h("button", "rp-btn", "繼續 ▶"), acts = h("div", "acts"); keep.type = go.type = "button";
-    halt = { left: 5, kept: false, count };
+    halt = { left: 8, kept: false, count };
     keep.addEventListener("click", () => { if (!halt) return; halt.kept = !halt.kept; keep.textContent = halt.kept ? "▶ 倒數" : "⏸ 停住"; });
     go.addEventListener("click", resume);
     acts.append(count, keep, go); sum.append(acts); sum.classList.add("on");
@@ -1551,6 +1586,17 @@ export async function openReplay(d, ctx) {
     const hr = e.who ? heroOf.get(e.who) : null;
     const seen = hr && hr.g.visible, pos = seen ? hr.g.position.clone() : cam.target.clone();
     if (e.kind === "kill" || e.kind === "boss") {
+      if (e.n) {
+        killsShown = e.n; kills.hidden = false; kills.textContent = `⚔ 擊殺 ${e.n}`; pop(kills);
+        if (e.run >= 2) { combo.textContent = `${e.run} 連殺${e.run >= 10 ? " ⚡" : e.run >= 5 ? " 🔥" : "！"}`; combo.style.fontSize = Math.min(44, 18 + e.run * 2) + "px"; combo.classList.add("on"); pop(combo);
+          clearTimeout(fire.runT); fire.runT = setTimeout(() => combo.classList.remove("on"), 3500); }
+        if (e.n % 50 === 0) {                                      // every fiftieth: a banner, a flash, a breath of slow motion
+          mile.replaceChildren(h("b", null, String(e.n)), h("small", null, "擊殺")); mile.classList.remove("on"); void mile.offsetWidth; mile.classList.add("on");
+          flash.style.transition = "none"; flash.style.opacity = 0.4; requestAnimationFrame(() => { flash.style.transition = "opacity .9s"; flash.style.opacity = 0; });
+          burst(lift(cam.target, 1.5), 0xffd24a, 150, 10, 1.6); ring(cam.target, 0xffd24a, 14, 1.2); cam.shake = 0.5;
+          if (e.kind !== "boss") stage({ rank: 1, dur: 2.6, slow: 0.35, focus: () => cam.target, sweep: 1.6, dist: world.tunnel ? 7 : 11, pitch: 0.35, h: 1.2, label: "🔥 擊殺里程碑", why: `全隊已經擊殺 ${e.n} 隻` });
+        }
+      }
       const o = world.mobs.get(e.m), p = o ? lift(o.g.position, o.H * 0.5) : lift(pos, 0.8);
       burst(p, e.kind === "boss" ? 0xd36bff : 0xff7a3c, e.kind === "boss" ? 140 : 34, e.kind === "boss" ? 9 : 5, e.kind === "boss" ? 1.6 : 0.9);
       if (e.kind === "boss") { flash.style.transition = "none"; flash.style.opacity = 0.55; requestAnimationFrame(() => { flash.style.transition = "opacity .9s"; flash.style.opacity = 0; });
@@ -1565,18 +1611,20 @@ export async function openReplay(d, ctx) {
         number(`${e.icon} ${e.spell}`, above(hr), e.sub === "stop" ? "#ffe680" : e.sub === "skill" || e.sub === "quest" ? "#ffd86b" : "#bfe9ff", { small: true });
         const o = e.m && world.mobs.get(e.m);
         if (e.sub === "stop" && o) { spark(lift(o.g.position, o.H * 0.7), 0xffe680, 2.5); number("打斷！", overMob(o), "#ffe680"); }
-        else if (e.sub === "res") beam(pos, 0xfff0a0); else if (e.sub === "buff") ring(hr.g.position, 0x8fd8ff, 2.2, 0.6);
+        else if (e.sub === "res") { beam(pos, 0xfff0a0); stage({ rank: 1, dur: 2.6, slow: 0.4, focus: () => hr.g.position, sweep: 1.2, dist: 6, pitch: 0.3, label: "💫 復活", why: `${N(e.who)} 施放${e.spell}——把倒下的隊友救回來` }); } else if (e.sub === "buff") ring(hr.g.position, 0x8fd8ff, 2.2, 0.6);
       }
     }
     else if (e.kind === "best") { const o = world.mobs.get(e.m); showCard("本場最強一擊", e.text.replace(/^本場最強一擊：/, ""));
       stage({ rank: 2, dur: 2.6, slow: 0.15, focus: mobAt(e.m), sweep: 0.8, dist: 6.5, pitch: 0.25, h: o ? o.H * 0.5 : 1.2, label: "💥 本場最強一擊", why: e.text.replace(/^本場最強一擊：/, "") + "——整場打得最重的一下" }); }
     else if (e.kind === "level") { beam(pos, 0xffd76a); number("升級！", lift(pos, 2.6), "#ffe08a", { big: true });
-      if (seen) stage({ rank: 1, dur: 2.6, slow: 0.4, focus: () => hr.g.position, sweep: 1.5, dist: 5.5, pitch: 0.22, label: "✨ 升級", why: e.text }); }
+      stage({ rank: 2, dur: 3.4, slow: 0.3, focus: seen ? () => hr.g.position : () => cam.target, sweep: 1.8, dist: seen ? 5.5 : 9, pitch: 0.22, label: "✨ 升級", why: e.text + (seen || !hr ? "" : "（人不在附近）") }); }
     else if (e.kind === "death") { burst(lift(pos, 1), 0x9aa0a6, 30, 3, 1.2); number("☠", lift(pos, 2.6), "#e8e8e8", { big: true });
       if (seen) stage({ rank: 1, dur: 2.2, slow: 0.3, focus: () => hr.g.position, sweep: 0.7, dist: 5, pitch: 0.5, h: 0.6, label: "☠ 倒下", why: `${N(e.who)} 在戰鬥中倒下了` }); }
     else if (e.kind === "loot") { if (!fire.lootAt || now - fire.lootAt > 350) { fire.lootAt = now; spark(lift(pos, 1.2), 0xffd24a); number(e.text.replace(/^拾取 /, ""), lift(pos, 2.6), "#ffd86b", { small: true }); } }
-    else if (e.kind === "quest") { burst(lift(pos, 1.2), 0xffe066, 40, 4, 1.1); number("！任務完成", lift(pos, 2.6), "#ffe066", { big: true }); }
-    else if (e.kind === "achieve") { beam(pos, 0x8ad8ff); number("成就！", lift(pos, 2.6), "#bfe9ff", { big: true }); }
+    else if (e.kind === "quest") { burst(lift(pos, 1.2), 0xffe066, 40, 4, 1.1); number("！任務完成", lift(pos, 2.6), "#ffe066", { big: true });
+      if (seen && !(now - fire.questAt < 20000)) { fire.questAt = now; stage({ rank: 1, dur: 2.4, slow: 0.4, focus: () => hr.g.position, sweep: 1.1, dist: 6, pitch: 0.25, label: "📜 任務完成", why: e.text }); } }
+    else if (e.kind === "achieve") { beam(pos, 0x8ad8ff); number("成就！", lift(pos, 2.6), "#bfe9ff", { big: true });
+      if (seen) stage({ rank: 2, dur: 3, slow: 0.35, focus: () => hr.g.position, sweep: 1.5, dist: 5.5, pitch: 0.22, label: "🏆 成就達成", why: e.text.replace(/^成就：/, "") }); }
     else if (e.kind === "enter") { showCard(e.text, clock(e.t)); }
     else if (e.kind === "join") { beam(pos, 0x6ab8ff); }
     else if (e.kind === "leave") { burst(lift(pos, 1), 0x6ab8ff, 30, 3, 1); }
@@ -1622,7 +1670,8 @@ export async function openReplay(d, ctx) {
       camera.position.set(cam.target.x + cam.r * s * Math.sin(cam.theta) + jit(), cam.target.y + cam.r * Math.cos(cam.phi) + jit(), cam.target.z + cam.r * s * Math.cos(cam.theta) + jit());
       camera.lookAt(cam.target);
     }
-    const lens = cine && cine.label ? 44 : view === "chase" ? 58 : 48;
+    const lens0 = cine && cine.label ? 44 : view === "chase" ? 58 : 48;
+    const lens = camera.aspect < 1 ? Math.min(82, 2 * Math.atan(Math.tan(lens0 * Math.PI / 360) * Math.min(1.7, Math.pow(1 / camera.aspect, 0.7))) * 180 / Math.PI) : lens0;   // held upright, the picture is opened up
     if (Math.abs(camera.fov - lens) > 0.1) { camera.fov = lerp(camera.fov, lens, Math.min(1, dt * 3)); camera.updateProjectionMatrix(); }
     renderer.render(scene, camera);
     raf = requestAnimationFrame(frame);
@@ -1635,7 +1684,7 @@ export async function openReplay(d, ctx) {
   function shut() {
     if (shutDone) return;              // Esc, ✕ and Back can all ask for it
     shutDone = true;
-    alive_ = false; cancelAnimationFrame(raf); ro.disconnect();
+    alive_ = false; cancelAnimationFrame(raf); ro.disconnect(); if (phone && phone.removeEventListener) phone.removeEventListener("change", placeMotion);
     document.removeEventListener("keydown", onKey);
     dropFx(); disposeWorld(world);
     for (const list of Object.values(pools)) for (const o of list) dispose(o.g);
