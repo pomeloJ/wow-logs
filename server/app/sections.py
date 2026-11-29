@@ -58,7 +58,8 @@ ROUTES = {
 }
 # the character snapshot's fields that belong to a part; the rest (name, class, level, ...) always show
 FIELDS = {
-    "location": {"map_id", "x", "y", "zone_name", "sub_zone", "bind_location", "resting", "mounted", "flight_points"},
+    "location": {"map_id", "x", "y", "zone_name", "sub_zone", "bind_location", "resting", "mounted", "flight_points",
+                 "weather", "weather_intensity"},
     "items": {"equipment", "bags", "money"},
     "bank": {"bank"},
     "quests": {"quests", "quests_done"},
@@ -67,7 +68,7 @@ FIELDS = {
 }
 # the kinds of event that belong to a part other than "activity"
 EVENTS = {
-    "location": {"LOCATION_SAMPLE", "ZONE_CHANGED", "FLIGHT_STARTED", "FLIGHT_ENDED", "PARTY_POSITIONS"},
+    "location": {"LOCATION_SAMPLE", "ZONE_CHANGED", "FLIGHT_STARTED", "FLIGHT_ENDED", "PARTY_POSITIONS", "WEATHER_CHANGED"},
     "items": {"ITEM_LOOTED", "MONEY_CHANGED", "PARTY_LOOT"},
     "trades": {"TRADE_COMPLETED"},
     "quests": {"QUEST_ACCEPTED", "QUEST_COMPLETED", "QUEST_REMOVED"},

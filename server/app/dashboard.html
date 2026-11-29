@@ -493,7 +493,7 @@ const CLASS = { WARRIOR: "戰士", PALADIN: "聖騎士", HUNTER: "獵人", ROGUE
 const RACE = { Human: "人類", Dwarf: "矮人", NightElf: "夜精靈", Gnome: "地精", Orc: "獸人",
   Scourge: "不死族", Tauren: "牛頭人", Troll: "食人妖", BloodElf: "血精靈", Draenei: "德萊尼" };
 const FACTION = { Alliance: "聯盟", Horde: "部落" };
-const EVENT = { LOCATION_SAMPLE: "位置", ZONE_CHANGED: "換區", LEVEL_UP: "升級", SESSION_START: "登入",
+const EVENT = { LOCATION_SAMPLE: "位置", ZONE_CHANGED: "換區", WEATHER_CHANGED: "天氣", LEVEL_UP: "升級", SESSION_START: "登入",
   QUEST_ACCEPTED: "接任務", QUEST_COMPLETED: "完成任務", QUEST_REMOVED: "任務移除", PLAYER_DIED: "死亡",
   ITEM_LOOTED: "拾取", MOB_KILLED: "擊殺", MAP_SCREENSHOT: "地圖截圖", MONEY_CHANGED: "金錢", XP_GAINED: "經驗",
   SKILL_UP: "技能提升", GROUP_JOINED: "組隊", GROUP_LEFT: "隊伍解散", GROUP_MEMBER_JOINED: "隊友加入", GROUP_MEMBER_LEFT: "隊友離隊",
@@ -1699,10 +1699,14 @@ function drawXp(canvas, points) {
   g.textBaseline = "bottom"; g.fillText("+" + total.toLocaleString(), W - Rr, Y(total) - 2);
 }
 
+const WEATHER = { clear: "晴", rain: "雨", snow: "雪", sandstorm: "沙塵暴", other: "其他天氣" };
+const weatherText = (kind, strength) => !kind ? "" : (WEATHER[kind] || kind)
+  + (kind !== "clear" && typeof strength === "number" ? `（強度 ${strength.toFixed(2)}）` : "");
 function describe(e) {
   const p = e.payload || {};
   const where = [p.zone_name, pos(p) !== "—" ? pos(p) : null].filter(Boolean).join("  ");
   if (e.event_type === "LEVEL_UP") return "升到 " + p.level + " 級";
+  if (e.event_type === "WEATHER_CHANGED") return weatherText(p.weather, p.intensity) + (where ? "　" + where : "");
   const at = where ? "　" + where : "";
   if (e.event_type.startsWith("QUEST_")) return (p.quest_name || "任務 #" + p.quest_id)
     + (e.event_type === "QUEST_REMOVED" ? "（放棄或失敗）" : "") + at;
@@ -2310,6 +2314,7 @@ async function load(quiet) {
         el("div", { class: "sub", text: [RACE[d.race] || d.race, CLASS[d.class] || d.class, FACTION[d.faction] || d.faction].filter(Boolean).join(" · ") }),
         el("div", { class: "chips" },
           chip("位置", [d.zone_name, d.sub_zone].filter(Boolean).join(" · ")),
+          chip("天氣", weatherText(d.weather, d.weather_intensity)),
           chip("金錢", typeof d.money === "number" ? money(d.money) : ""),
           chip("背包", d.bags && d.bags.slots ? `空 ${d.bags.free}/${d.bags.slots}` : ""),
           chip("升級還差", d.xp_max > 0 && typeof d.xp === "number" ? (d.xp_max - d.xp).toLocaleString() + " 經驗" : ""),
@@ -2320,6 +2325,7 @@ async function load(quiet) {
       el("h2", { text: "詳細資料" }),
       el("dl", null,
         el("dt", { text: "所在地" }), el("dd", { text: [d.zone_name, d.sub_zone].filter(Boolean).join(" · ") || "—" }),
+        ...(d.weather ? [el("dt", { text: "天氣" }), el("dd", { text: weatherText(d.weather, d.weather_intensity) })] : []),
         el("dt", { text: "座標" }), el("dd", { text: pos(d) + (d.map_id ? `（地圖 ${d.map_id}）` : "") }),
         el("dt", { text: "金錢" }), el("dd", { text: money(d.money) }),
         el("dt", { text: "伺服器" }), el("dd", { text: d.realm || "—" }),

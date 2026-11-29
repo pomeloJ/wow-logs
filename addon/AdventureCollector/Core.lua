@@ -4,7 +4,7 @@ local ADDON_NAME, ns = ...
 ADDON_NAME = ADDON_NAME or "AdventureCollector"
 ns = ns or {}
 
-local VERSION = "0.3.9"
+local VERSION = "0.4.0"
 local DEFAULTS = {
     enabled = true,
     locationEnabled = true,
@@ -226,6 +226,24 @@ end
 
 local function zoneName()
     return plain(safe(GetRealZoneText)) or plain(safe(GetZoneText))
+end
+
+-- The weather around the player (this client has C_Weather; older ones do not: nil then).
+-- Returns a name (clear, rain, snow, sandstorm, other), the game's number for it, and how
+-- strong it is (as the game gives it, 2 decimals).
+local WEATHER = { [0] = "clear", [1] = "rain", [2] = "snow", [3] = "sandstorm", [4] = "other" }
+local WEATHER_TEXT = { clear = "晴", rain = "雨", snow = "雪", sandstorm = "沙塵暴", other = "其他" }
+local function currentWeather()
+    if type(C_Weather) ~= "table" then return nil end
+    local info = safe(C_Weather.GetCurrentWeather)
+    if type(info) ~= "table" or isSecret(info) then return nil end
+    local kind, strength = plain(info.type), plain(info.intensity)
+    if type(kind) == "string" then                    -- an enum given by name instead of number
+        for n, name in pairs(WEATHER) do if name == kind:lower() then kind = n end end
+    end
+    if type(kind) ~= "number" then return nil end
+    if type(strength) == "number" then strength = math.floor(strength * 100 + 0.5) / 100 else strength = nil end
+    return WEATHER[kind] or "other", kind, strength
 end
 
 -- GetRealmName() returns "" on some clients; never store an empty realm.
@@ -504,6 +522,7 @@ local function takeSnapshot(levelOverride)
         },
     }
     local data = db.characters[charId].data
+    data.weather, _, data.weather_intensity = currentWeather()
     for key, scan in pairs(scanners) do
         if dirty[key] then
             -- A failed scan (restricted or secret data) keeps the previous result.
@@ -619,10 +638,12 @@ function handlers.PLAYER_LOGIN()
             if db.settings.requestPlayed then safe(RequestTimePlayed) end
             checkCombatLog()
             pcall(ns.bindAIShot)
+            pcall(ns.checkWeather)
         end)
     else
         samplePosition(true)
         checkCombatLog()
+        pcall(ns.checkWeather)
     end
     startTicker()
     pcall(ns.createButton) -- UI problems must never stop data collection
@@ -636,6 +657,7 @@ function handlers.ZONE_CHANGED_NEW_AREA()
     if ns.checkInstance then ns.checkInstance() end
     takeSnapshot()
     samplePosition(true)
+    if ns.checkWeather then ns.checkWeather() end
 end
 
 function handlers.PLAYER_LEVEL_UP(level)
@@ -654,6 +676,45 @@ local function here(payload)
     local mapID, x, y = getPosition()
     payload.map_id, payload.x, payload.y, payload.zone_name = mapID, x, y, zoneName()
     return payload
+end
+
+-- Weather: an event when it turns (clear to rain, rain to snow...), or when its strength moves
+-- by a quarter and a minute has passed since the last one (rain fades in and out slowly and the
+-- game may say so many times). The snapshot always carries the weather of the moment.
+local lastWeather = { name = nil, strength = nil, t = 0 }
+local function checkWeather()
+    if not charId then return end
+    local name, kind, strength = currentWeather()
+    if not name then return end
+    local t = now()
+    local turned = name ~= lastWeather.name
+    local moved = strength and lastWeather.strength and math.abs(strength - lastWeather.strength) >= 0.25
+        and t - lastWeather.t >= 60
+    if not turned and not moved then return end
+    -- Right at login the game tells the weather before it knows the zone (continent map, no
+    -- zone name, seen in game): try again a little later so the entry says where it was.
+    local zone = zoneName()
+    if (zone == nil or zone == "") and type(C_Timer) == "table" and type(C_Timer.After) == "function" then
+        if not lastWeather.waiting then
+            lastWeather.waiting = true
+            C_Timer.After(3, function() lastWeather.waiting = nil checkWeather() end)
+        end
+        return
+    end
+    -- At login the weather is "found", not "changed": stored the same, so the day starts known.
+    if addEvent("WEATHER_CHANGED", here({ weather = name, weather_type = kind, intensity = strength,
+            previous = lastWeather.name })) then
+        lastWeather.name, lastWeather.strength, lastWeather.t = name, strength, t
+    end
+end
+ns.checkWeather = checkWeather
+function handlers.WEATHER_CHANGED()
+    checkWeather()
+    local c = db and charId and db.characters[charId]
+    if c and type(c.data) == "table" then
+        local name, _, strength = currentWeather()
+        c.data.weather, c.data.weather_intensity = name, strength
+    end
 end
 
 -- The client loads item data lazily; rescan once it arrives so prices and stats fill in.
@@ -1873,6 +1934,12 @@ local function aiText(mouse, mouseUnit, mouseId, mouseName, mapID, x, y, deg, di
     lines[#lines + 1] = LABEL:format("座標") .. (x and string.format("%.3f, %.3f", x, y) or NA) .. " · "
         .. LABEL:format("面向") .. (deg and (deg .. "° " .. dir) or NA)
     lines[#lines + 1] = "|cff8a8a8a(座標=地圖百分比，左上 0,0；面向 北 0° 順時針)|r"
+    local weather, _, strength = currentWeather()
+    if weather then
+        data.weather, data.weather_intensity = weather, strength
+        lines[#lines + 1] = LABEL:format("天氣") .. (WEATHER_TEXT[weather] or weather)
+            .. (strength and weather ~= "clear" and string.format("（強度 %.2f）", strength) or "")
+    end
     local res, show, args = resourceLine(data)
     lines[#lines + 1] = LABEL:format("資源") .. res
     AI.res = { index = #lines, fmt = LABEL:format("資源") .. show, args = args, n = #args }
@@ -2429,6 +2496,9 @@ local function status()
         .. "  level " .. tostring(plain(safe(UnitLevel, "player"))))
     say("zone: " .. tostring(zoneName()) .. "  map " .. tostring(mapID)
         .. "  pos " .. tostring(x) .. ", " .. tostring(y))
+    local weather, kind, strength = currentWeather()
+    say("天氣: " .. (weather and ((WEATHER_TEXT[weather] or weather) .. "  type " .. tostring(kind)
+        .. "  強度 " .. tostring(strength)) or "這個版本讀不到"))
     say("events this session: " .. sessionEvents .. "  stored: " .. #db.events
         .. "  next seq: " .. db.nextSequence)
     say("character id: " .. tostring(charId))

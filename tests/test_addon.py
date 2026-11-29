@@ -916,3 +916,57 @@ def test_cancelled_or_changed_trades():
     g.fire("UI_INFO_MESSAGE", 0, "交易完成。")             # said twice: still one trade
     [t] = trades(g)
     assert dict(t["got"])["money"] == 500 and g.db.debug.trade.done == 1
+
+
+def test_weather_is_kept_when_it_turns_and_in_the_snapshot():
+    g = Game()
+    g.lua.execute('MOCK.weather = { type = 1, intensity = 0.4321 }'
+                  ' C_Weather = { GetCurrentWeather = function() return MOCK.weather end }')
+    g.login()
+    weather = [e for e in g.events() if e["event_type"] == "WEATHER_CHANGED"]
+    assert len(weather) == 1                                   # found at login
+    p = dict(weather[0]["payload"])
+    assert p["weather"] == "rain" and p["weather_type"] == 1 and p["intensity"] == 0.43
+    assert p["map_id"] == 1439 and p["zone_name"] == "黑海岸"
+    snap = g.db.characters["Player-1234-00ABCDEF"].data
+    assert snap.weather == "rain" and snap.weather_intensity == 0.43
+
+    g.mock.weather.intensity = 0.5                             # a small change: not an event
+    g.fire("WEATHER_CHANGED")
+    g.mock.time += 30
+    g.mock.weather.intensity = 0.9                             # a big one, but too soon
+    g.fire("WEATHER_CHANGED")
+    assert types(g).count("WEATHER_CHANGED") == 1
+    assert g.db.characters["Player-1234-00ABCDEF"].data.weather_intensity == 0.9   # the snapshot follows
+    g.mock.time += 60
+    g.fire("WEATHER_CHANGED")                                  # big and a minute on: kept
+    assert types(g).count("WEATHER_CHANGED") == 2
+
+    g.lua.execute('MOCK.weather = { type = 2, intensity = 0.2 }')
+    g.fire("WEATHER_CHANGED")                                  # it turns: kept at once
+    last = dict([e for e in g.events() if e["event_type"] == "WEATHER_CHANGED"][-1]["payload"])
+    assert last["weather"] == "snow" and last["previous"] == "rain"
+    assert any("天氣: 雪" in line for line in g.slash(""))
+
+
+def test_no_weather_on_a_client_without_it():
+    g = Game()
+    g.login()
+    g.fire("WEATHER_CHANGED")
+    assert "WEATHER_CHANGED" not in types(g)
+    assert g.db.characters["Player-1234-00ABCDEF"].data.weather is None
+
+
+def test_weather_told_before_the_zone_is_known_waits_for_it():
+    g = Game()
+    g.login()
+    g.lua.execute('MOCK.later = {} C_Timer.After = function(_, f) MOCK.later[#MOCK.later + 1] = f end'
+                  ' C_Weather = { GetCurrentWeather = function() return { type = 0, intensity = 0 } end }'
+                  ' MOCK.zone = ""')
+    g.fire("WEATHER_CHANGED")
+    g.fire("WEATHER_CHANGED")                                  # asked twice: one retry only
+    assert "WEATHER_CHANGED" not in types(g) and len(g.mock.later) == 1
+    g.mock.zone = "暴風城"
+    g.mock.later[1]()
+    p = dict([e for e in g.events() if e["event_type"] == "WEATHER_CHANGED"][0]["payload"])
+    assert p["weather"] == "clear" and p["zone_name"] == "暴風城"

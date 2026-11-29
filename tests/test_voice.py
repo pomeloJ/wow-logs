@@ -176,3 +176,14 @@ def test_vendor_values(client):
     assert "全部賣給商店約值 2銀50銅，其中灰色垃圾 1銀" in text
     assert "輕皮 x10，值 1銀50銅" in text and "- 爐石 x1\n" in text
     assert "（賣給商店約值 45銅）" in text and "輕皮 3 件，值 45銅" in text and "舊物 2 件\n" in text
+
+
+def test_weather_is_said_in_words():
+    from app import voice
+    from app.sections import EVENTS, FIELDS
+    assert voice.describe("WEATHER_CHANGED", {"weather": "rain", "intensity": 0.43, "zone_name": "暮色森林"}) \
+        == "天氣：雨（強度 0.43）（暮色森林）"
+    assert voice.describe("WEATHER_CHANGED", {"weather": "clear", "intensity": 0.0}) == "天氣：晴"
+    assert voice.weather(None) == ""
+    # weather tells where the character is: it is hidden along with the place
+    assert "WEATHER_CHANGED" in EVENTS["location"] and {"weather", "weather_intensity"} <= FIELDS["location"]

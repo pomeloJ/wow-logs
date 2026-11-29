@@ -50,10 +50,23 @@ HELP = """# 冒險紀錄查詢說明
   today、yesterday、week、all，或 3h 這種「最近幾小時」
 - q：名稱關鍵字，篩選任務、背包、聲望、擊殺、拾取、事件
 - type：只用於 events，事件類型，例如 MOB_KILLED、ITEM_LOOTED、LEVEL_UP、
-  QUEST_ACCEPTED、QUEST_COMPLETED、PLAYER_DIED、ZONE_CHANGED、SKILL_UP
+  QUEST_ACCEPTED、QUEST_COMPLETED、PLAYER_DIED、ZONE_CHANGED、SKILL_UP、WEATHER_CHANGED
 - limit：清單筆數上限，預設 20，最多 100
 - tz：時區與 UTC 的小時差，預設 8
 """
+
+
+WEATHER = {"clear": "晴", "rain": "雨", "snow": "雪", "sandstorm": "沙塵暴", "other": "其他天氣"}
+
+
+def weather(kind: Any, strength: Any = None) -> str:
+    """'雨（強度 0.43）' from what the addon stores; '' when there is nothing."""
+    if not kind:
+        return ""
+    text = WEATHER.get(str(kind), str(kind))
+    if kind != "clear" and isinstance(strength, (int, float)):
+        text += f"（強度 {strength:.2f}）"
+    return text
 
 
 def money(c: Any) -> str:
@@ -108,6 +121,8 @@ def describe(kind: str, p: Dict[str, Any]) -> str:
         return f"死亡{where}"
     if kind == "ZONE_CHANGED":
         return f"進入 {p.get('zone_name') or p.get('map_id')}"
+    if kind == "WEATHER_CHANGED":
+        return f"天氣：{weather(p.get('weather'), p.get('intensity'))}{where}"
     if kind == "SKILL_UP":
         return str(p.get("text") or "技能提升")
     if kind == "COMBAT":
@@ -281,7 +296,8 @@ def register(app, db, can_write, activity: Callable, world=None, claim=lambda wr
                     lines.append(f"- 經驗 {xp}/{xp_max}（{xp * 100 // xp_max}%），距離升級還差 {xp_max - xp}"
                                  + (f"，休息加成 {d['rested_xp']}" if d.get("rested_xp") else ""))
                 if d.get("zone_name"):
-                    lines.append(f"- 位置：{d['zone_name']}" + (f" {d['sub_zone']}" if d.get("sub_zone") else ""))
+                    lines.append(f"- 位置：{d['zone_name']}" + (f" {d['sub_zone']}" if d.get("sub_zone") else "")
+                                 + (f"，天氣{weather(d['weather'], d.get('weather_intensity'))}" if d.get("weather") else ""))
                 if d.get("money") is not None:
                     lines.append(f"- 金錢：{money(d['money'])}")
                 bags = d.get("bags") or {}
@@ -299,6 +315,8 @@ def register(app, db, can_write, activity: Callable, world=None, claim=lambda wr
                     lines.append(f"- {d['zone_name']}" + (f" {d['sub_zone']}" if d.get("sub_zone") else "") + pos)
                     lines.append("- 狀態：" + ("休息區" if d.get("resting") else "野外")
                                  + ("、騎乘中" if d.get("mounted") else ""))
+                    if d.get("weather"):
+                        lines.append("- 天氣：" + weather(d["weather"], d.get("weather_intensity")))
                 section("目前位置", lines)
             elif s == "activity":
                 lines = []

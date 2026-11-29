@@ -231,7 +231,7 @@ const app = document.getElementById("app");
 const CLASS = { WARRIOR: "戰士", PALADIN: "聖騎士", HUNTER: "獵人", ROGUE: "盜賊", PRIEST: "牧師", SHAMAN: "薩滿", MAGE: "法師", WARLOCK: "術士", DRUID: "德魯伊" };
 const COLOR = { WARRIOR: "#C69B6D", PALADIN: "#F48CBA", HUNTER: "#AAD372", ROGUE: "#E6D94C", PRIEST: "#C9CED6", SHAMAN: "#2E8BE6", MAGE: "#3FC7EB", WARLOCK: "#8788EE", DRUID: "#FF7C0A" };
 const LABEL = { PARTY_MEMBER_DIED: "隊友死亡", GROUP_MEMBER_LEVEL_UP: "隊友升級", GROUP_JOINED: "組隊", GROUP_MEMBER_JOINED: "加入", GROUP_MEMBER_LEFT: "離隊", GROUP_LEFT: "解散", MOB_KILLED: "擊殺", ITEM_LOOTED: "拾取",
-  PLAYER_DIED: "死亡", LEVEL_UP: "升級", QUEST_ACCEPTED: "接任務", QUEST_COMPLETED: "完成任務", QUEST_REMOVED: "任務移除", ZONE_CHANGED: "換區",
+  PLAYER_DIED: "死亡", LEVEL_UP: "升級", QUEST_ACCEPTED: "接任務", QUEST_COMPLETED: "完成任務", QUEST_REMOVED: "任務移除", ZONE_CHANGED: "換區", WEATHER_CHANGED: "天氣",
   INSTANCE_ENTERED: "進副本", INSTANCE_LEFT: "離開副本", ENCOUNTER_END: "首領戰", SKILL_UP: "技能", ACHIEVEMENT_EARNED: "成就",
   NPC_INTERACTION: "互動", FLIGHT_STARTED: "起飛", FLIGHT_ENDED: "降落", SESSION_START: "登入" };
 
@@ -258,6 +258,8 @@ function describe(e) {
   if (e.type === "GROUP_MEMBER_JOINED" || e.type === "GROUP_MEMBER_LEFT" || e.type === "PARTY_MEMBER_DIED") return N(e.name) || "";
   if (e.type === "GROUP_MEMBER_LEVEL_UP") return `${N(e.name) || ""} 升到 ${e.level} 級`;
   if (e.type === "LEVEL_UP") return "升到 " + e.level + " 級";
+  if (e.type === "WEATHER_CHANGED") return ({ clear: "晴", rain: "雨", snow: "雪", sandstorm: "沙塵暴" }[e.weather] || "其他天氣")
+    + (e.zone_name ? "　" + e.zone_name : "");
   if (e.type === "SKILL_UP") return e.text || "";
   if (e.type === "ENCOUNTER_END") return (e.name || "首領") + (e.success ? "　擊敗" : "　失敗");
   return e.name || e.zone_name || "";
@@ -1624,7 +1626,7 @@ function render(d) {
     d.skill_ups.length ? el("div", { class: "small", text: d.skill_ups.join(" ") }) : null) : null;
   // The timeline, newest first: the latest few, more on request; the routine entries (each pick-up,
   // zone change, talking to an NPC) hidden at first, saying how many
-  const ROUTINE = new Set(["ITEM_LOOTED", "ZONE_CHANGED", "NPC_INTERACTION", "SESSION_START", "MAP_RECT", "SKILL_UP", "QUEST_ACCEPTED", "QUEST_REMOVED"]);
+  const ROUTINE = new Set(["ITEM_LOOTED", "ZONE_CHANGED", "NPC_INTERACTION", "SESSION_START", "MAP_RECT", "SKILL_UP", "QUEST_ACCEPTED", "QUEST_REMOVED", "WEATHER_CHANGED"]);
   const list = el("ul", { class: "events" });
   const rows = d.timeline.slice().reverse();
   const keyOnly = el("input", { type: "checkbox" });

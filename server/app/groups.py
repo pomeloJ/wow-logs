@@ -330,7 +330,7 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
             if kind == "GROUP_MEMBER_JOINED" and p.get("update"):
                 continue                          # only fills in a level; nobody new joined
             keep = {k: p[k] for k in ("monster_name", "killed_by", "item_name", "count", "quest_name", "level",
-                                      "name", "zone_name", "text", "success", "sell_price") if k in p}
+                                      "name", "zone_name", "text", "success", "sell_price", "weather", "intensity") if k in p}
             timeline.append({"type": kind, "timestamp": r["timestamp"], **keep})
         # the map where most of the session happened comes first; sub-zone names share a map,
         # so the name seen most often is the zone itself
