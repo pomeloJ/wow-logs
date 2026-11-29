@@ -76,7 +76,7 @@ select { font: inherit; color: var(--ink); background: var(--panel); border: 1px
 .loading i { display: block; width: 38px; height: 38px; margin: 0 auto 14px; border-radius: 50%;
   border: 4px solid var(--line); border-top-color: var(--accent); animation: spin .9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
-.lines > li[hidden], .events > li[hidden] { display: none; }
+.lines > li[hidden], .events > li[hidden], .rank > li[hidden] { display: none; }
 .loot-who { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
 .loot-pill { display: inline-flex; align-items: center; gap: 2px 6px; flex-wrap: wrap; padding: 5px 12px; border-radius: 10px; border: 1px solid var(--line);
   background: var(--bg); color: var(--ink); font: inherit; font-size: 13px; cursor: pointer; text-align: left; }
@@ -263,15 +263,17 @@ function describe(e) {
   return e.name || e.zone_name || "";
 }
 
-function rank(title, rows, unit, empty) {
+// fold: show only the first that many rows, the rest behind a button (see folding)
+function rank(title, rows, unit, empty, fold) {
   const max = Math.max(...rows.map(r => r.n), 1);
-  return el("section", { class: "card c-half" }, el("h2", { text: title }),
-    rows.length ? el("ul", { class: "rank" }, ...rows.map(r => {
-      const fill = el("i"); fill.style.width = (r.n / max * 100).toFixed(1) + "%";
-      if (r.color) fill.style.background = r.color;
-      return el("li", null, el("span", { class: "name", title: N(r.name) }, N(r.name), r.sub ? el("small", { text: r.sub }) : null), el("span", { class: "track" }, fill),
-        el("span", { class: "num", text: r.n.toLocaleString() + unit + (r.extra || "") }));
-    })) : el("div", { class: "small", text: empty }));
+  const list = rows.length ? el("ul", { class: "rank" }, ...rows.map(r => {
+    const fill = el("i"); fill.style.width = (r.n / max * 100).toFixed(1) + "%";
+    if (r.color) fill.style.background = r.color;
+    return el("li", null, el("span", { class: "name", title: N(r.name) }, N(r.name), r.sub ? el("small", { text: r.sub }) : null), el("span", { class: "track" }, fill),
+      el("span", { class: "num", text: r.n.toLocaleString() + unit + (r.extra || "") }));
+  })) : null;
+  return el("section", { class: "card c-half" }, el("h2", { text: title }), list || el("div", { class: "small", text: empty }),
+    list && fold ? folding(list, fold, "種") : null);
 }
 
 // A long list folded to its first n lines, with a button to show the rest and fold it again.
@@ -1594,7 +1596,7 @@ function render(d) {
   const total = d.kills_by.reduce((a, k) => a + k.kills, 0) || 1;
   const killCard = rank("誰補的最後一擊", d.kills_by.map(k => ({ name: k.name, n: k.kills, color: colorOf[k.name], extra: `（${Math.round(k.kills / total * 100)}%）`,
     sub: k.monsters.map(m => `${m.name} ${m.count}`).join("、") })), " 隻", "這次沒有擊殺紀錄。");
-  const monsterCard = rank("打了什麼", d.monsters.map(m => ({ name: m.name, n: m.count, sub: [m.level ? m.level + " 級" : null, m.rank].filter(Boolean).join(" · ") })), " 隻", "這次沒有擊殺紀錄。");
+  const monsterCard = rank("打了什麼", d.monsters.map(m => ({ name: m.name, n: m.count, sub: [m.level ? m.level + " 級" : null, m.rank].filter(Boolean).join(" · ") })), " 隻", "這次沒有擊殺紀錄。", 8);
   // Loot: one person at a time (or everyone together), most valuable first, gear marked; a few
   // lines at first, the rest on request.
   const lootCard = lootPanel(d, s, P);
