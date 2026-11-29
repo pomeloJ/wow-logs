@@ -338,6 +338,52 @@ export function sights(T, opts, biome) {
   for (const l of lights) { const [g, x, y, z] = l.at; l.p = new THREE.Vector3(x, y, z).applyMatrix4(g.matrixWorld); delete l.at; }
   return { group, flames, lights };
 }
+// The things the world database places near the way: ore, herbs, fires, crates, each a few plain shapes.
+// list: [{ x, z, kind, color }]. One instanced mesh per shape, so a hundred of them cost a handful of draws.
+export function things(T, list, seed) {
+  const group = new THREE.Group(), flames = [], lights = [], r = rng((seed ^ 0x51ed) >>> 0 || 7), gt = glowTex();
+  const geos = { box: new THREE.BoxGeometry(1, 1, 1), cyl: new THREE.CylinderGeometry(0.5, 0.5, 1, 8), cone: new THREE.ConeGeometry(0.5, 1, 6), rock: new THREE.DodecahedronGeometry(0.5, 0), ball: new THREE.SphereGeometry(0.5, 8, 6) };
+  const bins = {}, d = new THREE.Object3D();
+  let ox = 0, oy = 0, oz = 0, turn = 0;
+  // a shape of the thing being built: where it is from the thing's own middle, its size, how it is turned
+  const put = (geo, color, x, y, z, sx, sy, sz, ry = 0, rx = 0, rz = 0) => {
+    const c = Math.cos(turn), s = Math.sin(turn);
+    d.position.set(ox + x * c + z * s, oy + y, oz - x * s + z * c); d.rotation.set(rx, ry + turn, rz); d.scale.set(sx, sy, sz); d.updateMatrix();
+    const b = bins[geo] || (bins[geo] = { m: [], c: [] }); b.m.push(d.matrix.clone()); b.c.push(color);
+  };
+  const glow = (y, color, size, power) => {
+    const f = new THREE.Sprite(new THREE.SpriteMaterial({ map: gt, color, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false }));
+    f.position.set(ox, oy + y, oz); f.scale.setScalar(size); f.userData.ph = r() * 6; group.add(f); flames.push(f);
+    if (power) lights.push({ p: new THREE.Vector3(ox, oy + y, oz), color, power });
+  };
+  const WOOD = 0x8a6238, DARK = 0x4a3520, STONE = 0x7d7468, LEAF = 0x4a8a3a;
+  const make = {
+    ore(t) { put("rock", STONE, 0, 0.3, 0, 1.4, 1.0, 1.2, r() * 3); put("rock", STONE, 0.55, 0.18, 0.3, 0.8, 0.6, 0.7, r() * 3);
+      for (let k = 0; k < 4; k++) { const a = r() * 6.28; put("rock", t.color, Math.cos(a) * 0.42, 0.42 + r() * 0.3, Math.sin(a) * 0.38, 0.26, 0.26, 0.26, r() * 3, r() * 3); }
+      glow(0.7, t.color, 1.1, 0); },
+    herb(t) { for (let k = 0; k < 5; k++) { const a = k / 5 * 6.28 + r(); put("cone", LEAF, Math.cos(a) * 0.14, 0.3, Math.sin(a) * 0.14, 0.16, 0.6, 0.16, 0, Math.sin(a) * 0.5, -Math.cos(a) * 0.5); }
+      for (let k = 0; k < 3; k++) { const a = k / 3 * 6.28 + r(); put("ball", t.color, Math.cos(a) * 0.16, 0.56 + r() * 0.12, Math.sin(a) * 0.16, 0.17, 0.17, 0.17); }
+      glow(0.6, t.color, 0.8, 0); },
+    fire() { for (let k = 0; k < 6; k++) { const a = k / 6 * 6.28; put("rock", STONE, Math.cos(a) * 0.62, 0.1, Math.sin(a) * 0.62, 0.32, 0.26, 0.32, r() * 3); }
+      for (let k = 0; k < 3; k++) put("cyl", DARK, 0, 0.16, 0, 0.14, 0.95, 0.14, k * 2.1, Math.PI / 2);
+      glow(0.6, 0xff9a40, 1.6, 16); },
+    brazier() { put("cyl", 0x2b2b2b, 0, 0.5, 0, 0.3, 1, 0.3); put("cyl", 0x2b2b2b, 0, 1.1, 0, 0.9, 0.3, 0.9); glow(1.6, 0xff7a2a, 1.6, 14); },
+    crate() { const s = 0.7 + r() * 0.3; put("box", WOOD, 0, s / 2, 0, s, s, s); put("box", DARK, 0, s / 2, 0, s * 1.03, s * 0.14, s * 1.03); if (r() < 0.5) put("box", WOOD, s * 0.95, s * 0.3, 0.2, s * 0.6, s * 0.6, s * 0.6, 0.5); },
+    chest() { put("box", DARK, 0, 0.25, 0, 0.95, 0.5, 0.62); put("box", WOOD, 0, 0.58, 0, 1.0, 0.2, 0.66); put("box", 0xffd24a, 0, 0.44, 0.33, 0.16, 0.2, 0.06); glow(0.7, 0xffd24a, 1.1, 0); },
+    barrel() { put("cyl", WOOD, 0, 0.45, 0, 0.62, 0.9, 0.62); for (const y of [0.22, 0.68]) put("cyl", 0x2b2b2b, 0, y, 0, 0.66, 0.06, 0.66); },
+    mushroom(t) { for (let k = 0; k < 3; k++) { const a = k * 2.1 + r(), q = 0.25 * k, h = 0.5 - k * 0.12; put("cyl", 0xe8e0d0, Math.cos(a) * q, h / 2, Math.sin(a) * q, 0.1, h, 0.1); put("cone", t.color, Math.cos(a) * q, h + 0.08, Math.sin(a) * q, 0.5 - k * 0.1, 0.24, 0.5 - k * 0.1); } },
+    mailbox() { put("cyl", DARK, 0, 0.55, 0, 0.1, 1.1, 0.1); put("box", 0x3a5a9a, 0, 1.2, 0, 0.34, 0.3, 0.5); },
+  };
+  for (const t of list) { if (!make[t.kind]) continue; ox = t.x; oz = t.z; oy = T.height(t.x, t.z) - 0.04; turn = r() * 6.28; make[t.kind](t); }
+  const col = new THREE.Color();
+  for (const [geo, b] of Object.entries(bins)) {
+    const mesh = new THREE.InstancedMesh(geos[geo], new THREE.MeshStandardMaterial({ roughness: 0.9, flatShading: true }), b.m.length);
+    b.m.forEach((m, k) => { mesh.setMatrixAt(k, m); mesh.setColorAt(k, col.set(b.c[k])); });
+    mesh.castShadow = true; mesh.receiveShadow = true; group.add(mesh);
+  }
+  for (const [geo, g] of Object.entries(geos)) if (!bins[geo]) g.dispose();
+  return { group, flames, lights };
+}
 export function mergeGeos(list) {
   const geos = list.map(g => g.index ? g.toNonIndexed() : g);
   const total = geos.reduce((n, g) => n + g.attributes.position.count, 0);

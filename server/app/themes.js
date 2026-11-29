@@ -101,6 +101,31 @@ export function biomeOf(name, continent) {
   return b;
 }
 
+// ---------------------------------------------------------------- what stands at a place
+// The world database knows where things stand. By its name, what to draw there: ore, a herb, a fire,
+// a crate... or nothing (holiday decorations, furniture, things with no shape of their own).
+const NO_THING = /彩蛋|南瓜|糖果|聖誕|禮物|長襪|節慶|仲夏|收穫節|懸掛|直立|^G_|陷阱|傷害|光源|蠟燭|魚群|殘骸/;
+const ORE = [[/秘銀/, 0x8ad8e8], [/瑟銀/, 0x4ac8a0], [/火岩|黑鐵/, 0xff5a2a], [/銅/, 0xd88a4a], [/錫/, 0xc8ccd0], [/銀/, 0xf0f4ff], [/鐵/, 0x8a7a70], [/金/, 0xffd24a]];
+const HERB = [[/寧神花/, 0xfff4d8], [/銀葉草/, 0xd8e8f0], [/地根草/, 0xb88a5a], [/魔皇草/, 0xc86ad8], [/石南草/, 0xe8c85a], [/荊棘藻/, 0x6ac86a], [/跌打草/, 0xd8a04a], [/野鋼花/, 0x9ab8d8],
+  [/墓地苔/, 0x7a9a7a], [/皇血草/, 0xd84a4a], [/活根草/, 0x8ad84a], [/枯葉草/, 0xc8a86a], [/金棘草/, 0xffd24a], [/紫蓮花/, 0xb06ae8], [/火焰花/, 0xff6a2a], [/太陽草/, 0xffe06a]];
+const HERB_TINT = [0xfff4d8, 0xc86ad8, 0xe8c85a, 0xd84a4a, 0x9ab8d8, 0xffd24a];
+export function thingOf(name) {
+  const n = name || "";
+  if (!/[一-鿿]/.test(n) || NO_THING.test(n)) return null;
+  if (/礦脈|礦床/.test(n)) return { kind: "ore", color: (ORE.find(([re]) => re.test(n)) || [0, 0xb0b0b0])[1], some: true };
+  if (/[草花藻苔]$|鬍鬚$|之淚$|黃金參|冬刺/.test(n)) return { kind: "herb", color: (HERB.find(([re]) => re.test(n)) || [0, HERB_TINT[hashOf(n) % HERB_TINT.length]])[1], wet: /藻/.test(n), some: true };
+  if (/篝火|營火|小火|火堆/.test(n)) return { kind: "fire" };
+  if (/火盆/.test(n)) return { kind: "brazier" };
+  if (/寶箱|保險箱/.test(n)) return { kind: "chest" };
+  if (/箱/.test(n)) return { kind: "crate", wet: /浸水/.test(n) };
+  if (/桶/.test(n)) return { kind: "barrel" };
+  if (/蘑菇|菇$/.test(n)) return { kind: "mushroom", color: [0xb06ae8, 0xd84a4a, 0x8ad8e8][hashOf(n) % 3] };
+  if (/郵箱|信箱/.test(n)) return { kind: "mailbox" };
+  return null;
+}
+// someone or something a player would see standing there (the database also lists unseen helpers of the game)
+export const dweller = name => !!name && /[一-鿿]/.test(name) && !/風井|帳篷|魚群|觸發|陷阱|圖騰|法陣|光環|目標|假人|標記|傳送|隱形|兔女郎|集合石/.test(name);
+
 // ---------------------------------------------------------------- bosses
 const BOSS_COLOR = { 4: [0x7a2418, 0xff6a2a], 16: [0x2a4a7a, 0x7ad0ff], 8: [0x2f5a2a, 0x7dff6a], 32: [0x4a2266, 0xc040ff], 64: [0x6a2a6a, 0xff8ff0], 2: [0x8a6a1a, 0xffe680] };
 const BOSS_PLAIN = [[0x8a8270, 0xfff0c0], [0x6a1a1a, 0xff4030], [0x3a4654, 0xa8c8ff], [0x4a2266, 0xc040ff], [0x1a5a5a, 0x4affd8], [0x4a5a24, 0xc8ff5a]];

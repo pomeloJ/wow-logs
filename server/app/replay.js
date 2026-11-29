@@ -56,7 +56,7 @@ function parseHits(json, me) {
     else if (way === "cast") { if (!noteOf(sp)) continue; }
     else if (way !== "out" && way !== "in" && way !== "heal" && way !== "death") continue;
     out.push({ t: r[ix.ts], way, who: r[ix.who] || me, pet: !!r[ix.pet], unit: r[ix.unit], enemy: r[ix.enemy], guid: r[ix.guid],
-      spell: r[ix.spell], school: r[ix.school], kind: r[ix.kind], amount: +r[ix.amount] || 0, over: r[ix.overkill], crit: !!r[ix.crit], miss: r[ix.miss] });
+      spell: r[ix.spell], school: r[ix.school], kind: r[ix.kind], amount: +r[ix.amount] || 0, over: r[ix.overkill], crit: !!r[ix.crit], miss: r[ix.miss], inst: ix.inst != null ? r[ix.inst] : null });
   }
   out.sort((a, b) => a.t - b.t);
   return out;
@@ -221,8 +221,10 @@ function model(d, ctx, hitsJson) {
   };
   const scenes = [];
   const virtual = (a, b) => {
-    const inst = instanceAt(a, b);
     const zone = (d.timeline.find(e => e.zone_name && T(e.timestamp) >= a && T(e.timestamp) <= b) || {}).zone_name;
+    // the combat log says which of the game's maps a unit stood on: 0, 1 and 530 are the open world, any other is inside
+    const inside = hits.some(x => x.inst > 1 && x.inst !== 530 && x.t >= a && x.t <= b);
+    const inst = instanceAt(a, b) || (inside ? zone || d.zones[0] || "副本" : null);
     scenes.push({ kind: "virtual", theme: inst ? "dungeon" : "wild", name: inst || zone || d.zones[0] || "野外", t0: a, t1: b });
   };
   let cursor = Math.min(S, own.length ? own[0].t : S, events.length ? events[0].t : S, monsters.length ? monsters[0].spawn : S);
@@ -664,11 +666,18 @@ export async function openReplay(d, ctx) {
     if (!textures.has(id)) textures.set(id, new Promise(res => new THREE.TextureLoader().load(`${ctx.api}/map/${id}`, t => { t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = renderer.capabilities.getMaxAnisotropy(); loaded.add(t); res(t); }, undefined, () => res(null))));
     return textures.get(id);
   };
+  const arounds = new Map();
+  const loadAround = id => {
+    if (!ctx.api) return Promise.resolve(null);
+    if (!arounds.has(id)) arounds.set(id, Promise.race([fetch(`${ctx.api}/around/${id}`).then(r => r.ok ? r.json() : null).then(j => j && Array.isArray(j.spawns) ? j : null, () => null),
+      new Promise(res => setTimeout(() => res(null), 6000))]));
+    return arounds.get(id);
+  };
   const dispose = o => o.traverse(x => {
     if (x.geometry && !shared.has(x.geometry)) x.geometry.dispose();
     if (x.material && x.material !== shadowMat) for (const m of [].concat(x.material)) { if (m.map && m.map !== GLOW && !loaded.has(m.map)) m.map.dispose(); m.dispose(); }
   });
-  const disposeWorld = w => { if (!w) return; scene.remove(w.group); dispose(w.group); if (w.grass) { scene.remove(w.grass.group); w.grass.dispose(); } for (const mo of w.mobs.values()) releaseMob(mo); };
+  const disposeWorld = w => { if (!w) return; scene.remove(w.group); dispose(w.group); if (w.grass) { scene.remove(w.grass.group); w.grass.dispose(); } for (const mo of w.mobs.values()) releaseMob(mo); if (w.dwell) for (const mo of w.dwell.live.values()) releaseMob(mo); };
 
   const MOTES = 620, motePos = new Float32Array(MOTES * 3), moteR = rng(7);
   for (let k = 0; k < MOTES * 3; k++) motePos[k] = (moteR() - 0.5) * (k % 3 === 1 ? 8 : 44);
@@ -714,7 +723,8 @@ export async function openReplay(d, ctx) {
     let w = { sc, group, mobs: new Map(), view, ground: () => 0 };
     const chase = view === "chase";
     if (sc.kind === "field") {
-      const tex = await loadImage(sc.map);
+      const asked = chase ? loadAround(sc.map) : null;
+      const tex = await loadImage(sc.map), ar = await asked;
       if (my !== ticket) return null;
       const aspect = tex && tex.image ? tex.image.height / tex.image.width : 2 / 3;
       const mates = {};
@@ -739,7 +749,27 @@ export async function openReplay(d, ctx) {
         const xs2 = w.track.map(p => p.X).concat(...Object.values(w.mates).map(l => l.map(p => p.X))), zs2 = w.track.map(p => p.Z).concat(...Object.values(w.mates).map(l => l.map(p => p.Z)));
         const size = clamp(Math.max(Math.max(...xs2) - Math.min(...xs2), Math.max(...zs2) - Math.min(...zs2)) + 260, 260, 1800);
         const tc = { x: (Math.max(...xs2) + Math.min(...xs2)) / 2, z: (Math.max(...zs2) + Math.min(...zs2)) / 2 };
-        outdoors(w, { cx: tc.x, cz: tc.z, size, seed, biome: sc.biome, avoid: w.track.map(p => [p.X, p.Z]),
+        // what the world database places near the way: things to draw, and who lives there
+        let stuff = null;
+        if (ar) {
+          const taken = new Set(), things = [], folk = [], half = size / 2 - 6;
+          for (const [k, id, px, py] of ar.spawns) {
+            const x = X(px), z = Z(py);
+            if (Math.abs(x - tc.x) > half || Math.abs(z - tc.z) > half) continue;
+            if (k === "o") {
+              const th = TH.thingOf(ar.objects[id]), key = Math.round(x / 3) + ":" + Math.round(z / 3);
+              // ore and herbs have many places they may come up, a few at a time
+              if (!th || taken.has(key) || (th.some && hash(px + ":" + py) % 100 >= 45)) continue;
+              taken.add(key); things.push({ x, z, ...th });
+            } else {
+              const n = ar.npcs[id], key = "n" + Math.round(x / 2.6) + ":" + Math.round(z / 2.6);
+              if (!n || !TH.dweller(n.name) || taken.has(key)) continue;
+              taken.add(key); folk.push({ x, z, n });
+            }
+          }
+          stuff = { things: things.slice(0, 260), folk: folk.slice(0, 500) };
+        }
+        outdoors(w, { cx: tc.x, cz: tc.z, size, seed, biome: sc.biome, avoid: w.track.map(p => [p.X, p.Z]), around: stuff,
           sample: sample ? (x, z) => sample((cx + x / A * 100) / 100, (cy + z / (A * aspect) * 100) / 100) : null });
       } else {
         if (tex) {
@@ -777,6 +807,16 @@ export async function openReplay(d, ctx) {
       const trees = S.scatter(tr, o), sg = S.sights(tr, o, o.biome || {});
       group.add(tr.group, trees, sg.group);
       w.ground = tr.ground; w.terrain = tr; w.trees = trees; w.flames = sg.flames; w.lights = sg.lights; w.biome = o.biome || {}; w.air = w.airBase = w.biome.air || null; w.mapped = !!o.sample; w.local = { snow: 0, water: 0, forest: 0 };
+      if (o.around) {
+        const th = S.things(tr, o.around.things.filter(t => tr.pathDist(t.x, t.z) > 1.8 && (t.wet || tr.info(t.x, t.z).b.water < 0.4)), o.seed);
+        group.add(th.group); w.flames = w.flames.concat(th.flames); w.lights = w.lights.concat(th.lights);
+        // who lives here: only the nearest few are drawn at a time (see dwellers)
+        w.dwell = { live: new Map(), at: 0, clock: 0, list: o.around.folk.filter(f => tr.pathDist(f.x, f.z) > 2.4).map((f, i) => {
+          const small = (f.n.level || 0) <= 1 && f.n.side === "AH", arch = F.archetype(f.n.name);
+          return { x: f.x, z: f.z, ph: (hash(f.n.name + i) % 628) / 100, roam: small || arch !== "humanoid",
+            m: { name: f.n.name, quiet: true, kill: 0, spawn: i * 37, as: small && arch === "humanoid" ? "beast" : null, size: small ? 0.4 : 1, hostile: !f.n.side } };
+        }) };
+      }
       if (w.biome.grass !== false) { w.grass = S.grass(tr, windTime); scene.add(w.grass.group); }
       w.outdoors = true;
       scene.background = null; sun.castShadow = true; torch.intensity = 0;
@@ -888,7 +928,7 @@ export async function openReplay(d, ctx) {
   // ---- monsters: jointed figures by kind (people dressed by name, beasts shaped by name, oozes), kept in pools
   const pools = {};
   function takeMob(m) {
-    const arch = m.pvp ? "humanoid" : F.archetype(m.name), kind = m.boss && arch !== "beast" ? "humanoid" : arch, hs = hash(m.name || "");
+    const arch = m.pvp ? "humanoid" : m.as || F.archetype(m.name), kind = m.boss && arch !== "beast" ? "humanoid" : arch, hs = hash(m.name || "");
     let look = m.pvp ? F.heroLook(Object.keys(WEAPON)[hs % 9]) : kind === "humanoid" ? F.foeLook(m.name, hs) : null; const shape = kind === "beast" ? F.beastShape(m.name) : null;
     // a boss has a look of its own: body, colours and a glow after its name and the damage it dealt
     const style = m.boss ? TH.bossStyle(m.title || m.name, m.school, look) : null;
@@ -917,13 +957,13 @@ export async function openReplay(d, ctx) {
       g.add(rig.root, shadow, ring, barRim, barBg, barFg);
       o = { key, kind, g, rig, crown, ring, barRim, barBg, barFg, label: null, act: null, flinch: 0, lungeDir: new THREE.Vector3(), phase: 0, h0: rig.height };
     }
-    const boss = !!m.boss, sc = (boss ? (look && look.scale) || 2.2 : (1.0 + (hs % 30) / 100) * (look && look.scale || 1)) * (kind === "beast" ? 1.15 : 1);
+    const boss = !!m.boss, sc = (boss ? (look && look.scale) || 2.2 : (1.0 + (hs % 30) / 100) * (look && look.scale || 1)) * (kind === "beast" ? 1.15 : 1) * (m.size || 1);
     o.rig.root.scale.setScalar(sc); o.sc = sc; o.rig.root.visible = true; o.rig.root.position.y = 0; o.popped = false; o.riseAt = 0;
     o.end = boss ? hash((m.title || "") + m.kill) % 4 : 0;       // falls back, falls forward, sinks away, bursts
     const mats = o.rig.mats;
     if (kind === "humanoid") {
       const armor = boss ? style.armor : FOE_ARMOR[hs % FOE_ARMOR.length];
-      mats[0].color.set(armor); mats[1].color.set(armor).multiplyScalar(0.55); mats[2].color.set(look.skin || FOE_SKIN[(hs >>> 3) % FOE_SKIN.length]); mats[3].color.set(HAIR[(hs >>> 5) % HAIR.length]);
+      mats[0].color.set(armor); mats[1].color.set(armor).multiplyScalar(0.55); mats[2].color.set(look.skin || (m.quiet && !m.hostile ? 0xc79a74 : FOE_SKIN[(hs >>> 3) % FOE_SKIN.length])); mats[3].color.set(HAIR[(hs >>> 5) % HAIR.length]);
       mats[4].color.set(boss ? style.aura : look.head === "skull" ? 0x6ad8ff : 0x1a1410);
       o.crown.visible = boss;
     } else if (kind === "beast") { const c = new THREE.Color(shape === "spider" ? [0x2a2420, 0x3a3a2a, 0x4a2a1a][hs % 3] : BEAST_FUR[hs % BEAST_FUR.length]); mats[0].color.copy(c); mats[1].color.copy(c).multiplyScalar(0.5); }
@@ -941,10 +981,45 @@ export async function openReplay(d, ctx) {
     o.barBg.scale.set(bw, 0.15, 1); o.barBg.position.set(-bw / 2, by, 0);
     o.barRim.scale.set(bw + 0.08, 0.23, 1); o.barRim.position.set(-bw / 2 - 0.04, by, 0);
     o.barFg.position.copy(o.barBg.position); o.barFg.scale.copy(o.barBg.scale); o.barW = bw;
-    if (boss || m.pvp || heroes.length <= 5) { o.label = textSprite((boss ? m.title : m.pvp ? "⚔ " + m.name : m.name) || "怪物", { color: boss ? "#e6a8ff" : m.pvp ? "#ff7a6a" : "#ffb3a8", size: boss ? 30 : 22, scale: boss ? 0.016 : 0.011 }); o.label.position.y = by + (boss ? 0.65 : 0.4); o.g.add(o.label); }
+    o.ring.visible = o.barRim.visible = o.barBg.visible = o.barFg.visible = !m.quiet;
+    if (m.quiet) { o.label = textSprite(m.name, { color: m.hostile ? "#e8b8a8" : "#d8e8b0", size: 20, scale: 0.008 }); o.label.position.y = o.H + 0.25; o.g.add(o.label); }
+    else if (boss || m.pvp || heroes.length <= 5) { o.label = textSprite((boss ? m.title : m.pvp ? "⚔ " + m.name : m.name) || "怪物", { color: boss ? "#e6a8ff" : m.pvp ? "#ff7a6a" : "#ffb3a8", size: boss ? 30 : 22, scale: boss ? 0.016 : 0.011 }); o.label.position.y = by + (boss ? 0.65 : 0.4); o.g.add(o.label); }
     o.act = null; o.flinch = 0; o.cc = null;
     scene.add(o.g);
     return o;
+  }
+  // ---- who lives here: the creatures and people the world database places near the way. Only the nearest few
+  // are drawn, coming and going as the party moves; beasts amble about their spot, people stand at theirs.
+  function dwellers(dt, now, lead) {
+    const D = world.dwell, c = cam.target, far = 58, max = phone && phone.matches ? 8 : 14;
+    if (playing) D.clock += dt;
+    if (now - D.at > 400) {
+      D.at = now;
+      const pick = [];
+      for (const s of D.list) {
+        const d2 = (s.x - c.x) ** 2 + (s.z - c.z) ** 2;
+        if (d2 < far * far * (D.live.has(s) ? 1.25 : 1) && (s.x - lead.x) ** 2 + (s.z - lead.z) ** 2 > 16) pick.push([d2, s]);
+      }
+      pick.sort((a, b) => a[0] - b[0]);
+      const keep = new Set(pick.slice(0, max).map(p => p[1]));
+      for (const s of D.live.keys()) s.out = !keep.has(s);
+      for (const s of keep) if (!D.live.has(s)) { const o = takeMob(s.m); o.k = 0; D.live.set(s, o); }
+    }
+    for (const [s, o] of D.live) {
+      o.k = clamp(o.k + (s.out ? -dt : dt) * 1.4, 0, 1);
+      if (s.out && o.k <= 0) { releaseMob(o); D.live.delete(s); continue; }
+      let x = s.x, z = s.z, walk = 0;
+      if (s.roam) {
+        const a = D.clock * 0.16 + s.ph, b = D.clock * 0.11 + s.ph * 1.7, vx = Math.cos(a) * 0.16 * 1.7, vz = Math.cos(b) * 0.11 * 1.7;
+        x += Math.sin(a) * 1.7; z += Math.sin(b) * 1.7; walk = clamp(Math.hypot(vx, vz) / 0.2, 0, 1) * (playing ? 1 : 0);
+        if (walk > 0.15) o.rig.root.rotation.y = Math.atan2(vx, vz);
+        o.phase += dt * walk * 7;
+      } else o.rig.root.rotation.y = s.ph;
+      o.g.position.set(x, world.ground(x, z), z);
+      o.rig.pose({ walk, phase: o.phase, act: null, f: 0, down: false, fall: 0, dir: 1, t: now / 1000 + s.ph });
+      tint(o.rig, 0, o.k * nearK(o.g.position, o.H));
+      if (o.label) o.label.material.opacity = o.k * 0.65;
+    }
   }
   // held: a sheep in its place, a block of ice round it, or ice at its feet
   function hold(o, kind) {
@@ -1274,6 +1349,7 @@ export async function openReplay(d, ctx) {
       }
       return m._spot;
     };
+    if (world.dwell) dwellers(dt, now, lead);
     const alive = []; let bossNow = null;
     for (const m of up) {
       let o = world.mobs.get(m); if (!o) { o = takeMob(m); world.mobs.set(m, o); }

@@ -415,3 +415,26 @@ def test_character_quests_endpoint_for_tools(world_client, tmp_path):
     S = {"Authorization": f"Bearer {tok}"}
     assert world_client.get("/api/v1/characters/c1/quests", headers=S).status_code == 200
     assert world_client.get("/api/v1/characters/c2/quests", headers=S).status_code == 403
+
+
+def test_shared_session_lists_what_stands_near_its_way(world_client, make_client, tmp_path):
+    from datetime import timedelta
+    from test_groups import T0, seed
+    (tmp_path / "plain").mkdir()                    # a server of its own, with no world data beside it
+    client = make_client("plain/server.db")
+    for c in (world_client, client):
+        seed(c)
+        step = {"event_id": "c1:0900", "character_id": "c1", "event_type": "LOCATION_SAMPLE",
+                "timestamp": (T0 + timedelta(minutes=11)).isoformat(),
+                "payload": {"map_id": 1436, "x": 51.0, "y": 53.0, "zone_name": "西部荒野"}}
+        c.post("/api/v1/events/batch", headers=AUTH, json={"schema_version": 1, "device_id": "mac", "events": [step]})
+    tok = world_client.get("/api/v1/groups?character_id=c1", headers=READ).json()["items"][0]["token"]
+    r = world_client.get(f"/api/v1/shared/party/{tok}/around/1436").json()       # the link is enough, no token
+    assert r["spawns"] == [["n", 547, 52.5, 53.4], ["o", 31, 53.0, 53.5]]         # nearest to the way first
+    assert r["npcs"] == {"547": {"name": "巨型血牙野豬", "level": 16, "rank": 0, "side": None}}
+    assert r["objects"] == {"31": "舊獅子雕像"}
+    assert world_client.get(f"/api/v1/shared/party/{tok}/around/1436?reach=8").json()["spawns"][-1][1] == 547
+    assert world_client.get(f"/api/v1/shared/party/{tok}/around/1429").status_code == 404   # not a map of the session
+    # no world data installed: the replay goes without
+    tok = client.get("/api/v1/groups?character_id=c1", headers=READ).json()["items"][0]["token"]
+    assert client.get(f"/api/v1/shared/party/{tok}/around/1436").json()["spawns"] == []

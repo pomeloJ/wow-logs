@@ -871,6 +871,70 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
             raise HTTPException(404, "no image for this map")
         return FileResponse(path, media_type="image/jpeg")
 
+    @app.get("/api/v1/shared/party/{token}/around/{map_id}")
+    def shared_around(token: str, map_id: int, reach: float = Query(3.0, gt=0, le=8)):
+        """For the session's replay: what the world database knows to stand near the way the session
+        went on one of its maps (monsters, people, ore, herbs, fires, crates), in map percent.
+        Nothing when no world data is installed."""
+        with db() as conn:
+            maps = [m for m in detail(conn, by_token(conn, token))["maps"] if m["map_id"] == map_id]
+        if not maps:
+            raise HTTPException(404, "the session was not on this map")
+        out: Dict[str, Any] = {"map_id": map_id, "reach": reach, "npcs": {}, "objects": {}, "spawns": []}
+        way: List[Any] = []                      # the way, thinned to steps of a third of a percent
+        for lists in [maps[0]["points"]] + list(maps[0]["members"].values()):
+            last = None
+            for p in lists:
+                if not isinstance(p[1], (int, float)) or not isinstance(p[2], (int, float)):
+                    continue
+                if last is None or abs(p[1] - last[0]) + abs(p[2] - last[1]) >= 0.3:
+                    # a jump across the map (a hearthstone, a boat) is not a way that was walked
+                    way.append((last if last and abs(p[1] - last[0]) + abs(p[2] - last[1]) < 12 else (p[1], p[2]),
+                                (p[1], p[2])))
+                    last = (p[1], p[2])
+        if not way or world is None or not world.available():
+            return out
+        way = way[:600]
+        xs, ys = [p[0] for seg in way for p in seg], [p[1] for seg in way for p in seg]
+
+        def off(x: float, y: float) -> float:
+            best = 1e9
+            for (ax, ay), (bx, by) in way:
+                dx, dy = bx - ax, by - ay
+                f = 0.0 if not (dx or dy) else max(0.0, min(1.0, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)))
+                best = min(best, (x - ax - dx * f) ** 2 + (y - ay - dy * f) ** 2)
+            return best ** 0.5
+
+        def named(name: Optional[str]) -> bool:      # some are listed with the English name as the translation
+            return bool(name) and any("一" <= ch <= "鿿" for ch in name)
+
+        with world.conn() as c:
+            near = []
+            for r in c.execute("SELECT kind, entity_id, x, y FROM world_spawns WHERE ui_map_id=? AND x BETWEEN ? AND ? "
+                               "AND y BETWEEN ? AND ?", (map_id, min(xs) - reach, max(xs) + reach,
+                                                         min(ys) - reach, max(ys) + reach)):
+                d = off(r["x"], r["y"])
+                if d <= reach:
+                    near.append((d, r["kind"], r["entity_id"], r["x"], r["y"]))
+            near.sort()
+            for _, kind, eid, x, y in near[:1500]:
+                known = out["npcs"] if kind == "npc" else out["objects"]
+                if eid not in known:
+                    if kind == "npc":
+                        n = c.execute("SELECT name_zh, min_level, rank, reaction FROM world_npcs WHERE npc_id=?",
+                                      (eid,)).fetchone()
+                        # without a name in the game's language it is not something a player meets
+                        known[eid] = {"name": n["name_zh"], "level": n["min_level"], "rank": n["rank"],
+                                      "side": n["reaction"]} if n and named(n["name_zh"]) and (n["min_level"] or 0) <= 63 else None
+                    else:
+                        n = c.execute("SELECT name_zh FROM world_objects WHERE object_id=?", (eid,)).fetchone()
+                        known[eid] = n["name_zh"] if n and named(n["name_zh"]) else None
+                if known[eid] is not None:
+                    out["spawns"].append([kind[0], eid, round(x, 2), round(y, 2)])
+        for key in ("npcs", "objects"):
+            out[key] = {k: v for k, v in out[key].items() if v is not None}
+        return out
+
     @app.get("/api/v1/shared/party/{token}/shot/{shot_id}")
     def shared_shot(token: str, shot_id: str, thumb: bool = False):
         """A screenshot taken during that session, for anyone with the session's link."""
