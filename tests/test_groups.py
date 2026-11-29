@@ -371,6 +371,8 @@ def test_research_on_targets_pets_and_costs(client):
     part = client.get(f"/api/v1/shared/party/{tok}/heals?start={t + 2900}&end={t + 3100}").json()
     assert [h["spell"] for h in part["heals"]] == ["治療之觸"] and (part["start"], part["end"]) == (t + 2900, t + 3100)
     assert len(client.get(f"/api/v1/shared/party/{tok}/heals").json()["heals"]) == 2
+    # the seconds with any healing in them, each once: the touch and the tick fall in the same one
+    assert client.get(f"/api/v1/shared/party/{tok}/heal-times").json()["seconds"] == sorted({(t + 3000) // 1000, (t + 3500) // 1000})
     busy = {x["who"]: x for x in r["activity"]}
     assert busy["波波"]["share"] == 1.0 and busy["小德"]["active_seconds"] == 5 and busy["小德"]["active_dps"] == round((40 + 30 + 90 + 60 + 26) / 5, 1)
     cost, = r["casts"]

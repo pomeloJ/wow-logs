@@ -679,6 +679,14 @@ def heals(conn, character_id: str, start_ms: int, end_ms: int, me: str) -> List[
     return out
 
 
+def heal_seconds(conn, character_id: str, start_ms: int, end_ms: int) -> List[int]:
+    """Each second (epoch) in which something was healed, once: enough to tell which fights had
+    any healing without summing every fight."""
+    return [r[0] for r in conn.execute("SELECT DISTINCT ts / 1000 FROM combat_hits WHERE character_id=? AND ts>=? AND ts<=? "
+                                       "AND way='heal' AND COALESCE(amount, 0) + COALESCE(raw, 0) > 0 ORDER BY 1",
+                                       (character_id, start_ms, end_ms))]
+
+
 def register(app, db, can_write, claim=lambda writer, character_id: None) -> None:
     with db() as conn:
         conn.executescript(SCHEMA)

@@ -789,6 +789,14 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
             cid, a, b, me = window(conn, token, start, end)
             return {"heals": combat.heals(conn, cid, a, b, me), "start": a, "end": b}
 
+    @app.get("/api/v1/shared/party/{token}/heal-times")
+    def shared_heal_times(token: str):
+        """For the session's page: every second in which anything was healed, so the fights
+        without any healing can be left out of the choice."""
+        with db() as conn:
+            cid, a, b, me = window(conn, token, None, None)
+            return {"seconds": combat.heal_seconds(conn, cid, a, b)}
+
     @app.get("/api/v1/shared/party/{token}/across")
     def shared_across(token: str, who: str, spell: str, pet: bool = False):
         """For the session's page: one member's ability against each kind of enemy."""

@@ -164,6 +164,10 @@ table.cmp thead th.sort { cursor: pointer; text-decoration: underline dotted; } 
 .pick-two label { display: flex; align-items: center; gap: 8px; flex: 1 1 280px; min-width: 0; }
 .pick-two label .small { margin: 0; white-space: nowrap; }
 .pick-two select { flex: 1 1 auto; min-width: 0; width: auto; margin: 0; }
+.heal-filter { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; margin: -2px 0 10px; font-size: 13px; }
+.heal-filter label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.heal-filter input { margin: 0; accent-color: var(--accent); }
+.heal-filter-note { margin: 0; }
 html { scroll-behavior: smooth; }
 .grid > section { scroll-margin-top: 54px; }
 .nav { position: sticky; top: 0; z-index: 20; display: flex; gap: 6px; overflow-x: auto; padding: 8px 16px; margin: 0 -16px 12px;
@@ -1272,16 +1276,41 @@ function healCard2(R, P, d) {
     groups[0][1].push({ label: `${hm(e.timestamp)}　${e.name}`, start: end - (e.duration || 30) * 1000 - 6000, end, seconds: e.duration || null });
   }
   const A = el("select", { "aria-label": "範圍" }), B = el("select", { "aria-label": "比較" });
+  // fights with no healing at all are left out while this is ticked (the seconds with healing
+  // come from the server once); a choice keeps its place in all() either way
+  const only = el("input", { type: "checkbox" });
+  only.checked = true;
+  const hiddenNote = el("span", { class: "small heal-filter-note" });
+  let healed = null;                                  // sorted epoch seconds with any healing; null until known
+  const hasHealing = s => {
+    if (!healed || s.start == null) return true;
+    const from = Math.floor(s.start / 1000), to = Math.floor(s.end / 1000);
+    let lo = 0, hi = healed.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (healed[mid] < from) lo = mid + 1; else hi = mid; }
+    return lo < healed.length && healed[lo] <= to;
+  };
   const options = (sel, none) => {
     const was = sel.value;
     sel.replaceChildren(...(none ? [el("option", { value: "", text: "不比較" })] : []), el("option", { value: "0", text: "整場" }));
-    let i = 1;
-    for (const [name, list] of groups) if (list.length) sel.append(el("optgroup", { label: name }, ...list.map(s => el("option", { value: String(i++), text: s.label }))));
+    let i = 1, hidden = 0;
+    for (const [name, list] of groups) {
+      const shown = [];
+      for (const s of list) { const v = String(i++); if (!only.checked || hasHealing(s) || v === was) shown.push(el("option", { value: v, text: s.label })); else hidden++; }
+      if (shown.length) sel.append(el("optgroup", { label: name }, ...shown));
+    }
     if ([...sel.options].some(o => o.value === was)) sel.value = was;
+    return hidden;
   };
   const all = () => [spans[0], ...groups.flatMap(g => g[1])];
-  const fill = () => { options(A, false); options(B, true); };
+  const fill = () => {
+    const hidden = options(A, false); options(B, true);
+    const total = groups.reduce((n, g) => n + g[1].length, 0);
+    hiddenNote.textContent = !only.checked ? `全部 ${total} 場都列出` : healed == null ? "" : hidden ? `已篩選：隱藏 ${hidden} 場沒有治療的戰鬥，列出 ${total - hidden} 場` : `每一場都有治療，共 ${total} 場`;
+  };
+  only.addEventListener("change", fill);
   fill();
+  fetch(`${API}/heal-times`).then(r => r.ok ? r.json() : Promise.reject(new Error("HTTP " + r.status)))
+    .then(x => { healed = x.seconds || []; fill(); }).catch(() => {});
   // every pull the threat readings saw, oldest first, added once they arrive: enemies fought at
   // the same time (their fights overlap, or follow within 3 seconds) are one pull
   early.aggro.then(X => {
@@ -1379,7 +1408,8 @@ function healCard2(R, P, d) {
   B.addEventListener("change", show);
   show();
   return el("section", { class: "card c-full" }, el("h2", { text: "治療分析" }),
-    el("div", { class: "pick pick-two" }, el("label", null, el("span", { class: "small", text: "範圍" }), A), el("label", null, el("span", { class: "small", text: "和這場比較" }), B)), body,
+    el("div", { class: "pick pick-two" }, el("label", null, el("span", { class: "small", text: "範圍" }), A), el("label", null, el("span", { class: "small", text: "和這場比較" }), B)),
+    el("div", { class: "heal-filter" }, el("label", null, only, "只列有治療的戰鬥"), hiddenNote), body,
     el("div", { class: "small", text: "過量治療是補到滿血之後浪費掉的比例。持續治療的每一跳算一次，不會致命。每秒治療是有效治療除以那段戰鬥的長度（整場用戰鬥中的時間），長短不同的戰鬥用它比較才公平。"
       + `戰鬥清單裡的「首領戰」來自首領紀錄，「戰鬥」是 ${N(d.owner.name)} 選取過的每一隻怪；同一段時間裡的治療都會算進去，包括補給打別隻怪的人。` + STAR }));
 }
