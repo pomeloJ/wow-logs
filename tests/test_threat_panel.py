@@ -36,7 +36,7 @@ def test_live_ranking_and_player_warning():
     d = g.ns.collectLiveThreat()
     assert [r.value for r in d.rows.values()] == [8500, 8200, 4200]
     assert d.me.percent == 88 and d.me.rank == 2
-    assert d.message == "接近 OT・注意仇恨"
+    assert d.message == "! 接近拉怪門檻"
     assert d.rows[1].holding and d.rows[1].percent == 100
 
 
@@ -65,7 +65,7 @@ def test_combat_visibility_settings_and_warning_threshold():
     assert p.shown
     command = g.lua.globals().SlashCmdList.ADVENTURETHREAT
     command("warn 95")
-    assert g.ns.collectLiveThreat().message == "仇恨低於警示門檻"
+    assert g.ns.collectLiveThreat().message == "寵物正在坦怪"
     command("off")
     assert not p.shown
     command("show")
@@ -97,7 +97,8 @@ def test_raid_deduplicates_player_and_keeps_own_row_visible():
     assert len(d.rows) == 11  # self, pet, nine other raiders; raid1 is self
     assert sum(1 for r in d.rows.values() if r.key == "player") == 1
     g.mock.combat = True
-    g.ns.refreshThreatPanel()  # exercises overflow and own-row substitution
+    g.ns.threatPanelSet("expand")  # exercises overflow and own-row substitution
+    assert g.ns.threatPanel.rows[8].shown
     assert d.me.rank > 8
 
 
@@ -150,3 +151,44 @@ def test_options_preview_sliders_and_restore_hidden_mode():
     command("reset")
     assert g.db.settings.threatPanel.alpha == 1
     assert g.db.settings.threatPanel.backgroundAlpha == 0.9
+
+
+def test_summary_collapse_idle_and_saved_expansion():
+    g = game()
+    p = g.ns.threatPanel
+    heights = []
+    p.SetHeight = lambda _, height: heights.append(height)
+    g.ns.threatPanelSet("show")
+    assert heights[-1] == 190
+    assert all(not row.shown for row in p.rows.values())
+    p.toggle.scripts.OnClick()
+    assert g.db.settings.threatPanel.expanded
+    assert heights[-1] == 422
+    assert sum(bool(row.shown) for row in p.rows.values()) == 3
+    g.mock.target = False
+    g.ns.refreshThreatPanel()
+    assert heights[-1] == 82 and not p.toggle.shown
+    assert all(not row.shown for row in p.rows.values())
+    g.mock.target = True
+    g.ns.refreshThreatPanel()
+    assert heights[-1] == 422 and p.toggle.shown
+    restored = game(dict(g.db.settings.threatPanel.items()))
+    assert restored.db.settings.threatPanel.expanded
+    assert restored.ns.threatPanel.rows[1].shown
+    g.ns.threatPanelSet("collapse")
+    assert heights[-1] == 190
+
+
+def test_pet_holding_does_not_hide_player_danger_or_missing_data():
+    g = game()
+    g.lua.execute('MOCK.threat.player = {false, 0, 40, 50, 4000}')
+    assert g.ns.collectLiveThreat().message == "寵物正在坦怪"
+    g.lua.execute('MOCK.threat.player = {false, 0, 90, 99, 8000}')
+    assert g.ns.collectLiveThreat().message == "! 接近拉怪門檻"
+    g.lua.execute('MOCK.threat.player = {true, 3, 255, 255, 10000}')
+    assert g.ns.collectLiveThreat().message == "! 你正在坦怪"
+    assert g.ns.collectLiveThreat().me.percent == 100
+    g.mock.secret = 10000
+    assert g.ns.collectLiveThreat().message == "無自身仇恨資料"
+    g.lua.execute('function UnitCanAttack() return false end')
+    assert g.ns.collectLiveThreat().idle

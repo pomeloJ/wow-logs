@@ -4,7 +4,7 @@ local ADDON_NAME, ns = ...
 ADDON_NAME = ADDON_NAME or "AdventureCollector"
 ns = ns or {}
 
-local VERSION = "0.3.9"
+local VERSION = "0.3.10"
 local DEFAULTS = {
     enabled = true,
     locationEnabled = true,
