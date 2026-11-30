@@ -39,6 +39,42 @@ DOSE = ("APPLIED_DOSE", "REMOVED_DOSE")           # an aura's stacks changing (c
 UNIT = COLUMNS.index("unit") + 2                  # where the unit sits in a stored row (source, pos, character_id, ...)
 
 
+RAISE = ("復活", "復活術", "救贖", "先祖之魂", "起死回生", "復生")
+FEIGN_WITHIN = 20000         # ms
+
+
+def mark_feigned(conn, character_id: Optional[str] = None, start: Optional[int] = None, end: Optional[int] = None) -> int:
+    """A hunter's Feign Death is written in the combat log as a death, with a mark sync programs
+    before 0.2.17 did not read. Told apart from a death the way the marked logs show it: no blow
+    that killed (overkill) lands on the member in the two seconds before, and within twenty
+    seconds the member swings, shoots or casts again (not a damage or healing tick, which goes on
+    after a death) with nobody casting a raising spell. Such a row is kept as way 'feign' instead:
+    not counted, shown or told as a death. Returns how many rows were changed."""
+    where, args = ["d.way='death'", "d.pet=0"], []
+    if character_id is not None:
+        where.append("d.character_id=?")
+        args.append(character_id)
+    if start is not None:
+        where.append("d.ts>=?")
+        args.append(start)
+    if end is not None:
+        where.append("d.ts<=?")
+        args.append(end)
+    marks = ",".join("?" * len(RAISE))
+    rows = conn.execute(
+        f"""SELECT d.rowid FROM combat_hits d WHERE {" AND ".join(where)}
+            AND NOT EXISTS (SELECT 1 FROM combat_hits k WHERE k.character_id=d.character_id AND k.ts>=d.ts-2000
+                            AND k.ts<=d.ts AND k.who=d.who AND k.pet=0 AND k.way='in' AND k.overkill>=0)
+            AND EXISTS (SELECT 1 FROM combat_hits a WHERE a.character_id=d.character_id AND a.ts>d.ts AND a.ts<=d.ts+?
+                        AND a.who=d.who AND a.pet=0
+                        AND (a.way='cast' OR (a.way='out' AND a.kind IN ('swing','range','spell'))))
+            AND NOT EXISTS (SELECT 1 FROM combat_hits r WHERE r.character_id=d.character_id AND r.ts>=d.ts AND r.ts<=d.ts+?
+                            AND r.way='cast' AND r.spell IN ({marks}))""",
+        (*args, FEIGN_WITHIN, FEIGN_WITHIN, *RAISE)).fetchall()
+    conn.executemany("UPDATE combat_hits SET way='feign' WHERE rowid=?", [(r[0],) for r in rows])
+    return len(rows)
+
+
 def full_of(unit: Any) -> Optional[str]:
     """The name shown in the game from a combat log name: "亞克-斯迪-PvP-KR" -> "亞克 斯迪".
     None when it carries no second name (or is not a player's)."""
@@ -695,6 +731,7 @@ def register(app, db, can_write, claim=lambda writer, character_id: None) -> Non
                           ("map_id", "INTEGER"), ("inst", "INTEGER")):
             if col not in have:
                 conn.execute(f"ALTER TABLE combat_hits ADD COLUMN {col} {kind}")     # tables made before it existed
+        mark_feigned(conn)                                     # rows sent before the mark was read
         if not conn.execute("SELECT 1 FROM player_names LIMIT 1").fetchone():
             for r in conn.execute("SELECT DISTINCT character_id, unit FROM combat_hits WHERE unit LIKE '%-%-%-%'").fetchall():
                 note_names(conn, r["character_id"], [r["unit"]])      # the rows from before the table
@@ -718,6 +755,9 @@ def register(app, db, can_write, claim=lambda writer, character_id: None) -> Non
             conn.executemany("INSERT OR REPLACE INTO combat_hits (source, pos, character_id, %s) VALUES (%s)"
                              % (", ".join(COLUMNS[1:]), ",".join("?" * (len(COLUMNS) + 2))), clean)
             changes = conn.total_changes - before
+            if clean:                 # from a sync program that does not read the mark yet; a death just
+                ts = [row[3] for row in clean]                 # before this batch is checked against it too
+                mark_feigned(conn, batch.character_id, min(ts) - FEIGN_WITHIN, max(ts))
             note_names(conn, batch.character_id, {row[UNIT] for row in clean})
             fill_full_names(conn)
             return {"success": True, "accepted": len(clean), "changes": changes}

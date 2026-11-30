@@ -1067,3 +1067,38 @@ def test_a_replay_has_the_music_the_owner_put_there_in_the_sessions_it_is_on_for
     assert lan.delete(f"{A}/music/{road['id']}").json() == {"removed": True} and lan.delete(f"{A}/music/{road['id']}").json() == {"removed": False}
     assert [t["name"] for t in web.get(f"/api/v1/shared/party/{tok}/music").json()["tracks"]] == ["Stride"] and web.get(got[0]["url"]).status_code == 404
     assert "回放的背景音樂" in lan.get("/admin/narration").text and "ctx.music" in web.get("/assets/replay.js").text
+
+
+def test_a_feign_death_is_not_kept_as_a_death():
+    import sqlite3
+    from app import combat
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.executescript(combat.SCHEMA)
+    cols = ("source", "pos", "character_id", "ts", "way", "who", "pet", "kind", "spell", "overkill")
+
+    def put(pos, ts, way, who, kind=None, spell=None, pet=0, overkill=None):
+        conn.execute(f"INSERT INTO combat_hits ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})",
+                     ("l", pos, "c1", ts, way, who, pet, kind, spell, overkill))
+    put(1, 10_000, "death", "獵人")                                   # shoots again later: Feign Death
+    put(2, 11_000, "out", "獵人", "range", "自動射擊")
+    put(3, 30_000, "in", "牧師", "swing", "近戰", overkill=40)       # killed outright
+    put(4, 30_100, "death", "牧師")
+    put(5, 31_000, "cast", "牧師", "0", "治療術")                    # (whatever follows, it was a death)
+    put(6, 40_000, "death", "法師")                                   # raised, then casts: still a death
+    put(7, 42_000, "cast", "牧師", "0", "復活術")
+    put(8, 43_000, "cast", "法師", "0", "火球術")
+    put(9, 50_000, "death", "術士")                                   # only its damage over time goes on
+    put(10, 51_000, "out", "術士", "dot", "獻祭")
+    put(11, 60_000, "death", "德魯伊")                                # and only heals over time on them
+    put(12, 61_000, "heal", "德魯伊", "hot", "回春術")
+    put(13, 70_000, "death", "獵人", pet=1)                           # a pet: left alone
+    put(14, 71_000, "out", "獵人", "swing", "啃咬", pet=1)
+    put(15, 100_000, "death", "獵人")                                 # a long one: back after 12 seconds
+    put(16, 112_000, "cast", "獵人", "0", "猛禽一擊")
+    put(17, 200_000, "death", "戰士")                                 # back only after 20 seconds
+    put(18, 221_000, "out", "戰士", "swing", "近戰")
+    assert combat.mark_feigned(conn) == 2
+    ways = {r["pos"]: r["way"] for r in conn.execute("SELECT pos, way FROM combat_hits WHERE way IN ('death','feign')")}
+    assert ways == {1: "feign", 4: "death", 6: "death", 9: "death", 11: "death", 13: "death", 15: "feign", 17: "death"}
+    assert combat.mark_feigned(conn, "c1", 0, 300_000) == 0     # nothing more on a second pass

@@ -610,6 +610,10 @@ class Meter:
                                stacks=stacks)
             return
         if event == "UNIT_DIED" and self.rows is not None:
+            # The last field is the game's "unconscious" mark: 1 for a hunter's Feign Death (seen in game:
+            # the hunter shoots again a second later), 0 for a death. Not a death: not kept.
+            if len(f) > 9 and f[9].strip() == "1":
+                return
             try:
                 dest = int(f[7], 16)
             except ValueError:
