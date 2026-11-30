@@ -123,9 +123,10 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg); bor
         <label></label><div class="rowx"><button class="main" id="saveTts">儲存</button><button id="testTts">試聽一句</button><span class="msg" id="ttsMsg" style="margin:0"></span></div>
       </div><audio id="sample" controls hidden style="margin-top:10px;width:100%"></audio></div>
     <div class="card"><h2>回放的背景音樂</h2>
-      <p class="note">自己準備的 MP3（純演奏、能循環的最好），全站共用。每首指定用在哪種場面，回放會照場面換歌、交叉淡入淡出，旁白講話時自動壓低。預設只有在「場次」裡打開音樂的那幾場會播。</p>
+      <p class="note">自己準備的 MP3（純演奏、能循環的最好），全站共用。每首指定用在哪種場面，再寫幾個標籤和一句描述（聽起來怎樣、適合什麼時候）。回放會照場面換歌、交叉淡入淡出，旁白講話時自動壓低；同一種場面有好幾首就輪著播。在「場次」裡按「排配樂」，模型會讀那一場和這裡的標籤、描述，決定哪一段播哪一首。預設只有在「場次」裡打開音樂的那幾場會播。</p>
       <div class="tools" style="margin-top:10px"><input type="file" id="musicFile" accept=".mp3,audio/mpeg" style="flex:1 1 220px"><input id="musicName" placeholder="曲名" style="flex:1 1 140px">
         <select id="musicMood" style="flex:0 0 auto"></select><button class="main" id="musicAdd">上傳</button></div>
+      <div class="tools" style="margin-top:6px"><input id="musicTags" placeholder="標籤，用逗號分開（例如 戰鼓, 銅管, 快, 緊張）" style="flex:1 1 220px"><input id="musicAbout" placeholder="描述：聽起來怎樣、適合什麼時候" style="flex:2 1 300px"></div>
       <label class="small"><input type="checkbox" id="musicAll"> 每一場的回放都播（不勾：只有在場次裡打開的那幾場）</label>
       <div class="msg" id="musicMsg"></div><div id="musicRows"></div></div>
     <div class="card"><h2>回放的音效</h2>
@@ -191,6 +192,7 @@ async function openSession(token, keepScroll) {
   const head = el("div", { class: "tools", style: "margin:0" },
     el("h2", { style: "margin:0", text: `${(d.instances[0] || d.zones[0] || "冒險")}・${local(d.started_at, true)}` }), el("span", { class: "grow" }),
     el("a", { href: `/party/${token}#replay`, target: "_blank", class: "small", text: "開回放 ↗" }), el("a", { href: `/party/${token}`, target: "_blank", class: "small", text: "場次頁 ↗" }),
+    scoreButton(token, d),
     el("button", { class: "mini", title: d.music_all ? "設定裡已經勾了每一場都播" : "這一場的回放要不要播背景音樂（曲子在「寫稿與語音服務」上傳）", disabled: d.music_all, text: d.music_all ? "🎵 音樂：每場都播" : d.music ? "🎵 音樂：開" : "🎵 音樂：關",
       onclick: async () => { try { await api(`/sessions/${token}/music?on=${!d.music}`, { method: "PUT" }); openSession(token, true); } catch (e) { alert(e.message); } } }),
     el("button", { class: "mini", text: "收起", onclick: () => { open = null; box.hidden = true; clearTimeout(timer); drawRows(); } }));
@@ -368,6 +370,21 @@ async function loadSettings() {
   $("voiceStyle").replaceChildren(el("option", { value: "", text: "不套風格" }), ...st.styles.map(x => el("option", { value: x.style, text: "用「" + x.label + "」的語氣" })));
 }
 $("tts_provider").addEventListener("change", showProvider);
+// ---- 配樂: which track from which moment of a session, chosen by the model from the library
+function scoreButton(token, d) {
+  const j = d.jobs["score|all"], busy = j && j.state === "running";
+  const b = el("button", { class: "mini", disabled: busy, text: busy ? "🎼 排配樂中…" : "🎼 排配樂",
+    title: j ? j.message : "請模型讀這一場和曲庫的標籤、描述，決定哪一段播哪一首（之後再按一次就重排）",
+    onclick: async () => { try { await api(`/sessions/${token}/score`, { method: "POST" }); openSession(token, true); } catch (e) { alert(e.message); } } });
+  if (!busy) api(`/sessions/${token}/score`).then(r => r.json()).then(s => {
+    if (!s.cues.length) return;
+    b.textContent = `🎼 配樂 ${s.cues.length} 段`;
+    b.title = s.cues.map(c => `${local(c.t, true)}　${c.name}${c.why ? "（" + c.why + "）" : ""}`).join("\n") + `\n\n${s.author || ""} 排的，再按一次重排`;
+  }).catch(() => {});
+  if (j && j.state === "error") b.title = j.message;
+  return b;
+}
+
 // ---- the replay's music
 async function loadMusic() {
   try {
@@ -379,9 +396,13 @@ async function loadMusic() {
       const boxes = d.moods.map(m => { const c = el("input", { type: "checkbox", value: m.id }); c.checked = t.moods.includes(m.id); return el("label", { class: "small" }, c, " " + m.name); });
       const player = el("audio", { controls: true, preload: "none", src: t.url, style: "height:32px;flex:1 1 220px" });
       const act = async (opts, done) => { try { await api("/music/" + t.id, opts); say($("musicMsg"), done, "ok"); loadMusic(); } catch (e) { say($("musicMsg"), e.message, "err"); } };
-      return el("div", { class: "style" }, el("div", { class: "top" }, name, ...boxes, vol,
-        el("button", { text: "儲存", onclick: () => act({ method: "PUT", body: JSON.stringify({ name: name.value, moods: boxes.map(b => b.firstChild).filter(c => c.checked).map(c => c.value), volume: +vol.value }) }, "已儲存") }),
+      const tags = el("input", { value: (t.tags || []).join(", "), placeholder: "標籤，用逗號分開", style: "flex:1 1 200px" }), about = el("input", { value: t.about || "", placeholder: "描述：聽起來怎樣、適合什麼時候", style: "flex:2 1 300px" });
+      return el("div", { class: "style" }, el("div", { class: "top" }, el("span", { class: "muted small", text: "#" + t.id, title: "配樂裡用這個編號指這首" }), name, vol,
+        el("button", { text: "儲存", onclick: () => act({ method: "PUT", body: JSON.stringify({ name: name.value, moods: boxes.map(b => b.firstChild).filter(c => c.checked).map(c => c.value), volume: +vol.value,
+          tags: tags.value.split(/[,，、]/).map(x => x.trim()).filter(Boolean), about: about.value }) }, "已儲存") }),
         el("button", { class: "mini danger", text: "✕", title: "刪掉這首", onclick: () => { if (confirm(`刪掉「${t.name}」？`)) act({ method: "DELETE" }, "已刪除"); } })),
+        el("div", { class: "top", style: "margin-top:8px" }, ...boxes),
+        el("div", { class: "top", style: "margin-top:8px" }, tags, about),
         el("div", { class: "top", style: "margin-top:8px" }, player, el("span", { class: "muted small", text: `${(t.size / 1048576).toFixed(1)} MB` })));
     }));
   } catch (e) { say($("musicMsg"), e.message, "err"); }
@@ -391,9 +412,9 @@ $("musicAdd").addEventListener("click", async () => {
   const f = $("musicFile").files[0]; if (!f) { say($("musicMsg"), "先選一個 MP3 檔", "err"); return; }
   say($("musicMsg"), "上傳中…");
   try {
-    const r = await fetch(`${A}/music?name=${encodeURIComponent($("musicName").value || f.name)}&moods=${encodeURIComponent($("musicMood").value)}`, { method: "POST", body: f, headers: { "Content-Type": "audio/mpeg" } });
+    const r = await fetch(`${A}/music?name=${encodeURIComponent($("musicName").value || f.name)}&moods=${encodeURIComponent($("musicMood").value)}&tags=${encodeURIComponent($("musicTags").value)}&about=${encodeURIComponent($("musicAbout").value)}`, { method: "POST", body: f, headers: { "Content-Type": "audio/mpeg" } });
     if (!r.ok) { let m = r.status + ""; try { m = (await r.json()).detail; } catch (e) { /* not JSON */ } throw new Error(m); }
-    $("musicFile").value = $("musicName").value = ""; say($("musicMsg"), "已上傳", "ok"); loadMusic();
+    $("musicFile").value = $("musicName").value = $("musicTags").value = $("musicAbout").value = ""; say($("musicMsg"), "已上傳", "ok"); loadMusic();
   } catch (e) { say($("musicMsg"), e.message, "err"); }
 });
 $("musicAll").addEventListener("change", async () => { try { await api("/music/scope?all=" + $("musicAll").checked, { method: "PUT" }); say($("musicMsg"), $("musicAll").checked ? "每一場都會播" : "只有打開的場次會播", "ok"); } catch (e) { say($("musicMsg"), e.message, "err"); } });

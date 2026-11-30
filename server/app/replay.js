@@ -1298,16 +1298,31 @@ export async function openReplay(d, ctx) {
     const at = performance.now(); if (at - (sfxLast[key] || 0) < gap) return; sfxLast[key] = at;
     const a = new Audio(SFX[key]); a.volume = clamp(vol * (narNow && narMode === "voice" ? 0.4 : 1), 0, 1); a.play().catch(() => {});
   }
-  // ---- 背景音樂: ctx.music is the session's tracks ({ name, url, moods, volume }); the one for the mood of the
-  // moment plays (calm on the road, drive in a dungeon and against a boss), the others fade out; a mood is
+  // ---- 背景音樂: ctx.music is the session's { tracks: [{ id, name, url, moods, volume }], cues: [{ t, track }] } (or
+  // just the tracks). With cues, the track of the last cue before the moment plays. Without, the one for the
+  // mood of the moment (boss, danger for a while after somebody fell, drive in a dungeon, calm on the road; a
+  // mood no track is for takes the nearest that has one, and of several the one not heard longest); a mood is
   // kept for a few seconds before it changes; all of it quieter while a line is being spoken, silent when paused.
-  const TRACKS = (ctx.music || []).filter(t => t && t.url).map(t => ({ url: t.url, moods: t.moods || [], volume: clamp(+t.volume || 0.3, 0, 1), vol: 0, a: null, tried: 0 }));
-  let musicOn = true, musicNow = null, musicSince = 0;
+  const MUSIC = Array.isArray(ctx.music) ? { tracks: ctx.music } : ctx.music || {};
+  const TRACKS = (MUSIC.tracks || []).filter(t => t && t.url).map(t => ({ id: t.id, url: t.url, moods: t.moods || [], volume: clamp(+t.volume || 0.3, 0, 1), vol: 0, a: null, tried: 0, last: 0 }));
+  const CUES = (MUSIC.cues || []).map(c => ({ r: c && c.t ? M.replayOf(T(c.t)) : null, track: TRACKS.find(t => c && t.id === c.track) }))
+    .map((c, i) => (i === 0 && c.r == null ? { ...c, r: 0 } : c)).filter(c => c.r != null && c.track).sort((a, b) => a.r - b.r);
+  const NEAR = { boss: ["boss", "danger", "drive"], danger: ["danger", "boss", "drive"], drive: ["drive", "boss"],
+                 town: ["town", "calm", "victory"], victory: ["victory", "town", "calm"], calm: ["calm", "town"] };
+  let musicOn = true, musicNow = null, musicSince = 0, dangerTill = -1;
+  function tune(mood) {
+    if (CUES.length) { let c = CUES[0]; for (const x of CUES) { if (x.r <= g + 0.001) c = x; else break; } return c.track; }
+    for (const m of NEAR[mood] || [mood]) {
+      const fit = TRACKS.filter(t => t.moods.includes(m));
+      if (fit.length) return fit.includes(musicNow) ? musicNow : fit.sort((a, b) => a.last - b.last)[0];
+    }
+    return musicNow || TRACKS[0];
+  }
   try { musicOn = localStorage.getItem("rp-music") !== "off"; } catch (e) { /* on */ }
   function music(dt, mood) {
     if (!TRACKS.length) return;
-    const at = performance.now(), want = TRACKS.find(t => t.moods.includes(mood)) || musicNow || TRACKS[0];
-    if (want !== musicNow && (!musicNow || at - musicSince > 5000)) { musicNow = want; musicSince = at; }
+    const at = performance.now(), want = tune(mood);
+    if (want !== musicNow && (!musicNow || at - musicSince > 5000)) { musicNow = want; musicSince = at; want.last = at; }
     const on = musicOn && playing && !first, duck = narNow && narMode === "voice" ? 0.4 : 1;
     for (const t of TRACKS) {
       const to = on && t === musicNow ? t.volume * duck : 0;
@@ -1816,7 +1831,7 @@ export async function openReplay(d, ctx) {
     } else if (idle && playing) { cam.theta += dt * (cat === 2 ? 0.12 : 0.04); cam.want = cat === 2 ? 17 : cat === 1 ? 20 : 25; cam.r = lerp(cam.r, cam.want, Math.min(1, dt * 0.8)); }
     torch.position.set(cam.target.x, cam.target.y + 3.5, cam.target.z);
     bossBox.classList.toggle("on", !!bossNow);
-    music(dt, bossNow || sc.theme === "dungeon" ? "drive" : "calm");
+    music(dt, bossNow ? "boss" : g < dangerTill && g > dangerTill - 12 ? "danger" : sc.theme === "dungeon" ? "drive" : "calm");
     if (bossNow) { bossName.textContent = bossNow.m.title; bossFill.style.width = (bossNow.hp * 100).toFixed(1) + "%"; bossPct.textContent = Math.round(bossNow.hp * 100) + "%"; }
     const staged = cine && cine.label; cap.classList.toggle("on", !!staged);
     const resting = rest && !cat && !staged ? rest : null; restBox.classList.toggle("on", !!resting);
@@ -1938,6 +1953,7 @@ export async function openReplay(d, ctx) {
     const sound = { boss: ["boss", 0.6], wipe: ["death", 0.55], pull: ["pull", 0.55], level: ["level", 0.5], achieve: ["level", 0.4], death: ["death", 0.5],
                     quest: ["quest", 0.4], enter: ["enter", 0.5], loot: ["loot", 0.18, 4000] }[e.kind] || (e.kind === "note" && e.sub === "res" ? ["revive", 0.5] : null);
     if (sound) sfx(...sound);
+    if (e.kind === "death" || e.kind === "wipe") dangerTill = g + 12;
     const hr = e.who ? heroOf.get(e.who) : null;
     const seen = hr && hr.g.visible, pos = seen ? hr.g.position.clone() : cam.target.clone();
     if (e.kind === "kill" || e.kind === "boss") {

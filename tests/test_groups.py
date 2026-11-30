@@ -1035,7 +1035,7 @@ def test_a_replay_has_the_music_the_owner_put_there_in_the_sessions_it_is_on_for
     song = b"ID3" + b"\x00" * 64
     assert web.get(A + "/music").status_code == 404 and web.post(A + "/music", params={"name": "x"}, content=song).status_code == 404
     first = lan.get(A + "/music").json()
-    assert (first["tracks"], first["all"], [m["id"] for m in first["moods"]]) == ([], False, ["calm", "drive"])
+    assert (first["tracks"], first["all"], [m["id"] for m in first["moods"]]) == ([], False, ["calm", "town", "drive", "boss", "danger", "victory"])
     assert lan.post(A + "/music", params={"name": "x"}, content=b"RIFFnot an mp3").status_code == 400
     assert lan.post(A + "/music", params={"name": "x"}, content=b"ID3" + b"\x00" * (25 * 1024 * 1024)).status_code == 413
     road = lan.post(A + "/music", params={"name": " The  Slow Road ", "moods": "calm,nonsense"}, content=song).json()

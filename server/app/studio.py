@@ -27,9 +27,13 @@ every session, made once by ElevenLabs from a description (SOUNDS, which the own
 kept beside the spoken lines and given to anyone (they say nothing about anybody).
 
 背景音樂: tracks the owner puts here (MP3 files, made wherever), each for one or more moods of a
-replay (MOODS: the road, or a dungeon and its bosses). A replay plays them, quieter under a spoken
-line, in the sessions the owner switched music on for, or in every session. The files are given
-with a session's link, like its spoken lines.
+replay (MOODS), with tags and a few words about what it sounds like. A replay plays them, quieter
+under a spoken line, in the sessions the owner switched music on for, or in every session. The
+files are given with a session's link, like its spoken lines. Which track plays when: by the mood
+of the moment as the replay sees it (a boss, somebody down, a dungeon, the road), or, once a
+session has been 配樂 (scored), by its cues: the model reads the session and the library (moods,
+tags, descriptions) and says from which moment which track plays. Cues name tracks by number; a
+cue whose track is gone is left out.
 
 Writing and speaking take a while, so each runs in the background as a job the page asks about.
 """
@@ -66,7 +70,21 @@ HASH = re.compile(r"^[0-9a-f]{20}\.mp3$")
 SOUND_FILE = re.compile(r"^[a-z]{2,12}-[0-9a-f]{12}\.mp3$")
 MUSIC_FILE = re.compile(r"^[0-9a-f]{16}\.mp3$")
 MUSIC_MAX = 25 * 1024 * 1024
-MOODS = {"calm": "趕路、野外、飛行", "drive": "副本裡、首領戰"}
+MOODS = {"calm": "趕路、野外、飛行", "town": "城鎮、休息、交任務", "drive": "副本裡清怪", "boss": "首領戰",
+         "danger": "危機（有人倒下、被圍）", "victory": "勝利、收尾"}
+SCORE = ("你是替一場遊戲冒險的回放選背景音樂的人。照使用者給的資料和曲庫選。只回傳一個 JSON 物件，不要任何其他文字，也不要用程式碼框。",
+         """## 這一步要做的事：替這一場的回放排背景音樂
+上面是這一場的資料，和可以用的曲子（曲庫）。決定從哪個時刻起播哪一首，回傳：
+{"cues": [{"t": "從這個時刻起（UTC，抄時間軸上 Z 結尾的時間）", "track": 曲子的編號, "why": "為什麼是這首，十個字以內"}]}
+- 第一個 `t` 是這一場開始的時間；一首播到下一個 `t` 為止。照時間先後排。
+- 照場面選：看每首的「用在」「標籤」「描述」，挑最貼那一段氣氛的。趕路和飛行、進城和休息補給、副本裡清怪、首領戰、
+  有人倒下或被圍的危機、打完之後和回程，曲庫裡各有曲子時就換。
+- 首領戰：在開打的時刻換成首領戰的曲子，首領倒下之後換回清怪的；幾分鐘內連著的首領戰可以不換回來。
+- 危機：有人接連倒下、被圍的地方換成危機的曲子，人救起來、隊伍重整好之後換回來。平順的首領戰不算危機。
+- 收尾：最後一場首領戰打完、出副本、回城交任務的那一段，用勝利或城鎮的曲子，不要一路緊張到結束。
+- 同一種場面有好幾首時輪著用，不要整場只用一兩首；也不要換得太碎：整場 6 到 24 段，除了首領戰和危機，一段至少三分鐘。
+- 只能用曲庫裡的編號。
+""")
 SOUNDS = {            # key: (name, when the replay plays it, what ElevenLabs is asked for, seconds)
     "level": ("升級", "有人升級、拿到成就", "Bright magical level-up chime, a rising shimmer ending in a short triumphant sparkle, fantasy game sound effect", 2.0),
     "pull": ("首領開打", "首領戰開始", "One deep war horn blast with a single heavy drum hit, the start of a boss battle, fantasy game sound effect", 2.0),
@@ -123,8 +141,20 @@ class Unreadable(RuntimeError):
 
 class TrackIn(BaseModel):
     name: str = Field(min_length=1, max_length=80)
-    moods: List[str] = Field(default_factory=list, max_length=4)
+    moods: List[str] = Field(default_factory=list, max_length=12)
     volume: float = Field(0.3, ge=0, le=1)
+    tags: List[str] = Field(default_factory=list, max_length=12, description="a few words each: what it sounds like, where it fits")
+    about: str = Field("", max_length=300, description="what the track is like, for whoever chooses the music of a session")
+
+
+class CueIn(BaseModel):
+    t: str
+    track: int
+    why: Optional[str] = Field(None, max_length=80)
+
+
+class CuesIn(BaseModel):
+    cues: List[CueIn] = Field(max_length=60)
 
 
 class SoundIn(BaseModel):
@@ -242,6 +272,12 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
         conn.execute("CREATE TABLE IF NOT EXISTS narration_music (id INTEGER PRIMARY KEY, name TEXT NOT NULL, file TEXT NOT NULL, moods TEXT NOT NULL, "
                      "volume REAL NOT NULL, size INTEGER, updated_at TEXT)")
         conn.execute("CREATE TABLE IF NOT EXISTS narration_music_on (character_id TEXT NOT NULL, group_id TEXT NOT NULL, PRIMARY KEY (character_id, group_id))")
+        conn.execute("CREATE TABLE IF NOT EXISTS narration_cues (character_id TEXT NOT NULL, group_id TEXT NOT NULL, cues TEXT NOT NULL, author TEXT, "
+                     "updated_at TEXT, PRIMARY KEY (character_id, group_id))")
+        have = {r[1] for r in conn.execute("PRAGMA table_info(narration_music)")}
+        for col in ("tags", "about"):                # added after the first servers had the table
+            if col not in have:
+                conn.execute(f"ALTER TABLE narration_music ADD COLUMN {col} TEXT")
     only = [Depends(local_only)]
     by_token, detail = groups["by_token"], groups["detail"]
     jobs: Dict[str, Dict[str, Any]] = {}
@@ -520,25 +556,146 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
         return FileResponse(path, media_type="audio/mpeg", headers={"Cache-Control": "public, max-age=31536000, immutable"})
 
     # ------------------------------------------------------------------ the replay's music
+    def tagged_as(given: List[str]) -> str:
+        """A track's tags as they are kept: a few short words, none twice."""
+        out: List[str] = []
+        for x in re.split(r"[,，、]", ",".join(str(x) for x in given)):
+            x = " ".join(x.split())[:24]
+            if x and x not in out:
+                out.append(x)
+        return ",".join(out[:12])
+
     def tracks(conn, token: Optional[str] = None) -> List[Dict[str, Any]]:
         """The tracks kept (whose file is there); with a session's token, each with the address its replay plays it from."""
         out = []
         for r in conn.execute("SELECT * FROM narration_music ORDER BY id"):
             if os.path.isfile(os.path.join(folder, "music", r["file"])):
                 out.append({"id": r["id"], "name": r["name"], "moods": [m for m in r["moods"].split(",") if m in MOODS], "volume": r["volume"],
+                            "tags": [x for x in (r["tags"] or "").split(",") if x], "about": r["about"] or "",
                             "size": r["size"], "updated_at": r["updated_at"],
                             "url": f"/api/v1/shared/party/{token}/music/{r['file']}" if token else f"/api/v1/admin/narration/music/{r['id']}/file"})
         return out
 
     @app.get("/api/v1/shared/party/{token}/music")
     def session_music(token: str):
-        """The background music of a session's replay: `tracks`, each `{name, url, moods, volume}` (`moods`: calm for
-        the road, drive for a dungeon and its bosses). Empty when the session has none."""
+        """The background music of a session's replay: `tracks`, each `{id, name, url, moods, volume}` (`moods`: calm
+        for the road, town, drive for a dungeon, boss, danger, victory), and `cues` when the session was scored:
+        `[{t, track}]`, from the moment `t` the track of that id. Only `tracks`, empty, when the session has none."""
         with db() as conn:
             s = by_token(conn, token)
             on = narration.setting(conn, "music_all") == "1" or conn.execute(
                 "SELECT 1 FROM narration_music_on WHERE character_id=? AND group_id=?", (s["character_id"], s["group_id"])).fetchone()
-            return {"tracks": [{k: t[k] for k in ("name", "url", "moods", "volume")} for t in tracks(conn, token)] if on else []}
+            if not on:
+                return {"tracks": []}
+            return {"tracks": [{k: t[k] for k in ("id", "name", "url", "moods", "volume")} for t in tracks(conn, token)],
+                    "cues": [{"t": c["t"], "track": c["track"]} for c in cued(conn, s)["cues"]]}
+
+    # ------------------------------------------------------------------ 配樂: which track from which moment of a session
+    def cues_of(given: List[Any], have: Dict[int, Dict[str, Any]], lo: datetime, hi: datetime) -> List[Dict[str, Any]]:
+        """Cues as they are kept: each a moment of the session and a track there is, in order, the first at the
+        session's start, none that changes nothing."""
+        out: List[Dict[str, Any]] = []
+        for c in given:
+            c = c if isinstance(c, dict) else c.model_dump()
+            try:
+                t = datetime.fromisoformat(str(c.get("t")).strip().replace("Z", "+00:00"))
+                track = int(c.get("track"))
+            except (TypeError, ValueError):
+                continue
+            if track not in have:
+                continue
+            t = (t if t.tzinfo else t.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
+            out.append({"t": min(max(t, lo), hi), "track": track, "why": " ".join(str(c.get("why") or "").split())[:80]})
+        out.sort(key=lambda c: c["t"])
+        kept_: List[Dict[str, Any]] = []
+        for c in out[:60]:
+            if kept_ and kept_[-1]["track"] == c["track"]:
+                continue
+            if kept_ and kept_[-1]["t"] == c["t"]:
+                kept_.pop()
+            kept_.append(c)
+        if kept_:
+            kept_[0]["t"] = lo
+        return [{**c, "t": c["t"].strftime("%Y-%m-%dT%H:%M:%SZ")} for c in kept_]
+
+    def cued(conn, s: Dict[str, Any]) -> Dict[str, Any]:
+        """A session's cues, without the ones whose track is no longer there."""
+        row = conn.execute("SELECT cues, author, updated_at FROM narration_cues WHERE character_id=? AND group_id=?",
+                           (s["character_id"], s["group_id"])).fetchone()
+        if not row:
+            return {"cues": [], "author": None, "updated_at": None}
+        have = {t["id"]: t for t in tracks(conn)}
+        return {"cues": [{**c, "name": have[c["track"]]["name"]} for c in json.loads(row["cues"]) if c["track"] in have],
+                "author": row["author"], "updated_at": row["updated_at"]}
+
+    def span_of(s: Dict[str, Any]):
+        at = lambda v: datetime.fromisoformat(str(v).replace("Z", "+00:00")).astimezone(timezone.utc)      # noqa: E731
+        return at(s["started_at"]), at(s["ended_at"])
+
+    def keep_cues(conn, s: Dict[str, Any], cues: List[Dict[str, Any]], author: str) -> None:
+        conn.execute("INSERT OR REPLACE INTO narration_cues VALUES (?,?,?,?,?)",
+                     (s["character_id"], s["group_id"], json.dumps(cues, ensure_ascii=False), author, now()))
+
+    @app.get("/api/v1/admin/narration/sessions/{token}/score", include_in_schema=False, dependencies=only)
+    def score_of(token: str):
+        """Which track plays from which moment of this session: `cues` [{t, track, name, why}], who chose them."""
+        with db() as conn:
+            return cued(conn, by_token(conn, token))
+
+    @app.put("/api/v1/admin/narration/sessions/{token}/score", include_in_schema=False, dependencies=only)
+    def save_score(token: str, body: CuesIn):
+        """Keep cues set by hand (replacing the session's)."""
+        with db() as conn:
+            s = by_token(conn, token)
+            cues = cues_of(body.cues, {t["id"]: t for t in tracks(conn)}, *span_of(s))
+            keep_cues(conn, s, cues, "後台")
+            return cued(conn, s)
+
+    @app.delete("/api/v1/admin/narration/sessions/{token}/score", include_in_schema=False, dependencies=only)
+    def drop_score(token: str):
+        """Back to the track of the moment's mood, as the replay sees it."""
+        with db() as conn:
+            s = by_token(conn, token)
+            return {"removed": bool(conn.execute("DELETE FROM narration_cues WHERE character_id=? AND group_id=?",
+                                                 (s["character_id"], s["group_id"])).rowcount)}
+
+    @app.post("/api/v1/admin/narration/sessions/{token}/score", include_in_schema=False, dependencies=only)
+    def score(token: str):
+        """Have the language model choose this session's music from the library (replacing the cues kept)."""
+        with db() as conn:
+            s = by_token(conn, token)
+            cfg = config(conn)
+            have = {t["id"]: t for t in tracks(conn)}
+        if not cfg["llm_key"] or not cfg["llm_model"]:
+            raise HTTPException(409, "還沒設定語言模型的金鑰或模型名稱（設定分頁）")
+        if not have:
+            raise HTTPException(409, "曲庫是空的，先在「寫稿與語音服務」上傳曲子")
+        key = f"{token}|score|all"
+
+        def work() -> str:
+            with db() as conn:
+                d = detail(conn, s)
+                f = narration.facts(conn, s, d, narration.recorder(conn, s, d), 8, world)
+            shelf = ["", "## 曲庫（編號｜曲名｜用在｜標籤｜描述）"] + [
+                f"- {t['id']}｜{t['name']}｜{'、'.join(MOODS[m] for m in t['moods']) or '沒指定'}｜{'、'.join(t['tags']) or '沒有'}｜{t['about'] or '沒有'}"
+                for t in have.values()]
+            job(key, message="等語言模型排配樂…")
+            last: Optional[Exception] = None
+            for _ in (1, 2):                         # an answer that cannot be read is asked for once more
+                try:
+                    got = parse(llm(cfg, SCORE[0], narration.facts_text(f) + "\n" + "\n".join(shelf) + "\n\n" + SCORE[1]), "cues")
+                    break
+                except Unreadable as e:
+                    last = e
+            else:
+                raise RuntimeError(str(last))
+            cues = cues_of(got["cues"], have, f["start"], f["end"])
+            if not cues:
+                raise RuntimeError("模型排的配樂裡沒有一段用得上")
+            with db() as conn:
+                keep_cues(conn, s, cues, cfg["llm_model"])
+            return f"配樂排好了，{len(cues)} 段，用了 {len({c['track'] for c in cues})} 首"
+        return start(key, work)
 
     @app.get("/api/v1/shared/party/{token}/music/{name}", include_in_schema=False)
     def session_track(token: str, name: str):
@@ -556,7 +713,7 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
 
     @app.post("/api/v1/admin/narration/music", include_in_schema=False, dependencies=only)
     async def add_track(request: Request, name: str = Query(min_length=1, max_length=80), moods: str = "calm",
-                        volume: float = Query(0.3, ge=0, le=1)):
+                        volume: float = Query(0.3, ge=0, le=1), tags: str = Query("", max_length=300), about: str = Query("", max_length=300)):
         """Keep a track: the request's body is the MP3 file itself."""
         body = await request.body()
         if len(body) > MUSIC_MAX:
@@ -572,8 +729,9 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
         os.replace(path + ".part", path)
         with db() as conn:
             conn.execute("DELETE FROM narration_music WHERE file=?", (file,))        # the same file again: as it is told now
-            made = conn.execute("INSERT INTO narration_music (name, file, moods, volume, size, updated_at) VALUES (?,?,?,?,?,?)",
-                                (" ".join(name.split()), file, ",".join(wanted), volume, len(body), now())).lastrowid
+            made = conn.execute("INSERT INTO narration_music (name, file, moods, volume, size, updated_at, tags, about) VALUES (?,?,?,?,?,?,?,?)",
+                                (" ".join(name.split()), file, ",".join(wanted), volume, len(body), now(), tagged_as(tags.split(",")),
+                                 " ".join(about.split()))).lastrowid
             return next(t for t in tracks(conn) if t["id"] == made)
 
     @app.put("/api/v1/admin/narration/music/scope", include_in_schema=False, dependencies=only)
@@ -594,8 +752,9 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
     @app.put("/api/v1/admin/narration/music/{track_id}", include_in_schema=False, dependencies=only)
     def save_track(track_id: int, body: TrackIn):
         with db() as conn:
-            n = conn.execute("UPDATE narration_music SET name=?, moods=?, volume=?, updated_at=? WHERE id=?",
-                             (" ".join(body.name.split()), ",".join(m for m in body.moods if m in MOODS), body.volume, now(), track_id)).rowcount
+            n = conn.execute("UPDATE narration_music SET name=?, moods=?, volume=?, updated_at=?, tags=?, about=? WHERE id=?",
+                             (" ".join(body.name.split()), ",".join(m for m in body.moods if m in MOODS), body.volume, now(),
+                              tagged_as(body.tags), " ".join(body.about.split()), track_id)).rowcount
             if not n:
                 raise HTTPException(404, "no such track")
             return next(t for t in tracks(conn) if t["id"] == track_id)
