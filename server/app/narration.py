@@ -37,6 +37,21 @@ CLASSES = {"WARRIOR": "戰士", "PALADIN": "聖騎士", "HUNTER": "獵人", "ROG
 WORTH = ("變形術", "法術反制", "冰凍陷阱", "休眠", "束縛亡靈", "悶棍", "糾纏根鬚", "腳踢", "拳擊", "盾擊", "地震術",
          "復活", "復活術", "救贖", "先祖之魂", "起死回生")
 
+RAISES = ("復活", "復活術", "救贖", "先祖之魂", "起死回生", "復生")
+UP = 10000             # ms: a member casting this soon after a death that nobody raised them from was never down
+
+
+def feigned(deaths: List[tuple], casts: List[tuple], raises: List[int]) -> List[bool]:
+    """Which of `deaths` (ms, name) were not deaths: the combat log writes a hunter playing dead as a death
+    too, and the rows kept do not say which. One is taken as feigned when the member casts something of their
+    own within `UP` of it (`casts`: ms, name) and nobody cast a resurrection (`raises`: ms) in between."""
+    out = []
+    for t, name in deaths:
+        up = min((c for c, n in casts if n == name and t < c <= t + UP), default=None)
+        out.append(up is not None and not any(t <= r <= up for r in raises))
+    return out
+
+
 STYLES = {             # in the order they are offered: the first is the one a replay starts with
     "cast": ("播報", "賽事播報，一個人同時當主播和球評，麥克風不會空著。場上有事就報賽況：誰開場、誰領先、差多少、誰收尾、"
                      "這場打多快、跟上一場比如何。場上沒事就聊，而且不只聊場上：這個副本和首領的來歷、任務在追什麼、"
@@ -451,7 +466,12 @@ def facts(conn, s: Dict[str, Any], d: Dict[str, Any], me: str, tz: float, world=
         add(t1, "。".join(p for p in parts if p))
 
     # deaths, with what the member took in the quarter minute before
-    fell = [(ms(r["ts"]), who(r)) for r in hits("way='death' AND pet=0")]
+    down = [(r["ts"], who(r)) for r in hits("way='death' AND pet=0")]
+    acted = [(r["ts"], who(r)) for r in hits("way='cast' AND pet=0")] if down else []
+    raised = [r["ts"] for r in hits(f"way='cast' AND pet=0 AND spell IN ({','.join('?' * len(RAISES))})", RAISES)] if down else []
+    sham = feigned(down, acted, raised)
+    played = Counter(n for (_, n), f in zip(down, sham) if f)            # a hunter playing dead: not a death
+    fell = [(ms(t), n) for (t, n), f in zip(down, sham) if not f]
     for h in d.get("highlights") or []:
         if h.get("timestamp") and h["type"] in ("PLAYER_DIED", "PARTY_MEMBER_DIED"):
             t, name = _at(h["timestamp"]), (me if h["type"] == "PLAYER_DIED" else h.get("name"))
@@ -504,6 +524,10 @@ def facts(conn, s: Dict[str, Any], d: Dict[str, Any], me: str, tz: float, world=
     casts = Counter((who(r), r["spell"]) for r in hits(f"way='cast' AND pet=0 AND spell IN ({','.join('?' * len(WORTH))})", WORTH))
     if casts:
         out.append("- 控場、打斷與復活：" + "、".join(f"{n} {sp} {c} 次" for (n, sp), c in casts.most_common(10)))
+    if played:
+        out.append("- 假死（獵人裝死騙怪，人沒有倒下，不要講成倒下或陣亡）：" + "、".join(f"{n} {c} 次" for n, c in played.most_common()))
+    elif not fell:
+        out.append("- 整場沒有人倒下")
     pets = sorted({(who(r), r["unit"]) for r in hits("pet=1 AND way='out'") if r["unit"]})
     if pets:
         out.append("- 寵物：" + "、".join(f"{n} 的{u}" for n, u in pets[:8]))

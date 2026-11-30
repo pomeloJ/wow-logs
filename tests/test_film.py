@@ -131,3 +131,13 @@ def test_the_back_office_writes_and_speaks_to_the_room_the_film_has(tmp_path):
     assert job["state"] == "done" and "寫好了，4 句" in job["message"] and "3 句閒聊句在影片裡放不下" in job["message"], job
     assert "## 影片時間" in asked[0]
     assert len(lan.get(f"{A}/sessions/{tok}").json()["narrations"][0]["lines"]) == 4
+
+
+def test_a_death_the_member_stands_up_from_is_feigned():
+    from app.narration import feigned
+    deaths = [(1000, "霍克艾"), (50000, "霍克艾"), (90000, "戴恩"), (130000, "亞克")]
+    casts = [(3400, "霍克艾"), (52000, "戴恩"), (70000, "霍克艾"), (96000, "戴恩"), (135000, "亞克")]
+    # the first is followed by the hunter's own cast; the second only by another's; the third by a cast after
+    # being raised; the fourth by a cast nobody's resurrection came before
+    assert feigned(deaths, casts, [94000]) == [True, False, False, True]
+    assert feigned([], casts, []) == []
