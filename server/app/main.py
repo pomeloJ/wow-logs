@@ -233,6 +233,9 @@ def create_app(
     google: Optional[Dict[str, str]] = None,
     google_exchange=None,
     mcp_url: Optional[str] = None,
+    lore_fetch=None,
+    narration_llm=None,
+    narration_tts=None,
 ) -> FastAPI:
     db_path = db_path or os.environ.get("AH_DB_PATH", "data/adventure.db")
     write_token = write_token or os.environ.get("AH_API_TOKEN", "")
@@ -989,7 +992,12 @@ def create_app(
     signed_in["friend"] = friends.register(app, db, app.state.account_of)
     shots = shots_api.register(app, db, can_read, can_write, claim,
                                os.path.join(os.path.dirname(os.path.abspath(db_path)), "shots"))
-    groups.register(app, db, can_read, activity, maps_dir, world, shots)
+    from . import lore
+    lore.register(app, db, can_read, can_write, owner_only, lore_fetch)       # 背景知識, shared by the whole server
+    told = groups.register(app, db, can_read, activity, maps_dir, world, shots, can_write, claim)
+    from . import studio                 # 旁白後台 (BETA): the owner writes and speaks narrations from /admin/narration
+    studio.register(app, db, told, world, os.path.join(os.path.dirname(os.path.abspath(db_path)), "narration-audio"),
+                    narration_llm, narration_tts)
     navigate.register(app, db, world, can_read, maps_dir)
     from . import items
     items.register(app, db, can_read, world)

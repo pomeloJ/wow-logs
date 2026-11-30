@@ -544,3 +544,209 @@ def test_replay_assets(client):
     assert "max-age" in client.get("/assets/three.module.min.js").headers["cache-control"]
     for name in ("party.html", "..%2Fmain.py", "vendor%2Fthree.module.min.js", "nope.js"):
         assert client.get(f"/assets/{name}").status_code == 404
+
+
+def test_a_session_is_told_in_lines_someone_writes_from_its_brief(client):
+    seed(client)
+    tok = client.get("/api/v1/groups?character_id=c1", headers=READ).json()["items"][0]["token"]
+    base = f"/api/v1/shared/party/{tok}/narration"
+    none = client.get(base).json()                                                           # none yet: the replay plays without
+    assert none["styles"] == [] and [x["label"] for x in none["available"]] == ["旁白", "播報", "熱血"]
+    ms = lambda minutes, sec=0: int((T0 + timedelta(minutes=minutes, seconds=sec)).timestamp() * 1000)   # noqa: E731
+    row = lambda pos, ts, way, who, enemy, spell, kind, amount, over=None, guid=None: (            # noqa: E731
+        [pos, ts, way, who, 0, "x", enemy, None, 0, spell, 1, kind, amount, None, over] + [None] * 12 + [guid] + [None] * 6)
+    mob = "Creature-0-1-0-1-1-0001"
+    rows = [row(1, ms(3), "out", "波波", "迪菲亞盜賊", "火球術", "spell", 210, 5, mob),
+            row(2, ms(8, 50), "in", "", None, "溺水", "env", 96),                               # the recorder drowned
+            row(3, ms(9), "death", "", None, None, None, None),
+            row(4, ms(11), "death", "波波", None, None, None, None)]                             # and nothing says why 波波 fell
+    assert client.post("/api/v1/combat/hits", headers=AUTH, json={"character_id": "c1", "source": "l", "rows": rows}).status_code == 200
+    text = client.get(base + "/brief").text
+    assert "# 旁白稿資料：死亡礦坑" in text and "- 小德：22 級德魯伊（紀錄這場的人）" in text and "## 怎麼寫" in text
+    assert "## 風格：旁白" in text and "## 風格：播報" in client.get(base + "/brief", params={"style": "cast"}).text
+    assert client.get(base + "/brief", params={"style": "rap"}).status_code == 422
+    assert "2026-11-22T12:09:00Z（20:09:00） 小德 倒下。倒下前 15 秒受到 環境：溺水 96" in text
+    assert "波波 倒下。紀錄裡沒有他倒下前受傷的資料：只說他倒下，不要講原因" in text
+    assert "整場最痛的一下：波波的火球術打在迪菲亞盜賊身上，210" in text and "打倒的怪（共 1 隻）：迪菲亞盜賊 1" in text
+    assert "進入副本：死亡礦坑" in text and "秘密" not in text                                  # never any chat
+    assert client.get(base + "/brief", params={"tz": 0}).text.count("（12:09:00）") == 1
+
+    lines = {"lines": [{"t": "2026-11-22T12:09:00Z", "text": " 小德  倒下了。 "},
+                       {"t": "2026-11-22T12:03:00Z", "by": "2026-11-22T12:03:20Z", "text": "波波一發火球。"}], "author": "test"}
+    assert client.put(base, json=lines).status_code == 401                                  # writing needs a token
+    assert client.put(base, json=lines, headers=READ).status_code == 403
+    assert client.put(base, json={"lines": [{"t": "2026-11-23T12:00:00Z", "text": "x"}]}, headers=AUTH).status_code == 422   # not in the session
+    assert client.put(base, json={"lines": [{"t": "2026-11-22T12:03:00Z", "by": "2026-11-22T12:02:00Z", "text": "x"}]}, headers=AUTH).status_code == 422
+    assert client.put(base, json={"lines": []}, headers=AUTH).status_code == 422
+    assert client.put(base, json=lines, headers=AUTH).json()["lines"] == 2
+    got, = client.get(base).json()["styles"]                                                # anyone with the link reads it, in order
+    assert got["lines"] == [{"t": "2026-11-22T12:03:00Z", "text": "波波一發火球。", "by": "2026-11-22T12:03:20Z"},
+                            {"t": "2026-11-22T12:09:00Z", "text": "小德 倒下了。"}] and (got["style"], got["label"], got["author"]) == ("story", "旁白", "test")
+    # told again in another style, kept apart; what the first writer made of the session is handed to the next
+    hype = {"lines": [{"t": "2026-11-22T12:03:00Z", "text": "火球！！"}], "overview": "兩個人的死亡礦坑。"}
+    assert client.put(base, params={"style": "rap"}, json=hype, headers=AUTH).status_code == 422
+    assert client.put(base, params={"style": "hype"}, json=hype, headers=AUTH).json()["style"] == "hype"
+    assert [(x["style"], len(x["lines"])) for x in client.get(base).json()["styles"]] == [("story", 2), ("hype", 1)]
+    assert "## 之前整理過的概況" in client.get(base + "/brief", params={"style": "cast"}).text
+    assert client.delete(base, params={"style": "hype"}, headers=AUTH).json() == {"removed": True}
+    assert client.get("/api/v1/shared/party/wrongwrong12/narration").status_code == 404
+    assert client.delete(base).status_code == 401 and client.delete(base, headers=AUTH).json() == {"removed": True}
+    assert client.get(base).json()["styles"] == []
+
+
+def test_background_is_kept_for_the_whole_server_and_reaches_the_brief(tmp_path):
+    from fastapi.testclient import TestClient
+    from app.main import create_app
+    from conftest import TOKEN
+    asked = []
+
+    def wiki(site, title):
+        asked.append(title)
+        if title == "Nobody":
+            return None
+        if title == "Down":
+            raise RuntimeError("no network")
+        return {"title": "The Deadmines", "url": "https://wiki.test/The_Deadmines", "revision": 7, "revised_at": "2026-01-01T00:00:00Z",
+                "text": "A mine under Westfall.\n== References ==\n1. a book"}
+    client = TestClient(create_app(str(tmp_path / "lore.db"), TOKEN, READ_TOKEN, lore_fetch=wiki))
+    seed(client)
+    fetch = lambda **body: client.post("/api/v1/lore/pages/fetch", json=body, headers=AUTH)       # noqa: E731
+    assert client.post("/api/v1/lore/pages/fetch", json={"title": "Deadmines"}).status_code == 401
+    assert client.post("/api/v1/lore/pages/fetch", json={"title": "Deadmines"}, headers=READ).status_code == 403
+    page = fetch(title="Deadmines", about=["死亡礦坑"]).json()
+    assert (page["title"], page["revision"], page["license"], page["cached"], page["text"]) == \
+        ("The Deadmines", 7, "CC BY-SA 4.0", False, "A mine under Westfall.")              # as the wiki had it, without its footnotes
+    again = fetch(title="the deadmines", about=["西部荒野"]).json()                          # kept: the wiki is not asked twice
+    assert again["cached"] is True and again["about"] == ["死亡礦坑", "西部荒野"] and asked == ["Deadmines"]
+    assert fetch(title="The Deadmines", refresh=True).json()["cached"] is False and len(asked) == 2
+    assert fetch(title="Nobody").status_code == 404 and fetch(title="Down").status_code == 502
+    assert fetch(title="a|b").status_code == 422 and fetch(title="x", site="elsewhere").status_code == 422
+    assert client.get("/api/v1/lore/pages").status_code == 401
+    listed = client.get("/api/v1/lore/pages", params={"about": "死亡礦坑"}, headers=READ).json()
+    assert listed["total"] == 1 and "text" not in listed["items"][0]
+    assert client.get(f"/api/v1/lore/pages/{page['id']}", headers=READ).json()["text"] == "A mine under Westfall."
+
+    note = {"title": "死亡礦坑的來歷", "text": "西部荒野地底的舊礦坑。", "about": ["死亡礦坑"], "sources": [f"page:{page['id']}"], "by": "test"}
+    assert client.put("/api/v1/lore/notes", json=note, headers=READ).status_code == 403
+    assert client.put("/api/v1/lore/notes", json={**note, "sources": ["page:999"]}, headers=AUTH).status_code == 422
+    made = client.put("/api/v1/lore/notes", json=note, headers=AUTH).json()
+    assert (made["status"], made["version"], made["written_by"]) == ("draft", 1, "test")
+    tok = client.get("/api/v1/groups?character_id=c1", headers=READ).json()["items"][0]["token"]
+    brief = lambda: client.get(f"/api/v1/shared/party/{tok}/narration/brief").text             # noqa: E731
+    text = brief()
+    assert "## 背景（空檔可以聊的話題）" in text and "〔死亡礦坑〕死亡礦坑的來歷：西部荒野地底的舊礦坑。（草稿，還沒確認）" in text
+    assert "來源原文（Warcraft Wiki「The Deadmines」修訂 7，CC BY-SA 4.0）：A mine under Westfall." in text
+    assert client.post(f"/api/v1/lore/notes/{made['id']}/confirm", headers=READ).status_code == 403
+    assert client.post(f"/api/v1/lore/notes/{made['id']}/confirm", headers=AUTH).json()["status"] == "confirmed"
+    text = brief()                                              # confirmed: told as fact, and the source text need not be read again
+    assert "死亡礦坑的來歷：西部荒野地底的舊礦坑。\n" in text and "來源原文" in text and "〔死亡礦坑〕來源原文" not in text
+    changed = client.put("/api/v1/lore/notes", json={**note, "id": made["id"], "text": "改過。"}, headers=AUTH).json()
+    assert (changed["status"], changed["version"]) == ("draft", 2)                           # changed: to be checked again
+    assert client.get("/api/v1/lore/notes", params={"status": "confirmed"}, headers=READ).json()["total"] == 0
+    assert client.delete(f"/api/v1/lore/notes/{made['id']}", headers=AUTH).json() == {"removed": True}
+
+
+def test_the_owner_writes_and_speaks_narrations_from_the_back_office(tmp_path):
+    import time
+    from fastapi.testclient import TestClient
+    from app.main import create_app
+    from conftest import TOKEN
+    asked, spoken, answer = [], [], {"text": '好的，這是旁白稿：```json\n{"overview": "兩個人的礦坑。", "lines": [{"t": "2026-11-22T12:03:00Z", '
+                                             '"text": "波波一發火球。"}, {"t": "2026-11-22T12:09:00Z", "text": "小德倒下。"}]}\n```'}
+
+    def llm(cfg, system, user):
+        asked.append((cfg["llm_base"], cfg["llm_model"], cfg["llm_key"], user))
+        if answer["text"] is None:
+            raise RuntimeError("語言模型服務回了 401")
+        return answer["text"]
+
+    def tts(cfg, text):
+        spoken.append((cfg["tts_provider"], cfg["edge_voice"], text))
+        return b"ID3" + text.encode()
+    app = create_app(str(tmp_path / "studio.db"), TOKEN, READ_TOKEN, narration_llm=llm, narration_tts=tts)
+    lan, web = TestClient(app, client=("192.168.1.5", 1)), TestClient(app, client=("203.0.113.9", 1))
+    seed(lan)
+    A = "/api/v1/admin/narration"
+    assert web.get("/admin/narration").status_code == 404 and web.get(A + "/sessions").status_code == 404      # the owner's network only
+    assert "旁白後台" in lan.get("/admin/narration").text and "/admin/narration" in lan.get("/admin").text
+    one, = lan.get(A + "/sessions").json()["items"]
+    assert (one["character"], one["told"], len(one["token"])) == ("小德", [], 12)
+    tok = one["token"]
+
+    def wait(kind, style="story"):
+        for _ in range(200):
+            job = lan.get(f"{A}/sessions/{tok}").json()["jobs"].get(f"{kind}|{style}")
+            if job and job["state"] != "running":
+                return job
+            time.sleep(0.02)
+        raise AssertionError("the job never ended")
+
+    # the services: a key goes in and never comes back out
+    assert lan.post(f"{A}/sessions/{tok}/generate").status_code == 409                    # nothing set up yet
+    first = lan.get(A + "/settings").json()
+    assert first["settings"]["llm_base"] == "https://api.poe.com/v1" and first["settings"]["tts_provider"] == "browser"
+    assert [p["id"] for p in first["providers"]] == ["browser", "edge", "elevenlabs"] and not first["settings"]["llm_key_set"]
+    saved = lan.put(A + "/settings", json={"llm_key": "sk-secret-0123456789", "llm_model": "Some-Model"})
+    assert saved.json()["settings"]["llm_key_set"] and saved.json()["settings"]["llm_key_tail"] == "6789" and "sk-secret" not in saved.text
+    assert "sk-secret" not in lan.get(A + "/settings").text
+    assert lan.put(A + "/settings", json={"llm_model": "Other"}).json()["settings"]["llm_key_set"]       # left out: kept
+    assert lan.put(A + "/settings", json={"tts_provider": "pigeon"}).status_code == 422
+    assert lan.put(A + "/settings", json={"llm_base": "ftp://x"}).status_code == 422
+
+    # writing: the model is given the session's brief; what it answers is checked and kept
+    assert lan.post(f"{A}/sessions/{tok}/generate").json()["state"] == "running"
+    assert wait("write") == {"state": "done", "message": "寫好了，2 句", "at": wait("write")["at"]}
+    base, model, key, brief = asked[0]
+    assert (base, model, key) == ("https://api.poe.com/v1", "Other", "sk-secret-0123456789")
+    assert "# 旁白稿資料：死亡礦坑" in brief and "## 風格：旁白" in brief and lan.get(f"{A}/sessions/{tok}/brief").text.startswith(brief[:300])
+    tale, = lan.get(f"{A}/sessions/{tok}").json()["narrations"]
+    assert (tale["style"], tale["author"], tale["overview"], [x["text"] for x in tale["lines"]]) == \
+        ("story", "Other", "兩個人的礦坑。", ["波波一發火球。", "小德倒下。"])
+    assert len(web.get(f"/api/v1/shared/party/{tok}/narration").json()["styles"][0]["lines"]) == 2       # the replay gets it
+    for bad, said in ((None, "401"), ("沒有 JSON", "沒有回傳 JSON"), ('{"lines": [{"t": "2027-01-01T00:00:00Z", "text": "x"}]}', "outside the session")):
+        answer["text"] = bad
+        lan.post(f"{A}/sessions/{tok}/generate", params={"style": "hype"})
+        failed = wait("write", "hype")
+        assert failed["state"] == "error" and said in failed["message"]
+    assert [t["style"] for t in lan.get(f"{A}/sessions/{tok}").json()["narrations"]] == ["story"]          # nothing kept from those
+
+    # speaking: one file per line in the chosen voice, kept; a changed line loses its file
+    assert lan.post(f"{A}/sessions/{tok}/voice").status_code == 409                       # the browser speaks: no files
+    lan.put(A + "/settings", json={"tts_provider": "edge"})
+    assert lan.post(f"{A}/sessions/{tok}/voice", params={"style": "cast"}).status_code == 404
+    lan.post(f"{A}/sessions/{tok}/voice")
+    assert wait("voice")["message"] == "語音好了，新唸了 2 句，共 2 句" and spoken[0] == ("edge", "zh-TW-HsiaoChenNeural", "波波一發火球。")
+    lines = web.get(f"/api/v1/shared/party/{tok}/narration").json()["styles"][0]["lines"]
+    assert all(x["audio"].startswith(f"/api/v1/shared/party/{tok}/narration/audio/") for x in lines)
+    heard = web.get(lines[0]["audio"])
+    assert heard.content == "ID3波波一發火球。".encode() and heard.headers["content-type"] == "audio/mpeg"
+    assert web.get(f"/api/v1/shared/party/{tok}/narration/audio/../../studio.db").status_code == 404
+    assert web.get(f"/api/v1/shared/party/{tok}/narration/audio/{'0' * 20}.mp3").status_code == 404
+    lan.post(f"{A}/sessions/{tok}/voice")
+    assert wait("voice")["message"] == "語音好了，新唸了 0 句，共 2 句" and len(spoken) == 2
+    edited = [{"t": lines[0]["t"], "text": lines[0]["text"]}, {"t": lines[1]["t"], "text": "小德倒下，又站了起來。"}]
+    assert lan.put(f"{A}/sessions/{tok}/lines", json={"lines": edited}).json() == {"lines": 2}
+    assert lan.put(f"{A}/sessions/{tok}/lines", json={"lines": [{"t": "2027-01-01T00:00:00Z", "text": "x"}]}).status_code == 422
+    now = lan.get(f"{A}/sessions/{tok}").json()["narrations"][0]
+    assert ["audio" in x for x in now["lines"]] == [True, False] and now["overview"] == "兩個人的礦坑。" and now["author"] == "後台"
+    assert lan.get(A + "/sessions").json()["items"][0]["told"][0] | {"updated_at": 0} == \
+        {"style": "story", "label": "旁白", "lines": 2, "author": "後台", "updated_at": 0, "spoken": 1}
+    assert lan.post(A + "/test/voice", json={"text": "試聽"}).content == "ID3試聽".encode()
+
+    # styles and rules: the owner's own words reach the brief
+    got = lan.get(A + "/styles").json()
+    assert [x["style"] for x in got["styles"]] == ["story", "cast", "hype"] and not got["rules_changed"]
+    assert lan.put(A + "/styles/Bad Key", json={"label": "x", "prompt": "y"}).status_code == 422
+    assert lan.put(A + "/styles/bedtime", json={"label": "睡前故事", "prompt": "輕聲細語。", "position": 9}).status_code == 200
+    assert lan.put(A + "/styles/cast", json={"label": "播報", "prompt": "改過的播報提詞。", "enabled": False, "position": 1}).status_code == 200
+    assert [x["label"] for x in web.get(f"/api/v1/shared/party/{tok}/narration").json()["available"]] == ["旁白", "熱血", "睡前故事"]
+    text = lan.get(f"{A}/sessions/{tok}/brief", params={"style": "bedtime"}).text
+    assert "## 風格：睡前故事\n輕聲細語。" in text and "## 怎麼寫" in text
+    assert "改過的播報提詞。" in lan.get(f"{A}/sessions/{tok}/brief", params={"style": "cast"}).text
+    lan.put(A + "/rules", json={"rules": "## 我的規則\n只寫三句。"})
+    text = lan.get(f"{A}/sessions/{tok}/brief").text
+    assert "## 我的規則\n只寫三句。" in text and "## 怎麼寫" not in text and lan.get(A + "/styles").json()["rules_changed"]
+    lan.put(A + "/rules", json={"rules": ""})
+    assert "## 怎麼寫" in lan.get(f"{A}/sessions/{tok}/brief").text
+    assert lan.delete(A + "/styles/story").status_code == 409 and lan.delete(A + "/styles/bedtime").json() == {"removed": True}
+    assert lan.delete(f"{A}/sessions/{tok}/lines").json() == {"removed": True} and lan.get(A + "/sessions").json()["items"][0]["told"] == []

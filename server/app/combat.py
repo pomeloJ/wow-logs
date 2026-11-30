@@ -635,7 +635,7 @@ def guard(conn, character_id: str, start_ms: int, end_ms: int, me: str) -> List[
     """What happened to attacks aimed at each member."""
     found: Dict[str, Dict[str, Any]] = {}
     for r in conn.execute("SELECT who, kind, amount, crit, crushing, blocked, miss FROM combat_hits WHERE character_id=? "
-                          "AND ts>=? AND ts<=? AND way='in' AND pet=0", (character_id, start_ms, end_ms)):
+                          "AND ts>=? AND ts<=? AND way='in' AND pet=0 AND kind<>'env'", (character_id, start_ms, end_ms)):
         g = found.setdefault(r["who"] or me, {"n": 0, "counts": {}, "damage": 0.0, "landed": 0, "blocked": 0, "melee": 0})
         g["n"] += 1
         key = r["miss"] or ("crushing" if r["crushing"] else "crit" if r["crit"] else "normal")

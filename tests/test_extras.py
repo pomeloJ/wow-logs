@@ -567,3 +567,29 @@ def test_the_update_button_checks_the_program_and_the_addon_and_always_answers(m
     assert [i for i, r in enumerate(got) if "addons" in r][0] < got.index(checked[-1])   # what is installed comes first
     told = [r for r in answers("") if "checked" in r]
     assert told[0]["checked"] is None and "伺服器網址" in told[0]["message"]
+
+
+def test_drowning_and_falls_are_kept_as_damage_nobody_dealt(tmp_path):
+    g, q = game(tmp_path), Queue(":memory:")
+    mate = 'Player-1-00AAAAAA,"小鈴-伺服器",0x512,0x0'
+    nobody = "0000000000000000,nil,0x80000000,0x80000000"
+    unit = "Player-1-00AAAAAA,0000000000000000,300,965,354,0,1622,0,0,0,1,132,1000,0,-42.59,209.80,0,5.5481,11"
+    write_log(g, [
+        f"11/22/2026 20:05:01.000  SWING_DAMAGE,{P},{MOB},52,-1,1,0,0,0,nil,nil,nil",
+        f"11/22/2026 20:05:02.000  ENVIRONMENTAL_DAMAGE,{nobody},{mate},{unit},Drowning,96,96,-1,1,0,0,0,nil,nil,nil",
+        f"11/22/2026 20:05:03.000  ENVIRONMENTAL_DAMAGE,{nobody},{P},Falling,40,-1,1,0,0,0,nil,nil,nil",
+        f"11/22/2026 20:05:04.000  ENVIRONMENTAL_DAMAGE,{nobody},{STRANGER},Falling,40,-1,1,0,0,0,nil,nil,nil",
+    ])
+    up = FakeUploader()
+    assert extras.process_combat_logs(g, DB, q, uploader=up) == 1
+    (_, _, rows), = up.sent
+    names = ("pos", "ts", "way", "who", "pet", "unit", "enemy", "npc_id", "spell_id", "spell", "school", "kind", "amount", "raw", "overkill")
+    swing, drowned, fell = [dict(zip(names, r)) for r in sorted(rows, key=lambda r: r[0])]         # the stranger's fall is nobody's
+    assert all(len(r) == 34 for r in rows)
+    assert (drowned["way"], drowned["who"], drowned["unit"], drowned["enemy"], drowned["spell"], drowned["kind"]) ==         ("in", "小鈴", "小鈴-伺服器", None, "溺水", "env")
+    assert (drowned["amount"], drowned["raw"], drowned["overkill"], drowned["school"]) == (96, 96, -1, 1)
+    hp = dict(zip(("t_hp", "t_maxhp", "t_armor", "t_level", "s_ap", "guid", "p_guid", "x"), rows[1][22:30]))
+    assert (hp["t_hp"], hp["t_maxhp"], hp["t_level"], hp["guid"], hp["p_guid"], hp["x"]) == (300, 965, 11, None, "Player-1-00AAAAAA", -42.59)
+    assert (fell["who"], fell["spell"], fell["amount"], fell["raw"], fell["overkill"]) == ("", "摔落", 40, None, -1)
+    minute, = [e["payload"] for e in queued(q) if e["event_type"] == "GROUP_METER"]         # counted in what they took
+    assert minute["taken"] == {"小鈴": 96, "": 40} and minute["hurt"] == {"環境｜溺水": 96, "環境｜摔落": 40}

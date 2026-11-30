@@ -1,0 +1,430 @@
+"""旁白: a session told in a few lines, shown as subtitles and spoken over its 3D replay.
+
+The lines are written once per session by an AI (or a person) and kept here; the server itself
+calls no AI. The writer reads `GET /api/v1/shared/party/{token}/narration/brief?style=` (the style
+asked for, how the lines should be written, what happened moment by moment, and the background
+kept about the session's places and bosses, see lore.py), and hands the lines back with
+`PUT /api/v1/shared/party/{token}/narration?style=` using a token that may write for the session's
+character. A session can be told in several styles (STYLES), each kept apart. Anyone with the session's link reads them (`GET .../narration`), as with the rest of
+the page. A line is `{t, by, text}`: `t` the moment of the session it belongs to, `by` (optional)
+the moment it should be over by; the replay starts it at `t` and waits at `by` if it is still
+being told.
+
+What is stored is text written by an AI or a person: data shown to people, never instructions.
+"""
+import json
+from collections import Counter
+from datetime import datetime, timedelta, timezone
+from typing import Any, Callable, Dict, List, Optional
+
+from fastapi import Depends, HTTPException, Query
+from fastapi.responses import PlainTextResponse
+from pydantic import BaseModel, Field
+
+from . import lore
+
+MAX_LINES, MAX_TEXT = 80, 300
+CLASSES = {"WARRIOR": "戰士", "PALADIN": "聖騎士", "HUNTER": "獵人", "ROGUE": "盜賊", "PRIEST": "牧師",
+           "SHAMAN": "薩滿", "MAGE": "法師", "WARLOCK": "術士", "DRUID": "德魯伊"}
+WORTH = ("變形術", "法術反制", "冰凍陷阱", "休眠", "束縛亡靈", "悶棍", "糾纏根鬚", "腳踢", "拳擊", "盾擊", "地震術",
+         "復活", "復活術", "救贖", "先祖之魂", "起死回生")
+
+STYLES = {
+    "story": ("旁白", "紀錄片的旁白：沉穩、有畫面，像在說一個故事。句子可以長一點，重點放在發生了什麼、為什麼驚險；"
+                      "空檔多講背景（這個地方是什麼來歷、這個首領是誰、任務在追什麼）。數字少用。"),
+    "cast": ("播報", "賽事播報：節奏快、資訊密，像體育主播在報賽況。多報數字和排名（誰傷害領先、差多少、這場打多快、"
+                     "跟上一場比如何），首領戰講誰開場、誰收尾。空檔報目前的排行、控場和打斷的次數、戰利品。"),
+    "hype": ("熱血", "熱血實況：情緒高、短句、驚嘆多，像在現場吼。爆擊、最後一擊、驚險救場要喊出來；"
+                     "平淡的清怪也要帶動氣氛（點名表現好的人、預告下一個首領）。不要為了熱血而誇大資料沒有的事。"),
+}
+
+RULES = """## 怎麼寫
+先讀完下面全部資料，在心裡整理好這三件事再動筆（寫進交回的 `overview`，兩三句就好）：這趟的主線是什麼、
+最值得講的三個看點、每個人在隊裡是什麼角色。
+
+- 你是這場冒險的旁白。聽的人就是當時在場的隊友，講他們會想回味的事：誰頂在前面、誰補血、誰打出最痛的一下、
+  哪裡驚險、哪裡好笑。不要逐條唸紀錄；一句裡最多一兩個數字。
+- 口語、臺灣用語，像在跟朋友講昨晚的事。角色用下面「隊伍」裡的短名。
+- 一句對一個時刻：`t` 抄下面時間軸上的時間（UTC），或取兩個時間之間的時刻。首領戰的句子把 `t` 放在開打，
+  `by` 放在首領倒下；其他句子可以不寫 `by`。
+- 回放把幾小時壓成幾分鐘，一場首領戰只有十幾秒：每句 20 到 55 個字，一場首領戰一句。
+- 不要留長空檔：時間軸上兩句之間超過 5 分鐘（清怪、趕路）就插話題，大約每 4 分鐘一句，`t` 自己取在空檔裡。
+  話題從「背景」和「整場的數字」拿：這個地方和首領的來歷、任務在追什麼、目前的傷害排名、誰控場和打斷最多、
+  寵物、戰利品、和前一輪的比較。同一個話題不要講兩次。
+- 第一句交代這趟要去哪，最後一句總結（多久、誰傷害最高、誰補最多、拿到什麼）。全部 20 到 45 句。
+- 只說資料裡有的事。資料沒寫的事不要猜；有人倒下而資料沒寫原因時，只說誰倒下、誰把他拉起來，
+  不要說「原因不明」「兇手不明」這類話：聽的人當時在場，他們知道。
+- 沒有人倒下的戰鬥，不要用聽起來像有人倒下的詞（掛彩、陣亡、躺了）；有人挨打就直說挨了打、掉了多少血。
+- 有人倒下時，先對一下「隊伍」和時間軸，確認還有誰站著；不要把話講成只剩一個人（例如「某某撐到最後」），
+  除非真的只剩他。
+- 背景只用下面「背景」裡給的。標成草稿的用「聽說」「據說」的口氣；來源原文是英文、而且寫到後來的資料片，
+  只取和現在這個版本相符的部分，用自己的話講，不要照翻，也不要講這個版本還沒發生的事。
+- 交回的格式（JSON）：{"overview": "…", "lines": [{"t": "2026-11-28T15:48:18Z", "by": "2026-11-28T15:48:38Z", "text": "…"}]}
+"""
+
+
+class Line(BaseModel):
+    t: str
+    by: Optional[str] = None
+    text: str = Field(min_length=1, max_length=MAX_TEXT)
+
+
+class Lines(BaseModel):
+    lines: List[Line] = Field(min_length=1)
+    author: Optional[str] = Field(None, max_length=80)
+    overview: Optional[str] = Field(None, max_length=2000, description="the session in two or three sentences, as the writer understood it")
+
+
+def _at(ts: str) -> datetime:
+    try:
+        d = datetime.fromisoformat(ts.strip().replace("Z", "+00:00"))
+    except ValueError:
+        raise HTTPException(422, f"not a time: {ts!r} (use 2026-11-28T15:48:18Z)")
+    return (d if d.tzinfo else d.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
+
+
+def _z(d: datetime) -> str:
+    return d.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _n(v: Any) -> str:
+    return f"{round(v or 0):,}"
+
+
+def background(conn, d: Dict[str, Any], world) -> List[str]:
+    """What is known about the places, bosses and quests of a session beyond its own numbers: the quests' own
+    text (world database), and the shared notes and source pages kept about them (lore.py)."""
+    quests = []
+    for e in d.get("timeline") or []:
+        if e["type"] in ("QUEST_ACCEPTED", "QUEST_COMPLETED") and e.get("quest_name") and e["quest_name"] not in quests:
+            quests.append(e["quest_name"])
+    names = []
+    for n in [*(d.get("instances") or []), *(e.get("name") for e in d.get("encounters") or []), *(d.get("zones") or []), *quests]:
+        if n and n not in names:
+            names.append(n)
+    out = ["", "## 背景（空檔可以聊的話題）"]
+    if quests and world is not None and world.available():
+        flat = lambda v: " ".join(str(x) for x in v) if isinstance(v, list) else str(v or "")       # noqa: E731
+        with world.conn() as c:
+            for q in quests:
+                r = c.execute("SELECT level, text_zh FROM world_quests WHERE name_zh=? AND hidden=0 ORDER BY quest_id LIMIT 1", (q,)).fetchone()
+                zh = json.loads(r["text_zh"] or "{}") if r else {}
+                told = " ".join(x for x in (flat(zh.get("objectives")), flat(zh.get("description"))) if x).strip()
+                if told:
+                    out.append(f"- 任務「{q}」（{r['level']} 級，遊戲裡的任務文字）：{told[:400]}")
+    got = lore.about(conn, names)
+    covered, vetted = set(), set()
+    for n in got["notes"]:
+        mine = [x for x in n["about"] if x in names]
+        covered.update(mine)
+        if n["status"] == "confirmed":
+            vetted.update(mine)
+        out.append(f"- 〔{'、'.join(mine)}〕{n['title']}：{n['text']}" + ("" if n["status"] == "confirmed" else "（草稿，還沒確認）"))
+    for p in got["pages"]:
+        mine = [x for x in p["about"] if x in names]
+        covered.update(mine)
+        if set(mine) <= vetted:                      # a confirmed note already says it
+            continue
+        out.append(f"- 〔{'、'.join(mine)}〕來源原文（{p['site_name']}「{p['title']}」修訂 {p['revision']}，{p['license']}）："
+                   + " ".join(p["text"][:900].split()))
+    missing = [n for n in [*(d.get("instances") or []), *(e.get("name") for e in d.get("encounters") or [])]      # not every zone passed through
+               if n and n not in covered]
+    missing = list(dict.fromkeys(missing))
+    if missing:
+        out.append(f"- 還沒有背景資料的：{'、'.join(missing)}。（可以先用 POST /api/v1/lore/pages/fetch 把維基頁面存進來，"
+                   "再用 PUT /api/v1/lore/notes 寫成筆記；沒有就不要講它們的來歷）")
+    return out if len(out) > 2 else []
+
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS group_narrations (character_id TEXT NOT NULL, group_id TEXT NOT NULL, style TEXT NOT NULL,
+    lines_json TEXT NOT NULL, overview TEXT, author TEXT, updated_at TEXT NOT NULL, PRIMARY KEY (character_id, group_id, style));
+CREATE TABLE IF NOT EXISTS narration_styles (style TEXT PRIMARY KEY, label TEXT NOT NULL, prompt TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1, position INTEGER NOT NULL DEFAULT 0, updated_at TEXT);
+CREATE TABLE IF NOT EXISTS narration_settings (key TEXT PRIMARY KEY, value TEXT);
+"""
+
+
+def setup(conn) -> None:
+    """The tables, and the styles the server starts with (kept if they were changed since)."""
+    conn.executescript(SCHEMA)
+    for n, (key, (label, prompt)) in enumerate(STYLES.items()):
+        conn.execute("INSERT OR IGNORE INTO narration_styles (style, label, prompt, enabled, position) VALUES (?,?,?,1,?)",
+                     (key, label, prompt, n))
+
+
+def styles(conn, every: bool = False) -> List[Dict[str, Any]]:
+    """The ways a session can be told, in order: the ones switched on, or all of them."""
+    return [dict(r) for r in conn.execute("SELECT style, label, prompt, enabled, position, updated_at FROM narration_styles "
+                                          + ("" if every else "WHERE enabled=1 ") + "ORDER BY position, style")]
+
+
+def style_of(conn, style: str) -> Dict[str, Any]:
+    row = conn.execute("SELECT style, label, prompt, enabled FROM narration_styles WHERE style=?", (style,)).fetchone()
+    if not row:
+        known = ", ".join(x["style"] for x in styles(conn, True))
+        raise HTTPException(422, f"unknown style; the styles are: {known}")
+    return dict(row)
+
+
+def setting(conn, key: str, default: Optional[str] = None) -> Optional[str]:
+    row = conn.execute("SELECT value FROM narration_settings WHERE key=?", (key,)).fetchone()
+    return row["value"] if row and row["value"] not in (None, "") else default
+
+
+def rules(conn) -> str:
+    """How the lines are to be written: the server's own text unless its owner changed it."""
+    return setting(conn, "rules", RULES)
+
+
+def checked(s: Dict[str, Any], given: List[Any]) -> List[Dict[str, Any]]:
+    """Lines as they are kept: every `t` within the session, `by` after it, in order. A line may carry
+    `audio` (where its spoken file is) only when the server itself put it there."""
+    lo, hi = _at(s["started_at"]) - timedelta(minutes=1), _at(s["ended_at"]) + timedelta(minutes=1)
+    lines = []
+    for n, line in enumerate(given, 1):
+        line = line if isinstance(line, dict) else line.model_dump()
+        text = " ".join(str(line.get("text") or "").split())
+        if not text or len(text) > MAX_TEXT:
+            raise HTTPException(422, f"line {n}: text must be 1 to {MAX_TEXT} characters")
+        t = _at(str(line.get("t") or ""))
+        if not lo <= t <= hi:
+            raise HTTPException(422, f"line {n}: {line.get('t')} is outside the session ({s['started_at']} to {s['ended_at']})")
+        item = {"t": _z(t), "text": text}
+        if line.get("by"):
+            by = _at(str(line["by"]))
+            if by <= t:
+                raise HTTPException(422, f"line {n}: `by` must come after `t`")
+            item["by"] = _z(min(by, hi))
+        lines.append(item)
+    if not 1 <= len(lines) <= MAX_LINES:
+        raise HTTPException(422, f"1 to {MAX_LINES} lines")
+    lines.sort(key=lambda x: x["t"])
+    return lines
+
+
+def keep(conn, s: Dict[str, Any], style: str, lines: List[Dict[str, Any]], overview: Optional[str], author: Optional[str]) -> str:
+    now = _z(datetime.now(timezone.utc))
+    conn.execute("INSERT OR REPLACE INTO group_narrations VALUES (?,?,?,?,?,?,?)",
+                 (s["character_id"], s["group_id"], style, json.dumps(lines, ensure_ascii=False),
+                  (overview or "").strip() or None, author, now))
+    return now
+
+
+def told(conn, s: Dict[str, Any], every: bool = False) -> List[Dict[str, Any]]:
+    """The narrations kept for a session, one per style, in the styles' order."""
+    rows = {r["style"]: r for r in conn.execute("SELECT * FROM group_narrations WHERE character_id=? AND group_id=?",
+                                                (s["character_id"], s["group_id"]))}
+    return [{"style": st["style"], "label": st["label"], "lines": json.loads(rows[st["style"]]["lines_json"]),
+             "overview": rows[st["style"]]["overview"], "author": rows[st["style"]]["author"],
+             "updated_at": rows[st["style"]]["updated_at"]} for st in styles(conn, every) if st["style"] in rows]
+
+
+def brief_for(conn, s: Dict[str, Any], d: Dict[str, Any], style: str, world, tz: float = 8) -> str:
+    """The whole brief of a session in one style, with the names and the overview looked up."""
+    st = style_of(conn, style)
+    who = conn.execute("SELECT name FROM characters WHERE id=?", (s["character_id"],)).fetchone()
+    seen = conn.execute("SELECT overview FROM group_narrations WHERE character_id=? AND group_id=? AND overview IS NOT NULL "
+                        "ORDER BY updated_at DESC LIMIT 1", (s["character_id"], s["group_id"])).fetchone()
+    return brief(conn, s, d, (who["name"] if who else None) or d["owner"]["name"] or "我", tz, (st["label"], st["prompt"]),
+                 world, seen["overview"] if seen else None, rules(conn))
+
+
+def brief(conn, s: Dict[str, Any], d: Dict[str, Any], me: str, tz: float, style=("旁白", STYLES["story"][1]), world=None,
+          overview: Optional[str] = None, how: str = RULES) -> str:
+    """What happened in a session, as text an AI writes the narration from."""
+    cid = s["character_id"]
+    start, end = _at(d["started_at"]), _at(d["ended_at"])
+    a, b = int(start.timestamp() * 1000), int(end.timestamp() * 1000) + 999
+    zone = timezone(timedelta(hours=tz))
+    ms = lambda t: datetime.fromtimestamp(t / 1000, timezone.utc)                               # noqa: E731
+    stamp = lambda t: f"{_z(t)}（{t.astimezone(zone).strftime('%H:%M:%S')}）"                    # noqa: E731
+    who = lambda r: r["who"] or me                                                              # noqa: E731
+    hits = lambda where, args=(): conn.execute(                                                 # noqa: E731
+        f"SELECT * FROM combat_hits WHERE character_id=? AND ts>=? AND ts<=? AND {where} ORDER BY ts, pos", (cid, a, b, *args)).fetchall()
+    party = {d["owner"]["name"], *(m["name"] for m in d["members"])}
+    out = [f"# 旁白稿資料：{'、'.join(d.get('instances') or d.get('zones')[:3] or ['冒險'])}",
+           f"{stamp(start)} 到 {stamp(end)}，共 {round((d.get('duration') or 0) / 60)} 分鐘。括號裡是當地時間。", "",
+           "## 隊伍"]
+    for m in [dict(d["owner"], owner=True), *d["members"]]:
+        out.append(f"- {m['name']}：{m.get('level') or '?'} 級{CLASSES.get(m.get('class'), m.get('class') or '')}"
+                   + ("（紀錄這場的人）" if m.get("owner") else ""))
+    out += ["", f"## 風格：{style[0]}", style[1], "", how]
+    if overview:
+        out += ["## 之前整理過的概況（另一種風格寫稿時留下的，可以沿用）", overview, ""]
+
+    events: List[tuple] = []                                             # (when, text)
+    add = lambda t, text: events.append((t, text))                       # noqa: E731
+    last_zone, flying = None, False
+    for e in d.get("timeline") or []:
+        t, kind = _at(e["timestamp"]), e["type"]
+        if kind in ("FLIGHT_STARTED", "FLIGHT_ENDED"):
+            flying = kind == "FLIGHT_STARTED"
+        if kind == "ZONE_CHANGED" and e.get("zone_name") and e["zone_name"] != last_zone and not flying:      # not the zones flown over
+            if events and events[-1][1].startswith("進入區域") and (t - events[-1][0]).total_seconds() < 90:
+                events.pop()                                             # passed through: only where they ended up
+            last_zone = e["zone_name"]
+            add(t, f"進入區域：{last_zone}")
+        elif kind == "QUEST_ACCEPTED" and e.get("quest_name"):
+            add(t, f"{me} 接受任務「{e['quest_name']}」")
+        elif kind == "QUEST_COMPLETED" and e.get("quest_name"):
+            add(t, f"{me} 完成任務「{e['quest_name']}」")
+        elif kind in ("FLIGHT_STARTED", "FLIGHT_ENDED"):
+            add(t, ("搭上飛行" if kind == "FLIGHT_STARTED" else "飛行抵達") + (f"：{e['zone_name']}" if e.get("zone_name") else ""))
+        elif kind in ("INSTANCE_ENTERED", "INSTANCE_LEFT"):
+            add(t, ("進入副本：" if kind == "INSTANCE_ENTERED" else "離開副本：") + str(e.get("name") or ""))
+        elif kind in ("GROUP_MEMBER_JOINED", "GROUP_MEMBER_LEFT") and e.get("name") and t > start + timedelta(seconds=5):
+            add(t, f"{e['name']} " + ("加入隊伍" if kind == "GROUP_MEMBER_JOINED" else "離開隊伍"))
+    for h in d.get("highlights") or []:
+        if h.get("timestamp") and h["type"] in ("LEVEL_UP", "GROUP_MEMBER_LEVEL_UP"):
+            add(_at(h["timestamp"]), f"{h.get('name') or me} 升到 {h.get('level')} 級")
+        elif h.get("timestamp") and h["type"] == "ACHIEVEMENT_EARNED":
+            add(_at(h["timestamp"]), f"{me} 獲得成就「{h.get('name')}」")
+
+    # boss fights: who did what, the hardest hit, the last blow
+    for e in d.get("encounters") or []:
+        if not e.get("timestamp"):
+            continue
+        t1 = _at(e["timestamp"])
+        t0 = t1 - timedelta(seconds=e.get("duration") or 30)
+        rows = conn.execute("SELECT * FROM combat_hits WHERE character_id=? AND ts>=? AND ts<=? AND way='out' AND guid NOT LIKE 'Player-%' "
+                            "ORDER BY ts, pos", (cid, int(t0.timestamp() * 1000) - 2000, int(t1.timestamp() * 1000) + 1500)).fetchall()
+        total: Counter = Counter()                   # the boss: the enemy of that name, else the one hit hardest in the fight
+        for r in rows:
+            total[r["guid"]] += (r["amount"] or 0) + (1e9 if r["enemy"] == e.get("name") else 0)
+        boss = total.most_common(1)[0][0] if total else None
+        rows = [r for r in rows if r["guid"] == boss]
+        best = max(rows, key=lambda r: r["amount"] or 0, default=None)
+        blow = next((r for r in reversed(rows) if r["overkill"] is not None and r["overkill"] >= 0), None)
+        share = lambda key, word: (f"{word}：" + "、".join(f"{x['name']} {_n(x['amount'])}" for x in e.get(key) or [])) if e.get(key) else None   # noqa: E731
+        add(t0, f"首領戰開始：{e.get('name')}")
+        parts = [f"首領戰結束：{e.get('name')}，{'擊敗' if e.get('success') else '失敗（滅團或脫戰）'}，打了 {e.get('duration')} 秒",
+                 share("damage", "傷害"), share("taken", "承受傷害"), share("healing", "治療") or "沒有人需要補血"]
+        if best is not None and (best["amount"] or 0) > 0:
+            parts.append(f"最痛的一下：{who(best)}{'的寵物' if best['pet'] else ''}的{best['spell']} {_n(best['amount'])}" + ("（爆擊）" if best["crit"] else ""))
+        if blow is not None:
+            parts.append(f"最後一擊：{who(blow)}{'的寵物' if blow['pet'] else ''}的{blow['spell']}")
+        add(t1, "。".join(p for p in parts if p))
+
+    # deaths, with what the member took in the quarter minute before
+    fell = [(ms(r["ts"]), who(r)) for r in hits("way='death' AND pet=0")]
+    for h in d.get("highlights") or []:
+        if h.get("timestamp") and h["type"] in ("PLAYER_DIED", "PARTY_MEMBER_DIED"):
+            t, name = _at(h["timestamp"]), (me if h["type"] == "PLAYER_DIED" else h.get("name"))
+            if name and not any(n == name and abs((t - x).total_seconds()) < 15 for x, n in fell):
+                fell.append((t, name))
+    for t, name in fell:
+        t_ms = int(t.timestamp() * 1000)
+        took = conn.execute("SELECT enemy, spell, kind, guid, amount FROM combat_hits WHERE character_id=? AND ts>=? AND ts<=? AND way='in' "
+                            "AND pet=0 AND who=? AND amount>0", (cid, t_ms - 15000, t_ms + 1000, "" if name == me else name)).fetchall()
+        if not took and name == me:
+            took = conn.execute("SELECT enemy, spell, kind, guid, amount FROM combat_hits WHERE character_id=? AND ts>=? AND ts<=? AND way='in' "
+                                "AND pet=0 AND who=? AND amount>0", (cid, t_ms - 15000, t_ms + 1000, me)).fetchall()
+        by: Counter = Counter()
+        for r in took:
+            by["環境：" + r["spell"] if r["kind"] == "env" else f"{r['enemy'] or '敵人'}的{r['spell']}"] += r["amount"]
+        if by:
+            near = len({r["guid"] for r in took if r["guid"]})
+            why = "倒下前 15 秒受到 " + "、".join(f"{k} {_n(v)}" for k, v in by.most_common(3)) + (f"（同時被 {near} 個敵人打）" if near > 1 else "")
+        else:
+            why = "紀錄裡沒有他倒下前受傷的資料：只說他倒下，不要講原因"
+        add(t, f"{name} 倒下。{why}")
+    for r in hits("way='cast' AND pet=0 AND spell IN ('復活','復活術','救贖','先祖之魂','起死回生')"):
+        add(ms(r["ts"]), f"{who(r)} 施放{r['spell']}" + (f"，救起 {str(r['enemy']).split('-')[0]}" if r["enemy"] and r["enemy"] not in ("未知", "Unknown") else ""))
+
+    # other players fought, and the hardest hit of the session
+    pvp: Dict[str, List[Any]] = {}
+    for r in hits("way IN ('out','in') AND guid LIKE 'Player-%'"):
+        name = str(r["enemy"] or "").split("-")[0]
+        if name and name not in party:
+            x = pvp.setdefault(name, [r["ts"], set(), 0, 0, False])
+            x[1].add(who(r))
+            x[2 if r["way"] == "out" else 3] += r["amount"] or 0
+            x[4] = x[4] or (r["way"] == "out" and r["overkill"] is not None and r["overkill"] >= 0)
+    for name, (t, ours, dealt, got, killed) in pvp.items():
+        add(ms(t), f"和敵對玩家 {name} 交手（{'、'.join(sorted(ours))}）" + (f"：打了對方 {_n(dealt)}，被打 {_n(got)}" if dealt or got else "")
+            + ("，把對方擊殺" if killed else ""))
+    best = conn.execute("SELECT * FROM combat_hits WHERE character_id=? AND ts>=? AND ts<=? AND way='out' AND guid NOT LIKE 'Player-%' "
+                        "ORDER BY amount DESC LIMIT 1", (cid, a, b)).fetchone()
+    if best is not None and (best["amount"] or 0) > 0:
+        add(ms(best["ts"]), f"整場最痛的一下：{who(best)}{'的寵物' if best['pet'] else ''}的{best['spell']}打在{best['enemy']}身上，{_n(best['amount'])}"
+            + ("（爆擊）" if best["crit"] else ""))
+
+    out.append("## 時間軸")
+    events.sort(key=lambda x: x[0])
+    out += [f"- {stamp(t)} {text}" for t, text in events] or ["- （沒有紀錄到事件）"]
+
+    out += ["", "## 整場的數字"]
+    for key, word in (("damage", "傷害"), ("healing", "治療")):
+        if d.get(key):
+            out.append(f"- {word}：" + "、".join(f"{x['name']} {_n(x['amount'])}" for x in d[key]))
+    killed = Counter(r["enemy"] for r in hits("way='out' AND overkill>=0 AND guid NOT LIKE 'Player-%' AND enemy IS NOT NULL"))
+    if killed:
+        out.append(f"- 打倒的怪（共 {sum(killed.values())} 隻）：" + "、".join(f"{k} {v}" for k, v in killed.most_common(8)))
+    casts = Counter((who(r), r["spell"]) for r in hits(f"way='cast' AND pet=0 AND spell IN ({','.join('?' * len(WORTH))})", WORTH))
+    if casts:
+        out.append("- 控場、打斷與復活：" + "、".join(f"{n} {sp} {c} 次" for (n, sp), c in casts.most_common(10)))
+    pets = sorted({(who(r), r["unit"]) for r in hits("pet=1 AND way='out'") if r["unit"]})
+    if pets:
+        out.append("- 寵物：" + "、".join(f"{n} 的{u}" for n, u in pets[:8]))
+    st = d.get("stats") or {}
+    if st.get("xp"):
+        out.append(f"- {me} 獲得經驗 {_n(st['xp'])}")
+    loot = [(d["owner"]["name"], d.get("my_loot") or [])] + [(x["name"], x.get("items") or []) for x in d.get("member_loot") or []]
+    for name, items in loot:
+        gear = sorted((i for i in items if i.get("kind") == "gear"), key=lambda i: -(i.get("value") or 0))[:3]
+        if gear:
+            out.append(f"- {name} 拿到：" + "、".join(i["name"] for i in gear))
+    out += background(conn, d, world)
+    return "\n".join(out) + "\n"
+
+
+def register(app, db, by_token: Callable, detail: Callable, can_write, claim: Callable, world=None) -> None:
+    with db() as conn:
+        setup(conn)
+
+    @app.get("/api/v1/shared/party/{token}/narration")
+    def narration(token: str):
+        """The session's narrations, one per style somebody has written: `styles` is a list of
+        `{style, label, lines, overview, author, updated_at}` (empty when there is none yet), each line
+        `{t, by, text}` and, once it has been spoken, `audio`. `available` names every style that can be written."""
+        with db() as conn:
+            s = by_token(conn, token)
+            return {"styles": told(conn, s), "available": [{"style": x["style"], "label": x["label"]} for x in styles(conn)]}
+
+    @app.get("/api/v1/shared/party/{token}/narration/brief", response_class=PlainTextResponse)
+    def narration_brief(token: str, style: str = "story", tz: float = Query(8, ge=-12, le=14)):
+        """What to write the narration from: the style asked for (`story` 旁白, `cast` 播報, `hype` 熱血, or one
+        the server's owner added) and how to write, the session moment by moment (boss fights, deaths and what
+        caused them, level-ups, the journey), its totals, and the background kept about its places, bosses
+        and quests. Plain text. Hand the lines back with PUT .../narration?style=."""
+        with db() as conn:
+            s = by_token(conn, token)
+            text = brief_for(conn, s, detail(conn, s), style, world, tz)
+        return PlainTextResponse(text, media_type="text/plain; charset=utf-8", headers={"Cache-Control": "no-store", "X-Robots-Tag": "noindex"})
+
+    @app.put("/api/v1/shared/party/{token}/narration")
+    def write_narration(token: str, body: Lines, style: str = "story", writer: Optional[str] = Depends(can_write)):
+        """Keep the narration of a session in one style (replacing the one before in that style). Needs a
+        token that may write for the session's character. Every `t` must lie within the session; lines
+        are kept in order."""
+        with db() as conn:
+            style_of(conn, style)
+            s = by_token(conn, token)
+        claim(writer, s["character_id"])
+        lines = checked(s, body.lines)
+        with db() as conn:
+            now = keep(conn, s, style, lines, body.overview, body.author)
+        return {"style": style, "lines": len(lines), "updated_at": now}
+
+    @app.delete("/api/v1/shared/party/{token}/narration")
+    def drop_narration(token: str, style: str = "story", writer: Optional[str] = Depends(can_write)):
+        """Remove a session's narration in one style."""
+        with db() as conn:
+            style_of(conn, style)
+            s = by_token(conn, token)
+        claim(writer, s["character_id"])
+        with db() as conn:
+            n = conn.execute("DELETE FROM group_narrations WHERE character_id=? AND group_id=? AND style=?",
+                             (s["character_id"], s["group_id"], style)).rowcount
+        return {"removed": bool(n)}

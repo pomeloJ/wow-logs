@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>旁白後台</title>
+<style>
+:root { --bg: #f4f1ea; --panel: #fffdf8; --ink: #2a2520; --muted: #7a7065; --line: #e2dbcd; --accent: #b5651d; --accent-soft: #f0dcc4; --ok: #3d7a4a; --bad: #a8402f; --warn-soft: #f6e3c8; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #17140f; --panel: #211d17; --ink: #ece5d8; --muted: #9c9182; --line: #3a332a; --accent: #e0964a; --accent-soft: #4a3520; --ok: #7fc08a; --bad: #e08a7a; --warn-soft: #3d2e1c; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.55 -apple-system, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif; }
+main { max-width: 1100px; margin: 0 auto; padding: 22px 16px 56px; }
+header { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+h1 { font-size: 22px; margin: 0; } h2 { font-size: 16px; margin: 0 0 8px; } h3 { font-size: 15px; margin: 0; }
+.beta { font-size: 11px; font-weight: 700; letter-spacing: .08em; padding: 2px 8px; border-radius: 99px; background: var(--accent); color: #fff; }
+.lan { font-size: 12px; padding: 2px 9px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); }
+.grow { flex: 1 1 0; } a { color: var(--accent); }
+.muted { color: var(--muted); } .small { font-size: 13px; }
+button { font: inherit; font-size: 14px; padding: 6px 13px; border-radius: 7px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; white-space: nowrap; }
+button:hover { border-color: var(--accent); } button:disabled { opacity: .5; cursor: default; }
+button.main { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+button.mini { padding: 2px 9px; font-size: 12px; }
+button.danger { color: var(--bad); background: none; } button.danger:hover { border-color: var(--bad); }
+input, select, textarea { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 7px 10px; min-width: 0; }
+textarea { width: 100%; resize: vertical; line-height: 1.5; }
+.tabs { display: flex; gap: 4px; padding: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; margin-bottom: 14px; }
+.tabs button { flex: 1 1 0; border: 0; background: none; color: var(--muted); padding: 8px 6px; }
+.tabs button[aria-selected="true"] { background: var(--bg); color: var(--ink); font-weight: 600; }
+[hidden] { display: none !important; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; margin-bottom: 12px; padding: 14px 16px; }
+.tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+.tools input { flex: 1 1 220px; }
+.badge { font-size: 12px; padding: 2px 9px; border-radius: 99px; background: var(--bg); border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+.badge.on { background: var(--accent-soft); border-color: transparent; color: var(--accent); font-weight: 600; }
+.badge.ok { color: var(--ok); border-color: var(--ok); } .badge.bad { color: var(--bad); border-color: var(--bad); }
+.wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+th { text-align: left; font-size: 12px; color: var(--muted); font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+td { padding: 9px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+tr.pick { cursor: pointer; } tr.pick:hover td { background: var(--warn-soft); } tr.sel td { background: var(--accent-soft); }
+td.n { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.chips { display: flex; gap: 5px; flex-wrap: wrap; }
+.style { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin-top: 12px; }
+.style > .top { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.lines { margin-top: 10px; display: grid; gap: 6px; }
+.ln { display: grid; grid-template-columns: 92px 92px minmax(0, 1fr) auto; gap: 6px; align-items: start; }
+.ln input { padding: 5px 7px; font-size: 13px; font-variant-numeric: tabular-nums; } .ln textarea { padding: 5px 8px; font-size: 14px; min-height: 34px; }
+.ln .acts { display: flex; gap: 4px; }
+.msg { font-size: 13px; margin-top: 8px; } .msg.err { color: var(--bad); } .msg.ok { color: var(--ok); }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; font-size: 12.5px; max-height: 420px; overflow: auto; margin: 10px 0 0; }
+.form { display: grid; grid-template-columns: 9em minmax(0, 1fr); gap: 8px 12px; align-items: center; }
+.form > label { color: var(--muted); font-size: 13px; } .form .rowx { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; } .form .rowx > input, .form .rowx > select { flex: 1 1 200px; }
+.note { font-size: 13px; color: var(--muted); margin: 6px 0 0; }
+@media (max-width: 640px) { .ln { grid-template-columns: 1fr 1fr; } .ln textarea, .ln .acts { grid-column: 1 / -1; } .form { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>旁白後台</h1><span class="beta">BETA</span><span class="lan">只有內網看得到</span><span class="grow"></span>
+    <a href="/admin" class="small">← 回管理頁</a>
+  </header>
+  <div class="tabs" role="tablist">
+    <button role="tab" data-pane="sessions" aria-selected="true">場次</button>
+    <button role="tab" data-pane="styles" aria-selected="false">風格與提詞</button>
+    <button role="tab" data-pane="settings" aria-selected="false">寫稿與語音服務</button>
+  </div>
+
+  <section class="pane" id="sessions">
+    <div class="tools"><input id="q" placeholder="找角色、地點或隊友"><span class="muted small" id="count"></span><button id="reload">重新整理</button></div>
+    <div class="card" id="detail" hidden></div>
+    <div class="card wrap"><table><thead><tr><th>時間</th><th>紀錄的角色</th><th>地點</th><th>隊友</th><th>多久</th><th>旁白</th></tr></thead><tbody id="rows"></tbody></table>
+      <p class="note" id="empty" hidden>還沒有組隊場次。</p></div>
+  </section>
+
+  <section class="pane" id="styles" hidden>
+    <div id="styleList"></div>
+    <div class="card"><h2>新增風格</h2>
+      <div class="form"><label>代號</label><input id="newKey" placeholder="小寫英文，例如 bedtime"><label>名稱</label><input id="newLabel" placeholder="回放裡顯示的名字，例如 睡前故事">
+        <label>提詞</label><textarea id="newPrompt" rows="3" placeholder="這種風格怎麼講話、重點放在哪、空檔聊什麼"></textarea><label></label><div><button class="main" id="addStyle">新增</button></div></div>
+      <div class="msg" id="newMsg"></div></div>
+    <div class="card"><h2>共用的寫稿規則</h2><p class="note">每種風格都會帶上這一段：句子多長、空檔怎麼填、哪些話不能講、交回的格式。清空再儲存就回到內建的規則。</p>
+      <textarea id="rules" rows="18" style="margin-top:8px"></textarea>
+      <div class="tools" style="margin:10px 0 0"><button class="main" id="saveRules">儲存規則</button><button id="resetRules">回到內建規則</button><span class="msg" id="rulesMsg" style="margin:0"></span></div></div>
+  </section>
+
+  <section class="pane" id="settings" hidden>
+    <div class="card"><h2>寫稿：語言模型</h2><p class="note">任何相容 OpenAI chat completions 的服務都可以，預設是 Poe。寫稿時會把那一場的資料（角色名字、打了什麼）送過去。</p>
+      <div class="form" style="margin-top:10px">
+        <label>服務網址</label><input id="llm_base">
+        <label>API 金鑰</label><div class="rowx"><input id="llm_key" type="password" autocomplete="off" placeholder="不改就留空"><span class="badge" id="llm_key_state"></span></div>
+        <label>模型</label><div class="rowx"><input id="llm_model" list="modelList" placeholder="模型名稱（Poe 上的 bot 名稱）"><datalist id="modelList"></datalist><button id="listModels">列出可用模型</button></div>
+        <label></label><div class="rowx"><button class="main" id="saveLlm">儲存</button><button id="testLlm">測試連線</button><span class="msg" id="llmMsg" style="margin:0"></span></div>
+      </div></div>
+    <div class="card"><h2>語音</h2><p class="note">選了會產生聲音檔的來源後，到「場次」裡按「產生語音」。產生語音時會把每句旁白的文字送給那個服務。</p>
+      <div class="form" style="margin-top:10px">
+        <label>語音來源</label><div><select id="tts_provider"></select><p class="note" id="providerNote"></p></div>
+        <label data-for="edge">Edge 聲音</label><select id="edge_voice" data-for="edge"></select>
+        <label data-for="elevenlabs">ElevenLabs 金鑰</label><div class="rowx" data-for="elevenlabs"><input id="eleven_key" type="password" autocomplete="off" placeholder="不改就留空"><span class="badge" id="eleven_key_state"></span></div>
+        <label data-for="elevenlabs">聲音 ID</label><div class="rowx" data-for="elevenlabs"><input id="eleven_voice" list="voiceList" placeholder="voice_id"><datalist id="voiceList"></datalist><button id="listVoices">列出我的聲音</button></div>
+        <label data-for="elevenlabs">模型</label><input id="eleven_model" data-for="elevenlabs">
+        <label></label><div class="rowx"><button class="main" id="saveTts">儲存</button><button id="testTts">試聽一句</button><span class="msg" id="ttsMsg" style="margin:0"></span></div>
+      </div><audio id="sample" controls hidden style="margin-top:10px;width:100%"></audio></div>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => { const n = document.createElement(tag); for (const [k, v] of Object.entries(props)) { if (k === "class") n.className = v; else if (k === "text") n.textContent = v; else if (k.startsWith("on")) n.addEventListener(k.slice(2), v); else if (v != null && v !== false) n.setAttribute(k, v === true ? "" : v); } n.append(...kids.filter(x => x != null)); return n; };
+const A = "/api/v1/admin/narration";
+async function api(path, opts = {}) {
+  const r = await fetch(A + path, { ...opts, headers: opts.body ? { "Content-Type": "application/json" } : {} });
+  if (!r.ok) { let m = r.status + ""; try { const j = await r.json(); m = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail); } catch (e) { /* not JSON */ } throw new Error(m); }
+  return r;
+}
+const say = (node, text, kind) => { node.textContent = text || ""; node.className = "msg" + (kind ? " " + kind : ""); };
+const local = (iso, withDate) => { const d = new Date(iso); return d.toLocaleString("zh-TW", withDate ? { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false } : { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }); };
+const span = sec => { const m = Math.round((sec || 0) / 60); return m >= 60 ? `${Math.floor(m / 60)} 小時 ${m % 60} 分` : `${m} 分`; };
+
+// ---- tabs
+for (const b of document.querySelectorAll(".tabs button")) b.addEventListener("click", () => {
+  for (const x of document.querySelectorAll(".tabs button")) x.setAttribute("aria-selected", x === b);
+  for (const p of document.querySelectorAll(".pane")) p.hidden = p.id !== b.dataset.pane;
+  if (b.dataset.pane === "styles") loadStyles(); if (b.dataset.pane === "settings") loadSettings();
+});
+
+// ---- sessions
+let SESSIONS = [], STYLES = [], open = null, timer = 0;
+async function loadSessions() {
+  const [s, st] = await Promise.all([api("/sessions").then(r => r.json()), api("/styles").then(r => r.json())]);
+  SESSIONS = s.items; STYLES = st.styles; $("count").textContent = `共 ${s.total} 場`; drawRows();
+}
+function drawRows() {
+  const q = $("q").value.trim().toLowerCase(), body = $("rows"); body.replaceChildren();
+  const hit = s => !q || [s.character, s.zone_name, ...s.members.map(m => m.name)].some(x => String(x || "").toLowerCase().includes(q));
+  const shown = SESSIONS.filter(hit); $("empty").hidden = SESSIONS.length > 0;
+  for (const s of shown) {
+    const chips = el("div", { class: "chips" }, ...(s.told.length ? s.told.map(t => el("span", { class: "badge on", text: `${t.label} ${t.lines} 句` + (t.spoken ? (t.spoken === t.lines ? " 🔊" : ` 🔊${t.spoken}`) : "") })) : [el("span", { class: "badge", text: "還沒有" })]));
+    body.append(el("tr", { class: "pick" + (open === s.token ? " sel" : ""), onclick: () => openSession(s.token) },
+      el("td", { class: "n", text: local(s.started_at, true) + (s.ongoing ? "（進行中）" : "") }), el("td", { text: s.character }), el("td", { text: s.zone_name || "" }),
+      el("td", { text: s.members.map(m => m.name).join("、") }), el("td", { class: "n", text: span(s.duration) }), el("td", {}, chips)));
+  }
+}
+$("q").addEventListener("input", drawRows);
+$("reload").addEventListener("click", () => loadSessions().catch(e => alertErr(e)));
+const alertErr = e => { $("count").textContent = "讀不到：" + e.message; };
+
+async function openSession(token, keepScroll) {
+  open = token; drawRows(); clearTimeout(timer);
+  const box = $("detail"); box.hidden = false;
+  let d;
+  try { d = await api("/sessions/" + token).then(r => r.json()); } catch (e) { box.replaceChildren(el("p", { class: "msg err", text: "讀不到這一場：" + e.message })); return; }
+  if (open !== token) return;
+  const head = el("div", { class: "tools", style: "margin:0" },
+    el("h2", { style: "margin:0", text: `${(d.instances[0] || d.zones[0] || "冒險")}・${local(d.started_at, true)}` }), el("span", { class: "grow" }),
+    el("a", { href: `/party/${token}#replay`, target: "_blank", class: "small", text: "開回放 ↗" }), el("a", { href: `/party/${token}`, target: "_blank", class: "small", text: "場次頁 ↗" }),
+    el("button", { class: "mini", text: "收起", onclick: () => { open = null; box.hidden = true; clearTimeout(timer); drawRows(); } }));
+  const info = el("p", { class: "note", text: `${d.owner.name}（紀錄的人）、${d.members.map(m => m.name).join("、")}・${span(d.duration)}・首領戰 ${d.encounters.length} 場・` + (d.has_log ? "有戰鬥紀錄" : "沒有戰鬥紀錄（旁白只能講路線和事件，內容會很少）") });
+  const blocks = STYLES.map(st => styleBlock(token, d, st));
+  box.replaceChildren(head, info, ...blocks);
+  if (!keepScroll) box.scrollIntoView({ block: "start", behavior: "smooth" });
+  if (Object.values(d.jobs).some(j => j.state === "running")) timer = setTimeout(() => openSession(token, true), 2000);
+  else if (Object.keys(d.jobs).length) refreshRow(token);
+}
+async function refreshRow(token) { try { const s = await api("/sessions").then(r => r.json()); SESSIONS = s.items; drawRows(); } catch (e) { /* the list stays as it was */ } }
+
+function styleBlock(token, d, st) {
+  const tale = d.narrations.find(t => t.style === st.style), jw = d.jobs["write|" + st.style], jv = d.jobs["voice|" + st.style];
+  const busy = (jw && jw.state === "running") || (jv && jv.state === "running");
+  const msg = el("div", { class: "msg" }), pre = el("pre", { hidden: true }), list = el("div", { class: "lines" });
+  const run = async (path, method, body) => { try { await api(`/sessions/${token}${path}?style=${st.style}`, { method, body: body && JSON.stringify(body) }); openSession(token, true); } catch (e) { say(msg, e.message, "err"); } };
+  const top = el("div", { class: "top" }, el("h3", { text: st.label }), st.enabled ? null : el("span", { class: "badge", text: "已關閉" }),
+    tale ? el("span", { class: "badge on", text: `${tale.lines.length} 句・${tale.lines.filter(l => l.audio).length} 句有語音` }) : el("span", { class: "badge", text: "還沒有旁白稿" }),
+    tale ? el("span", { class: "muted small", text: `${tale.author || ""} ${local(tale.updated_at, true)}` }) : null, el("span", { class: "grow" }),
+    el("button", { class: "main", disabled: busy, text: tale ? "重新產生旁白稿" : "產生旁白稿", onclick: () => { if (!tale || confirm(`重新產生會蓋掉「${st.label}」現在的 ${tale.lines.length} 句（包含手動改過的）。`)) run("/generate", "POST"); } }),
+    tale ? el("button", { disabled: busy, text: "產生語音", onclick: () => run("/voice", "POST") }) : null,
+    el("button", { class: "mini", text: "看給模型的資料", onclick: async () => { if (!pre.hidden) { pre.hidden = true; return; } try { pre.textContent = await api(`/sessions/${token}/brief?style=${st.style}`).then(r => r.text()); pre.hidden = false; } catch (e) { say(msg, e.message, "err"); } } }),
+    tale ? el("button", { class: "mini danger", disabled: busy, text: "刪除", onclick: () => { if (confirm(`刪掉「${st.label}」的旁白稿？`)) run("/lines", "DELETE"); } }) : null);
+  for (const [j, word] of [[jw, "寫稿"], [jv, "語音"]]) if (j) say(msg, `${word}：${j.state === "running" ? "進行中，" : ""}${j.message}`, j.state === "error" ? "err" : j.state === "done" ? "ok" : "");
+  const block = el("div", { class: "style" }, top, msg, pre);
+  if (tale) {
+    if (tale.overview) block.append(el("p", { class: "note", text: "概況：" + tale.overview }));
+    const row = l => {
+      const t = el("input", { value: local(l.t), title: "這句從這場的什麼時刻開始講（當地時間）" }), by = el("input", { value: l.by ? local(l.by) : "", placeholder: "最晚講完", title: "最晚在這個時刻前講完（可以不填）" });
+      const text = el("textarea", { rows: 1 }); text.value = l.text;
+      const r = el("div", { class: "ln" }, t, by, text, el("div", { class: "acts" },
+        l.audio ? el("button", { class: "mini", text: "▶", title: "聽這句", onclick: () => new Audio(l.audio).play() }) : null,
+        el("button", { class: "mini danger", text: "✕", title: "刪掉這句", onclick: () => r.remove() })));
+      r.read = () => ({ t: moment(t.value, l.t, d), by: by.value.trim() ? moment(by.value, l.by || l.t, d) : undefined, text: text.value });
+      return r;
+    };
+    for (const l of tale.lines) list.append(row(l));
+    block.append(list, el("div", { class: "tools", style: "margin:10px 0 0" },
+      el("button", { text: "＋ 加一句", onclick: () => { const last = tale.lines[tale.lines.length - 1]; list.append(row({ t: last ? last.t : d.started_at, text: "" })); } }),
+      el("button", { class: "main", disabled: busy, text: "儲存修改", onclick: () => { let lines; try { lines = [...list.children].map(r => r.read()).filter(l => l.text.trim()); } catch (e) { say(msg, e.message, "err"); return; } run("/lines", "PUT", { lines }); } }),
+      el("span", { class: "muted small", text: "改過文字的句子，語音要重新產生。" })));
+  }
+  return block;
+}
+// a time of day typed in, as a moment of the session: the same day as before, or whichever day of the session it falls in
+function moment(text, was, d) {
+  text = text.trim(); if (local(was) === text) return was;
+  const m = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(text); if (!m) throw new Error(`時間「${text}」看不懂，請用 23:48:18 這種寫法`);
+  const lo = new Date(d.started_at).getTime() - 60000, hi = new Date(d.ended_at).getTime() + 60000;
+  for (const base of [d.started_at, d.ended_at]) for (const off of [0, 1, -1]) {
+    const x = new Date(base); x.setDate(x.getDate() + off); x.setHours(+m[1], +m[2], +(m[3] || 0), 0);
+    if (x.getTime() >= lo && x.getTime() <= hi) return x.toISOString().replace(/\.\d+Z$/, "Z");
+  }
+  throw new Error(`時間 ${text} 不在這一場裡（${local(d.started_at)} 到 ${local(d.ended_at)}）`);
+}
+
+// ---- styles and rules
+async function loadStyles() {
+  const d = await api("/styles").then(r => r.json()); STYLES = d.styles;
+  $("rules").value = d.rules; $("rulesMsg").textContent = d.rules_changed ? "（已經改過，和內建的不同）" : "";
+  $("styleList").replaceChildren(...d.styles.map(st => {
+    const label = el("input", { value: st.label }), prompt = el("textarea", { rows: 4 }), on = el("input", { type: "checkbox" }), pos = el("input", { type: "number", value: st.position, style: "width:5em" }), msg = el("span", { class: "msg", style: "margin:0" });
+    prompt.value = st.prompt; on.checked = !!st.enabled;
+    const builtin = d.defaults[st.style];
+    return el("div", { class: "card" }, el("div", { class: "form" },
+      el("label", { text: "代號" }), el("div", { class: "rowx" }, el("b", { text: st.style }), builtin ? el("span", { class: "badge", text: "內建" }) : null),
+      el("label", { text: "名稱" }), label, el("label", { text: "提詞" }), prompt,
+      el("label", { text: "順序" }), el("div", { class: "rowx" }, pos, el("label", { class: "small" }, on, document.createTextNode(" 開啟（回放和產生時看得到）"))),
+      el("label"), el("div", { class: "rowx" },
+        el("button", { class: "main", text: "儲存", onclick: async () => { try { await api("/styles/" + st.style, { method: "PUT", body: JSON.stringify({ label: label.value, prompt: prompt.value, enabled: on.checked, position: +pos.value || 0 }) }); say(msg, "已儲存", "ok"); } catch (e) { say(msg, e.message, "err"); } } }),
+        builtin ? el("button", { text: "回到內建提詞", onclick: () => { label.value = builtin.label; prompt.value = builtin.prompt; say(msg, "已填回內建的內容，按儲存才會生效"); } })
+          : el("button", { class: "danger", text: "刪除這個風格", onclick: async () => { if (!confirm(`刪掉風格「${st.label}」？用這個風格寫過的旁白稿也會一起刪掉。`)) return; try { await api("/styles/" + st.style, { method: "DELETE" }); loadStyles(); } catch (e) { say(msg, e.message, "err"); } } }), msg)));
+  }));
+}
+$("addStyle").addEventListener("click", async () => {
+  try { await api("/styles/" + encodeURIComponent($("newKey").value.trim()), { method: "PUT", body: JSON.stringify({ label: $("newLabel").value, prompt: $("newPrompt").value, enabled: true, position: STYLES.length }) });
+    $("newKey").value = $("newLabel").value = $("newPrompt").value = ""; say($("newMsg"), "已新增", "ok"); loadStyles(); } catch (e) { say($("newMsg"), e.message, "err"); }
+});
+const saveRules = async text => { try { await api("/rules", { method: "PUT", body: JSON.stringify({ rules: text }) }); await loadStyles(); say($("rulesMsg"), "已儲存", "ok"); } catch (e) { say($("rulesMsg"), e.message, "err"); } };
+$("saveRules").addEventListener("click", () => saveRules($("rules").value));
+$("resetRules").addEventListener("click", () => { if (confirm("把寫稿規則改回內建的內容？")) saveRules(""); });
+
+// ---- the services
+const FIELDS = ["llm_base", "llm_model", "tts_provider", "edge_voice", "eleven_voice", "eleven_model"];
+let PROVIDERS = [];
+function showProvider() {
+  const p = PROVIDERS.find(x => x.id === $("tts_provider").value) || {};
+  $("providerNote").textContent = `${p.cost || ""}・${p.note || ""}`;
+  for (const n of document.querySelectorAll("[data-for]")) n.hidden = n.dataset.for !== p.id;
+}
+function fill(s) {
+  for (const k of FIELDS) $(k).value = s[k] || "";
+  for (const k of ["llm_key", "eleven_key"]) { $(k).value = ""; $(k + "_state").textContent = s[k + "_set"] ? "已設定" + (s[k + "_tail"] ? `（結尾 ${s[k + "_tail"]}）` : "") : "還沒設定"; $(k + "_state").className = "badge" + (s[k + "_set"] ? " ok" : ""); }
+  showProvider();
+}
+async function loadSettings() {
+  const d = await api("/settings").then(r => r.json()); PROVIDERS = d.providers;
+  $("tts_provider").replaceChildren(...d.providers.map(p => el("option", { value: p.id, text: `${p.name}（${p.cost}）` })));
+  $("edge_voice").replaceChildren(...d.edge_voices.map(v => el("option", { value: v.id, text: `${v.name} ${v.id}` })));
+  fill(d.settings);
+}
+$("tts_provider").addEventListener("change", showProvider);
+async function save(keys, secret, msg) {
+  const body = Object.fromEntries(keys.map(k => [k, $(k).value]));
+  if ($(secret).value) body[secret] = $(secret).value;
+  try { const d = await api("/settings", { method: "PUT", body: JSON.stringify(body) }).then(r => r.json()); fill(d.settings); say(msg, "已儲存", "ok"); return true; } catch (e) { say(msg, e.message, "err"); return false; }
+}
+$("saveLlm").addEventListener("click", () => save(["llm_base", "llm_model"], "llm_key", $("llmMsg")));
+$("saveTts").addEventListener("click", () => save(["tts_provider", "edge_voice", "eleven_voice", "eleven_model"], "eleven_key", $("ttsMsg")));
+$("listModels").addEventListener("click", async () => { if (!await save(["llm_base", "llm_model"], "llm_key", $("llmMsg"))) return; try { const d = await api("/models").then(r => r.json()); $("modelList").replaceChildren(...d.models.map(m => el("option", { value: m }))); say($("llmMsg"), `有 ${d.models.length} 個模型，點模型欄位就能選`, "ok"); } catch (e) { say($("llmMsg"), e.message, "err"); } });
+$("testLlm").addEventListener("click", async () => { if (!await save(["llm_base", "llm_model"], "llm_key", $("llmMsg"))) return; say($("llmMsg"), "測試中…"); try { const d = await api("/test/llm", { method: "POST" }).then(r => r.json()); say($("llmMsg"), "模型回答：" + d.answer, "ok"); } catch (e) { say($("llmMsg"), e.message, "err"); } });
+$("listVoices").addEventListener("click", async () => { if (!await save(["tts_provider", "edge_voice", "eleven_voice", "eleven_model"], "eleven_key", $("ttsMsg"))) return; try { const d = await api("/voices").then(r => r.json()); $("voiceList").replaceChildren(...d.voices.map(v => el("option", { value: v.id, text: v.name }))); say($("ttsMsg"), `有 ${d.voices.length} 個聲音，點聲音 ID 欄位就能選`, "ok"); } catch (e) { say($("ttsMsg"), e.message, "err"); } });
+$("testTts").addEventListener("click", async () => {
+  if (!await save(["tts_provider", "edge_voice", "eleven_voice", "eleven_model"], "eleven_key", $("ttsMsg"))) return;
+  if ($("tts_provider").value === "browser") { const u = new SpeechSynthesisUtterance("晚上十一點，五個人在旅店集合，目的地只有一個。"); u.lang = "zh-TW"; speechSynthesis.speak(u); say($("ttsMsg"), "這是你這個瀏覽器的聲音；別人看回放時聽到的是他們瀏覽器的"); return; }
+  say($("ttsMsg"), "產生中…");
+  try { const blob = await api("/test/voice", { method: "POST", body: JSON.stringify({}) }).then(r => r.blob()); const a = $("sample"); a.src = URL.createObjectURL(blob); a.hidden = false; a.play(); say($("ttsMsg"), "好了", "ok"); } catch (e) { say($("ttsMsg"), e.message, "err"); }
+});
+
+loadSessions().catch(alertErr);
+</script>
+</body>
+</html>

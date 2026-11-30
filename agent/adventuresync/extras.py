@@ -216,6 +216,8 @@ HEAL = {"SPELL_HEAL": 12, "SPELL_PERIODIC_HEAL": 12}
 MISSED = {"SWING_MISSED": 9, "RANGE_MISSED": 12, "SPELL_MISSED": 12, "SPELL_PERIODIC_MISSED": 12,
           "DAMAGE_SHIELD_MISSED": 12}
 KINDS = {"SWING": "swing", "RANGE": "range", "SPELL_PERIODIC": "dot", "SPELL": "spell", "DAMAGE_SHIELD": "shield"}
+# what hurts without anyone doing it: the game names the kind in English whatever the client's language
+ENVIRONMENT = {"Drowning": "溺水", "Falling": "摔落", "Fatigue": "疲勞", "Fire": "火焰", "Lava": "岩漿", "Slime": "軟泥"}
 STAMP = re.compile(r"^(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?\s+(\d{1,2}):(\d{2}):(\d{2})(\.\d+)?(?:[+-]\d+(?:\.\d+)?)?\s\s+(.*)$")
 NPC = re.compile(r"^(?:Creature|Vehicle)-\d+-\d+-\d+-\d+-(\d+)-[0-9A-Fa-f]+$")
 KEEP = 400                                          # pets and names remembered between scans
@@ -430,6 +432,42 @@ class Meter:
             p[5] = self.inst
         return p
 
+    def _environment(self, epoch: float, f: List[str]) -> None:
+        """Drowning, a fall, lava: damage nobody dealt, kept as a row a member took (kind "env", the
+        spell saying what it was, no enemy) and counted in what they took. It is how a death that no
+        monster caused can be told. The kind is looked for by name, wherever the line has it; the
+        amount follows it."""
+        try:
+            dest = int(f[7], 16)
+        except ValueError:
+            return
+        if not (dest & PLAYER and dest & (MINE | PARTY | RAID)):
+            return
+        at = next((i for i in range(9, len(f) - 1) if f[i] in ENVIRONMENT), None)
+        victim = self._who(f[5], f[6], dest)
+        amount = _num(f[at + 1]) if at is not None else None
+        if victim is None or not amount or amount <= 0:
+            return
+        self._roll(epoch)
+        what = ENVIRONMENT[f[at]]
+        self.taken[victim] = self.taken.get(victim, 0) + amount
+        self.hurt[f"環境｜{what}"] = self.hurt.get(f"環境｜{what}", 0) + amount
+        if self.enc:
+            self.enc["taken"][victim] = self.enc["taken"].get(victim, 0) + amount
+        if self.rows is None:
+            return
+        g = lambda i: (_num(f[i]) if i < len(f) else None)                     # noqa: E731
+        based = len(f) - at - 1 >= 10                # newer logs give the amount before mitigation too
+        o = at + (2 if based else 1)
+        school = f[o + 2] if o + 2 < len(f) else ""
+        unit: List[Any] = [None] * 5
+        if at - 9 >= 17 and f[9] == f[5]:            # the block describing the one hurt: health, armour, level
+            unit[:4] = [_num(f[11]), _num(f[12]), _num(f[15]), _num(f[at - 1])]
+        self.rows.append([self.pos, round(epoch * 1000), "in", victim, 0, f[6], None, None, 0, what,
+                          int(school) if school.isdigit() else int(school, 16) if school.startswith("0x") else None, "env",
+                          amount, g(at + 2) if based else None, g(o + 1), g(o + 3), g(o + 4), g(o + 5), 0, 0, 0, None,
+                          *unit, None, *self._place(f, 9)])
+
     def _cast(self, epoch: float, f: List[str], who: str, pet: bool) -> None:
         """A finished cast as a row: what it was aimed at and what it cost."""
         if self.rows is None or len(f) < 26 or not GUIDISH.match(f[12]):
@@ -597,6 +635,9 @@ class Meter:
                     self._row(epoch, f, "out", who, bool(flags & (PET | GUARDIAN)), 5, at, None, miss=f[at])
                 elif dest & (PLAYER | PET | GUARDIAN) and dest & (MINE | PARTY | RAID):
                     self._row(epoch, f, "in", self._who(f[5], f[6], dest) or "", not dest & PLAYER, 1, at, None, miss=f[at])
+            return
+        if event == "ENVIRONMENTAL_DAMAGE":
+            self._environment(epoch, f)
             return
         start = DAMAGE.get(event) or HEAL.get(event)
         if start is None:

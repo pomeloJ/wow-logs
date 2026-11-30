@@ -425,7 +425,7 @@ function model(d, ctx, hitsJson) {
     return (minutes[i][1][name] || 0) / peak;
   };
   return { roster, scenes, events: events.filter(e => e.r != null), monsters: monsters.filter(m => m.scene), hits: H, hasHits, forms, flights, rests, rally,
-    total: off, fury, hasMeter: minutes.length > 0, realOf, catOf, fightRate, places: parsePlaces(hitsJson, me, S - 60000, E + 60000),
+    total: off, fury, hasMeter: minutes.length > 0, realOf, replayOf, catOf, fightRate, places: parsePlaces(hitsJson, me, S - 60000, E + 60000),
     mates: Object.fromEntries(d.maps.map(m => [m.map_id, m.members || {}])),
     mapInfo: Object.fromEntries(d.maps.map(m => [m.map_id, m])) };
 }
@@ -534,6 +534,12 @@ function style() {
 .rp-sum h5{margin:14px 0 4px;font-size:13px;font-weight:600;color:#cbbfa8}.rp-sum h5+p{margin-top:4px}.rp-sum p+em{margin-top:14px}
 .rp-bars{box-shadow:inset 0 0 0 0 #000;transition:box-shadow .6s}.rp.cine .rp-bars{box-shadow:inset 0 0 240px 30px #000000c0}
 .rp-cap{position:absolute;left:50%;bottom:150px;transform:translateX(-50%);text-align:center;pointer-events:none;opacity:0;transition:opacity .5s;text-shadow:0 2px 10px #000;width:max-content;max-width:calc(100% - 32px)}
+.rp-nar{position:absolute;left:50%;bottom:126px;transform:translateX(-50%);width:max-content;max-width:min(760px,calc(100% - 32px));padding:8px 18px;border-radius:10px;background:#000000a8;font-size:clamp(16px,2.1vw,21px);line-height:1.55;text-align:center;text-wrap:balance;text-shadow:0 1px 3px #000;pointer-events:none;opacity:0;transition:opacity .35s}
+.rp-nar.on{opacity:1}
+.rp-style{font:inherit;font-size:13px;color:#fff;background:#00000080;border:1px solid #ffffff40;border-radius:99px;padding:5px 10px}
+.rp.nar .rp-tick{display:none}
+.rp.nar .rp-cap{bottom:250px}
+.rp.nar .rp-skipbox{bottom:auto;top:64px}
 .rp-cap.on{opacity:1}.rp-cap b{display:block;font-size:clamp(34px,6vw,58px);line-height:1.15;letter-spacing:.3em;margin-right:-.3em;color:#f6e7c8;text-shadow:0 0 26px #e0964a,0 3px 10px #000}.rp-cap small{display:block;margin-top:8px;font-size:clamp(17px,2.4vw,24px);color:#f3ead9;white-space:normal}
 .rp-rest{position:absolute;left:50%;top:30%;transform:translate(-50%,-50%);text-align:center;pointer-events:none;opacity:0;transition:opacity .6s;text-shadow:0 2px 12px #000;width:max-content;max-width:calc(100% - 32px)}
 .rp-rest.on{opacity:1}.rp-rest.on b{animation:rpblink 1.5s ease-in-out infinite alternate}
@@ -647,7 +653,8 @@ export async function openReplay(d, ctx) {
   KILLS.forEach((e, i) => { e.n = i + 1; e.run = i && e.t - KILLS[i - 1].t <= 10000 ? KILLS[i - 1].run + 1 : 1; });
   const pop = el => { el.classList.remove("hit"); void el.offsetWidth; el.classList.add("hit"); };
   let killsShown = -1;
-  root.append(bars, curtain, slow, bossBox, kills, combo, side, tick, card, mile, restBox, flash, wait, cap, skipBox, sum, endCard, bar, top);
+  const narEl = h("div", "rp-nar");
+  root.append(bars, curtain, slow, bossBox, kills, combo, side, tick, card, mile, restBox, flash, wait, cap, narEl, skipBox, sum, endCard, bar, top);
   document.body.append(root);
   const prevOverflow = document.body.style.overflow; document.body.style.overflow = "hidden";
 
@@ -1224,6 +1231,60 @@ export async function openReplay(d, ctx) {
   const phone = window.matchMedia ? window.matchMedia("(max-width:640px)") : null;
   const placeMotion = () => { if (phone && phone.matches) menu.append(motion); else row.insertBefore(motion, help); };
   placeMotion(); if (phone && phone.addEventListener) phone.addEventListener("change", placeMotion);
+  // ---- 旁白: lines told over the replay. ctx.narration is the session told in one or more styles
+  // ([{ style, label, lines }], or just the lines of one), a line being { t, by, text, audio } with t and by
+  // moments of the session. A line starts when the replay reaches its moment and is shown as a subtitle; it is
+  // spoken from its sound file when it has one, else by the browser's own voice. The replay waits at `by` (at
+  // the latest where the next line starts) for a line still being told, so what is said never falls behind
+  // what is seen.
+  const told = ctx.narration || [];
+  const STYLES = (told.length && told[0] && Array.isArray(told[0].lines) ? told : [{ style: "story", label: "旁白", lines: told }]).map(st => {
+    const lines = (st.lines || []).filter(l => l && l.text && l.t).map(l => ({ text: String(l.text), audio: l.audio || null, r: M.replayOf(T(l.t)), by: l.by ? M.replayOf(T(l.by)) : null }))
+      .filter(l => l.r != null).sort((a, b) => a.r - b.r);
+    lines.forEach((l, i) => { l.by = Math.max(l.r + 1, Math.min(l.by ?? Infinity, lines[i + 1] ? lines[i + 1].r - 0.4 : M.total)); });
+    return { style: st.style, label: st.label || st.style, lines };
+  }).filter(st => st.lines.length);
+  let NAR = STYLES.length ? STYLES[0].lines : [];
+  try { const st = STYLES.find(x => x.style === localStorage.getItem("rp-nar-style")); if (st) NAR = st.lines; } catch (e) { /* the first */ }
+  const synth = window.speechSynthesis || null;
+  let narMode = NAR.length ? "voice" : "off", narAt = 0, narNow = null, narStop = null, narHold = null;
+  try { const v = localStorage.getItem("rp-nar"); if (NAR.length && ["voice", "text", "off"].includes(v)) narMode = v; } catch (e) { /* the default */ }
+  const hush = () => { const stop = narStop; narNow = null; narStop = narHold = null; if (stop) stop(); narEl.classList.remove("on"); };
+  const narVoice = () => {
+    const score = v => (/TW|Hant/i.test(v.lang) ? 4 : 0) + (/Natural|Neural|Online/i.test(v.name) ? 2 : 0) + (/HsiaoChen|曉臻/i.test(v.name) ? 1 : 0);
+    return synth.getVoices().filter(v => /^(zh|cmn)/i.test(v.lang)).sort((a, b) => score(b) - score(a))[0] || null;
+  };
+  function tell(l) {
+    hush(); narNow = l; narEl.textContent = l.text; narEl.classList.add("on");
+    const done = () => { if (narNow === l) hush(); };
+    l.left = null;
+    if (narMode === "voice" && l.audio) {
+      const a = new Audio(l.audio); a.onended = a.onerror = done; a.play().catch(done);
+      narStop = () => { a.onended = a.onerror = null; a.pause(); }; narHold = on => { if (on) a.pause(); else a.play().catch(done); };
+    } else if (narMode === "voice" && synth) {
+      const u = new SpeechSynthesisUtterance(l.text), v = narVoice(); if (v) u.voice = v; u.lang = v ? v.lang : "zh-TW";
+      u.onend = u.onerror = done; l.u = u;                          // kept, or the browser may drop it before it ends
+      narStop = () => { u.onend = u.onerror = null; synth.cancel(); }; narHold = on => { if (on) synth.pause(); else synth.resume(); };
+      synth.cancel(); synth.resume(); synth.speak(u);
+    } else l.left = 1.2 + l.text.length / 5.5;                      // read, not heard: as long as reading it takes
+  }
+  if (NAR.length) {
+    const narBtn = h("button", "rp-view"); narBtn.type = "button"; narBtn.title = "旁白：講解這場冒險。可以只看字幕，或關掉";
+    const showNar = () => { narBtn.textContent = { voice: "🎙 旁白：語音", text: "🎙 旁白：字幕", off: "🎙 旁白：關" }[narMode] + " ᴮᴱᵀᴬ"; root.classList.toggle("nar", narMode !== "off"); };
+    narBtn.addEventListener("click", () => { narMode = { voice: "text", text: "off", off: "voice" }[narMode]; try { localStorage.setItem("rp-nar", narMode); } catch (e) { /* not kept */ } hush(); showNar(); });
+    showNar(); menu.append(narBtn);
+    if (STYLES.length > 1) {                                        // told in more than one way: which one
+      const pick = h("select", "rp-style"); pick.setAttribute("aria-label", "旁白風格"); pick.title = "旁白風格";
+      for (const st of STYLES) { const o = h("option", null, st.label); o.value = st.style; o.selected = st.lines === NAR; pick.append(o); }
+      pick.addEventListener("click", e => e.stopPropagation());
+      pick.addEventListener("change", () => {
+        NAR = STYLES.find(st => st.style === pick.value).lines; try { localStorage.setItem("rp-nar-style", pick.value); } catch (e) { /* not kept */ }
+        hush(); narAt = lowerBound(NAR, g - 0.05, l => l.r);
+      });
+      menu.append(pick);
+    }
+    if (narMode !== "off") auto = null;                             // the telling starts at the start
+  }
   function stage(o) {
     if (!playing || calm || !world) return false;
     if (cine ? cine.rank >= o.rank : now - cineAt < 4000 && o.rank < 3) return false;
@@ -1264,9 +1325,11 @@ export async function openReplay(d, ctx) {
     for (const hr of heroes) { hr.pend = null; hr.act = null; }
     for (const m of M.monsters) { m.pend = null; m.fin = false; }
     endCard.classList.remove("on"); due = null; resume(); endCine();
+    hush(); narAt = lowerBound(NAR, g - 0.05, l => l.r);
   }
   const setPlaying = on => {
     playing = on; play.textContent = on ? "❚❚ 暫停" : "▶ 播放";
+    if (narHold) narHold(!on);
     if (on && g >= M.total - 0.01) seek(0);
     if (on) endCard.classList.remove("on");
     lastNow = performance.now();
@@ -1875,7 +1938,11 @@ export async function openReplay(d, ctx) {
       if (skip.textContent !== label) skip.textContent = label; skipNo.hidden = auto == null;
     }
     if (playing && !halt && !building && world && world.sc === sceneAt(g)) {
-      g = Math.min(M.total, g + dt * (cine && cine.slow ? cine.slow : +speed.value));
+      if (!(narNow && g >= narNow.by)) g = Math.min(M.total, g + dt * (cine && cine.slow ? cine.slow : +speed.value));     // a line still being told: the replay waits for it
+      if (narMode !== "off") {
+        if (narNow && narNow.left != null && (narNow.left -= dt) <= 0) hush();
+        if (!narNow && narAt < NAR.length && NAR[narAt].r <= g) tell(NAR[narAt++]);
+      }
       if (cine && (cine.age += dt) >= cine.dur) endCine();
       slider.value = Math.round(g / M.total * 1000);
       if (g >= M.total) { setPlaying(false); credits(); }
@@ -1914,7 +1981,7 @@ export async function openReplay(d, ctx) {
     if (shutDone) return;              // Esc, ✕ and Back can all ask for it
     shutDone = true;
     alive_ = false; cancelAnimationFrame(raf); ro.disconnect(); if (phone && phone.removeEventListener) phone.removeEventListener("change", placeMotion);
-    document.removeEventListener("keydown", onKey);
+    document.removeEventListener("keydown", onKey); hush();
     dropFx(); disposeWorld(world);
     for (const list of Object.values(pools)) for (const o of list) dispose(o.g);
     for (const hr of heroes) { dispose(hr.g); if (hr.pet) dispose(hr.pet); }

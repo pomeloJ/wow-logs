@@ -408,8 +408,10 @@ function openReplayHere(d, b) {
   replayOpening = true; showPrep();
   if (b) { b.disabled = true; b.textContent = "載入中…"; }
   const link = location.origin + location.pathname + "#replay";
-  return import("/assets/replay.js")
-    .then(m => m.openReplay(d, { api: API, name: N, color: COLOR, link,
+  // 旁白: the lines someone wrote for this session, if any (the replay plays the same without them)
+  const told = fetch(API + "/narration").then(r => r.ok ? r.json() : null).then(j => (j && j.styles) || []).catch(() => []);
+  return Promise.all([import("/assets/replay.js"), told])
+    .then(([m, narration]) => m.openReplay(d, { api: API, name: N, color: COLOR, link, narration,
       onOpen: shut => {
         replayShut = shut; hidePrep();
         if (replayCancelled) { shut(); return; }                // called off while it was loading
@@ -1040,7 +1042,7 @@ function dpsCard(d, P) {
           : e.way === "aura" ? el("tr", { class: "in" }, el("td", { class: "t", text: ((e.ts - start) / 1000).toFixed(1) }), el("td", { text: e.enemy ? N(e.who) + (e.pet ? "的寵物" : "") : N((e.unit || "").split("-")[0]) }), el("td", { text: e.spell || "" }),
             el("td", { text: e.enemy || N(e.who) }), el("td", { text: (e.miss === "DEBUFF" ? "減益" : "增益") + (AURA[e.kind] || "") }))
           : el("tr", { class: e.way }, el("td", { class: "t", text: ((e.ts - start) / 1000).toFixed(1) }),
-            el("td", { text: e.way === "in" ? e.enemy || "敵人" : N(e.who) + (e.pet ? "的寵物" : "") }), el("td", { text: e.spell || "" }), el("td", { text: e.way === "in" ? N(e.who) + (e.pet ? "的寵物" : "") : e.enemy || "" }),
+            el("td", { text: e.way === "in" ? e.enemy || (e.kind === "env" ? "環境" : "敵人") : N(e.who) + (e.pet ? "的寵物" : "") }), el("td", { text: e.spell || "" }), el("td", { text: e.way === "in" ? N(e.who) + (e.pet ? "的寵物" : "") : e.enemy || "" }),
             el("td", { class: e.crit ? "crit" : "", text: e.miss ? e.miss : e.amount.toLocaleString() + (e.crit ? " 致命" : "") }));
         table.replaceChildren(el("thead", null, el("tr", null, ...["時間", "誰", "招式", "對象", "結果"].map(h => el("th", { text: h })))), el("tbody", null, ...rows.map(line)));
         count.textContent = `這場的 ${rows.length} 筆事件，由早到晚；灰色的是敵人打隊員、增益減益與死亡。`;

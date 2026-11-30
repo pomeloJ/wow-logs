@@ -46,7 +46,8 @@ def _amounts(table: Any) -> List[Any]:
     return [(k, v) for k, v in table.items() if isinstance(v, (int, float)) and not isinstance(v, bool)]
 
 
-def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, shots=None) -> None:
+def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, shots=None,
+             can_write=None, claim=None) -> Dict[str, Callable]:
     with db() as conn:
         conn.execute("CREATE TABLE IF NOT EXISTS group_shares (group_id TEXT PRIMARY KEY, "
                      "character_id TEXT NOT NULL, token TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL)")
@@ -1035,6 +1036,10 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
             raise HTTPException(404, "no such screenshot")
         return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
 
+    if can_write is not None and claim is not None:               # 旁白: the session told in lines, over its replay
+        from . import narration
+        narration.register(app, db, by_token, detail, can_write, claim, world)
+
     # The 3D replay on the party page: its own script and three.js, served from here rather than a
     # CDN so the page keeps working without other sites. Loaded only when the replay is opened.
     ASSETS = {**{name: (name, "no-cache") for name in ("replay.js", "scenery.js", "figures.js", "themes.js")},
@@ -1053,3 +1058,5 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
         # Static page with no data in it; it reads the token from its own address.
         return FileResponse(os.path.join(os.path.dirname(__file__), "party.html"), media_type="text/html",
                             headers={"Cache-Control": "no-cache", "X-Robots-Tag": "noindex"})
+
+    return {"sessions": sessions, "brief": brief, "by_token": by_token, "detail": detail}      # for the narration back office
