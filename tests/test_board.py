@@ -34,16 +34,20 @@ def test_the_ai_puts_things_on_a_board_and_the_player_sees_them(tmp_path):
     assert tb["table"] == {"columns": ["地點", "座標"], "rows": [["港口", 10.5], ["橋", ""]]}
     cur = web.get(B + "/current").json()           # the player's page, signed in
     assert cur["can_write"] and cur["can_pin"] and cur["version"] > v0
-    assert [x["id"] for x in cur["board"]["blocks"]] == [p["id"], m["id"], t["id"], tb["id"]]
+    # each new block goes on top unless told where (the picture was put first on purpose, then two more on top)
+    assert [x["id"] for x in cur["board"]["blocks"]] == [tb["id"], t["id"], p["id"], m["id"]]
     # changing one leaves the rest; a stale version is refused with the block as it is now
     ch = web.patch(f"{B}/blocks/{t['id']}", headers=V, json={"text": "往西走", "version": 1}).json()
     assert ch["version"] == 2 and ch["title"] == "怎麼走" and ch["text"] == "往西走"
     late = web.patch(f"{B}/blocks/{t['id']}", headers=V, json={"text": "x", "version": 1})
     assert late.status_code == 409 and late.json()["detail"]["block"]["version"] == 2
     # order and widths; focus brings a block up full screen
-    web.post(f"{B}/current/layout", headers=V, json={"order": [t["id"], m["id"]], "widths": {m["id"]: "third"}})
+    web.post(f"{B}/current/layout", headers=V, json={"order": [m["id"], t["id"]], "widths": {m["id"]: "two-thirds", t["id"]: "third"}})
     order = web.get(B + "/current", headers=V).json()["board"]["blocks"]
-    assert [x["id"] for x in order] == [t["id"], m["id"], p["id"], tb["id"]] and order[1]["width"] == "third"
+    assert [x["id"] for x in order] == [m["id"], t["id"], tb["id"], p["id"]]
+    assert (order[0]["width"], order[1]["width"]) == ("two-thirds", "third")
+    assert web.post(f"{B}/current/blocks", headers=V, json={"type": "markdown", "text": "x", "width": "two-thirds",
+                                                             "position": 99}).json()["position"] == 4
     f = web.post(B + "/focus", headers=V, json={"block_id": m["id"]}).json()
     assert f["focus_block_id"] == m["id"] and f["fullscreen"] is True
     assert web.post(B + "/focus", headers=V, json={"block_id": None}).json()["focus_block_id"] is None
@@ -54,7 +58,7 @@ def test_the_ai_puts_things_on_a_board_and_the_player_sees_them(tmp_path):
     assert web.post(f"{B}/{b['id']}/show", headers=V).json()["on_show"] is True
     # removing one block, then clearing
     assert web.delete(f"{B}/blocks/{tb['id']}", headers=V).json()["deleted"] == tb["id"]
-    assert len(web.get(B + "/current", headers=V).json()["board"]["blocks"]) == 3
+    assert len(web.get(B + "/current", headers=V).json()["board"]["blocks"]) == 4
 
 
 def test_pinned_things_are_the_players(tmp_path):
@@ -137,3 +141,37 @@ def test_the_page_and_the_docs(client):
             "/api/v1/boards/blocks/{block_id}", "/api/v1/boards/focus", "/api/v1/boards/images"} <= set(spec["paths"])
     assert spec["paths"]["/api/v1/boards"]["get"]["tags"] == ["白板 Whiteboard"]
     assert "whiteboard" in spec["info"]["description"]
+
+
+
+def test_the_boards_memory_is_kept_apart_and_lasts(tmp_path):
+    web, mine, _, voice, vid = account(tmp_path)
+    V = bearer(voice)
+    assert web.get(B + "/memory", headers=V).json()["items"] == []
+    assert web.post(B + "/memory", headers=V, json={"kind": "preference", "text": "x"}).status_code == 403
+    web.post("/api/v1/me/tokens/board", json={"id": vid, "on": True})
+    a = web.post(B + "/memory", headers=V, json={"kind": "preference", "text": "地圖放左邊 2/3，說明放右邊", "tags": ["版面", "版面"]}).json()
+    assert a["id"].startswith("bm_") and a["tags"] == ["版面"] and a["version"] == 1
+    b = web.post(B + "/memory", headers=V, json={"kind": "experience", "text": "路線圖裁切後比較清楚"}).json()
+    web.post(B + "/memory", headers=V, json={"kind": "context", "text": "正在解死亡礦坑的任務"})
+    find = lambda **q: [x["id"] for x in web.get(B + "/memory", headers=V, params=q).json()["items"]]  # noqa: E731
+    assert find(q="地圖") == [a["id"]] and find(q="版面") == [a["id"]] and find(kind="experience") == [b["id"]]
+    assert len(find(kind="preference,context")) == 2
+    ch = web.patch(f"{B}/memory/{a['id']}", headers=V, json={"text": "地圖放左邊", "version": 1}).json()
+    assert ch["version"] == 2 and ch["kind"] == "preference" and ch["tags"] == ["版面"]
+    assert web.patch(f"{B}/memory/{a['id']}", headers=V, json={"text": "y", "version": 1}).status_code == 409
+    assert web.post(B + "/memory", headers=V, json={"kind": "other", "text": "x"}).status_code == 422
+    # not on the board, not gone with old boards, not in the notebook
+    web.post(B, headers=V, json={"title": "板"})
+    import sqlite3
+    db = sqlite3.connect(str(tmp_path / "b.db"))
+    db.execute("UPDATE boards SET updated_at='2020-01-01T00:00:00Z'")
+    db.execute("UPDATE board_memory SET updated_at='2020-01-01T00:00:00Z'")
+    db.commit()
+    db.close()
+    assert web.get(B, headers=V).json()["boards"] == [] and len(find()) == 3
+    assert "地圖" not in str(web.get(B + "/current", headers=V).json())
+    assert web.get("/api/v1/knowledge", headers=V).json()["items"] == []
+    assert web.delete(f"{B}/memory/{b['id']}", headers=V).json()["deleted"] == b["id"]
+    assert web.delete(f"{B}/memory/{b['id']}", headers=V).status_code == 404
+    assert len(find()) == 2

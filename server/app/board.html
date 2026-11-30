@@ -42,11 +42,12 @@ main { padding: 16px; max-width: 1500px; margin: 0 auto; }
 .blk { grid-column: span 6; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; min-width: 0; position: relative; }
 .blk.w-half { grid-column: span 3; }
 .blk.w-third { grid-column: span 2; }
+.blk.w-two-thirds { grid-column: span 4; }
 .blk.pinned { border-color: var(--pin); }
 .blk.focus { outline: 3px solid var(--accent); outline-offset: 2px; }
 .blk.fresh { animation: fresh 1.6s ease-out; }
 @keyframes fresh { from { box-shadow: 0 0 0 4px var(--accent); } to { box-shadow: 0 0 0 0 transparent; } }
-@media (max-width: 760px) { .blk.w-half, .blk.w-third { grid-column: span 6; } }
+@media (max-width: 760px) { .blk.w-half, .blk.w-third, .blk.w-two-thirds { grid-column: span 6; } }
 .blk-head { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 6px; }
 .blk-head h3 { font-size: 16px; margin: 0; flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .pin-mark { color: var(--pin); font-size: 12px; white-space: nowrap; }
@@ -225,6 +226,10 @@ function tableEl(t) {
       el("td", { class: typeof r[i] === "number" ? "num" : null, text: r[i] == null ? "" : String(r[i]) })))))));
 }
 
+// ---- widths on a six-column grid: full 6, two-thirds 4, half 3, third 2
+const WIDTH_TEXT = { full: "整行", "two-thirds": "2/3", half: "1/2", third: "1/3" };
+const NEXT_WIDTH = { full: "two-thirds", "two-thirds": "half", half: "third", third: "full" };
+
 // ---- state
 let S = null;          // { list, cur }: GET /boards and GET /boards/current
 let seenBlocks = new Set(), firstDraw = true, localClosed = null;
@@ -286,9 +291,9 @@ function draw() {
         onclick: () => move(blocks, i, -1) }) : null,
       w ? el("button", { type: "button", class: "btn mini", title: "往後", text: "↓", disabled: i === blocks.length - 1,
         onclick: () => move(blocks, i, 1) }) : null,
-      w ? el("button", { type: "button", class: "btn mini", title: "寬度：整行 / 一半 / 三分之一",
-        text: { full: "▭", half: "◫", third: "⫴" }[b.width] || "▭",
-        onclick: () => act("POST", `${API}/${board.id}/layout`, { widths: { [b.id]: { full: "half", half: "third", third: "full" }[b.width] } }) }) : null,
+      w ? el("button", { type: "button", class: "btn mini", title: "寬度：整行 → 三分之二 → 一半 → 三分之一",
+        text: WIDTH_TEXT[b.width] || "整行",
+        onclick: () => act("POST", `${API}/${board.id}/layout`, { widths: { [b.id]: NEXT_WIDTH[b.width] || "full" } }) }) : null,
       w && mine && b.type !== "image" ? el("button", { type: "button", class: "btn mini", title: "編輯", text: "✎", onclick: () => edit(b) }) : null,
       pin ? el("button", { type: "button", class: "btn mini", title: b.pinned ? "取消釘選" : "釘選（AI 不能改或刪）", text: b.pinned ? "📌" : "📍",
         onclick: () => act("PATCH", `${API}/blocks/${b.id}`, { pinned: !b.pinned }) }) : null,
