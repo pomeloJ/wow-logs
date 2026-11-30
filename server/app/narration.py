@@ -466,10 +466,11 @@ def facts(conn, s: Dict[str, Any], d: Dict[str, Any], me: str, tz: float, world=
         add(t1, "。".join(p for p in parts if p))
 
     # deaths, with what the member took in the quarter minute before
-    down = [(r["ts"], who(r)) for r in hits("way='death' AND pet=0")]
+    rows = hits("way IN ('death','feign') AND pet=0")        # 'feign': already told apart where it was kept
+    down = [(r["ts"], who(r)) for r in rows]
     acted = [(r["ts"], who(r)) for r in hits("way='cast' AND pet=0")] if down else []
     raised = [r["ts"] for r in hits(f"way='cast' AND pet=0 AND spell IN ({','.join('?' * len(RAISES))})", RAISES)] if down else []
-    sham = feigned(down, acted, raised)
+    sham = [r["way"] == "feign" or f for r, f in zip(rows, feigned(down, acted, raised))]
     played = Counter(n for (_, n), f in zip(down, sham) if f)            # a hunter playing dead: not a death
     fell = [(ms(t), n) for (t, n), f in zip(down, sham) if not f]
     for h in d.get("highlights") or []:
