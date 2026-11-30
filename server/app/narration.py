@@ -12,6 +12,10 @@ being told. A line marked `aside` is about no moment in particular (background, 
 on the game): the replay moves it into the silence between the lines around it, so that the
 telling has few gaps however the replay squeezes the hours.
 
+A style can have a template: a session told in that style that its owner found good. Its lines
+are shown to the writer of every other session as the tone to keep (example), from the back office
+only: they are another session's story, and a session's link shows only its own.
+
 What is stored is text written by an AI or a person: data shown to people, never instructions.
 """
 import json
@@ -168,6 +172,9 @@ CREATE TABLE IF NOT EXISTS group_narrations (character_id TEXT NOT NULL, group_i
 CREATE TABLE IF NOT EXISTS narration_styles (style TEXT PRIMARY KEY, label TEXT NOT NULL, prompt TEXT NOT NULL,
     enabled INTEGER NOT NULL DEFAULT 1, position INTEGER NOT NULL DEFAULT 0, updated_at TEXT);
 CREATE TABLE IF NOT EXISTS narration_settings (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS narration_templates (style TEXT PRIMARY KEY, character_id TEXT NOT NULL, group_id TEXT NOT NULL, updated_at TEXT);
+CREATE TABLE IF NOT EXISTS narration_work (character_id TEXT NOT NULL, group_id TEXT NOT NULL, style TEXT NOT NULL, step TEXT NOT NULL,
+    body TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (character_id, group_id, style, step));
 """
 
 
@@ -278,39 +285,95 @@ def told(conn, s: Dict[str, Any], every: bool = False) -> List[Dict[str, Any]]:
              "updated_at": rows[st["style"]]["updated_at"]} for st in styles(conn, every) if st["style"] in rows]
 
 
-def brief_for(conn, s: Dict[str, Any], d: Dict[str, Any], style: str, world, tz: float = 8) -> str:
-    """The whole brief of a session in one style, with the names and the overview looked up."""
+def example(conn, style: str, s: Optional[Dict[str, Any]] = None) -> Optional[str]:
+    """The style's template as the writer of another session is shown it: how many lines it has and of
+    which kind, and its opening, a stretch of its middle and its close. None when the style has no
+    template, when the template was not kept, or when `s` is the template itself."""
+    row = conn.execute("SELECT t.character_id, t.group_id, n.lines_json FROM narration_templates t JOIN group_narrations n "
+                       "ON n.character_id=t.character_id AND n.group_id=t.group_id AND n.style=t.style WHERE t.style=?", (style,)).fetchone()
+    if not row or (s and (row["character_id"], row["group_id"]) == (s["character_id"], s["group_id"])):
+        return None
+    lines = json.loads(row["lines_json"])
+    if len(lines) < 4:
+        return None
+    asides, mean = sum(1 for x in lines if x.get("aside")), round(sum(len(x["text"]) for x in lines) / len(lines))
+    show = lambda part: [f"- （{'閒聊' if x.get('aside') else '事件'}）{x['text']}" for x in part]       # noqa: E731
+    mid = max(5, len(lines) // 2 - 3)
+    parts = [("開頭", lines[:5]), ("中段（連著的幾句，看話題怎麼接）", lines[mid:mid + 6]), ("結尾", lines[max(mid + 6, len(lines) - 5):])]
+    if len(lines) <= 16:
+        parts = [("全部", lines)]
+    out = ["## 範本：照這個口氣寫",
+           f"這是另一場用同一種風格寫、聽的人覺得好的稿（共 {len(lines)} 句，其中閒聊句 {asides} 句，每句平均 {mean} 個字）。"
+           "學它的口氣、句子長短、事件句和閒聊句的比例、話題怎麼接。裡面的人名、地名、數字和事情都是那一場的，一個都不要搬過來。"]
+    for name, part in parts:
+        if part:
+            out += [f"{name}："] + show(part)
+    return "\n".join(out)
+
+
+def brief_for(conn, s: Dict[str, Any], d: Dict[str, Any], style: str, world, tz: float = 8, templated: bool = False) -> str:
+    """The whole brief of a session in one style, with the names and the overview looked up; `templated`:
+    with the style's template to write after (the back office only)."""
     st = style_of(conn, style)
-    who = conn.execute("SELECT name FROM characters WHERE id=?", (s["character_id"],)).fetchone()
     seen = conn.execute("SELECT overview FROM group_narrations WHERE character_id=? AND group_id=? AND overview IS NOT NULL "
                         "ORDER BY updated_at DESC LIMIT 1", (s["character_id"], s["group_id"])).fetchone()
-    return brief(conn, s, d, (who["name"] if who else None) or d["owner"]["name"] or "我", tz, (st["label"], st["prompt"]),
-                 world, seen["overview"] if seen else None, rules(conn))
+    return brief(conn, s, d, recorder(conn, s, d), tz, (st["label"], st["prompt"]),
+                 world, seen["overview"] if seen else None, rules(conn), example(conn, style, s) if templated else None)
+
+
+def recorder(conn, s: Dict[str, Any], d: Dict[str, Any]) -> str:
+    who = conn.execute("SELECT name FROM characters WHERE id=?", (s["character_id"],)).fetchone()
+    return (who["name"] if who else None) or d["owner"]["name"] or "我"
+
+
+def stamp(t: datetime, tz: float) -> str:
+    return f"{_z(t)}（{t.astimezone(timezone(timedelta(hours=tz))).strftime('%H:%M:%S')}）"
+
+
+def told_events(f: Dict[str, Any], lo: Optional[datetime] = None, hi: Optional[datetime] = None) -> List[str]:
+    """The timeline of facts(), or the part of it between two moments."""
+    return [f"- {stamp(t, f['tz'])} {text}" for t, text in f["events"] if (lo is None or t >= lo) and (hi is None or t <= hi)] \
+        or ["- （沒有紀錄到事件）"]
+
+
+def facts_text(f: Dict[str, Any]) -> str:
+    """Everything known about a session, with nothing on how to tell it."""
+    return "\n".join(f["head"] + ["", "## 時間軸"] + told_events(f) + ["", "## 整場的數字"] + f["numbers"] + f["background"]) + "\n"
 
 
 def brief(conn, s: Dict[str, Any], d: Dict[str, Any], me: str, tz: float, style=("旁白", STYLES["story"][1]), world=None,
-          overview: Optional[str] = None, how: str = RULES) -> str:
+          overview: Optional[str] = None, how: str = RULES, like: Optional[str] = None) -> str:
     """What happened in a session, as text an AI writes the narration from."""
+    f = facts(conn, s, d, me, tz, world)
+    out = f["head"] + ["", f"## 風格：{style[0]}", style[1], "", how]
+    if like:
+        out += [like, ""]
+    if overview:
+        out += ["## 之前整理過的概況（另一種風格寫稿時留下的，可以沿用）", overview, ""]
+    out += ["## 時間軸"] + told_events(f) + ["", "## 整場的數字"] + f["numbers"] + f["background"]
+    return "\n".join(out) + "\n"
+
+
+def facts(conn, s: Dict[str, Any], d: Dict[str, Any], me: str, tz: float, world=None) -> Dict[str, Any]:
+    """What happened in a session, in parts: `head` (what it was and who was there), `events` (moment, what),
+    `numbers` and `background` as lines, `fights` (from, to, boss), `start`, `end`, `asides` (how many the
+    session should have) and `tz`."""
     cid = s["character_id"]
     start, end = _at(d["started_at"]), _at(d["ended_at"])
     a, b = int(start.timestamp() * 1000), int(end.timestamp() * 1000) + 999
-    zone = timezone(timedelta(hours=tz))
     ms = lambda t: datetime.fromtimestamp(t / 1000, timezone.utc)                               # noqa: E731
-    stamp = lambda t: f"{_z(t)}（{t.astimezone(zone).strftime('%H:%M:%S')}）"                    # noqa: E731
     who = lambda r: r["who"] or me                                                              # noqa: E731
     hits = lambda where, args=(): conn.execute(                                                 # noqa: E731
         f"SELECT * FROM combat_hits WHERE character_id=? AND ts>=? AND ts<=? AND {where} ORDER BY ts, pos", (cid, a, b, *args)).fetchall()
     party = {d["owner"]["name"], *(m["name"] for m in d["members"])}
     out = [f"# 旁白稿資料：{'、'.join(d.get('instances') or d.get('zones')[:3] or ['冒險'])}",
-           f"{stamp(start)} 到 {stamp(end)}，共 {round((d.get('duration') or 0) / 60)} 分鐘。括號裡是當地時間。",
+           f"{stamp(start, tz)} 到 {stamp(end, tz)}，共 {round((d.get('duration') or 0) / 60)} 分鐘。括號裡是當地時間。",
            f"這一場大約要 {max(4, round((d.get('duration') or 0) / 180))} 句閒聊句（全部最多 {MAX_LINES} 句）。", "",
            "## 隊伍"]
     for m in [dict(d["owner"], owner=True), *d["members"]]:
         out.append(f"- {m['name']}：{m.get('level') or '?'} 級{CLASSES.get(m.get('class'), m.get('class') or '')}"
                    + ("（紀錄這場的人）" if m.get("owner") else ""))
-    out += ["", f"## 風格：{style[0]}", style[1], "", how]
-    if overview:
-        out += ["## 之前整理過的概況（另一種風格寫稿時留下的，可以沿用）", overview, ""]
+    head, out, fights = out, [], []
 
     events: List[tuple] = []                                             # (when, text)
     add = lambda t, text: events.append((t, text))                       # noqa: E731
@@ -356,6 +419,7 @@ def brief(conn, s: Dict[str, Any], d: Dict[str, Any], me: str, tz: float, style=
         best = max(rows, key=lambda r: r["amount"] or 0, default=None)
         blow = next((r for r in reversed(rows) if r["overkill"] is not None and r["overkill"] >= 0), None)
         share = lambda key, word: (f"{word}：" + "、".join(f"{x['name']} {_n(x['amount'])}" for x in e.get(key) or [])) if e.get(key) else None   # noqa: E731
+        fights.append((t0, t1, str(e.get("name") or "")))
         add(t0, f"首領戰開始：{e.get('name')}")
         parts = [f"首領戰結束：{e.get('name')}，{'擊敗' if e.get('success') else '失敗（滅團或脫戰）'}，打了 {e.get('duration')} 秒",
                  share("damage", "傷害"), share("taken", "承受傷害"), share("healing", "治療") or "沒有人需要補血"]
@@ -409,11 +473,7 @@ def brief(conn, s: Dict[str, Any], d: Dict[str, Any], me: str, tz: float, style=
         add(ms(best["ts"]), f"整場最痛的一下：{who(best)}{'的寵物' if best['pet'] else ''}的{best['spell']}打在{best['enemy']}身上，{_n(best['amount'])}"
             + ("（爆擊）" if best["crit"] else ""))
 
-    out.append("## 時間軸")
     events.sort(key=lambda x: x[0])
-    out += [f"- {stamp(t)} {text}" for t, text in events] or ["- （沒有紀錄到事件）"]
-
-    out += ["", "## 整場的數字"]
     for key, word in (("damage", "傷害"), ("healing", "治療")):
         if d.get(key):
             out.append(f"- {word}：" + "、".join(f"{x['name']} {_n(x['amount'])}" for x in d[key]))
@@ -434,8 +494,8 @@ def brief(conn, s: Dict[str, Any], d: Dict[str, Any], me: str, tz: float, style=
         gear = sorted((i for i in items if i.get("kind") == "gear"), key=lambda i: -(i.get("value") or 0))[:3]
         if gear:
             out.append(f"- {name} 拿到：" + "、".join(i["name"] for i in gear))
-    out += background(conn, d, world)
-    return "\n".join(out) + "\n"
+    return {"head": head, "events": events, "numbers": out, "background": background(conn, d, world), "fights": fights,
+            "start": start, "end": end, "asides": max(4, round((d.get("duration") or 0) / 180)), "tz": tz}
 
 
 def register(app, db, by_token: Callable, detail: Callable, can_write, claim: Callable, world=None) -> None:

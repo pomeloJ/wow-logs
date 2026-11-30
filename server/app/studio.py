@@ -15,6 +15,12 @@ The keys are kept in the server's database and never sent back to a page: a page
 whether one is set. Spoken lines are kept as files beside the database, named by what was said
 and in which voice, so a line is spoken once and a changed line is spoken again.
 
+A session is written in one go (the model is given the brief and answers with every line) or in
+steps (drafting.py: the session understood, its topics planned, its lines written a stretch at a
+time, then checked against the data); what every step left is kept (narration_work) and shown,
+and a run can start again from any step. A style can be given a template: a session told well in
+it, whose lines the writer of every other session is shown as the tone to keep.
+
 Writing and speaking take a while, so each runs in the background as a job the page asks about.
 """
 import asyncio
@@ -30,7 +36,7 @@ from fastapi import Depends, HTTPException, Query
 from fastapi.responses import FileResponse, PlainTextResponse, Response
 from pydantic import BaseModel, Field
 
-from . import lore, narration
+from . import drafting, lore, narration
 from .admin import local_only
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -81,6 +87,14 @@ class RulesIn(BaseModel):
 class LinesIn(BaseModel):
     lines: List[Dict[str, Any]]
     overview: Optional[str] = Field(None, max_length=2000)
+
+
+class TemplateIn(BaseModel):
+    token: str = Field(min_length=1, max_length=40, description="the session whose narration in this style is the one to write after")
+
+
+class Unreadable(RuntimeError):
+    """A model's answer that is not what was asked for: worth asking once more."""
 
 
 class SampleIn(BaseModel):
@@ -159,17 +173,17 @@ def speak(cfg: Dict[str, str], text: str) -> bytes:
     raise RuntimeError("目前選的是瀏覽器內建語音，不需要產生聲音檔")
 
 
-def parse(answer: str) -> Dict[str, Any]:
-    """The JSON object in a model's answer, whatever it wrapped it in."""
+def parse(answer: str, need: Optional[str] = "lines") -> Dict[str, Any]:
+    """The JSON object in a model's answer, whatever it wrapped it in; `need`: a list it must have."""
     a, b = answer.find("{"), answer.rfind("}")
     if a < 0 or b <= a:
-        raise RuntimeError("模型沒有回傳 JSON：" + answer[:200])
+        raise Unreadable("模型沒有回傳 JSON：" + answer[:200])
     try:
         got = json.loads(answer[a:b + 1])
     except ValueError as e:
-        raise RuntimeError(f"模型回傳的 JSON 讀不懂（{e}）：" + answer[a:a + 200])
-    if not isinstance(got, dict) or not isinstance(got.get("lines"), list):
-        raise RuntimeError("模型回傳的 JSON 裡沒有 lines")
+        raise Unreadable(f"模型回傳的 JSON 讀不懂（{e}）：" + answer[a:a + 200])
+    if not isinstance(got, dict) or (need and not isinstance(got.get(need), list)):
+        raise Unreadable(f"模型回傳的 JSON 裡沒有 {need}")
     return got
 
 
@@ -260,9 +274,13 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
             cfg = config(conn)
             d = detail(conn, s)
             tales, ways = narration.told(conn, s, True), {x["style"]: x for x in narration.styles(conn, True)}
+            model = {r["style"]: (r["character_id"], r["group_id"]) for r in conn.execute("SELECT * FROM narration_templates")}
+            steps = {r["style"] for r in conn.execute("SELECT DISTINCT style FROM narration_work WHERE character_id=? AND group_id=?",
+                                                      (s["character_id"], s["group_id"]))}
             for t in tales:
                 voiced(cfg, s, token, t["lines"], ways.get(t["style"]))
-        return {"token": token, "started_at": s["started_at"], "ended_at": s["ended_at"],
+                t["template"] = model.get(t["style"]) == (s["character_id"], s["group_id"])
+        return {"token": token, "worked": sorted(steps - {""}), "started_at": s["started_at"], "ended_at": s["ended_at"],
                 "owner": d["owner"], "members": d["members"], "zones": d["zones"], "instances": d["instances"],
                 "encounters": [{"name": e.get("name"), "success": e.get("success"), "timestamp": e.get("timestamp")} for e in d.get("encounters") or []],
                 "duration": d.get("duration"), "has_log": bool((d.get("meter") or {}).get("members") or d.get("skills")),
@@ -273,28 +291,81 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
         """Exactly what the language model is given for this session in this style."""
         with db() as conn:
             s = by_token(conn, token)
-            return PlainTextResponse(narration.brief_for(conn, s, detail(conn, s), style, world), media_type="text/plain; charset=utf-8")
+            return PlainTextResponse(narration.brief_for(conn, s, detail(conn, s), style, world, templated=True),
+                                     media_type="text/plain; charset=utf-8")
+
+    def worked(conn, s: Dict[str, Any], style: str) -> Dict[str, Any]:
+        """The steps kept for a session in a style (the understanding is the session's, whatever the style)."""
+        rows = conn.execute("SELECT step, body, updated_at FROM narration_work WHERE character_id=? AND group_id=? AND "
+                            "((style=? AND step!='understand') OR (style='' AND step='understand'))", (s["character_id"], s["group_id"], style))
+        return {r["step"]: {"body": json.loads(r["body"]), "updated_at": r["updated_at"]} for r in rows}
+
+    @app.get("/api/v1/admin/narration/sessions/{token}/work", include_in_schema=False, dependencies=only)
+    def work_of(token: str, style: str = "story"):
+        """What every step of the last stepwise writing left: `steps` by name (understand, plan, write, review)."""
+        with db() as conn:
+            s = by_token(conn, token)
+            narration.style_of(conn, style)
+            return {"steps": worked(conn, s, style), "order": [{"step": k, "name": drafting.NAMES[k]} for k in drafting.STEPS]}
 
     @app.post("/api/v1/admin/narration/sessions/{token}/generate", include_in_schema=False, dependencies=only)
-    def generate(token: str, style: str = "story"):
-        """Have the language model write this session in this style (replacing what was kept in that style)."""
+    def generate(token: str, style: str = "story", steps: bool = False, start_at: str = Query("understand", alias="from")):
+        """Have the language model write this session in this style (replacing what was kept in that style):
+        in one go, or with `steps` in several (understand, plan, write, review), `from` being the step to
+        start at, the ones before it used as the last run left them."""
+        if start_at not in drafting.STEPS:
+            raise HTTPException(422, f"the steps are: {', '.join(drafting.STEPS)}")
         with db() as conn:
             s = by_token(conn, token)
             narration.style_of(conn, style)
             cfg = config(conn)
         if not cfg["llm_key"] or not cfg["llm_model"]:
             raise HTTPException(409, "還沒設定語言模型的金鑰或模型名稱（設定分頁）")
+        key = f"{token}|write|{style}"
 
         def work() -> str:
             with db() as conn:
-                text = narration.brief_for(conn, s, detail(conn, s), style, world)
-            job(f"{token}|write|{style}", message="等語言模型寫稿…")
+                text = narration.brief_for(conn, s, detail(conn, s), style, world, templated=True)
+            job(key, message="等語言模型寫稿…")
             got = parse(llm(cfg, SYSTEM, text))
             lines = narration.checked(s, got["lines"])
             with db() as conn:
                 narration.keep(conn, s, style, lines, str(got.get("overview") or "")[:2000], cfg["llm_model"])
             return f"寫好了，{len(lines)} 句"
-        return start(f"{token}|write|{style}", work)
+
+        def stepwise() -> str:
+            with db() as conn:
+                d = detail(conn, s)
+                st = narration.style_of(conn, style)
+                f = narration.facts(conn, s, d, narration.recorder(conn, s, d), 8, world)
+                how, like = narration.rules(conn), narration.example(conn, style, s)
+                kept = {k: v["body"] for k, v in worked(conn, s, style).items()}
+            asked = [0]
+
+            def ask(step: str, system: str, user: str, need: Optional[str]) -> Dict[str, Any]:
+                for again in (False, True):          # an answer that cannot be read is asked for once more
+                    asked[0] += 1
+                    try:
+                        return parse(llm(cfg, system, user), need)
+                    except Unreadable as e:
+                        if again:
+                            raise RuntimeError(f"{drafting.NAMES[step]}：{e}")
+                raise AssertionError
+
+            def save(step: str, body: Any) -> None:
+                with db() as conn:
+                    conn.execute("INSERT OR REPLACE INTO narration_work VALUES (?,?,?,?,?,?)",
+                                 (s["character_id"], s["group_id"], "" if step == "understand" else style, step,
+                                  json.dumps(body, ensure_ascii=False), now()))
+            if start_at != "understand" and drafting.STEPS[drafting.STEPS.index(start_at) - 1] not in kept:
+                raise RuntimeError(f"還沒有「{drafting.NAMES[drafting.STEPS[drafting.STEPS.index(start_at) - 1]]}」的結果，請從前面的步驟開始")
+            got = drafting.run(ask, f, (st["label"], st["prompt"]), how, like, kept, save, lambda m: job(key, message=m), start_at)
+            lines = narration.checked(s, got["lines"])
+            with db() as conn:
+                narration.keep(conn, s, style, lines, got["overview"], cfg["llm_model"] + "・分步")
+            return (f"寫好了，{len(lines)} 句（分 {got['sections']} 段，問了模型 {asked[0]} 次；檢查改了 {got['fixed']} 句、"
+                    f"刪 {got['dropped']} 句、補 {got['added']} 句" + (f"，還有 {got['left']} 個地方要人看" if got["left"] else "") + "）")
+        return start(key, stepwise if steps else work)
 
     @app.put("/api/v1/admin/narration/sessions/{token}/lines", include_in_schema=False, dependencies=only)
     def save_lines(token: str, body: LinesIn, style: str = "story"):
@@ -308,6 +379,37 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
             narration.keep(conn, s, style, voiced(config(conn), s, token, lines, way),
                            body.overview if body.overview is not None else (old["overview"] if old else None), "後台")
         return {"lines": len(lines)}
+
+    def model_of(conn, style: str) -> Optional[Dict[str, Any]]:
+        """The session that is a style's template, as a page names it."""
+        row = conn.execute("SELECT * FROM narration_templates WHERE style=?", (style,)).fetchone()
+        if not row:
+            return None
+        s = next((x for x in groups["sessions"](conn, row["character_id"]) if x["group_id"] == row["group_id"]), None)
+        kept_ = conn.execute("SELECT lines_json FROM group_narrations WHERE character_id=? AND group_id=? AND style=?",
+                             (row["character_id"], row["group_id"], style)).fetchone()
+        if not s or not kept_:
+            return {"gone": True, "updated_at": row["updated_at"]}
+        about = groups["brief"](conn, s)
+        return {"token": about["token"], "zone_name": about.get("zone_name"), "started_at": s["started_at"],
+                "lines": len(json.loads(kept_["lines_json"])), "updated_at": row["updated_at"]}
+
+    @app.put("/api/v1/admin/narration/styles/{style}/template", include_in_schema=False, dependencies=only)
+    def save_template(style: str, body: TemplateIn):
+        """This session's narration in this style is the one to write the others after."""
+        with db() as conn:
+            narration.style_of(conn, style)
+            s = by_token(conn, body.token)
+            if not conn.execute("SELECT 1 FROM group_narrations WHERE character_id=? AND group_id=? AND style=?",
+                                (s["character_id"], s["group_id"], style)).fetchone():
+                raise HTTPException(409, "這一場在這個風格還沒有旁白稿")
+            conn.execute("INSERT OR REPLACE INTO narration_templates VALUES (?,?,?,?)", (style, s["character_id"], s["group_id"], now()))
+            return {"template": model_of(conn, style)}
+
+    @app.delete("/api/v1/admin/narration/styles/{style}/template", include_in_schema=False, dependencies=only)
+    def drop_template(style: str):
+        with db() as conn:
+            return {"removed": bool(conn.execute("DELETE FROM narration_templates WHERE style=?", (style,)).rowcount)}
 
     @app.delete("/api/v1/admin/narration/sessions/{token}/lines", include_in_schema=False, dependencies=only)
     def drop_lines(token: str, style: str = "story"):
@@ -369,7 +471,8 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
     @app.get("/api/v1/admin/narration/styles", include_in_schema=False, dependencies=only)
     def styles():
         with db() as conn:
-            return {"styles": narration.styles(conn, True), "rules": narration.rules(conn), "rules_changed": narration.rules(conn) != narration.RULES,
+            return {"styles": [{**x, "template": model_of(conn, x["style"])} for x in narration.styles(conn, True)],
+                    "rules": narration.rules(conn), "rules_changed": narration.rules(conn) != narration.RULES,
                     "defaults": {k: {"label": v[0], "prompt": v[1], "delivery": narration.DELIVERY[k][0], "stability": narration.DELIVERY[k][1]}
                                  for k, v in narration.STYLES.items()}}
 
@@ -395,6 +498,8 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
         with db() as conn:
             n = conn.execute("DELETE FROM narration_styles WHERE style=?", (style,)).rowcount
             conn.execute("DELETE FROM group_narrations WHERE style=?", (style,))
+            conn.execute("DELETE FROM narration_templates WHERE style=?", (style,))
+            conn.execute("DELETE FROM narration_work WHERE style=?", (style,))
         return {"removed": bool(n)}
 
     @app.put("/api/v1/admin/narration/rules", include_in_schema=False, dependencies=only)

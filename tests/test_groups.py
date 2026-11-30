@@ -872,3 +872,107 @@ def test_asides_fill_the_silence_and_the_game_itself_is_background_to_every_sess
     assert [n["status"] for n in lan.get(A + "/lore").json()["notes"]] == ["confirmed"] and len(lan.get(A + "/lore").json()["pages"]) == 1
     assert lan.delete(f"{A}/lore/notes/{note['id']}").json() == {"removed": True} and lan.delete(f"{A}/lore/pages/{page['id']}").json() == {"removed": True}
     assert "## 背景" not in lan.get(f"{A}/sessions/{tok}/brief", params={"style": "cast"}).text or "等級上限" not in lan.get(f"{A}/sessions/{tok}/brief", params={"style": "cast"}).text
+
+
+def test_a_session_is_written_in_steps_after_the_template_of_its_style(tmp_path):
+    import json
+    import sqlite3
+    import time
+    from fastapi.testclient import TestClient
+    from app import narration
+    from app.main import create_app
+    from conftest import TOKEN
+    asked, broken = [], {"plan": 1}
+
+    def llm(cfg, system, user):
+        asked.append((system, user))
+        if "事前功課" in system:                     # the session cut into stretches; what is not a time is left out
+            return json.dumps({"overview": "三個人的礦坑。", "thread": "下礦坑", "highlights": [{"t": "2026-11-22T12:09:00Z", "what": "小德倒下"}],
+                               "roles": {"小德": "頂在前面"}, "sections": [{"from": "2026-11-22T12:07:30Z", "title": "進礦坑", "kind": "clear", "what": "一路清怪"},
+                                                                          {"from": "昨天", "title": "不算"}, {"from": "2026-11-22T12:01:00Z", "title": "集合", "what": "等人"}]})
+        if "排大綱" in system:
+            if broken["plan"]:                       # an answer that cannot be read is asked for once more
+                broken["plan"] -= 1
+                return "我想想……"
+            return json.dumps({"sections": [
+                {"n": 1, "events": [{"t": "2026-11-22T12:02:00Z", "what": "波波加入"}], "asides": [{"topic": "隊伍的搭配", "say": "德魯伊帶兩個輸出"}]},
+                {"n": 2, "events": [{"t": "2026-11-22T12:09:00Z", "what": "小德倒下"}, {"t": "2026-11-22T11:00:00Z", "what": "太早的事"}],
+                 "asides": [{"topic": "隊伍的搭配", "say": "講過了"}, {"topic": "經驗", "say": "三百點"}]}]})
+        if "校稿" in system:
+            return json.dumps({"fix": [{"n": 1, "text": "波波帶著火球加入隊伍，三個人到齊。", "why": "太短"}], "drop": [],
+                               "add": [{"t": "2026-11-22T12:16:00Z", "aside": True, "text": "這一趟小德拿了三百點經驗，不多不少。"}], "notes": "可以"})
+        if "→ 第 1 段" in user:
+            return json.dumps({"lines": [{"t": "2026-11-22T12:02:00Z", "text": "波波加入。"},
+                                         {"t": "2026-11-22T12:30:00Z", "aside": True, "text": "德魯伊帶著一個獵人一個法師，補血的只有他自己。"}]})
+        return json.dumps({"lines": [{"t": "2026-11-22T12:09:00Z", "text": "小德在礦坑裡倒下，隊友還站著。"}, {"t": "不是時間", "text": "不算"}]})
+    app = create_app(str(tmp_path / "steps.db"), TOKEN, READ_TOKEN, narration_llm=llm)
+    lan, web = TestClient(app, client=("192.168.1.5", 1)), TestClient(app, client=("203.0.113.9", 1))
+    seed(lan)
+    A = "/api/v1/admin/narration"
+    tok = lan.get(A + "/sessions").json()["items"][0]["token"]
+    lan.put(A + "/settings", json={"llm_key": "sk-secret-0123456789", "llm_model": "M"})
+
+    def wait(style="cast"):
+        for _ in range(300):
+            job = lan.get(f"{A}/sessions/{tok}").json()["jobs"].get(f"write|{style}")
+            if job and job["state"] != "running":
+                return job
+            time.sleep(0.02)
+        raise AssertionError("the job never ended")
+
+    assert lan.post(f"{A}/sessions/{tok}/generate", params={"style": "cast", "steps": 1, "from": "sing"}).status_code == 422
+    lan.post(f"{A}/sessions/{tok}/generate", params={"style": "cast", "steps": 1, "from": "write"})
+    assert wait()["state"] == "error" and "排話題" in wait()["message"] and not asked      # nothing to start from yet
+
+    lan.post(f"{A}/sessions/{tok}/generate", params={"style": "cast", "steps": 1})
+    done = wait()
+    assert done["state"] == "done" and "寫好了，4 句（分 2 段，問了模型 6 次；檢查改了 1 句、刪 0 句、補 1 句" in done["message"], done
+    one = lan.get(f"{A}/sessions/{tok}").json()
+    tale, = one["narrations"]
+    assert one["worked"] == ["cast"] and (tale["author"], tale["overview"], tale["template"]) == ("M・分步", "三個人的礦坑。", False)
+    assert [(x["t"][11:16], x.get("aside"), x["text"]) for x in tale["lines"]] == [
+        ("12:02", None, "波波帶著火球加入隊伍，三個人到齊。"), ("12:07", True, "德魯伊帶著一個獵人一個法師，補血的只有他自己。"),   # kept within its stretch
+        ("12:09", None, "小德在礦坑裡倒下，隊友還站著。"), ("12:16", True, "這一趟小德拿了三百點經驗，不多不少。")]
+    work = lan.get(f"{A}/sessions/{tok}/work", params={"style": "cast"}).json()
+    assert [o["step"] for o in work["order"]] == ["understand", "plan", "write", "review"] and set(work["steps"]) == set(o["step"] for o in work["order"])
+    secs = work["steps"]["understand"]["body"]["sections"]
+    assert [(x["n"], x["from"][11:19], x["to"][11:19], x["title"]) for x in secs] == [(1, "12:00:00", "12:07:30", "集合"), (2, "12:07:30", "12:20:00", "進礦坑")]
+    assert sum(x["asides"] for x in secs) == 7
+    plan = work["steps"]["plan"]["body"]
+    assert [[a["topic"] for a in p["asides"]] for p in plan] == [["隊伍的搭配"], ["經驗"]]                 # no topic twice
+    assert [e["t"][11:16] for e in plan[1]["events"]] == ["12:07", "12:09"]                               # a moment outside its stretch is brought into it
+    review = work["steps"]["review"]["body"]
+    assert "第 1 句太短（5 個字）" in review["found"] and any("沒有話" in x for x in review["found"]) and review["notes"] == "可以"
+    systems = [s for s, _ in asked]
+    assert ["事前功課" in systems[0], "排大綱" in systems[1], "排大綱" in systems[2], "寫旁白稿" in systems[3], "校稿" in systems[5]] == [True] * 5
+    second = asked[4][1]                             # the writer of a stretch: its plan, its part of the timeline, what was said before
+    assert "→ 第 2 段" in second and "話題「經驗」：三百點" in second and "## 前一段最後講的" in second and "德魯伊帶著一個獵人" in second
+    assert "小德 倒下" in second and "波波 加入隊伍" not in second.split("## 這一段的時間軸")[1].split("## 整場的數字")[0]
+    assert "## 前面已經講過的話題\n隊伍的搭配" in second and "## 風格：播報" in second and "## 範本" not in second
+
+    # only the check again: the lines as they were written, nothing else asked
+    asked.clear()
+    lan.post(f"{A}/sessions/{tok}/generate", params={"style": "cast", "steps": 1, "from": "review"})
+    assert wait()["state"] == "done" and len(asked) == 1 and "校稿" in asked[0][0] and "1｜2026-11-22T12:02:00Z（20:02:00）｜事件｜波波加入。" in asked[0][1]
+    # another style: the session need not be understood again unless asked to; its plan is its own
+    asked.clear()
+    lan.post(f"{A}/sessions/{tok}/generate", params={"style": "hype", "steps": 1, "from": "plan"})
+    assert wait("hype")["state"] == "done" and not any("事前功課" in s for s, _ in asked)
+    assert sorted(lan.get(f"{A}/sessions/{tok}").json()["worked"]) == ["cast", "hype"]
+
+    # a template: this session's 播報 is what the others are written after; never shown with the session it is, nor outside the back office
+    assert web.put(f"{A}/styles/cast/template", json={"token": tok}).status_code == 404
+    assert lan.put(f"{A}/styles/story/template", json={"token": tok}).status_code == 409             # nothing written in that style
+    made = lan.put(f"{A}/styles/cast/template", json={"token": tok}).json()["template"]
+    assert (made["token"], made["lines"]) == (tok, 4)
+    assert lan.get(f"{A}/sessions/{tok}").json()["narrations"][0]["template"]
+    assert {x["style"]: (x["template"] or {}).get("token") for x in lan.get(A + "/styles").json()["styles"]} == {"cast": tok, "story": None, "hype": None}
+    assert "## 範本" not in lan.get(f"{A}/sessions/{tok}/brief", params={"style": "cast"}).text
+    conn = sqlite3.connect(str(tmp_path / "steps.db"))
+    conn.row_factory = sqlite3.Row
+    shown = narration.example(conn, "cast", {"character_id": "someone", "group_id": "else"})
+    assert "共 4 句，其中閒聊句 2 句" in shown and "- （事件）波波帶著火球加入隊伍，三個人到齊。" in shown and "- （閒聊）這一趟小德拿了三百點經驗" in shown
+    assert narration.example(conn, "story") is None
+    conn.close()
+    assert "## 範本" not in web.get(f"/api/v1/shared/party/{tok}/narration/brief", params={"style": "cast"}).text
+    assert lan.delete(f"{A}/styles/cast/template").json() == {"removed": True} and not lan.get(f"{A}/sessions/{tok}").json()["narrations"][0]["template"]

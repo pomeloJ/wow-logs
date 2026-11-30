@@ -195,16 +195,39 @@ function styleBlock(token, d, st) {
   const tale = d.narrations.find(t => t.style === st.style), jw = d.jobs["write|" + st.style], jv = d.jobs["voice|" + st.style];
   const busy = (jw && jw.state === "running") || (jv && jv.state === "running");
   const msg = el("div", { class: "msg" }), pre = el("pre", { hidden: true }), list = el("div", { class: "lines" });
-  const run = async (path, method, body) => { try { await api(`/sessions/${token}${path}?style=${st.style}`, { method, body: body && JSON.stringify(body) }); openSession(token, true); } catch (e) { say(msg, e.message, "err"); } };
+  const run = async (path, method, body, more = "") => { try { await api(`/sessions/${token}${path}?style=${st.style}${more}`, { method, body: body && JSON.stringify(body) }); openSession(token, true); } catch (e) { say(msg, e.message, "err"); } };
+  const sure = () => !tale || confirm(`重新產生會蓋掉「${st.label}」現在的 ${tale.lines.length} 句（包含手動改過的）。`);
+  const from = el("select", { title: "分步寫稿從哪一步開始；前面的步驟沿用上一次的結果" }, el("option", { value: "understand", text: "從頭：理解→排話題→寫稿→檢查" }));
+  if (d.worked.includes(st.style)) from.append(el("option", { value: "plan", text: "從排話題開始" }), el("option", { value: "write", text: "從寫稿開始" }), el("option", { value: "review", text: "只重做檢查" }));
+  const model = async on => { try { await api(`/styles/${st.style}/template`, on ? { method: "PUT", body: JSON.stringify({ token }) } : { method: "DELETE" }); STYLES = (await api("/styles").then(r => r.json())).styles; openSession(token, true); } catch (e) { say(msg, e.message, "err"); } };
+  const steps = el("div", { hidden: true });
+  const showSteps = async () => {
+    if (!steps.hidden) { steps.hidden = true; return; }
+    try {
+      const w = await api(`/sessions/${token}/work?style=${st.style}`).then(r => r.json());
+      const text = (k, b) => k === "understand" ? [`概況：${b.overview}`, `主線：${b.thread}`, "看點：", ...b.highlights.map(h => `  ${local(h.t)} ${h.what}`), "角色：", ...Object.entries(b.roles).map(([n, v]) => `  ${n}：${v}`), "分段：", ...b.sections.map(x => `  第 ${x.n} 段 ${local(x.from)}–${local(x.to)}【${x.title}】${x.what}（閒聊 ${x.asides} 句）`)].join("\n")
+        : k === "plan" ? b.map(x => [`第 ${x.n} 段`, ...x.events.map(e => `  事件 ${local(e.t)}${e.by ? "–" + local(e.by) : ""}：${e.what}`), ...x.asides.map(a => `  閒聊「${a.topic}」：${a.say}`)].join("\n")).join("\n")
+        : k === "write" ? b.map((l, i) => `${i + 1}｜${local(l.t)}｜${l.aside ? "閒聊" : "事件"}｜${l.text}`).join("\n")
+        : [`評語：${b.notes || "（沒有）"}`, "程式先看到的問題：", ...(b.found.length ? b.found.map(x => "  " + x) : ["  （沒有）"]), "改寫：", ...b.fix.map(x => `  第 ${x.n} 句 → ${x.text}（${x.why || ""}）`), `刪掉：${b.drop.join("、") || "（沒有）"}`, "補上：", ...b.add.map(x => `  ${x.t} ${x.text}`), "檢查之後還剩的問題（要人看）：", ...(b.left.length ? b.left.map(x => "  " + x) : ["  （沒有）"])].join("\n");
+      steps.replaceChildren(...w.order.map(o => { const got = w.steps[o.step]; const p = el("pre", { hidden: true }); if (got) { try { p.textContent = text(o.step, got.body); } catch (e) { p.textContent = JSON.stringify(got.body, null, 1); } }
+        return el("div", {}, el("button", { class: "mini", style: "margin-top:8px", disabled: !got, text: got ? `${o.name}・${local(got.updated_at, true)}` : `${o.name}・還沒做`, onclick: () => { p.hidden = !p.hidden; } }), p); }));
+      steps.hidden = false;
+    } catch (e) { say(msg, e.message, "err"); }
+  };
   const top = el("div", { class: "top" }, el("h3", { text: st.label }), st.enabled ? null : el("span", { class: "badge", text: "已關閉" }),
     tale ? el("span", { class: "badge on", text: `${tale.lines.length} 句・${tale.lines.filter(l => l.audio).length} 句有語音` }) : el("span", { class: "badge", text: "還沒有旁白稿" }),
     tale ? el("span", { class: "muted small", text: `${tale.author || ""} ${local(tale.updated_at, true)}` }) : null, el("span", { class: "grow" }),
-    el("button", { class: "main", disabled: busy, text: tale ? "重新產生旁白稿" : "產生旁白稿", onclick: () => { if (!tale || confirm(`重新產生會蓋掉「${st.label}」現在的 ${tale.lines.length} 句（包含手動改過的）。`)) run("/generate", "POST"); } }),
+    tale && tale.template ? el("span", { class: "badge ok", text: "★ 這個風格的範本" }) : null,
+    from, el("button", { class: "main", disabled: busy, title: "先讀懂整場、排好話題，再一段一段寫，最後對照資料檢查。會問模型十次上下", text: "分步寫稿", onclick: () => { if (sure()) run("/generate", "POST", null, "&steps=1&from=" + from.value); } }),
+    el("button", { disabled: busy, title: "把整場資料一次交給模型，一次寫完（問一次）", text: "快寫", onclick: () => { if (sure()) run("/generate", "POST"); } }),
     tale ? el("button", { disabled: busy, text: "產生語音", onclick: () => run("/voice", "POST") }) : null,
     el("button", { class: "mini", text: "看給模型的資料", onclick: async () => { if (!pre.hidden) { pre.hidden = true; return; } try { pre.textContent = await api(`/sessions/${token}/brief?style=${st.style}`).then(r => r.text()); pre.hidden = false; } catch (e) { say(msg, e.message, "err"); } } }),
+    d.worked.includes(st.style) ? el("button", { class: "mini", text: "看每一步的結果", onclick: showSteps }) : null,
+    tale ? el("button", { class: "mini", title: "之後別的場次用這個風格寫稿時，會把這一場的句子給模型當口氣的示範", text: tale.template ? "取消範本" : "設為範本", onclick: () => model(!tale.template) }) : null,
     tale ? el("button", { class: "mini danger", disabled: busy, text: "刪除", onclick: () => { if (confirm(`刪掉「${st.label}」的旁白稿？`)) run("/lines", "DELETE"); } }) : null);
+  const like = st.template && !(tale && tale.template) ? el("p", { class: "note", text: st.template.gone ? "這個風格的範本那一場已經不在了，寫稿時不會帶範本。" : `寫稿時會照範本的口氣：${st.template.zone_name || "某一場"}・${local(st.template.started_at, true)}（${st.template.lines} 句）` }) : null;
   for (const [j, word] of [[jw, "寫稿"], [jv, "語音"]]) if (j) say(msg, `${word}：${j.state === "running" ? "進行中，" : ""}${j.message}`, j.state === "error" ? "err" : j.state === "done" ? "ok" : "");
-  const block = el("div", { class: "style" }, top, msg, pre);
+  const block = el("div", { class: "style" }, top, like, msg, pre, steps);
   if (tale) {
     if (tale.overview) block.append(el("p", { class: "note", text: "概況：" + tale.overview }));
     const row = l => {
@@ -290,6 +313,8 @@ async function loadStyles() {
       el("label", { text: "代號" }), el("div", { class: "rowx" }, el("b", { text: st.style }), builtin ? el("span", { class: "badge", text: "內建" }) : null),
       el("label", { text: "名稱" }), label, el("label", { text: "提詞" }), prompt,
       el("label", { text: "語音的語氣" }), el("div", {}, el("div", { class: "rowx" }, delivery, stab), el("p", { class: "note", text: "給 ElevenLabs v3／v4 用：左邊這句英文指示會放在每一句前面（方括號），右邊是這種風格的穩定度（低＝起伏大，空白＝照設定）。其他語音來源不受影響。" })),
+      el("label", { text: "範本" }), el("div", { class: "small" }, st.template && !st.template.gone ? document.createTextNode(`${st.template.zone_name || "某一場"}・${local(st.template.started_at, true)}（${st.template.lines} 句）：別的場次寫稿時照它的口氣。`) : document.createTextNode(st.template ? "範本那一場已經不在了。" : "還沒有。到「場次」打開一場寫得好的，在這個風格按「設為範本」。"),
+        st.template ? el("button", { class: "mini", style: "margin-left:8px", text: "取消範本", onclick: async () => { try { await api(`/styles/${st.style}/template`, { method: "DELETE" }); loadStyles(); } catch (e) { say(msg, e.message, "err"); } } }) : null),
       el("label", { text: "順序" }), el("div", { class: "rowx" }, pos, el("label", { class: "small" }, on, document.createTextNode(" 開啟（回放和產生時看得到）"))),
       el("label"), el("div", { class: "rowx" },
         el("button", { class: "main", text: "儲存", onclick: async () => { try { await api("/styles/" + st.style, { method: "PUT", body: JSON.stringify({ label: label.value, prompt: prompt.value, enabled: on.checked, position: +pos.value || 0, delivery: delivery.value, stability: stab.value === "" ? null : +stab.value }) }); say(msg, "已儲存", "ok"); } catch (e) { say(msg, e.message, "err"); } } }),
