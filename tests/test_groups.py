@@ -551,7 +551,7 @@ def test_a_session_is_told_in_lines_someone_writes_from_its_brief(client):
     tok = client.get("/api/v1/groups?character_id=c1", headers=READ).json()["items"][0]["token"]
     base = f"/api/v1/shared/party/{tok}/narration"
     none = client.get(base).json()                                                           # none yet: the replay plays without
-    assert none["styles"] == [] and [x["label"] for x in none["available"]] == ["旁白", "播報", "熱血"]
+    assert none["styles"] == [] and [x["label"] for x in none["available"]] == ["播報", "旁白", "熱血"]
     ms = lambda minutes, sec=0: int((T0 + timedelta(minutes=minutes, seconds=sec)).timestamp() * 1000)   # noqa: E731
     row = lambda pos, ts, way, who, enemy, spell, kind, amount, over=None, guid=None: (            # noqa: E731
         [pos, ts, way, who, 0, "x", enemy, None, 0, spell, 1, kind, amount, None, over] + [None] * 12 + [guid] + [None] * 6)
@@ -735,7 +735,7 @@ def test_the_owner_writes_and_speaks_narrations_from_the_back_office(tmp_path):
 
     # styles and rules: the owner's own words reach the brief
     got = lan.get(A + "/styles").json()
-    assert [x["style"] for x in got["styles"]] == ["story", "cast", "hype"] and not got["rules_changed"]
+    assert [x["style"] for x in got["styles"]] == ["cast", "story", "hype"] and not got["rules_changed"]
     assert lan.put(A + "/styles/Bad Key", json={"label": "x", "prompt": "y"}).status_code == 422
     assert lan.put(A + "/styles/bedtime", json={"label": "睡前故事", "prompt": "輕聲細語。", "position": 9}).status_code == 200
     assert lan.put(A + "/styles/cast", json={"label": "播報", "prompt": "改過的播報提詞。", "enabled": False, "position": 1}).status_code == 200
@@ -817,3 +817,58 @@ def test_a_voice_that_takes_direction_is_told_how_each_style_is_spoken(tmp_path)
     lan.put(A + "/settings", json={"eleven_model": "eleven_v4_turbo"})
     assert lan.post(A + "/test/voice", json={"text": "試聽", "voice": "V9", "style": "hype"}).content == "ID3[Shouting with excitement, high energy] 試聽".encode()
     assert spoken[-1][:3] == ("eleven_v4_turbo", "V9", "0.3")
+
+
+def test_asides_fill_the_silence_and_the_game_itself_is_background_to_every_session(tmp_path):
+    import sqlite3
+    from fastapi.testclient import TestClient
+    from app.main import create_app
+    from app import narration
+    from conftest import TOKEN
+    # a server from before: its 播報 as it was then, never changed by the owner, becomes the one of now and comes first
+    old = sqlite3.connect(str(tmp_path / "a.db"))
+    old.executescript(narration.SCHEMA)
+    old.execute("INSERT INTO narration_styles (style, label, prompt, position) VALUES ('cast', '播報', ?, 1)", (narration.BEFORE["cast"][0][1],))
+    old.execute("INSERT INTO narration_styles (style, label, prompt, position, updated_at) VALUES ('story', '旁白', '我改過的', 0, '2026-11-29T00:00:00Z')")
+    old.commit()
+    old.close()
+    fetched = []
+
+    def wiki(site, title):
+        fetched.append(title)
+        return {"title": title, "url": "https://warcraft.wiki.gg/wiki/x", "revision": 7, "revised_at": "2026-11-20T00:00:00Z",
+                "text": "Forever is set in the first year of World of Warcraft. Level cap at 60, indefinitely."}
+    app = create_app(str(tmp_path / "a.db"), TOKEN, READ_TOKEN, lore_fetch=wiki)
+    lan, web = TestClient(app, client=("192.168.1.5", 1)), TestClient(app, client=("8.8.8.8", 1))
+    seed(lan)
+    A = "/api/v1/admin/narration"
+    ways = lan.get(A + "/styles").json()["styles"]
+    assert [x["style"] for x in ways] == ["cast", "story", "hype"] and "麥克風不會空著" in ways[0]["prompt"] and ways[1]["prompt"] == "我改過的"
+    tok = lan.get(A + "/sessions").json()["items"][0]["token"]
+
+    # an aside is kept as one, and has no `by`: the replay finds it a place
+    lines = [{"t": "2026-11-22T12:03:00Z", "by": "2026-11-22T12:04:00Z", "text": "波波一發火球。"},
+             {"t": "2026-11-22T12:05:00Z", "by": "2026-11-22T12:08:00Z", "text": "順帶一提，這個版本的等級上限是六十。", "aside": True},
+             {"t": "2026-11-22T12:09:00Z", "text": "小德倒下。", "aside": False}]
+    assert lan.put(f"{A}/sessions/{tok}/lines", params={"style": "cast"}, json={"lines": lines}).json() == {"lines": 3}
+    kept = web.get(f"/api/v1/shared/party/{tok}/narration").json()["styles"][0]
+    assert kept["style"] == "cast" and [(x.get("aside"), "by" in x) for x in kept["lines"]] == [(None, True), (True, False), (None, False)]
+
+    # the back office keeps the background: only on the owner's network; a page fetched, a note written about the game itself
+    assert web.get(A + "/lore").status_code == 404
+    empty = lan.get(A + "/lore").json()
+    assert (empty["notes"], empty["pages"], empty["game"]) == ([], [], "魔獸世界：永恆") and "獵人" in empty["classes"]
+    page = lan.post(A + "/lore/fetch", json={"title": "World of Warcraft: Forever", "about": ["魔獸世界：永恆"]}).json()
+    assert not page["cached"] and fetched == ["World of Warcraft: Forever"] and lan.get(f"{A}/lore/pages/{page['id']}").json()["text"].startswith("Forever is set")
+    note = lan.put(A + "/lore/notes", json={"title": "等級上限", "text": "《永恆》的等級上限固定在六十級。", "about": ["魔獸世界：永恆"],
+                                            "sources": [f"page:{page['id']}"]}).json()
+    assert note["status"] == "draft" and note["written_by"] == "後台"
+    brief = lan.get(f"{A}/sessions/{tok}/brief", params={"style": "cast"}).text
+    assert "## 風格：播報" in brief and '"aside": true' in brief and "句閒聊句" in brief
+    assert "〔魔獸世界：永恆〕等級上限：《永恆》的等級上限固定在六十級。（草稿，還沒確認）" in brief and "來源原文（Warcraft Wiki「World of Warcraft: Forever」" in brief
+    assert lan.post(f"{A}/lore/notes/{note['id']}/confirm").json()["status"] == "confirmed"
+    brief = lan.get(f"{A}/sessions/{tok}/brief", params={"style": "cast"}).text
+    assert "等級上限：《永恆》的等級上限固定在六十級。\n" in brief and "來源原文（" not in brief          # confirmed: said as fact, the page no longer needed
+    assert [n["status"] for n in lan.get(A + "/lore").json()["notes"]] == ["confirmed"] and len(lan.get(A + "/lore").json()["pages"]) == 1
+    assert lan.delete(f"{A}/lore/notes/{note['id']}").json() == {"removed": True} and lan.delete(f"{A}/lore/pages/{page['id']}").json() == {"removed": True}
+    assert "## 背景" not in lan.get(f"{A}/sessions/{tok}/brief", params={"style": "cast"}).text or "等級上限" not in lan.get(f"{A}/sessions/{tok}/brief", params={"style": "cast"}).text

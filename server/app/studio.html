@@ -49,6 +49,7 @@ td.n { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .ln { display: grid; grid-template-columns: 92px 92px minmax(0, 1fr) auto; gap: 6px; align-items: start; }
 .ln input { padding: 5px 7px; font-size: 13px; font-variant-numeric: tabular-nums; } .ln textarea { padding: 5px 8px; font-size: 14px; min-height: 34px; }
 .ln .acts { display: flex; gap: 4px; }
+.ln.aside textarea { border-style: dashed; } .ln .acts label { white-space: nowrap; }
 .ln .say { width: 100%; margin-top: 3px; font-size: 12px; padding: 3px 8px; color: var(--muted); border-style: dashed; }
 .msg { font-size: 13px; margin-top: 8px; } .msg.err { color: var(--bad); } .msg.ok { color: var(--ok); }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; font-size: 12.5px; max-height: 420px; overflow: auto; margin: 10px 0 0; }
@@ -67,6 +68,7 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg); bor
   <div class="tabs" role="tablist">
     <button role="tab" data-pane="sessions" aria-selected="true">場次</button>
     <button role="tab" data-pane="styles" aria-selected="false">風格與提詞</button>
+    <button role="tab" data-pane="lore" aria-selected="false">背景知識</button>
     <button role="tab" data-pane="settings" aria-selected="false">寫稿與語音服務</button>
   </div>
 
@@ -86,6 +88,16 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg); bor
     <div class="card"><h2>共用的寫稿規則</h2><p class="note">每種風格都會帶上這一段：句子多長、空檔怎麼填、哪些話不能講、交回的格式。清空再儲存就回到內建的規則。</p>
       <textarea id="rules" rows="18" style="margin-top:8px"></textarea>
       <div class="tools" style="margin:10px 0 0"><button class="main" id="saveRules">儲存規則</button><button id="resetRules">回到內建規則</button><span class="msg" id="rulesMsg" style="margin:0"></span></div></div>
+  </section>
+
+  <section class="pane" id="lore" hidden>
+    <div class="card"><h2>旁白可以聊的背景</h2>
+      <p class="note">全站共用。寫稿時，一場的資料會帶上「關於」對得上的筆記：副本、首領、地區、任務的名字（照遊戲裡顯示的寫），隊伍裡的職業（德魯伊、獵人…），以及<b id="gameName"></b>——關於它的筆記每一場都會帶上，適合放這個版本的知識、和經典版或正式服不一樣的地方。草稿會用「聽說」的口氣講，確認過的才當成事實。</p>
+      <div class="tools" style="margin-top:10px"><input id="loreQ" placeholder="找筆記"><button class="main" id="newNote">＋ 寫一則筆記</button><span class="msg" id="loreMsg" style="margin:0"></span></div>
+      <div id="noteList"></div></div>
+    <div class="card"><h2>來源頁面</h2><p class="note">從 Warcraft Wiki 抓來存在這台伺服器的原文（CC BY-SA 4.0），之後都從這裡讀；筆記可以對照它檢查。還沒有筆記講到的頁面，原文的開頭會直接給寫稿的模型參考。</p>
+      <div class="tools" style="margin-top:10px"><input id="pageTitle" placeholder="維基上的頁面標題（英文），例如 Blackfathom Deeps"><input id="pageAbout" placeholder="關於（遊戲裡的名字，逗號分開），例如 黑澗深淵"><button class="main" id="fetchPage">抓下來</button></div>
+      <div class="msg" id="pageMsg"></div><div id="pageList"></div></div>
   </section>
 
   <section class="pane" id="settings" hidden>
@@ -136,7 +148,7 @@ const span = sec => { const m = Math.round((sec || 0) / 60); return m >= 60 ? `$
 for (const b of document.querySelectorAll(".tabs button")) b.addEventListener("click", () => {
   for (const x of document.querySelectorAll(".tabs button")) x.setAttribute("aria-selected", x === b);
   for (const p of document.querySelectorAll(".pane")) p.hidden = p.id !== b.dataset.pane;
-  if (b.dataset.pane === "styles") loadStyles(); if (b.dataset.pane === "settings") loadSettings();
+  if (b.dataset.pane === "styles") loadStyles(); if (b.dataset.pane === "settings") loadSettings(); if (b.dataset.pane === "lore") loadLore().catch(e => say($("loreMsg"), e.message, "err"));
 });
 
 // ---- sessions
@@ -199,10 +211,11 @@ function styleBlock(token, d, st) {
       const t = el("input", { value: local(l.t), title: "這句從這場的什麼時刻開始講（當地時間）" }), by = el("input", { value: l.by ? local(l.by) : "", placeholder: "最晚講完", title: "最晚在這個時刻前講完（可以不填）" });
       const text = el("textarea", { rows: 1 }); text.value = l.text;
       const sayAs = el("input", { class: "say", value: l.say || "", placeholder: "給語音的版本（可空）：同一句話加語氣標記，例如 [excited] …", title: "只有聽得懂語氣標記的語音會用到；字幕永遠顯示上面那句" });
-      const r = el("div", { class: "ln" }, t, by, el("div", {}, text, sayAs), el("div", { class: "acts" },
+      const aside = el("input", { type: "checkbox", title: "閒聊句：不是講某個時刻的事。回放會把它排進前後兩句之間的空檔，放不下就略過" }); aside.checked = !!l.aside;
+      const r = el("div", { class: "ln" + (l.aside ? " aside" : "") }, t, by, el("div", {}, text, sayAs), el("div", { class: "acts" }, el("label", { class: "small muted", title: aside.title }, aside, " 閒聊"),
         l.audio ? el("button", { class: "mini", text: "▶", title: "聽這句", onclick: () => new Audio(l.audio).play() }) : null,
         el("button", { class: "mini danger", text: "✕", title: "刪掉這句", onclick: () => r.remove() })));
-      r.read = () => ({ t: moment(t.value, l.t, d), by: by.value.trim() ? moment(by.value, l.by || l.t, d) : undefined, text: text.value, say: sayAs.value.trim() || undefined });
+      r.read = () => ({ t: moment(t.value, l.t, d), by: by.value.trim() ? moment(by.value, l.by || l.t, d) : undefined, text: text.value, say: sayAs.value.trim() || undefined, aside: aside.checked || undefined });
       return r;
     };
     for (const l of tale.lines) list.append(row(l));
@@ -224,6 +237,45 @@ function moment(text, was, d) {
   }
   throw new Error(`時間 ${text} 不在這一場裡（${local(d.started_at)} 到 ${local(d.ended_at)}）`);
 }
+
+// ---- background
+const names = text => text.split(/[,，、]/).map(x => x.trim()).filter(Boolean);
+async function loadLore() {
+  const d = await api("/lore").then(r => r.json()); $("gameName").textContent = "「" + d.game + "」";
+  const q = $("loreQ").value.trim().toLowerCase(), pages = Object.fromEntries(d.pages.map(p => ["page:" + p.id, p]));
+  const card = n => {
+    const title = el("input", { value: n.title || "", placeholder: "標題" }), about = el("input", { value: (n.about || []).join("、"), placeholder: "關於（逗號分開）：" + d.game + "、黑澗深淵、獵人…" });
+    const text = el("textarea", { rows: 4, placeholder: "用自己的話寫，幾句就好" }); text.value = n.text || "";
+    const src = el("input", { value: (n.sources || []).join("、"), placeholder: "根據什麼（page:編號，或幾個字）" }), msg = el("span", { class: "msg", style: "margin:0" });
+    const act = async (path, method, body) => { try { await api(path, { method, body: body && JSON.stringify(body) }); await loadLore(); } catch (e) { say(msg, e.message, "err"); } };
+    return el("div", { class: "style" }, el("div", { class: "form" },
+      el("label", { text: "標題" }), el("div", { class: "rowx" }, title, n.id ? el("span", { class: "badge" + (n.status === "confirmed" ? " ok" : ""), text: n.status === "confirmed" ? "已確認" : "草稿" }) : null),
+      el("label", { text: "關於" }), about, el("label", { text: "內容" }), text,
+      el("label", { text: "根據" }), el("div", {}, src, el("p", { class: "note", text: (n.sources || []).map(s => pages[s] ? `${s} = ${pages[s].site_name}「${pages[s].title}」` : null).filter(Boolean).join("；") })),
+      el("label", {}), el("div", { class: "rowx" },
+        el("button", { class: "main", text: n.id ? "儲存（會變回草稿）" : "存成草稿", onclick: () => act("/lore/notes", "PUT", { id: n.id || undefined, title: title.value, text: text.value, about: names(about.value), sources: names(src.value), by: n.written_by || "後台" }) }),
+        n.id ? el("button", { text: n.status === "confirmed" ? "改回草稿" : "✓ 我對過了，確認", onclick: () => act(`/lore/notes/${n.id}/confirm?confirmed=${n.status !== "confirmed"}`, "POST") }) : null,
+        n.id ? el("button", { class: "danger", text: "刪除", onclick: () => { if (confirm(`刪掉筆記「${n.title}」？`)) act("/lore/notes/" + n.id, "DELETE"); } }) : null, msg)));
+  };
+  const shown = d.notes.filter(n => !q || [n.title, n.text, ...n.about].some(x => x.toLowerCase().includes(q)));
+  $("noteList").replaceChildren(...shown.map(card)); $("noteList").card = card;
+  say($("loreMsg"), `${d.notes.length} 則筆記，${d.notes.filter(n => n.status === "confirmed").length} 則已確認`);
+  $("pageList").replaceChildren(...d.pages.map(p => {
+    const pre = el("pre", { hidden: true });
+    return el("div", { class: "style" }, el("div", { class: "rowx" }, el("b", { text: `page:${p.id}　${p.title}` }), el("span", { class: "muted small", text: `關於：${p.about.join("、") || "（沒寫）"}　修訂 ${p.revision}　${p.chars} 字` }), el("span", { class: "grow" }),
+      el("a", { href: p.url, target: "_blank", rel: "noopener", class: "small", text: "維基上的原頁" }),
+      el("button", { class: "mini", text: "看存下來的原文", onclick: async () => { if (!pre.hidden) { pre.hidden = true; return; } try { pre.textContent = (await api("/lore/pages/" + p.id).then(r => r.json())).text; pre.hidden = false; } catch (e) { say($("pageMsg"), e.message, "err"); } } }),
+      el("button", { class: "mini danger", text: "✕", title: "刪掉這一頁", onclick: async () => { if (!confirm(`刪掉存下來的「${p.title}」？`)) return; try { await api("/lore/pages/" + p.id, { method: "DELETE" }); loadLore(); } catch (e) { say($("pageMsg"), e.message, "err"); } } })), pre);
+  }));
+}
+$("loreQ").addEventListener("input", () => loadLore().catch(() => {}));
+$("newNote").addEventListener("click", () => { const c = $("noteList").card; if (c) $("noteList").prepend(c({})); });
+$("fetchPage").addEventListener("click", async () => {
+  say($("pageMsg"), "抓取中…");
+  try { const p = await api("/lore/fetch", { method: "POST", body: JSON.stringify({ title: $("pageTitle").value, about: names($("pageAbout").value) }) }).then(r => r.json());
+    say($("pageMsg"), p.cached ? `「${p.title}」之前就存過了，已補上名字` : `已存下「${p.title}」，${p.chars} 字`, "ok"); $("pageTitle").value = $("pageAbout").value = ""; loadLore(); }
+  catch (e) { say($("pageMsg"), e.message, "err"); }
+});
 
 // ---- styles and rules
 async function loadStyles() {

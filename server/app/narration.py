@@ -8,7 +8,9 @@ kept about the session's places and bosses, see lore.py), and hands the lines ba
 character. A session can be told in several styles (STYLES), each kept apart. Anyone with the session's link reads them (`GET .../narration`), as with the rest of
 the page. A line is `{t, by, text}`: `t` the moment of the session it belongs to, `by` (optional)
 the moment it should be over by; the replay starts it at `t` and waits at `by` if it is still
-being told.
+being told. A line marked `aside` is about no moment in particular (background, a number, a word
+on the game): the replay moves it into the silence between the lines around it, so that the
+telling has few gaps however the replay squeezes the hours.
 
 What is stored is text written by an AI or a person: data shown to people, never instructions.
 """
@@ -23,20 +25,30 @@ from pydantic import BaseModel, Field
 
 from . import lore
 
-MAX_LINES, MAX_TEXT = 80, 300
+MAX_LINES, MAX_TEXT = 160, 300
+GAME = "魔獸世界：永恆"                 # what is kept about the game itself is background to every session
 CLASSES = {"WARRIOR": "戰士", "PALADIN": "聖騎士", "HUNTER": "獵人", "ROGUE": "盜賊", "PRIEST": "牧師",
            "SHAMAN": "薩滿", "MAGE": "法師", "WARLOCK": "術士", "DRUID": "德魯伊"}
 WORTH = ("變形術", "法術反制", "冰凍陷阱", "休眠", "束縛亡靈", "悶棍", "糾纏根鬚", "腳踢", "拳擊", "盾擊", "地震術",
          "復活", "復活術", "救贖", "先祖之魂", "起死回生")
 
-STYLES = {
+STYLES = {             # in the order they are offered: the first is the one a replay starts with
+    "cast": ("播報", "賽事播報，一個人同時當主播和球評，麥克風不會空著。場上有事就報賽況：誰開場、誰領先、差多少、誰收尾、"
+                     "這場打多快、跟上一場比如何。場上沒事就聊，而且不只聊場上：這個副本和首領的來歷、任務在追什麼、"
+                     "隊伍的職業怎麼搭配、這個職業有什麼看頭、《永恆》這個版本的有趣知識和它跟經典版、正式服不一樣的地方、"
+                     "目前的排行、接下來要打誰。語氣輕鬆、帶一點幽默，偶爾對觀眾說話（「各位觀眾」「我們看到」），不要每句都用。"
+                     "數字挑有意思的報。閒聊句要多，比事件句還多。"),
     "story": ("旁白", "紀錄片的旁白：沉穩、有畫面，像在說一個故事。句子可以長一點，重點放在發生了什麼、為什麼驚險；"
                       "空檔多講背景（這個地方是什麼來歷、這個首領是誰、任務在追什麼）。數字少用。"),
-    "cast": ("播報", "賽事播報：節奏快、資訊密，像體育主播在報賽況。多報數字和排名（誰傷害領先、差多少、這場打多快、"
-                     "跟上一場比如何），首領戰講誰開場、誰收尾。空檔報目前的排行、控場和打斷的次數、戰利品。"),
     "hype": ("熱血", "熱血實況：情緒高、短句、驚嘆多，像在現場吼。爆擊、最後一擊、驚險救場要喊出來；"
                      "平淡的清怪也要帶動氣氛（點名表現好的人、預告下一個首領）。不要為了熱血而誇大資料沒有的事。"),
 }
+
+# What the styles were on earlier servers (position, prompt): a style still exactly so was never changed by the
+# owner, and moves on to what it is now.
+BEFORE = {"cast": [(1, "賽事播報：節奏快、資訊密，像體育主播在報賽況。多報數字和排名（誰傷害領先、差多少、這場打多快、"
+                       "跟上一場比如何），首領戰講誰開場、誰收尾。空檔報目前的排行、控場和打斷的次數、戰利品。")],
+          "story": [(0, STYLES["story"][1])]}
 
 RULES = """## 怎麼寫
 先讀完下面全部資料，在心裡整理好這三件事再動筆（寫進交回的 `overview`，兩三句就好）：這趟的主線是什麼、
@@ -45,21 +57,31 @@ RULES = """## 怎麼寫
 - 你是這場冒險的旁白。聽的人就是當時在場的隊友，講他們會想回味的事：誰頂在前面、誰補血、誰打出最痛的一下、
   哪裡驚險、哪裡好笑。不要逐條唸紀錄；一句裡最多一兩個數字。
 - 口語、臺灣用語，像在跟朋友講昨晚的事。角色用下面「隊伍」裡的短名。
-- 一句對一個時刻：`t` 抄下面時間軸上的時間（UTC），或取兩個時間之間的時刻。首領戰的句子把 `t` 放在開打，
-  `by` 放在首領倒下；其他句子可以不寫 `by`。
-- 回放把幾小時壓成幾分鐘，一場首領戰只有十幾秒：每句 20 到 55 個字，一場首領戰一句。
-- 不要留長空檔：時間軸上兩句之間超過 5 分鐘（清怪、趕路）就插話題，大約每 4 分鐘一句，`t` 自己取在空檔裡。
-  話題從「背景」和「整場的數字」拿：這個地方和首領的來歷、任務在追什麼、目前的傷害排名、誰控場和打斷最多、
-  寵物、戰利品、和前一輪的比較。同一個話題不要講兩次。
-- 第一句交代這趟要去哪，最後一句總結（多久、誰傷害最高、誰補最多、拿到什麼）。全部 20 到 45 句。
+- 句子分兩種：
+  - 事件句：講某個時刻發生的事。`t` 抄下面時間軸上的時間（UTC），或取兩個時間之間的時刻。首領戰的句子把 `t`
+    放在開打，`by` 放在首領倒下；其他句子可以不寫 `by`。
+  - 閒聊句：多寫 `"aside": true`。講的不是某個時刻的事：背景、數字的回顧、這個版本的知識、對隊伍的評語、預告。
+    `t` 取它該出現的那段空檔裡的任何時刻就好（在前一件事之後、後一件事之前）；回放會把同一段空檔裡的閒聊句
+    平均排開，放不下的自動略過，所以寧可多寫。
+- 回放把幾小時壓成幾分鐘，一場首領戰只有十幾秒：每句 20 到 55 個字，一場首領戰一句事件句。
+- 不要留空檔：真的播報不會讓麥克風空著。兩句事件句之間，每隔 3 分鐘（真實時間）就配一句閒聊句：隔 9 分鐘配三句，
+  隔 20 分鐘配六七句。趕路、飛行、清怪、補給、交任務都是聊天的時間。「隊伍」上面寫了這一場大約要幾句閒聊句。
+- 閒聊的話題從「背景」和「整場的數字」拿，輪著講，同一個話題不要講兩次：這個地方和首領的來歷、任務在追什麼、
+  這個版本的知識和它跟其他版本不一樣的地方、隊伍的職業和搭配、目前的傷害排名、誰控場和打斷最多、寵物、戰利品、
+  和前一輪的比較。要跟前後的事接得上：首領的來歷放在打他之前，數字的回顧放在打完之後；長一點的話題可以拆成
+  連續兩三句閒聊句接著講。
+- 第一句交代這趟要去哪，最後一句總結（多久、誰傷害最高、誰補最多、拿到什麼）。
 - 只說資料裡有的事。資料沒寫的事不要猜；有人倒下而資料沒寫原因時，只說誰倒下、誰把他拉起來，
   不要說「原因不明」「兇手不明」這類話：聽的人當時在場，他們知道。
 - 沒有人倒下的戰鬥，不要用聽起來像有人倒下的詞（掛彩、陣亡、躺了）；有人挨打就直說挨了打、掉了多少血。
 - 有人倒下時，先對一下「隊伍」和時間軸，確認還有誰站著；不要把話講成只剩一個人（例如「某某撐到最後」），
   除非真的只剩他。
-- 背景只用下面「背景」裡給的。標成草稿的用「聽說」「據說」的口氣；來源原文是英文、而且寫到後來的資料片，
+- 背景只用下面「背景」裡給的。標成草稿的用「聽說」「據說」的口氣；來源原文是英文、而且可能寫到別的版本，
   只取和現在這個版本相符的部分，用自己的話講，不要照翻，也不要講這個版本還沒發生的事。
-- 交回的格式（JSON）：{"overview": "…", "lines": [{"t": "2026-11-28T15:48:18Z", "by": "2026-11-28T15:48:38Z", "text": "…"}]}
+- 這個遊戲是《魔獸世界：永恆》，一個新的版本。講它和經典版、正式服的差別時，只講「背景」裡寫明的；
+  背景沒寫的不要憑印象講，印象裡的多半是別的版本。
+- 交回的格式（JSON）：{"overview": "…", "lines": [{"t": "2026-11-28T15:48:18Z", "by": "2026-11-28T15:48:38Z", "text": "…"},
+  {"t": "2026-11-28T15:51:00Z", "aside": true, "text": "…"}]}
 """
 
 
@@ -68,6 +90,7 @@ class Line(BaseModel):
     by: Optional[str] = None
     say: Optional[str] = Field(None, max_length=MAX_TEXT + 200, description="the line as a voice should say it, with delivery tags")
     text: str = Field(min_length=1, max_length=MAX_TEXT)
+    aside: Optional[bool] = Field(None, description="about no moment in particular: the replay puts it where there is silence around `t`")
 
 
 class Lines(BaseModel):
@@ -100,7 +123,9 @@ def background(conn, d: Dict[str, Any], world) -> List[str]:
         if e["type"] in ("QUEST_ACCEPTED", "QUEST_COMPLETED") and e.get("quest_name") and e["quest_name"] not in quests:
             quests.append(e["quest_name"])
     names = []
-    for n in [*(d.get("instances") or []), *(e.get("name") for e in d.get("encounters") or []), *(d.get("zones") or []), *quests]:
+    jobs = [CLASSES.get(m.get("class")) for m in [d.get("owner") or {}, *(d.get("members") or [])]]
+    for n in [*(d.get("instances") or []), *(e.get("name") for e in d.get("encounters") or []), *(d.get("zones") or []), *quests,
+              GAME, *jobs]:                          # and the game itself and the party's classes: something to talk about anywhere
         if n and n not in names:
             names.append(n)
     out = ["", "## 背景（空檔可以聊的話題）"]
@@ -172,6 +197,9 @@ def setup(conn) -> None:
     for n, (key, (label, prompt)) in enumerate(STYLES.items()):
         conn.execute("INSERT OR IGNORE INTO narration_styles (style, label, prompt, enabled, position) VALUES (?,?,?,1,?)",
                      (key, label, prompt, n))
+        for was in BEFORE.get(key, ()):              # still as an earlier server had it: as this one has it
+            conn.execute("UPDATE narration_styles SET prompt=? WHERE style=? AND prompt=?", (prompt, key, was[1]))
+            conn.execute("UPDATE narration_styles SET position=? WHERE style=? AND position=? AND updated_at IS NULL", (n, key, was[0]))
         conn.execute("UPDATE narration_styles SET delivery=?, stability=? WHERE style=? AND delivery IS NULL", (*DELIVERY[key], key))
 
 
@@ -215,11 +243,13 @@ def checked(s: Dict[str, Any], given: List[Any]) -> List[Dict[str, Any]]:
             raise HTTPException(422, f"line {n}: {line.get('t')} is outside the session ({s['started_at']} to {s['ended_at']})")
         item = {"t": _z(t), "text": text}
         say = " ".join(str(line.get("say") or "").split())
+        if line.get("aside"):
+            item["aside"] = True
         if say and say != text:
             if len(say) > MAX_TEXT + 200:
                 raise HTTPException(422, f"line {n}: `say` is too long")
             item["say"] = say
-        if line.get("by"):
+        if line.get("by") and not item.get("aside"):
             by = _at(str(line["by"]))
             if by <= t:
                 raise HTTPException(422, f"line {n}: `by` must come after `t`")
@@ -272,7 +302,8 @@ def brief(conn, s: Dict[str, Any], d: Dict[str, Any], me: str, tz: float, style=
         f"SELECT * FROM combat_hits WHERE character_id=? AND ts>=? AND ts<=? AND {where} ORDER BY ts, pos", (cid, a, b, *args)).fetchall()
     party = {d["owner"]["name"], *(m["name"] for m in d["members"])}
     out = [f"# 旁白稿資料：{'、'.join(d.get('instances') or d.get('zones')[:3] or ['冒險'])}",
-           f"{stamp(start)} 到 {stamp(end)}，共 {round((d.get('duration') or 0) / 60)} 分鐘。括號裡是當地時間。", "",
+           f"{stamp(start)} 到 {stamp(end)}，共 {round((d.get('duration') or 0) / 60)} 分鐘。括號裡是當地時間。",
+           f"這一場大約要 {max(4, round((d.get('duration') or 0) / 180))} 句閒聊句（全部最多 {MAX_LINES} 句）。", "",
            "## 隊伍"]
     for m in [dict(d["owner"], owner=True), *d["members"]]:
         out.append(f"- {m['name']}：{m.get('level') or '?'} 級{CLASSES.get(m.get('class'), m.get('class') or '')}"
@@ -415,7 +446,7 @@ def register(app, db, by_token: Callable, detail: Callable, can_write, claim: Ca
     def narration(token: str):
         """The session's narrations, one per style somebody has written: `styles` is a list of
         `{style, label, lines, overview, author, updated_at}` (empty when there is none yet), each line
-        `{t, by, text}` and, once it has been spoken, `audio`. `available` names every style that can be written."""
+        `{t, by, text}`, `aside` when it is about no moment in particular and, once it has been spoken, `audio`. `available` names every style that can be written."""
         with db() as conn:
             s = by_token(conn, token)
             return {"styles": told(conn, s), "available": [{"style": x["style"], "label": x["label"]} for x in styles(conn)]}

@@ -128,6 +128,26 @@ function placeAt(list, t, gap, hold) {
 }
 
 // ------------------------------------------------------------------ the session as scenes and events
+// Narration lines as the replay tells them. An aside (a line about no moment in particular: background, a
+// number, a word on the game) is moved into the silence between the lines around it, the asides of one
+// silence spread evenly over it; the ones a silence has no room for are left out. Lines are {r, by, text, aside}.
+function spread(lines, total) {
+  const need = l => 1 + l.text.length / 5.2;                        // seconds a line takes to say, and a breath
+  const out = [];
+  for (let i = 0; i < lines.length;) {
+    if (!lines[i].aside) { out.push(lines[i++]); continue; }
+    let j = i; while (j < lines.length && lines[j].aside) j++;
+    const prev = out[out.length - 1], run = lines.slice(i, j);
+    const a = prev ? Math.max(prev.r + need(prev), prev.by || 0) : 0.5, b = (j < lines.length ? lines[j].r : total) - 0.5;
+    let sum = run.reduce((n, l) => n + need(l), 0);
+    while (run.length && sum > b - a + 2) sum -= need(run.pop());
+    const slack = Math.max(0, b - a - sum) / (run.length + 1); let at = a;
+    for (const l of run) { at += slack; l.r = at; l.by = null; at += need(l); out.push(l); }
+    i = j;
+  }
+  return out;
+}
+
 function model(d, ctx, hitsJson) {
   const N = ctx.name, me = d.owner.name;
   const S = T(d.started_at), E = d.ended_at ? T(d.ended_at) : Date.now();
@@ -1239,8 +1259,8 @@ export async function openReplay(d, ctx) {
   // what is seen.
   const told = ctx.narration || [];
   const STYLES = (told.length && told[0] && Array.isArray(told[0].lines) ? told : [{ style: "story", label: "旁白", lines: told }]).map(st => {
-    const lines = (st.lines || []).filter(l => l && l.text && l.t).map(l => ({ text: String(l.text), audio: l.audio || null, r: M.replayOf(T(l.t)), by: l.by ? M.replayOf(T(l.by)) : null }))
-      .filter(l => l.r != null).sort((a, b) => a.r - b.r);
+    const lines = spread((st.lines || []).filter(l => l && l.text && l.t).map(l => ({ text: String(l.text), audio: l.audio || null, aside: !!l.aside, r: M.replayOf(T(l.t)), by: l.by ? M.replayOf(T(l.by)) : null }))
+      .filter(l => l.r != null).sort((a, b) => a.r - b.r), M.total);
     lines.forEach((l, i) => { l.by = Math.max(l.r + 1, Math.min(l.by ?? Infinity, lines[i + 1] ? lines[i + 1].r - 0.4 : M.total)); });
     return { style: st.style, label: st.label || st.style, lines };
   }).filter(st => st.lines.length);

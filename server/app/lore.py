@@ -117,7 +117,8 @@ def about(conn, names: List[str]) -> Dict[str, List[Dict[str, Any]]]:
     return {"notes": notes, "pages": pages}
 
 
-def register(app, db, can_read, can_write, owner_only, fetch: Optional[Callable] = None) -> None:
+def register(app, db, can_read, can_write, owner_only, fetch: Optional[Callable] = None) -> Dict[str, Callable]:
+    """The routes; and the same deeds handed back, for the owner's back office (studio.py) to do without a token."""
     fetch = fetch or wiki_fetch
     with db() as conn:
         conn.executescript(SCHEMA)
@@ -212,7 +213,7 @@ def register(app, db, can_read, can_write, owner_only, fetch: Optional[Callable]
                 raise HTTPException(404, "no such note")
             nid = body.id or secrets.token_urlsafe(6)
             vals = (body.title.strip(), body.text.strip(), json.dumps(names, ensure_ascii=False),
-                    json.dumps(body.sources, ensure_ascii=False), body.by or (old["written_by"] if old else None))
+                    json.dumps(body.sources, ensure_ascii=False), body.by or (old["written_by"] if old else writer))
             if old:
                 conn.execute("UPDATE lore_notes SET title=?, text=?, about=?, sources=?, written_by=?, status='draft', confirmed_at=NULL, "
                              "version=version+1, updated_at=? WHERE id=?", (*vals, now, nid))
@@ -235,3 +236,6 @@ def register(app, db, can_read, can_write, owner_only, fetch: Optional[Callable]
     def drop_note(note_id: str):
         with db() as conn:
             return {"removed": bool(conn.execute("DELETE FROM lore_notes WHERE id=?", (note_id,)).rowcount)}
+
+    return {"pages": pages, "page": page, "fetch": fetch_page, "drop_page": drop_page, "notes": notes, "write": write_note,
+            "confirm": confirm, "drop_note": drop_note}

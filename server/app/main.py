@@ -993,11 +993,11 @@ def create_app(
     shots = shots_api.register(app, db, can_read, can_write, claim,
                                os.path.join(os.path.dirname(os.path.abspath(db_path)), "shots"))
     from . import lore
-    lore.register(app, db, can_read, can_write, owner_only, lore_fetch)       # 背景知識, shared by the whole server
+    kept = lore.register(app, db, can_read, can_write, owner_only, lore_fetch)       # 背景知識, shared by the whole server
     told = groups.register(app, db, can_read, activity, maps_dir, world, shots, can_write, claim)
     from . import studio                 # 旁白後台 (BETA): the owner writes and speaks narrations from /admin/narration
     studio.register(app, db, told, world, os.path.join(os.path.dirname(os.path.abspath(db_path)), "narration-audio"),
-                    narration_llm, narration_tts)
+                    narration_llm, narration_tts, kept)
     navigate.register(app, db, world, can_read, maps_dir)
     from . import items
     items.register(app, db, can_read, world)

@@ -30,7 +30,7 @@ from fastapi import Depends, HTTPException, Query
 from fastapi.responses import FileResponse, PlainTextResponse, Response
 from pydantic import BaseModel, Field
 
-from . import narration
+from . import lore, narration
 from .admin import local_only
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -174,8 +174,9 @@ def parse(answer: str) -> Dict[str, Any]:
 
 
 def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Optional[Callable] = None,
-             tts: Optional[Callable] = None) -> None:
-    """`groups`: the session helpers of groups.py (sessions, brief, by_token, detail)."""
+             tts: Optional[Callable] = None, kept: Optional[Dict[str, Callable]] = None) -> None:
+    """`groups`: the session helpers of groups.py (sessions, brief, by_token, detail); `kept`: the deeds of
+    lore.py (the background shared by the whole server), done from here as the owner."""
     llm, tts = llm or chat, tts or speak
     only = [Depends(local_only)]
     by_token, detail = groups["by_token"], groups["detail"]
@@ -401,6 +402,38 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
         with db() as conn:
             conn.execute("INSERT OR REPLACE INTO narration_settings VALUES ('rules', ?)", (body.rules.strip() or None,))
         return {"success": True}
+
+    # ------------------------------------------------------------------ background: what every narration may talk about
+    if kept:
+        @app.get("/api/v1/admin/narration/lore", include_in_schema=False, dependencies=only)
+        def lore_all():
+            """Every note and every kept source page (without its text), and the name notes about the game itself go under."""
+            return {"notes": kept["notes"](None, None, None, 500)["items"], "pages": kept["pages"](None, None, 500)["items"],
+                    "game": narration.GAME, "classes": list(narration.CLASSES.values())}
+
+        @app.get("/api/v1/admin/narration/lore/pages/{page_id}", include_in_schema=False, dependencies=only)
+        def lore_page(page_id: int):
+            return kept["page"](page_id)
+
+        @app.post("/api/v1/admin/narration/lore/fetch", include_in_schema=False, dependencies=only)
+        def lore_fetch(body: lore.FetchIn):
+            return kept["fetch"](body, "後台")
+
+        @app.put("/api/v1/admin/narration/lore/notes", include_in_schema=False, dependencies=only)
+        def lore_write(body: lore.NoteIn):
+            return kept["write"](body, "後台")
+
+        @app.post("/api/v1/admin/narration/lore/notes/{note_id}/confirm", include_in_schema=False, dependencies=only)
+        def lore_confirm(note_id: str, confirmed: bool = True):
+            return kept["confirm"](note_id, confirmed)
+
+        @app.delete("/api/v1/admin/narration/lore/notes/{note_id}", include_in_schema=False, dependencies=only)
+        def lore_drop_note(note_id: str):
+            return kept["drop_note"](note_id)
+
+        @app.delete("/api/v1/admin/narration/lore/pages/{page_id}", include_in_schema=False, dependencies=only)
+        def lore_drop_page(page_id: int):
+            return kept["drop_page"](page_id)
 
     # ------------------------------------------------------------------ the services
     def shown(cfg: Dict[str, str]) -> Dict[str, Any]:
