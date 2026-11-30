@@ -36,7 +36,7 @@ ALWAYS = {
     f"{P}/maps", f"{P}/maps/{{map_id}}/image", f"{P}/voice/mcp",
     f"{P}/world/sources", f"{P}/world/maps", f"{P}/world/quests", f"{P}/world/quests/{{quest_id}}", f"{P}/world/npcs",
     f"{P}/world/npcs/{{npc_id}}", f"{P}/world/names", f"{P}/world/items", f"{P}/world/items/{{item_id}}",
-    f"{P}/world/spawns", f"{P}/world/nearby", f"{P}/world/map",
+    f"{P}/world/spawns", f"{P}/world/nearby", f"{P}/world/map", f"{P}/world/map/marked",
     f"{P}/lore/pages", f"{P}/lore/pages/{{page_id}}", f"{P}/lore/notes",      # about the game, not about a player
 }
 ROUTES = {

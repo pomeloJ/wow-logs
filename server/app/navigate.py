@@ -272,6 +272,7 @@ def register(app, db, world, can_read, maps_dir: str) -> Geometry:
             "parent": {"map_id": parent, "name": map_name(parent)} if parent else None, "continent": cont,
             "instance_id": m.get("instance_id"), "area_id": m.get("area_id"),
             "image": image_info(mid),
+            "marked": f"/api/v1/world/map/marked?map_id={mid}&marker=x,y (the picture with marks drawn on it, see there)",
             "coordinates": {
                 "system": "x, y in percent of this map's picture: (0,0) top-left, (100,100) bottom-right; "
                           "pixel = (x / 100 * width, y / 100 * height). The game shows the same numbers.",
@@ -311,6 +312,156 @@ def register(app, db, world, can_read, maps_dir: str) -> Geometry:
         if map_id not in geo.maps() and not image_info(map_id)["available"]:
             raise HTTPException(404, "unknown map")
         return describe(map_id)
+
+    # ---------------------------------------------------------------- marks on a map
+    KINDS = ("dot", "circle", "arrow", "facing", "text")
+
+    def parse_marker(s: str) -> Dict[str, Any]:
+        from PIL import ImageColor
+        parts = [p.strip() for p in s.split(",", 3)]
+        try:
+            x, y = float(parts[0]), float(parts[1])
+        except (IndexError, ValueError):
+            raise HTTPException(400, f"marker {s!r}: start with x,y in percent, e.g. 56.3,40.5")
+        if not (0 <= x <= 100 and 0 <= y <= 100):
+            raise HTTPException(400, f"marker {s!r}: x and y are percent, 0 to 100")
+        style = (parts[2] if len(parts) > 2 else "") or "dot"
+        style, _, color = style.replace("/", "#").partition("#")
+        kind, _, angle = style.lower().partition(":")
+        if kind not in KINDS:
+            raise HTTPException(400, f"marker {s!r}: the kind is one of {', '.join(KINDS)}")
+        try:
+            deg = float(angle) % 360 if angle else (135.0 if kind == "arrow" else None)
+            rgb = ImageColor.getrgb("#" + color if color and all(c in "0123456789abcdefABCDEF" for c in color)
+                                    else color or "#ff3b30")
+        except ValueError:
+            raise HTTPException(400, f"marker {s!r}: an angle is degrees and a colour /rrggbb or a name")
+        if kind == "facing" and deg is None:
+            raise HTTPException(400, f"marker {s!r}: facing needs its direction, e.g. facing:90")
+        label = parts[3] if len(parts) > 3 else ""
+        if kind == "text" and not label:
+            raise HTTPException(400, f"marker {s!r}: text needs the words, e.g. 56.3,40.5,text,集合點")
+        return {"x": x, "y": y, "kind": kind, "angle": deg, "color": rgb[:3], "label": label[:60]}
+
+    @app.get("/api/v1/world/map/marked", dependencies=[Depends(can_read)])
+    def marked_map(map_id: int,
+                   marker: List[str] = Query([], description="repeatable. `x,y[,kind[/color][,label]]`, x and y in "
+                                             "percent of the map (as the game shows them). kind: `dot` (the default), "
+                                             "`circle`, `arrow` (an arrow pointing at the spot; `arrow:180` arriving "
+                                             "heading south, default 135 from the upper left), `facing:deg` (a dot with "
+                                             "an arrow leaving it, degrees clockwise from north), `text` (only the label). "
+                                             "Colour after a slash, `/ff0000` or `/yellow` (or `%23ff0000`: a bare # "
+                                             "ends a URL), default red. The label is the rest of the string and may "
+                                             "hold commas or Chinese. e.g. `56.3,40.5`, "
+                                             "`56.3,40.5,arrow/ffd60a,鐵爐堡入口`, `30,62,facing:90/00a2ff,我`"),
+                   npc_id: List[int] = Query([], description="repeatable: a dot with the name at each place on this "
+                                             "map where the world data has the NPC"),
+                   object_id: List[int] = Query([], description="repeatable: the same for a game object"),
+                   crop: bool = Query(False, description="cut the picture down to the marks (enlarged) instead of the "
+                                      "whole map"),
+                   format: str = Query("jpeg", pattern="^(jpeg|png)$")):
+        """The map's own picture with marks drawn on it by the server, so the positions are exact: give the
+        points in percent and nothing has to be redrawn or guessed. Answers the picture itself (`image/jpeg` or
+        `image/png`). The pixel each mark landed on, in the full map picture, is in the header `X-Marker-Pixels`
+        (`x,y;x,y;...`, in the order the marks were given, NPCs and objects after them), the picture's size in
+        `X-Map-Size`, and with `crop` the part kept in `X-Crop-Box` (left,top,right,bottom). A pixel is
+        `x / 100 * width, y / 100 * height`: on Wetlands (1437, 1002 x 668) the point 56.3, 40.5 is 564, 271.
+        No route is planned: for a way between two places use `/world/route/image`."""
+        try:
+            from PIL import Image, ImageDraw
+        except ImportError:
+            raise HTTPException(503, "drawing needs Pillow on the server")
+        from .knowledge import _font
+        marks = [parse_marker(s) for s in marker]
+        if npc_id or object_id:
+            if not world.available():
+                raise HTTPException(503, "the world database is not loaded: npc_id and object_id need it")
+            with world.conn() as c:
+                for kind, ids in (("npc", npc_id), ("object", object_id)):
+                    for eid in ids[:10]:
+                        found = [s for s in spots(c, kind, eid, kind) if s["map_id"] == map_id][:30]
+                        if not found:
+                            raise HTTPException(404, f"the world data has no place for {kind} {eid} on map {map_id}")
+                        marks += [{"x": s["x"], "y": s["y"], "kind": "dot", "angle": None, "color": (255, 214, 10),
+                                   "label": s["name"] or f"{kind} {eid}"} for s in found]
+        if not marks:
+            raise HTTPException(400, "give at least one marker, npc_id or object_id")
+        if len(marks) > 60:
+            raise HTTPException(400, "at most 60 marks")
+        path = os.path.join(maps_dir, f"{map_id}.jpg")
+        if not os.path.isfile(path):
+            raise HTTPException(404, f"no background picture for map {map_id}")
+        with Image.open(path) as pic:
+            img = pic.convert("RGB")
+        W, H = img.size
+        for m in marks:
+            m["px"], m["py"] = m["x"] / 100 * W, m["y"] / 100 * H
+        box = (0, 0, W, H)
+        k = max(W, H) / 1000                     # marks keep their size on any picture
+        if crop:
+            xs, ys = [m["px"] for m in marks], [m["py"] for m in marks]
+            pad = max(60 * k, (max(xs) - min(xs)) * 0.25, (max(ys) - min(ys)) * 0.25)
+            box = (max(0, int(min(xs) - pad)), max(0, int(min(ys) - pad)),
+                   min(W, int(max(xs) + pad + 0.999)), min(H, int(max(ys) + pad + 0.999)))
+            grow = min(4.0, max(1.0, 1000 / max(1, box[2] - box[0])))
+            img = img.crop(box).resize((int((box[2] - box[0]) * grow), int((box[3] - box[1]) * grow)), Image.LANCZOS)
+            k = max(k, max(img.size) / 1000)
+        else:
+            grow = 1.0
+        at = lambda m: ((m["px"] - box[0]) * grow, (m["py"] - box[1]) * grow)   # noqa: E731
+        d = ImageDraw.Draw(img)
+        font = _font(max(13, 16 * k))
+        black, white = (0, 0, 0), (255, 255, 255)
+
+        def arrow(tail, tip, color, width):
+            d.line((tail, tip), fill=black, width=int(width + 4))
+            d.line((tail, tip), fill=color, width=int(width))
+            ang = math.atan2(tip[1] - tail[1], tip[0] - tail[0])
+            head = 14 * k
+            wing = [(tip[0] - head * math.cos(ang - s), tip[1] - head * math.sin(ang - s)) for s in (0.45, -0.45)]
+            d.polygon([tip] + wing, fill=color, outline=black)
+        for m in marks:
+            x, y = at(m)
+            c = m["color"]
+            r = 7 * k
+            if m["kind"] == "dot":
+                d.ellipse((x - r - 2, y - r - 2, x + r + 2, y + r + 2), fill=black)
+                d.ellipse((x - r, y - r, x + r, y + r), fill=c, outline=white, width=max(1, int(2 * k)))
+            elif m["kind"] == "circle":
+                r = 18 * k
+                d.ellipse((x - r, y - r, x + r, y + r), outline=black, width=int(7 * k))
+                d.ellipse((x - r, y - r, x + r, y + r), outline=c, width=int(4 * k))
+            elif m["kind"] == "arrow":              # arrives at the spot heading `angle`
+                rad = math.radians(m["angle"])
+                tail = (x - 70 * k * math.sin(rad), y + 70 * k * math.cos(rad))
+                arrow(tail, (x, y), c, 4 * k)
+            elif m["kind"] == "facing":             # leaves the spot heading `angle`
+                rad = math.radians(m["angle"])
+                arrow((x, y), (x + 34 * k * math.sin(rad), y - 34 * k * math.cos(rad)), c, 4 * k)
+                d.ellipse((x - r, y - r, x + r, y + r), fill=c, outline=white, width=max(1, int(2 * k)))
+            if m["label"]:
+                if m["kind"] == "text":
+                    d.text((x, y), m["label"], font=font, fill=c, anchor="mm", stroke_width=3, stroke_fill=black)
+                    continue
+                gap = (20 if m["kind"] == "circle" else 11) * k
+                if m["kind"] == "arrow":            # by the arrow's tail, out of the spot's way
+                    rad = math.radians(m["angle"])
+                    x, y = x - 70 * k * math.sin(rad), y + 70 * k * math.cos(rad)
+                    gap = 6 * k
+                w = d.textlength(m["label"], font=font)
+                left = x + gap + w > img.width - 4
+                d.text((x - gap if left else x + gap, y), m["label"], font=font, fill=white,
+                       anchor="rm" if left else "lm", stroke_width=3, stroke_fill=black)
+        out = io.BytesIO()
+        if format == "png":
+            img.save(out, "PNG", optimize=True)
+        else:
+            img.save(out, "JPEG", quality=90)
+        headers = {"Cache-Control": "no-store", "X-Map-Size": f"{W},{H}",
+                   "X-Marker-Pixels": ";".join(f"{round(m['px'])},{round(m['py'])}" for m in marks)}
+        if crop:
+            headers["X-Crop-Box"] = ",".join(str(v) for v in box)
+        return Response(out.getvalue(), media_type=f"image/{format}", headers=headers)
 
     # ---------------------------------------------------------------- routes
     def latest_position(cid: str) -> Optional[Dict[str, Any]]:

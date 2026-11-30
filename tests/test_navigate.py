@@ -160,3 +160,35 @@ def test_addon_map_rects_fill_maps_missing_from_the_tables(nav):
 def test_limited_sharing_token_without_location_cannot_route(nav):
     from app.main import create_app  # noqa: F401
     assert "/api/v1/world/route" in __import__("app.sections", fromlist=["ROUTES"]).ROUTES
+
+
+def test_marks_are_drawn_on_the_map_where_the_percent_says(nav):
+    from PIL import Image
+    nav.put("/api/v1/maps/1437/image?name=Wetlands", headers=AUTH, content=jpeg(1002, 668))
+    r = nav.get("/api/v1/world/map/marked?map_id=1437&marker=56.3,40.5", headers=READ)
+    assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
+    assert r.headers["x-marker-pixels"] == "564,271" and r.headers["x-map-size"] == "1002,668"
+    img = Image.open(io.BytesIO(r.content)).convert("RGB")
+    assert img.size == (1002, 668)
+    red, g, b = img.getpixel((564, 271))
+    assert red > 180 and g < 120 and b < 120              # the red dot sits on the pixel
+    assert img.getpixel((100, 100))[1] > 70              # the map elsewhere left as it was
+    # every kind, colours, a label with commas and Chinese, png
+    q = ("&marker=10,10,circle%2300ff00&marker=20,20,arrow:90,入口,北邊&marker=30,30,facing:180/ffd60a,我"
+         "&marker=40,40,text/white,集合點&format=png")
+    r = nav.get("/api/v1/world/map/marked?map_id=1437" + q, headers=READ)
+    assert r.status_code == 200 and r.headers["content-type"] == "image/png"
+    assert r.headers["x-marker-pixels"] == "100,67;200,134;301,200;401,267"
+    # an NPC by its places on the map, cropped to the marks
+    nav.put("/api/v1/maps/1436/image?name=Westfall", headers=AUTH, content=jpeg())
+    r = nav.get("/api/v1/world/map/marked?map_id=1436&npc_id=547&crop=true", headers=READ)
+    assert r.status_code == 200 and r.headers["x-marker-pixels"].startswith("315,214;")
+    left, top, right, bottom = map(int, r.headers["x-crop-box"].split(","))
+    assert 0 <= left < 315 < right <= 600 and 0 <= top < 214 < bottom <= 400
+    # mistakes are told
+    for bad in ("marker=abc", "marker=120,5", "marker=5,5,star", "marker=5,5,text", "marker=5,5,facing", ""):
+        assert nav.get("/api/v1/world/map/marked?map_id=1437&" + bad, headers=READ).status_code == 400, bad
+    assert nav.get("/api/v1/world/map/marked?map_id=1429&marker=5,5", headers=READ).status_code == 404
+    assert nav.get("/api/v1/world/map/marked?map_id=1436&npc_id=999999", headers=READ).status_code == 404
+    assert nav.get("/api/v1/world/map/marked?map_id=1437&marker=5,5").status_code in (401, 403)
+    assert "/api/v1/world/map/marked" in nav.get("/openapi.json").json()["paths"]

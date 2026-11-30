@@ -148,6 +148,13 @@ limited token ever shows chat messages. `GET /api/v1/token` says what a token is
   pixels and to yards), `/world/route` (a suggested way from the character to a point, an NPC, an object
   or a quest, with distance and time) and `/world/route/image` (the same drawn on the map). There is no
   terrain data: a route is never verified passable, and legs nobody has walked are straight guesses
+* marking places on a map without planning a way: `/world/map/marked?map_id=1437&marker=56.3,40.5,arrow,入口`
+  draws dots, circles, arrows, facing arrows, NPC names and text on the map's own picture at the exact percent
+  positions (`npc_id` marks where an NPC stands); the pixel of each mark comes back in `X-Marker-Pixels`
+* pictures for a model to look at: `/maps/{id}/image`, `/world/map/marked`, `/world/route/image` and the
+  screenshot images answer the picture's bytes (`image/jpeg` or `image/png`), not JSON. An MCP tool should hand
+  them on as image content (`{"type": "image", "data": <base64 of the bytes>, "mimeType": <the Content-Type>}`):
+  a URL or a flag such as `image_included` in text lets the model see nothing
 * the AI's own notebook, kept across conversations: search `/knowledge` before adding, read
   `/knowledge/{id}`, add with POST `/knowledge`, correct with PATCH (send the `version` read), archive
   instead of deleting; pictures under `/images` (POST `/images/from-screenshot` keeps a screenshot,
