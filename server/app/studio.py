@@ -35,7 +35,10 @@ from .admin import local_only
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULTS = {"llm_base": "https://api.poe.com/v1", "llm_model": "", "tts_provider": "browser",
-            "edge_voice": "zh-TW-HsiaoChenNeural", "eleven_voice": "", "eleven_model": "eleven_multilingual_v2"}
+            "edge_voice": "zh-TW-HsiaoChenNeural", "eleven_voice": "", "eleven_model": "eleven_v4_turbo",
+            "eleven_stability": "0.5", "eleven_similarity": "0.75", "eleven_language": "zh", "voice_tags": "0"}
+TAGGED = ("eleven_v3", "eleven_v4")              # the ElevenLabs models that take delivery tags in the text
+ELEVEN = "https://api.elevenlabs.io"
 SECRETS = ("llm_key", "eleven_key")
 EDGE_VOICES = [{"id": "zh-TW-HsiaoChenNeural", "name": "曉臻（女）"}, {"id": "zh-TW-YunJheNeural", "name": "雲哲（男）"},
                {"id": "zh-TW-HsiaoYuNeural", "name": "曉雨（女）"}]
@@ -56,6 +59,10 @@ class SettingsIn(BaseModel):
     eleven_key: Optional[str] = Field(None, max_length=400)
     eleven_voice: Optional[str] = Field(None, max_length=80)
     eleven_model: Optional[str] = Field(None, max_length=80)
+    eleven_stability: Optional[float] = Field(None, ge=0, le=1)
+    eleven_similarity: Optional[float] = Field(None, ge=0, le=1)
+    eleven_language: Optional[str] = Field(None, max_length=8)
+    voice_tags: Optional[bool] = None
 
 
 class StyleIn(BaseModel):
@@ -63,6 +70,8 @@ class StyleIn(BaseModel):
     prompt: str = Field(min_length=1, max_length=4000)
     enabled: bool = True
     position: int = 0
+    delivery: Optional[str] = Field(None, max_length=200, description="a direction put before every line for a voice that takes one")
+    stability: Optional[float] = Field(None, ge=0, le=1, description="how steady the voice stays in this style; none: the setting's")
 
 
 class RulesIn(BaseModel):
@@ -75,7 +84,35 @@ class LinesIn(BaseModel):
 
 
 class SampleIn(BaseModel):
-    text: str = Field("晚上十一點，五個人在旅店集合，目的地只有一個。", min_length=1, max_length=200)
+    text: str = Field("晚上十一點，五個人在旅店集合，目的地只有一個。", min_length=1, max_length=300)
+    voice: Optional[str] = Field(None, max_length=80, description="an ElevenLabs voice to try instead of the chosen one")
+    style: Optional[str] = Field(None, description="speak it the way this narration style is spoken")
+
+
+class AddVoiceIn(BaseModel):
+    owner: str = Field(min_length=1, max_length=120)
+    voice: str = Field(min_length=1, max_length=80)
+    name: str = Field(min_length=1, max_length=80)
+
+
+def tagged(cfg: Dict[str, str]) -> bool:
+    return cfg["tts_provider"] == "elevenlabs" and cfg["eleven_model"].startswith(TAGGED)
+
+
+def said(cfg: Dict[str, str], style: Optional[Dict[str, Any]], line: Dict[str, Any]) -> str:
+    """What the voice is given for a line: the line itself, or, for a voice that takes direction, the
+    style's direction and the line as it was marked for speaking."""
+    if not tagged(cfg):
+        return line["text"]
+    lead = ((style or {}).get("delivery") or "").strip()
+    return (lead + " " if lead else "") + (line.get("say") or line["text"])
+
+
+def tuned(cfg: Dict[str, str], style: Optional[Dict[str, Any]]) -> Dict[str, str]:
+    """The settings with this style's own steadiness, when it has one."""
+    if style and style.get("stability") is not None:
+        return {**cfg, "eleven_stability": str(style["stability"])}
+    return cfg
 
 
 def chat(cfg: Dict[str, str], system: str, user: str) -> str:
@@ -109,9 +146,13 @@ def speak(cfg: Dict[str, str], text: str) -> bytes:
         return data
     if cfg["tts_provider"] == "elevenlabs":
         import httpx
-        r = httpx.post(f"https://api.elevenlabs.io/v1/text-to-speech/{cfg['eleven_voice']}", timeout=120,
-                       params={"output_format": "mp3_44100_128"}, headers={"xi-api-key": cfg["eleven_key"]},
-                       json={"text": text, "model_id": cfg["eleven_model"]})
+        body: Dict[str, Any] = {"text": text, "model_id": cfg["eleven_model"],
+                                "voice_settings": {"stability": float(cfg["eleven_stability"] or 0.5),
+                                                   "similarity_boost": float(cfg["eleven_similarity"] or 0.75)}}
+        if cfg.get("eleven_language") and not cfg["eleven_model"].startswith("eleven_multilingual_v2"):
+            body["language_code"] = cfg["eleven_language"]
+        r = httpx.post(f"{ELEVEN}/v1/text-to-speech/{cfg['eleven_voice']}", timeout=120,
+                       params={"output_format": "mp3_44100_128"}, headers={"xi-api-key": cfg["eleven_key"]}, json=body)
         if r.status_code != 200:
             raise RuntimeError(f"ElevenLabs 回了 {r.status_code}：{r.text[:300]}")
         return r.content
@@ -146,7 +187,9 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
         return {k: narration.setting(conn, k, DEFAULTS.get(k, "")) or "" for k in (*DEFAULTS, *SECRETS)}
 
     def voice_tag(cfg: Dict[str, str]) -> Optional[str]:
-        return {"edge": f"edge|{cfg['edge_voice']}", "elevenlabs": f"elevenlabs|{cfg['eleven_voice']}|{cfg['eleven_model']}"}.get(cfg["tts_provider"])
+        return {"edge": f"edge|{cfg['edge_voice']}",
+                "elevenlabs": f"elevenlabs|{cfg['eleven_voice']}|{cfg['eleven_model']}|{cfg['eleven_stability']}|{cfg['eleven_similarity']}|{cfg['eleven_language']}",
+                }.get(cfg["tts_provider"])
 
     def place(s: Dict[str, Any]) -> str:
         return os.path.join(folder, hashlib.sha256(f"{s['character_id']}|{s['group_id']}".encode()).hexdigest()[:24])
@@ -155,11 +198,13 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
         tag = voice_tag(cfg)
         return hashlib.sha1(f"{tag}|{text}".encode()).hexdigest()[:20] + ".mp3" if tag else None
 
-    def voiced(cfg: Dict[str, str], s: Dict[str, Any], token: str, lines: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """The lines, each pointing at its spoken file when there is one in the voice now chosen."""
+    def voiced(cfg: Dict[str, str], s: Dict[str, Any], token: str, lines: List[Dict[str, Any]],
+               style: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
+        """The lines, each pointing at its spoken file when there is one in the voice now chosen
+        (and, for a voice that takes direction, said the way this style is said now)."""
         for line in lines:
             line.pop("audio", None)
-            name = name_of(cfg, line["text"])
+            name = name_of(tuned(cfg, style), said(cfg, style, line))
             if name and os.path.isfile(os.path.join(place(s), name)):
                 line["audio"] = f"/api/v1/shared/party/{token}/narration/audio/{name}"
         return lines
@@ -190,10 +235,10 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
         return FileResponse(os.path.join(HERE, "studio.html"), media_type="text/html", headers={"Cache-Control": "no-store"})
 
     def summary(conn, cfg: Dict[str, str], s: Dict[str, Any], row: Dict[str, Any]) -> Dict[str, Any]:
-        tales = narration.told(conn, s, True)
+        tales, ways = narration.told(conn, s, True), {x["style"]: x for x in narration.styles(conn, True)}
         return {**row, "character_id": s["character_id"],
                 "told": [{"style": t["style"], "label": t["label"], "lines": len(t["lines"]), "author": t["author"], "updated_at": t["updated_at"],
-                          "spoken": sum(1 for x in voiced(cfg, s, row["token"], t["lines"]) if x.get("audio"))} for t in tales]}
+                          "spoken": sum(1 for x in voiced(cfg, s, row["token"], t["lines"], ways.get(t["style"])) if x.get("audio"))} for t in tales]}
 
     @app.get("/api/v1/admin/narration/sessions", include_in_schema=False, dependencies=only)
     def sessions(limit: int = Query(200, ge=1, le=1000)):
@@ -213,9 +258,9 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
             s = by_token(conn, token)
             cfg = config(conn)
             d = detail(conn, s)
-            tales = narration.told(conn, s, True)
+            tales, ways = narration.told(conn, s, True), {x["style"]: x for x in narration.styles(conn, True)}
             for t in tales:
-                voiced(cfg, s, token, t["lines"])
+                voiced(cfg, s, token, t["lines"], ways.get(t["style"]))
         return {"token": token, "started_at": s["started_at"], "ended_at": s["ended_at"],
                 "owner": d["owner"], "members": d["members"], "zones": d["zones"], "instances": d["instances"],
                 "encounters": [{"name": e.get("name"), "success": e.get("success"), "timestamp": e.get("timestamp")} for e in d.get("encounters") or []],
@@ -255,11 +300,11 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
         """Keep lines edited by hand (replacing that style's)."""
         with db() as conn:
             s = by_token(conn, token)
-            narration.style_of(conn, style)
+            way = narration.style_of(conn, style)
             lines = narration.checked(s, body.lines)
             old = conn.execute("SELECT overview FROM group_narrations WHERE character_id=? AND group_id=? AND style=?",
                                (s["character_id"], s["group_id"], style)).fetchone()
-            narration.keep(conn, s, style, voiced(config(conn), s, token, lines),
+            narration.keep(conn, s, style, voiced(config(conn), s, token, lines, way),
                            body.overview if body.overview is not None else (old["overview"] if old else None), "後台")
         return {"lines": len(lines)}
 
@@ -277,6 +322,7 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
         with db() as conn:
             s = by_token(conn, token)
             cfg = config(conn)
+            way = narration.style_of(conn, style)
             tale = next((t for t in narration.told(conn, s, True) if t["style"] == style), None)
         if not tale:
             raise HTTPException(404, "這個風格還沒有旁白稿")
@@ -290,10 +336,11 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
             os.makedirs(place(s), exist_ok=True)
             made = 0
             for n, line in enumerate(tale["lines"], 1):
-                path = os.path.join(place(s), name_of(cfg, line["text"]))
+                text = said(cfg, way, line)
+                path = os.path.join(place(s), name_of(tuned(cfg, way), text))
                 if not os.path.isfile(path):
                     job(key, message=f"第 {n}／{len(tale['lines'])} 句")
-                    data = tts(cfg, line["text"])
+                    data = tts(tuned(cfg, way), text)
                     with open(path + ".part", "wb") as f:
                         f.write(data)
                     os.replace(path + ".part", path)
@@ -301,7 +348,7 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
             with db() as conn:                       # the lines as they are now, should they have been edited meanwhile
                 now_ = next((t for t in narration.told(conn, s, True) if t["style"] == style), None)
                 if now_:
-                    narration.keep(conn, s, style, voiced(cfg, s, token, now_["lines"]), now_["overview"], now_["author"])
+                    narration.keep(conn, s, style, voiced(cfg, s, token, now_["lines"], way), now_["overview"], now_["author"])
             return f"語音好了，新唸了 {made} 句，共 {len(tale['lines'])} 句"
         return start(key, work)
 
@@ -322,7 +369,8 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
     def styles():
         with db() as conn:
             return {"styles": narration.styles(conn, True), "rules": narration.rules(conn), "rules_changed": narration.rules(conn) != narration.RULES,
-                    "defaults": {k: {"label": v[0], "prompt": v[1]} for k, v in narration.STYLES.items()}}
+                    "defaults": {k: {"label": v[0], "prompt": v[1], "delivery": narration.DELIVERY[k][0], "stability": narration.DELIVERY[k][1]}
+                                 for k, v in narration.STYLES.items()}}
 
     @app.put("/api/v1/admin/narration/styles/{style}", include_in_schema=False, dependencies=only)
     def save_style(style: str, body: StyleIn):
@@ -330,10 +378,12 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
         if not STYLE_KEY.match(style):
             raise HTTPException(422, "風格代號用小寫英文字母開頭，只含小寫英數、- 和 _，2 到 24 個字")
         with db() as conn:
-            conn.execute("INSERT INTO narration_styles (style, label, prompt, enabled, position, updated_at) VALUES (?,?,?,?,?,?) "
-                         "ON CONFLICT(style) DO UPDATE SET label=excluded.label, prompt=excluded.prompt, enabled=excluded.enabled, "
-                         "position=excluded.position, updated_at=excluded.updated_at",
-                         (style, body.label.strip(), body.prompt.strip(), int(body.enabled), body.position, now()))
+            conn.execute("INSERT INTO narration_styles (style, label, prompt, enabled, position, updated_at, delivery, stability) "
+                         "VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(style) DO UPDATE SET label=excluded.label, prompt=excluded.prompt, "
+                         "enabled=excluded.enabled, position=excluded.position, updated_at=excluded.updated_at, delivery=excluded.delivery, "
+                         "stability=excluded.stability",
+                         (style, body.label.strip(), body.prompt.strip(), int(body.enabled), body.position, now(),
+                          (body.delivery or "").strip(), body.stability))
         return {"success": True}
 
     @app.delete("/api/v1/admin/narration/styles/{style}", include_in_schema=False, dependencies=only)
@@ -363,7 +413,8 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
     @app.get("/api/v1/admin/narration/settings", include_in_schema=False, dependencies=only)
     def settings():
         with db() as conn:
-            return {"settings": shown(config(conn)), "providers": PROVIDERS, "edge_voices": EDGE_VOICES}
+            cfg = config(conn)
+        return {"settings": shown(cfg), "providers": PROVIDERS, "edge_voices": EDGE_VOICES, "tagged": tagged(cfg)}
 
     @app.put("/api/v1/admin/narration/settings", include_in_schema=False, dependencies=only)
     def save_settings(body: SettingsIn):
@@ -374,7 +425,8 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
             raise HTTPException(422, "語言模型的網址要以 http:// 或 https:// 開頭")
         with db() as conn:
             for k, v in given.items():
-                conn.execute("INSERT OR REPLACE INTO narration_settings VALUES (?, ?)", (k, (v or "").strip() or None))
+                v = ("1" if v else "0") if isinstance(v, bool) else str(v) if isinstance(v, (int, float)) else (v or "").strip()
+                conn.execute("INSERT OR REPLACE INTO narration_settings VALUES (?, ?)", (k, v or None))
             return {"settings": shown(config(conn))}
 
     @app.get("/api/v1/admin/narration/models", include_in_schema=False, dependencies=only)
@@ -393,21 +445,61 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
             raise HTTPException(502, f"語言模型服務回了 {r.status_code}：{r.text[:200]}")
         return {"models": sorted(str(m.get("id")) for m in r.json().get("data") or [] if m.get("id"))}
 
-    @app.get("/api/v1/admin/narration/voices", include_in_schema=False, dependencies=only)
-    def voices():
-        """The voices of the ElevenLabs account whose key is set."""
+    def eleven(method: str, path: str, **more: Any) -> Any:
+        """One call to ElevenLabs with the owner's key; its answer as JSON, its refusal as an error for the page."""
         import httpx
         with db() as conn:
             cfg = config(conn)
         if not cfg["eleven_key"]:
             raise HTTPException(409, "還沒設定 ElevenLabs 的金鑰")
         try:
-            r = httpx.get("https://api.elevenlabs.io/v1/voices", headers={"xi-api-key": cfg["eleven_key"]}, timeout=30)
+            r = httpx.request(method, ELEVEN + path, headers={"xi-api-key": cfg["eleven_key"]}, timeout=30, **more)
         except httpx.HTTPError as e:
             raise HTTPException(502, f"連不上 ElevenLabs：{type(e).__name__}")
         if r.status_code != 200:
-            raise HTTPException(502, f"ElevenLabs 回了 {r.status_code}：{r.text[:200]}")
-        return {"voices": [{"id": v.get("voice_id"), "name": v.get("name")} for v in r.json().get("voices") or []]}
+            raise HTTPException(502, f"ElevenLabs 回了 {r.status_code}：{r.text[:300]}")
+        return r.json()
+
+    @app.get("/api/v1/admin/narration/voices", include_in_schema=False, dependencies=only)
+    def voices(source: str = "mine", search: Optional[str] = None, language: Optional[str] = None,
+               limit: int = Query(40, ge=1, le=100)):
+        """ElevenLabs voices to choose from: `mine` (the ones in the account whose key is set) or `library`
+        (the shared voice library, by `language` such as zh and words to `search` for, such as taiwan).
+        Each: id, name, accent, language, locale, what it is described as, and a recording to listen to."""
+        params: Dict[str, Any] = {"page_size": limit}
+        if search:
+            params["search"] = search
+        if source == "library":
+            if language:
+                params["language"] = language
+            got = eleven("GET", "/v1/shared-voices", params=params).get("voices") or []
+            return {"voices": [{"id": v.get("voice_id"), "name": v.get("name"), "owner": v.get("public_owner_id"), "accent": v.get("accent"),
+                                "language": v.get("language"), "locale": v.get("locale"), "gender": v.get("gender"), "age": v.get("age"),
+                                "about": v.get("descriptive") or v.get("description"), "use": v.get("use_case"), "preview": v.get("preview_url"),
+                                "added": bool(v.get("is_added_by_user")), "library": True} for v in got]}
+        got = eleven("GET", "/v2/voices", params=params).get("voices") or []
+        out = []
+        for v in got:
+            labels = v.get("labels") or {}
+            zh = next((x for x in v.get("verified_languages") or [] if str(x.get("language", "")).startswith(language or "\0")), None)
+            out.append({"id": v.get("voice_id"), "name": v.get("name"), "accent": (zh or {}).get("accent") or labels.get("accent"),
+                        "language": (zh or {}).get("language") or labels.get("language"), "locale": (zh or {}).get("locale"),
+                        "gender": labels.get("gender"), "age": labels.get("age"), "about": labels.get("descriptive") or v.get("description"),
+                        "use": labels.get("use_case"), "preview": (zh or {}).get("preview_url") or v.get("preview_url"),
+                        "added": True, "library": False, "category": v.get("category")})
+        return {"voices": out}
+
+    @app.post("/api/v1/admin/narration/voices/add", include_in_schema=False, dependencies=only)
+    def add_voice(body: AddVoiceIn):
+        """Take a voice of the shared library into the account, so that it can speak."""
+        got = eleven("POST", f"/v1/voices/add/{body.owner}/{body.voice}", json={"new_name": body.name})
+        return {"id": got.get("voice_id") or body.voice}
+
+    @app.get("/api/v1/admin/narration/voice-models", include_in_schema=False, dependencies=only)
+    def voice_models():
+        """The ElevenLabs models the account can speak with."""
+        got = eleven("GET", "/v1/models")
+        return {"models": [{"id": m.get("model_id"), "name": m.get("name")} for m in got if m.get("can_do_text_to_speech", True)]}
 
     @app.post("/api/v1/admin/narration/test/llm", include_in_schema=False, dependencies=only)
     def test_llm():
@@ -425,7 +517,11 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
         """A sentence in the voice now chosen, to listen to before speaking a whole session."""
         with db() as conn:
             cfg = config(conn)
+            way = narration.style_of(conn, body.style) if body.style else None
+        if body.voice:
+            cfg = {**cfg, "eleven_voice": body.voice}
         try:
-            return Response(tts(cfg, body.text), media_type="audio/mpeg", headers={"Cache-Control": "no-store"})
+            return Response(tts(tuned(cfg, way), said(cfg, way, {"text": body.text})), media_type="audio/mpeg",
+                            headers={"Cache-Control": "no-store"})
         except Exception as e:
             raise HTTPException(502, f"{type(e).__name__}: {e}"[:400])

@@ -750,3 +750,70 @@ def test_the_owner_writes_and_speaks_narrations_from_the_back_office(tmp_path):
     assert "## 怎麼寫" in lan.get(f"{A}/sessions/{tok}/brief").text
     assert lan.delete(A + "/styles/story").status_code == 409 and lan.delete(A + "/styles/bedtime").json() == {"removed": True}
     assert lan.delete(f"{A}/sessions/{tok}/lines").json() == {"removed": True} and lan.get(A + "/sessions").json()["items"][0]["told"] == []
+
+
+def test_a_voice_that_takes_direction_is_told_how_each_style_is_spoken(tmp_path):
+    import sqlite3
+    import time
+    from fastapi.testclient import TestClient
+    from app.main import create_app
+    from conftest import TOKEN
+    spoken = []
+
+    def tts(cfg, text):
+        spoken.append((cfg["eleven_model"], cfg["eleven_voice"], cfg["eleven_stability"], text))
+        return b"ID3" + text.encode()
+    # a server from before styles said how they are spoken: the table gains what it lacks
+    old = sqlite3.connect(str(tmp_path / "v.db"))
+    old.execute("CREATE TABLE narration_styles (style TEXT PRIMARY KEY, label TEXT NOT NULL, prompt TEXT NOT NULL, "
+                "enabled INTEGER NOT NULL DEFAULT 1, position INTEGER NOT NULL DEFAULT 0, updated_at TEXT)")
+    old.execute("INSERT INTO narration_styles (style, label, prompt) VALUES ('story', '我的旁白', '我的提詞')")
+    old.commit()
+    old.close()
+    app = create_app(str(tmp_path / "v.db"), TOKEN, READ_TOKEN, narration_tts=tts)
+    lan = TestClient(app, client=("192.168.1.5", 1))
+    seed(lan)
+    A = "/api/v1/admin/narration"
+    ways = {x["style"]: x for x in lan.get(A + "/styles").json()["styles"]}
+    assert (ways["story"]["label"], ways["story"]["delivery"], ways["story"]["stability"]) == ("我的旁白", "[Calm, measured documentary narration]", 0.6)
+    assert ways["hype"]["stability"] == 0.3 and lan.get(A + "/styles").json()["defaults"]["cast"]["delivery"] == "[Fast, crisp sports commentary]"
+    tok = lan.get(A + "/sessions").json()["items"][0]["token"]
+
+    def voice(style="story"):
+        lan.post(f"{A}/sessions/{tok}/voice", params={"style": style})
+        for _ in range(200):
+            job = lan.get(f"{A}/sessions/{tok}").json()["jobs"].get(f"voice|{style}")
+            if job and job["state"] != "running":
+                return job
+            time.sleep(0.02)
+    lines = [{"t": "2026-11-22T12:03:00Z", "text": "波波一發火球。", "say": "[excited] 波波……一發火球！"}, {"t": "2026-11-22T12:09:00Z", "text": "小德倒下。", "say": "小德倒下。"}]
+    assert lan.put(f"{A}/sessions/{tok}/lines", json={"lines": lines}).json() == {"lines": 2}
+    kept = lan.get(f"/api/v1/shared/party/{tok}/narration").json()["styles"][0]["lines"]
+    assert kept[0]["say"] == "[excited] 波波……一發火球！" and "say" not in kept[1]          # the same as the line: not kept twice
+
+    # settings: the newest model by default, how steady, and whether the writer marks delivery
+    first = lan.get(A + "/settings").json()
+    assert first["settings"]["eleven_model"] == "eleven_v4_turbo" and first["settings"]["eleven_stability"] == "0.5" and not first["tagged"]
+    assert lan.put(A + "/settings", json={"eleven_stability": 1.5}).status_code == 422
+    assert "## 語氣標記" not in lan.get(f"{A}/sessions/{tok}/brief").text
+    saved = lan.put(A + "/settings", json={"tts_provider": "elevenlabs", "eleven_key": "sk_0123456789abcdef", "eleven_voice": "V1", "voice_tags": True})
+    assert saved.json()["settings"]["voice_tags"] == "1" and lan.get(A + "/settings").json()["tagged"]
+    assert "## 語氣標記" in lan.get(f"{A}/sessions/{tok}/brief").text and '"say": "[excited] …"' in lan.get(f"{A}/sessions/{tok}/brief").text
+
+    # spoken with the style's direction and steadiness; the marked version where a line has one
+    assert voice()["message"] == "語音好了，新唸了 2 句，共 2 句"
+    assert spoken == [("eleven_v4_turbo", "V1", "0.6", "[Calm, measured documentary narration] [excited] 波波……一發火球！"),
+                      ("eleven_v4_turbo", "V1", "0.6", "[Calm, measured documentary narration] 小德倒下。")]
+    assert all("audio" in x for x in lan.get(f"{A}/sessions/{tok}").json()["narrations"][0]["lines"])
+    # the way the style is spoken changes: its lines are to be spoken again
+    lan.put(A + "/styles/story", json={"label": "旁白", "prompt": "p", "delivery": "[whispering]", "stability": None})
+    assert not any("audio" in x for x in lan.get(f"{A}/sessions/{tok}").json()["narrations"][0]["lines"])
+    assert voice()["message"] == "語音好了，新唸了 2 句，共 2 句" and spoken[-1] == ("eleven_v4_turbo", "V1", "0.5", "[whispering] 小德倒下。")
+    # a model that takes no direction is given the plain line
+    lan.put(A + "/settings", json={"eleven_model": "eleven_multilingual_v2"})
+    voice()
+    assert spoken[-1][3] == "小德倒下。" and spoken[-2][3] == "波波一發火球。"
+    # a sentence to listen to: another voice, in a style's way
+    lan.put(A + "/settings", json={"eleven_model": "eleven_v4_turbo"})
+    assert lan.post(A + "/test/voice", json={"text": "試聽", "voice": "V9", "style": "hype"}).content == "ID3[Shouting with excitement, high energy] 試聽".encode()
+    assert spoken[-1][:3] == ("eleven_v4_turbo", "V9", "0.3")

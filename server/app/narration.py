@@ -66,6 +66,7 @@ RULES = """## 怎麼寫
 class Line(BaseModel):
     t: str
     by: Optional[str] = None
+    say: Optional[str] = Field(None, max_length=MAX_TEXT + 200, description="the line as a voice should say it, with delivery tags")
     text: str = Field(min_length=1, max_length=MAX_TEXT)
 
 
@@ -145,22 +146,43 @@ CREATE TABLE IF NOT EXISTS narration_settings (key TEXT PRIMARY KEY, value TEXT)
 """
 
 
+# How each style the server starts with is spoken by a voice that takes direction (ElevenLabs v3 and v4):
+# a direction put before every line, and how steady the voice stays (lower: more feeling, less even).
+DELIVERY = {"story": ("[Calm, measured documentary narration]", 0.6), "cast": ("[Fast, crisp sports commentary]", 0.5),
+            "hype": ("[Shouting with excitement, high energy]", 0.3)}
+
+TAG_RULES = """## 語氣標記（給語音用）
+這份稿會交給聽得懂語氣標記的語音去唸。每一句除了 `text`（字幕，照上面的規則寫，不能有標記），可以再給一個 `say`：
+同一句話，但在需要的地方加上英文的語氣標記，用方括號，例如 [whispering]、[shouting]、[laughing]、[sigh]、
+[excited]、[Pause, dry amusement]、[Quick, light, playful pace]、[Gradually building energy]。
+- 標記寫英文，放在它要影響的那段話前面；一句最多兩個，平鋪直敘的句子不用加，也不用給 `say`。
+- 節奏用標點帶：要停頓用「……」或破折號，要急促就用短句和驚嘆號。
+- `say` 的字句要和 `text` 一樣，只多了標記和標點，不能多講或少講內容。
+- 交回的格式變成：{"overview": "…", "lines": [{"t": "…", "by": "…", "text": "…", "say": "[excited] …"}]}
+"""
+
+
 def setup(conn) -> None:
     """The tables, and the styles the server starts with (kept if they were changed since)."""
     conn.executescript(SCHEMA)
+    have = {r[1] for r in conn.execute("PRAGMA table_info(narration_styles)")}
+    for col, kind in (("delivery", "TEXT"), ("stability", "REAL")):       # added after the first servers had the table
+        if col not in have:
+            conn.execute(f"ALTER TABLE narration_styles ADD COLUMN {col} {kind}")
     for n, (key, (label, prompt)) in enumerate(STYLES.items()):
         conn.execute("INSERT OR IGNORE INTO narration_styles (style, label, prompt, enabled, position) VALUES (?,?,?,1,?)",
                      (key, label, prompt, n))
+        conn.execute("UPDATE narration_styles SET delivery=?, stability=? WHERE style=? AND delivery IS NULL", (*DELIVERY[key], key))
 
 
 def styles(conn, every: bool = False) -> List[Dict[str, Any]]:
     """The ways a session can be told, in order: the ones switched on, or all of them."""
-    return [dict(r) for r in conn.execute("SELECT style, label, prompt, enabled, position, updated_at FROM narration_styles "
+    return [dict(r) for r in conn.execute("SELECT style, label, prompt, enabled, position, updated_at, delivery, stability FROM narration_styles "
                                           + ("" if every else "WHERE enabled=1 ") + "ORDER BY position, style")]
 
 
 def style_of(conn, style: str) -> Dict[str, Any]:
-    row = conn.execute("SELECT style, label, prompt, enabled FROM narration_styles WHERE style=?", (style,)).fetchone()
+    row = conn.execute("SELECT style, label, prompt, enabled, delivery, stability FROM narration_styles WHERE style=?", (style,)).fetchone()
     if not row:
         known = ", ".join(x["style"] for x in styles(conn, True))
         raise HTTPException(422, f"unknown style; the styles are: {known}")
@@ -173,8 +195,9 @@ def setting(conn, key: str, default: Optional[str] = None) -> Optional[str]:
 
 
 def rules(conn) -> str:
-    """How the lines are to be written: the server's own text unless its owner changed it."""
-    return setting(conn, "rules", RULES)
+    """How the lines are to be written: the server's own text unless its owner changed it, and how to
+    mark delivery when the lines go to a voice that takes direction."""
+    return setting(conn, "rules", RULES) + ("\n" + TAG_RULES if setting(conn, "voice_tags") == "1" else "")
 
 
 def checked(s: Dict[str, Any], given: List[Any]) -> List[Dict[str, Any]]:
@@ -191,6 +214,11 @@ def checked(s: Dict[str, Any], given: List[Any]) -> List[Dict[str, Any]]:
         if not lo <= t <= hi:
             raise HTTPException(422, f"line {n}: {line.get('t')} is outside the session ({s['started_at']} to {s['ended_at']})")
         item = {"t": _z(t), "text": text}
+        say = " ".join(str(line.get("say") or "").split())
+        if say and say != text:
+            if len(say) > MAX_TEXT + 200:
+                raise HTTPException(422, f"line {n}: `say` is too long")
+            item["say"] = say
         if line.get("by"):
             by = _at(str(line["by"]))
             if by <= t:

@@ -49,12 +49,13 @@ td.n { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .ln { display: grid; grid-template-columns: 92px 92px minmax(0, 1fr) auto; gap: 6px; align-items: start; }
 .ln input { padding: 5px 7px; font-size: 13px; font-variant-numeric: tabular-nums; } .ln textarea { padding: 5px 8px; font-size: 14px; min-height: 34px; }
 .ln .acts { display: flex; gap: 4px; }
+.ln .say { width: 100%; margin-top: 3px; font-size: 12px; padding: 3px 8px; color: var(--muted); border-style: dashed; }
 .msg { font-size: 13px; margin-top: 8px; } .msg.err { color: var(--bad); } .msg.ok { color: var(--ok); }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; font-size: 12.5px; max-height: 420px; overflow: auto; margin: 10px 0 0; }
 .form { display: grid; grid-template-columns: 9em minmax(0, 1fr); gap: 8px 12px; align-items: center; }
 .form > label { color: var(--muted); font-size: 13px; } .form .rowx { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; } .form .rowx > input, .form .rowx > select { flex: 1 1 200px; }
 .note { font-size: 13px; color: var(--muted); margin: 6px 0 0; }
-@media (max-width: 640px) { .ln { grid-template-columns: 1fr 1fr; } .ln textarea, .ln .acts { grid-column: 1 / -1; } .form { grid-template-columns: 1fr; } }
+@media (max-width: 640px) { .ln { grid-template-columns: 1fr 1fr; } .ln > div { grid-column: 1 / -1; } .form { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
@@ -101,9 +102,21 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg); bor
         <label data-for="edge">Edge 聲音</label><select id="edge_voice" data-for="edge"></select>
         <label data-for="elevenlabs">ElevenLabs 金鑰</label><div class="rowx" data-for="elevenlabs"><input id="eleven_key" type="password" autocomplete="off" placeholder="不改就留空"><span class="badge" id="eleven_key_state"></span></div>
         <label data-for="elevenlabs">聲音 ID</label><div class="rowx" data-for="elevenlabs"><input id="eleven_voice" list="voiceList" placeholder="voice_id"><datalist id="voiceList"></datalist><button id="listVoices">列出我的聲音</button></div>
-        <label data-for="elevenlabs">模型</label><input id="eleven_model" data-for="elevenlabs">
+        <label data-for="elevenlabs">模型</label><div class="rowx" data-for="elevenlabs"><input id="eleven_model" list="voiceModelList" placeholder="eleven_v4_turbo"><datalist id="voiceModelList"></datalist><button id="listVoiceModels">列出模型</button></div>
+        <label data-for="elevenlabs">穩定度</label><div class="rowx" data-for="elevenlabs"><input id="eleven_stability" type="number" min="0" max="1" step="0.05" style="flex:0 0 6em"><span class="small muted">0 到 1。低：情緒起伏大、比較有戲；高：平穩一致。各風格可以另外設。</span></div>
+        <label data-for="elevenlabs">相似度</label><div class="rowx" data-for="elevenlabs"><input id="eleven_similarity" type="number" min="0" max="1" step="0.05" style="flex:0 0 6em"><span class="small muted">0 到 1。多貼近原本的聲音。</span></div>
+        <label data-for="elevenlabs">語言代碼</label><div class="rowx" data-for="elevenlabs"><input id="eleven_language" style="flex:0 0 6em" placeholder="zh"><span class="small muted">要模型照哪種語言唸，中文是 zh。</span></div>
+        <label data-for="elevenlabs">語氣標記</label><div data-for="elevenlabs"><label class="small" style="color:var(--ink)"><input type="checkbox" id="voice_tags"> 寫稿時請模型替每句加語氣標記（[excited]、[whispering]、停頓…）</label>
+          <p class="note" id="tagNote"></p></div>
         <label></label><div class="rowx"><button class="main" id="saveTts">儲存</button><button id="testTts">試聽一句</button><span class="msg" id="ttsMsg" style="margin:0"></span></div>
       </div><audio id="sample" controls hidden style="margin-top:10px;width:100%"></audio></div>
+    <div class="card" id="voiceCard" hidden><h2>挑 ElevenLabs 的聲音</h2>
+      <p class="note">「聽原聲」是聲音本身的示範錄音，不花額度。「唸一句」會用上面選的模型真的產生一句（花一點額度），可以指定用哪種旁白風格的語氣唸。聲音庫裡的聲音要先「加入我的聲音」才能用。</p>
+      <div class="tools" style="margin-top:10px"><select id="voiceSource"><option value="mine">我的聲音</option><option value="library">聲音庫</option></select>
+        <input id="voiceSearch" placeholder="關鍵字，例如 taiwan、mandarin、narrator" value="taiwan"><input id="voiceLang" style="flex:0 0 5em" value="zh" title="語言代碼">
+        <button class="main" id="findVoices">找聲音</button></div>
+      <div class="tools"><input id="voiceLine" value="最終首領，三頭海怪阿庫麥爾！亞克一個人吃下一千三百多點傷害，戴恩在後面補了八百。"><select id="voiceStyle" style="flex:0 0 9em"></select></div>
+      <div class="msg" id="voiceMsg"></div><div id="voiceRows"></div></div>
   </section>
 </main>
 <script>
@@ -185,10 +198,11 @@ function styleBlock(token, d, st) {
     const row = l => {
       const t = el("input", { value: local(l.t), title: "這句從這場的什麼時刻開始講（當地時間）" }), by = el("input", { value: l.by ? local(l.by) : "", placeholder: "最晚講完", title: "最晚在這個時刻前講完（可以不填）" });
       const text = el("textarea", { rows: 1 }); text.value = l.text;
-      const r = el("div", { class: "ln" }, t, by, text, el("div", { class: "acts" },
+      const sayAs = el("input", { class: "say", value: l.say || "", placeholder: "給語音的版本（可空）：同一句話加語氣標記，例如 [excited] …", title: "只有聽得懂語氣標記的語音會用到；字幕永遠顯示上面那句" });
+      const r = el("div", { class: "ln" }, t, by, el("div", {}, text, sayAs), el("div", { class: "acts" },
         l.audio ? el("button", { class: "mini", text: "▶", title: "聽這句", onclick: () => new Audio(l.audio).play() }) : null,
         el("button", { class: "mini danger", text: "✕", title: "刪掉這句", onclick: () => r.remove() })));
-      r.read = () => ({ t: moment(t.value, l.t, d), by: by.value.trim() ? moment(by.value, l.by || l.t, d) : undefined, text: text.value });
+      r.read = () => ({ t: moment(t.value, l.t, d), by: by.value.trim() ? moment(by.value, l.by || l.t, d) : undefined, text: text.value, say: sayAs.value.trim() || undefined });
       return r;
     };
     for (const l of tale.lines) list.append(row(l));
@@ -217,15 +231,17 @@ async function loadStyles() {
   $("rules").value = d.rules; $("rulesMsg").textContent = d.rules_changed ? "（已經改過，和內建的不同）" : "";
   $("styleList").replaceChildren(...d.styles.map(st => {
     const label = el("input", { value: st.label }), prompt = el("textarea", { rows: 4 }), on = el("input", { type: "checkbox" }), pos = el("input", { type: "number", value: st.position, style: "width:5em" }), msg = el("span", { class: "msg", style: "margin:0" });
+    const delivery = el("input", { value: st.delivery || "", placeholder: "例如 [Calm, measured documentary narration]" }), stab = el("input", { type: "number", min: 0, max: 1, step: 0.05, value: st.stability ?? "", placeholder: "照設定", style: "flex:0 0 6em" });
     prompt.value = st.prompt; on.checked = !!st.enabled;
     const builtin = d.defaults[st.style];
     return el("div", { class: "card" }, el("div", { class: "form" },
       el("label", { text: "代號" }), el("div", { class: "rowx" }, el("b", { text: st.style }), builtin ? el("span", { class: "badge", text: "內建" }) : null),
       el("label", { text: "名稱" }), label, el("label", { text: "提詞" }), prompt,
+      el("label", { text: "語音的語氣" }), el("div", {}, el("div", { class: "rowx" }, delivery, stab), el("p", { class: "note", text: "給 ElevenLabs v3／v4 用：左邊這句英文指示會放在每一句前面（方括號），右邊是這種風格的穩定度（低＝起伏大，空白＝照設定）。其他語音來源不受影響。" })),
       el("label", { text: "順序" }), el("div", { class: "rowx" }, pos, el("label", { class: "small" }, on, document.createTextNode(" 開啟（回放和產生時看得到）"))),
       el("label"), el("div", { class: "rowx" },
-        el("button", { class: "main", text: "儲存", onclick: async () => { try { await api("/styles/" + st.style, { method: "PUT", body: JSON.stringify({ label: label.value, prompt: prompt.value, enabled: on.checked, position: +pos.value || 0 }) }); say(msg, "已儲存", "ok"); } catch (e) { say(msg, e.message, "err"); } } }),
-        builtin ? el("button", { text: "回到內建提詞", onclick: () => { label.value = builtin.label; prompt.value = builtin.prompt; say(msg, "已填回內建的內容，按儲存才會生效"); } })
+        el("button", { class: "main", text: "儲存", onclick: async () => { try { await api("/styles/" + st.style, { method: "PUT", body: JSON.stringify({ label: label.value, prompt: prompt.value, enabled: on.checked, position: +pos.value || 0, delivery: delivery.value, stability: stab.value === "" ? null : +stab.value }) }); say(msg, "已儲存", "ok"); } catch (e) { say(msg, e.message, "err"); } } }),
+        builtin ? el("button", { text: "回到內建提詞", onclick: () => { label.value = builtin.label; prompt.value = builtin.prompt; delivery.value = builtin.delivery; stab.value = builtin.stability; say(msg, "已填回內建的內容，按儲存才會生效"); } })
           : el("button", { class: "danger", text: "刪除這個風格", onclick: async () => { if (!confirm(`刪掉風格「${st.label}」？用這個風格寫過的旁白稿也會一起刪掉。`)) return; try { await api("/styles/" + st.style, { method: "DELETE" }); loadStyles(); } catch (e) { say(msg, e.message, "err"); } } }), msg)));
   }));
 }
@@ -238,15 +254,19 @@ $("saveRules").addEventListener("click", () => saveRules($("rules").value));
 $("resetRules").addEventListener("click", () => { if (confirm("把寫稿規則改回內建的內容？")) saveRules(""); });
 
 // ---- the services
-const FIELDS = ["llm_base", "llm_model", "tts_provider", "edge_voice", "eleven_voice", "eleven_model"];
+const FIELDS = ["llm_base", "llm_model", "tts_provider", "edge_voice", "eleven_voice", "eleven_model", "eleven_stability", "eleven_similarity", "eleven_language"];
+const TTS = ["tts_provider", "edge_voice", "eleven_voice", "eleven_model", "eleven_stability", "eleven_similarity", "eleven_language"];
 let PROVIDERS = [];
 function showProvider() {
   const p = PROVIDERS.find(x => x.id === $("tts_provider").value) || {};
   $("providerNote").textContent = `${p.cost || ""}・${p.note || ""}`;
   for (const n of document.querySelectorAll("[data-for]")) n.hidden = n.dataset.for !== p.id;
+  $("voiceCard").hidden = p.id !== "elevenlabs";
+  $("tagNote").textContent = /^eleven_v[34]/.test($("eleven_model").value) ? "這個模型聽得懂語氣標記；每種風格還可以在「風格與提詞」設一句開頭的語氣指示。" : "目前選的模型不吃語氣標記（v3、v4 系列才有），標記不會送過去。";
 }
 function fill(s) {
   for (const k of FIELDS) $(k).value = s[k] || "";
+  $("voice_tags").checked = s.voice_tags === "1";
   for (const k of ["llm_key", "eleven_key"]) { $(k).value = ""; $(k + "_state").textContent = s[k + "_set"] ? "已設定" + (s[k + "_tail"] ? `（結尾 ${s[k + "_tail"]}）` : "") : "還沒設定"; $(k + "_state").className = "badge" + (s[k + "_set"] ? " ok" : ""); }
   showProvider();
 }
@@ -255,20 +275,49 @@ async function loadSettings() {
   $("tts_provider").replaceChildren(...d.providers.map(p => el("option", { value: p.id, text: `${p.name}（${p.cost}）` })));
   $("edge_voice").replaceChildren(...d.edge_voices.map(v => el("option", { value: v.id, text: `${v.name} ${v.id}` })));
   fill(d.settings);
+  const st = await api("/styles").then(r => r.json());
+  $("voiceStyle").replaceChildren(el("option", { value: "", text: "不套風格" }), ...st.styles.map(x => el("option", { value: x.style, text: "用「" + x.label + "」的語氣" })));
 }
 $("tts_provider").addEventListener("change", showProvider);
 async function save(keys, secret, msg) {
-  const body = Object.fromEntries(keys.map(k => [k, $(k).value]));
+  const body = Object.fromEntries(keys.map(k => [k, $(k).type === "number" ? ($(k).value === "" ? null : +$(k).value) : $(k).value]));
+  if (keys.includes("tts_provider")) body.voice_tags = $("voice_tags").checked;
   if ($(secret).value) body[secret] = $(secret).value;
   try { const d = await api("/settings", { method: "PUT", body: JSON.stringify(body) }).then(r => r.json()); fill(d.settings); say(msg, "已儲存", "ok"); return true; } catch (e) { say(msg, e.message, "err"); return false; }
 }
 $("saveLlm").addEventListener("click", () => save(["llm_base", "llm_model"], "llm_key", $("llmMsg")));
-$("saveTts").addEventListener("click", () => save(["tts_provider", "edge_voice", "eleven_voice", "eleven_model"], "eleven_key", $("ttsMsg")));
+$("saveTts").addEventListener("click", () => save(TTS, "eleven_key", $("ttsMsg")));
+$("eleven_model").addEventListener("input", showProvider);
+$("listVoiceModels").addEventListener("click", async () => { if (!await save(TTS, "eleven_key", $("ttsMsg"))) return; try { const d = await api("/voice-models").then(r => r.json()); $("voiceModelList").replaceChildren(...d.models.map(m => el("option", { value: m.id, text: m.name }))); say($("ttsMsg"), `有 ${d.models.length} 個模型，點模型欄位就能選`, "ok"); } catch (e) { say($("ttsMsg"), e.message, "err"); } });
+async function sample(voice, button) {
+  const was = button.textContent; button.disabled = true; button.textContent = "產生中…";
+  try { const blob = await api("/test/voice", { method: "POST", body: JSON.stringify({ text: $("voiceLine").value, voice, style: $("voiceStyle").value || null }) }).then(r => r.blob()); new Audio(URL.createObjectURL(blob)).play(); say($("voiceMsg"), ""); }
+  catch (e) { say($("voiceMsg"), e.message, "err"); }
+  button.disabled = false; button.textContent = was;
+}
+async function findVoices() {
+  if (!await save(TTS, "eleven_key", $("ttsMsg"))) return;
+  say($("voiceMsg"), "找聲音中…");
+  try {
+    const q = new URLSearchParams({ source: $("voiceSource").value, language: $("voiceLang").value.trim() }); if ($("voiceSearch").value.trim()) q.set("search", $("voiceSearch").value.trim());
+    const d = await api("/voices?" + q).then(r => r.json());
+    say($("voiceMsg"), d.voices.length ? `找到 ${d.voices.length} 個` : "沒有找到，換個關鍵字，或把關鍵字清空只用語言找");
+    $("voiceRows").replaceChildren(...d.voices.map(v => {
+      const use = el("button", { class: "mini main", text: $("eleven_voice").value === v.id ? "✓ 使用中" : "選這個", onclick: async () => { $("eleven_voice").value = v.id; if (await save(TTS, "eleven_key", $("ttsMsg"))) findVoices(); } });
+      const add = el("button", { class: "mini", text: "加入我的聲音", onclick: async () => { try { await api("/voices/add", { method: "POST", body: JSON.stringify({ owner: v.owner, voice: v.id, name: v.name }) }); say($("voiceMsg"), `「${v.name}」已加入，可以選用了`, "ok"); v.added = true; add.replaceWith(use); } catch (e) { say($("voiceMsg"), e.message, "err"); } } });
+      const speak = el("button", { class: "mini", text: "唸一句", onclick: () => sample(v.id, speak) });
+      return el("div", { class: "row", style: "display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 0;border-top:1px dashed var(--line)" },
+        el("div", { style: "flex:1 1 260px;min-width:0" }, el("b", { text: v.name || v.id }), el("div", { class: "small muted", text: [v.gender, v.age, v.accent, v.locale || v.language, v.about, v.use].filter(Boolean).join("・") })),
+        v.preview ? el("button", { class: "mini", text: "聽原聲", onclick: () => new Audio(v.preview).play() }) : null, v.added ? speak : null, v.added ? use : add);
+    }));
+  } catch (e) { say($("voiceMsg"), e.message, "err"); }
+}
+$("findVoices").addEventListener("click", findVoices);
 $("listModels").addEventListener("click", async () => { if (!await save(["llm_base", "llm_model"], "llm_key", $("llmMsg"))) return; try { const d = await api("/models").then(r => r.json()); $("modelList").replaceChildren(...d.models.map(m => el("option", { value: m }))); say($("llmMsg"), `有 ${d.models.length} 個模型，點模型欄位就能選`, "ok"); } catch (e) { say($("llmMsg"), e.message, "err"); } });
 $("testLlm").addEventListener("click", async () => { if (!await save(["llm_base", "llm_model"], "llm_key", $("llmMsg"))) return; say($("llmMsg"), "測試中…"); try { const d = await api("/test/llm", { method: "POST" }).then(r => r.json()); say($("llmMsg"), "模型回答：" + d.answer, "ok"); } catch (e) { say($("llmMsg"), e.message, "err"); } });
-$("listVoices").addEventListener("click", async () => { if (!await save(["tts_provider", "edge_voice", "eleven_voice", "eleven_model"], "eleven_key", $("ttsMsg"))) return; try { const d = await api("/voices").then(r => r.json()); $("voiceList").replaceChildren(...d.voices.map(v => el("option", { value: v.id, text: v.name }))); say($("ttsMsg"), `有 ${d.voices.length} 個聲音，點聲音 ID 欄位就能選`, "ok"); } catch (e) { say($("ttsMsg"), e.message, "err"); } });
+$("listVoices").addEventListener("click", async () => { if (!await save(TTS, "eleven_key", $("ttsMsg"))) return; try { const d = await api("/voices").then(r => r.json()); $("voiceList").replaceChildren(...d.voices.map(v => el("option", { value: v.id, text: v.name }))); say($("ttsMsg"), `有 ${d.voices.length} 個聲音，點聲音 ID 欄位就能選`, "ok"); } catch (e) { say($("ttsMsg"), e.message, "err"); } });
 $("testTts").addEventListener("click", async () => {
-  if (!await save(["tts_provider", "edge_voice", "eleven_voice", "eleven_model"], "eleven_key", $("ttsMsg"))) return;
+  if (!await save(TTS, "eleven_key", $("ttsMsg"))) return;
   if ($("tts_provider").value === "browser") { const u = new SpeechSynthesisUtterance("晚上十一點，五個人在旅店集合，目的地只有一個。"); u.lang = "zh-TW"; speechSynthesis.speak(u); say($("ttsMsg"), "這是你這個瀏覽器的聲音；別人看回放時聽到的是他們瀏覽器的"); return; }
   say($("ttsMsg"), "產生中…");
   try { const blob = await api("/test/voice", { method: "POST", body: JSON.stringify({}) }).then(r => r.blob()); const a = $("sample"); a.src = URL.createObjectURL(blob); a.hidden = false; a.play(); say($("ttsMsg"), "好了", "ok"); } catch (e) { say($("ttsMsg"), e.message, "err"); }
