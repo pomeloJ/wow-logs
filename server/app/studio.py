@@ -457,7 +457,7 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
             with db() as conn:
                 narration.keep(conn, s, style, lines, str(got.get("overview") or "")[:2000], cfg["llm_model"])
             return (f"寫好了，{len(lines)} 句" + (f"（{fitted['cut']} 句閒聊句在影片裡放不下，拿掉了）" if fitted["cut"] else "")
-                    + (f"，有 {len(fitted['tight'])} 句比它在影片裡的位子長" if fitted["tight"] else ""))
+                    + (f"，有 {len(fitted['tight'])} 句比它在影片裡的位子長" if fitted["tight"] else ""))
 
         def stepwise() -> str:
             with db() as conn:
