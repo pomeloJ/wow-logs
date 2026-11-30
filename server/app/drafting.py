@@ -251,7 +251,9 @@ def reviewed(lines: List[Dict[str, Any]], got: Dict[str, Any], f: Dict[str, Any]
     if len(drop) > len(out) // 3:
         drop = set()
     out = [x for n, x in enumerate(out, 1) if n not in drop]
-    added = [line for x in (got.get("add") or [])[:40] if (line := line_of(x, f["start"], f["end"], f))]
+    told = {x["t"] for x in out if not x.get("aside")}      # a moment that has its line is not told a second time
+    added = [line for x in (got.get("add") or [])[:40] if (line := line_of(x, f["start"], f["end"], f))
+             and (line.get("aside") or line["t"] not in told)]
     out += added
     out.sort(key=lambda x: x["t"])
     spare = [i for i, x in enumerate(out) if x.get("aside")]
