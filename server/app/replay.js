@@ -604,6 +604,16 @@ const BEAST_FUR = [0x6b5034, 0x4a4440, 0x2e2a28, 0x8a6a44, 0x9a9590];
 const BLOB_COLOR = [0x3fb8a0, 0x6abf4a, 0x8a5ad8, 0x4a8ad8];
 const VIEW_KEY = "rp-view";
 
+// Where the moments of a session fall in its replay: { total, points: [[moment in ms, second of the film]] }, a
+// point every two seconds of the session. For the back office, which has the narration written to the room the
+// film has (film.py on the server): only this file knows how the hours are squeezed.
+export function filmOf(d, hitsJson) {
+  const M = model(d, { name: n => n, color: {} }, hitsJson || null);
+  const S = T(d.started_at), E = d.ended_at ? T(d.ended_at) : Date.now(), step = Math.max(2000, Math.ceil((E - S) / 15000)), points = [];
+  for (let t = S; ; t += step) { const at = Math.min(t, E), r = M.replayOf(at); if (r != null) points.push([at, +r.toFixed(2)]); if (t >= E) break; }
+  return { total: +M.total.toFixed(2), points };
+}
+
 export async function openReplay(d, ctx) {
   style();
   const h = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
@@ -1256,7 +1266,9 @@ export async function openReplay(d, ctx) {
   // moments of the session. A line starts when the replay reaches its moment and is shown as a subtitle; it is
   // spoken from its sound file when it has one, else by the browser's own voice. The replay waits at `by` (at
   // the latest where the next line starts) for a line still being told, so what is said never falls behind
-  // what is seen.
+  // what is seen. A spoken file says how long it is, so a line longer than the film it has is not waited for
+  // at its end: it is said a little faster (a tenth at most) and the film runs slower from the line's start
+  // (to three tenths of its speed at the slowest), the two ending together; only what is left after that is waited for.
   const told = ctx.narration || [];
   const STYLES = (told.length && told[0] && Array.isArray(told[0].lines) ? told : [{ style: "story", label: "旁白", lines: told }]).map(st => {
     const lines = spread((st.lines || []).filter(l => l && l.text && l.t).map(l => ({ text: String(l.text), audio: l.audio || null, aside: !!l.aside, r: M.replayOf(T(l.t)), by: l.by ? M.replayOf(T(l.by)) : null }))
@@ -1267,9 +1279,14 @@ export async function openReplay(d, ctx) {
   let NAR = STYLES.length ? STYLES[0].lines : [];
   try { const st = STYLES.find(x => x.style === localStorage.getItem("rp-nar-style")); if (st) NAR = st.lines; } catch (e) { /* the first */ }
   const synth = window.speechSynthesis || null;
-  let narMode = NAR.length ? "voice" : "off", narAt = 0, narNow = null, narStop = null, narHold = null;
+  let narMode = NAR.length ? "voice" : "off", narAt = 0, narNow = null, narStop = null, narHold = null, narLeft = null;
   try { const v = localStorage.getItem("rp-nar"); if (NAR.length && ["voice", "text", "off"].includes(v)) narMode = v; } catch (e) { /* the default */ }
-  const hush = () => { const stop = narStop; narNow = null; narStop = narHold = null; if (stop) stop(); narEl.classList.remove("on"); };
+  const hush = () => { const stop = narStop; narNow = null; narStop = narHold = narLeft = null; if (stop) stop(); narEl.classList.remove("on"); };
+  // how much of its speed the film keeps while the line now told is longer than the film it has left
+  const narPace = rate => {
+    const left = narNow && narLeft ? narLeft() : null; if (left == null) return 1;
+    const have = (narNow.by - g) / rate; return have >= left ? 1 : clamp(have / left, 0.3, 1);
+  };
   const narVoice = () => {
     const score = v => (/TW|Hant/i.test(v.lang) ? 4 : 0) + (/Natural|Neural|Online/i.test(v.name) ? 2 : 0) + (/HsiaoChen|曉臻/i.test(v.name) ? 1 : 0);
     return synth.getVoices().filter(v => /^(zh|cmn)/i.test(v.lang)).sort((a, b) => score(b) - score(a))[0] || null;
@@ -1279,8 +1296,11 @@ export async function openReplay(d, ctx) {
     const done = () => { if (narNow === l) hush(); };
     l.left = null;
     if (narMode === "voice" && l.audio) {
-      const a = new Audio(l.audio); a.onended = a.onerror = done; a.play().catch(done);
-      narStop = () => { a.onended = a.onerror = null; a.pause(); }; narHold = on => { if (on) a.pause(); else a.play().catch(done); };
+      const a = new Audio(l.audio); a.onended = a.onerror = done;
+      a.onloadedmetadata = () => { const have = (l.by - g) / (+speed.value || 1); if (isFinite(a.duration) && a.duration > have) a.playbackRate = clamp(a.duration / Math.max(have, 0.5), 1, 1.1); };
+      a.play().catch(done);
+      narStop = () => { a.onended = a.onerror = a.onloadedmetadata = null; a.pause(); }; narHold = on => { if (on) a.pause(); else a.play().catch(done); };
+      narLeft = () => isFinite(a.duration) ? (a.duration - a.currentTime) / a.playbackRate + 0.15 : null;
     } else if (narMode === "voice" && synth) {
       const u = new SpeechSynthesisUtterance(l.text), v = narVoice(); if (v) u.voice = v; u.lang = v ? v.lang : "zh-TW";
       u.onend = u.onerror = done; l.u = u;                          // kept, or the browser may drop it before it ends
@@ -2022,7 +2042,8 @@ export async function openReplay(d, ctx) {
       if (skip.textContent !== label) skip.textContent = label; skipNo.hidden = auto == null;
     }
     if (playing && !halt && !building && world && world.sc === sceneAt(g)) {
-      if (!(narNow && g >= narNow.by)) g = Math.min(M.total, g + dt * (cine && cine.slow ? cine.slow : +speed.value));     // a line still being told: the replay waits for it
+      const rate = cine && cine.slow ? cine.slow : +speed.value;
+      if (!(narNow && g >= narNow.by)) g = Math.min(M.total, g + dt * rate * narPace(rate));     // a line still being told: the replay slows for it, and at its `by` waits
       if (narMode !== "off") {
         if (narNow && narNow.left != null && (narNow.left -= dt) <= 0) hush();
         if (!narNow && narAt < NAR.length && NAR[narAt].r <= g) tell(NAR[narAt++]);

@@ -22,7 +22,7 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional
 
-from . import narration
+from . import film, narration
 
 STEPS = ("understand", "plan", "write", "review")
 NAMES = {"understand": "理解整場", "plan": "排話題", "write": "寫稿", "review": "檢查"}
@@ -69,7 +69,8 @@ PLAN = """## 這一步要做的事：排出每一段要講什麼（還不要寫�
 WRITE = """## 這一步要做的事：只寫這一段
 照「這一段要寫的句子」一項一項寫成台詞，回傳：
 {"lines": [{"t": "…Z", "by": "…Z", "text": "…"}, {"t": "…Z", "aside": true, "text": "…"}]}
-- 事件句：計畫裡的每一項寫一句，`t` 和 `by` 照計畫抄。
+- 事件句：計畫裡的每一項寫一句，`t` 和 `by` 照計畫抄。寫了「最多幾個字」的，不可以超過：那是它在影片裡講得完的長度。
+  一項裡用「；」隔開好幾件事的，是影片裡擠在同一刻的事：併成一句講，字數不夠就只講最要緊的一兩件。
 - 閒聊句：計畫裡的每個話題寫一句，加 `"aside": true`，`t` 取這一段裡它該出現的時刻（跟它有關的事件之後、下一件事之前）。
 - 「怎麼寫」裡談整場安排的地方（第一句和最後一句、每隔幾分鐘配一句、`overview`）已經排進計畫了：這一步只照計畫寫這一段。
 - 接著前一段講：不要重複前面講過的事和話題，也不要搶後面幾段的話題。
@@ -86,6 +87,8 @@ REVIEW = """## 這一步要做的事：校稿
 - 和資料不符：數字、人名、誰做了什麼、順序；沒有人倒下卻講得像有人倒下；資料和背景都沒有的事。
 - 同一件事或同一個話題講了兩次（留比較好的那一句）。
 - 太長（超過 60 個字）或太短，或者不像這個風格的口氣。
+- 「程式先看到的問題」裡寫「影片裡只有幾秒」的句子：改短到它寫的字數以內（`fix`，留最要緊的那件事），
+  或者把它的事併進前一句、再把這一句刪掉。
 - 「程式先看到的問題」裡列的每一項都要處理：空了太久的地方補閒聊句（`add`，話題用還沒講過的），
   補的句子不可以重複稿裡已經講過的事；
   沒有事件句的首領戰補一句（`add`，不要 `aside`，`t` 放開打的時間）。找不到的數字先對資料，對得上（例如四捨五入、相加）就不用改。
@@ -174,6 +177,25 @@ def planned(got: Dict[str, Any], know: Dict[str, Any], f: Dict[str, Any]) -> Lis
                 seen.add(topic)
                 asides.append({"topic": topic, "say": _text(a.get("say"), 200)})
         out.append({"n": sec["n"], "events": sorted(events, key=lambda e: e["t"]), "asides": asides[:sec["asides"] + 2]})
+    return roomed(out, know, f) if f.get("film") else out
+
+
+def roomed(plan: List[Dict[str, Any]], know: Dict[str, Any], f: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """A plan as the film has room for it: the moments that fall together on the film told together, each
+    with the characters it can be said in, and a stretch left only the asides its silence holds."""
+    movie, secs = f["film"], know["sections"]
+    home = lambda t: next((s["n"] for s in reversed(secs) if _when(s["from"]) <= t), secs[0]["n"])     # noqa: E731
+    items = film.slots([e for p in plan for e in p["events"]], movie)
+    free: Dict[int, int] = {}
+    for t in film.quiet(items, movie):
+        free[home(t)] = free.get(home(t), 0) + 1
+    spare = 0                                        # room a stretch has no topic for goes to the next one that has
+    out = []
+    for p in plan:
+        can = free.get(p["n"], 0) + spare
+        asides = p["asides"][:can]
+        spare = can - len(asides)
+        out.append({"n": p["n"], "events": [e for e in items if home(_when(e["t"])) == p["n"]], "asides": asides})
     return out
 
 
@@ -221,9 +243,17 @@ def flags(lines: List[Dict[str, Any]], f: Dict[str, Any], data: str) -> List[str
             if num.replace(",", "") not in digits:
                 out.append(f"第 {n} 句的數字 {num} 在資料裡找不到")
     times = [_when(x["t"]) for x in lines]
+    movie = f.get("film")
+    if movie:                                        # what there is room for is known: by the film, not by the clock
+        for x in sorted(film.spread(lines, movie), key=lambda x: x["i"]):
+            if not x["aside"] and film.tight(lines[x["i"]]["text"], x["room"]):
+                out.append(f"第 {x['i'] + 1} 句在影片裡只有 {x['room']:.0f} 秒，最多 {film.room_for(x['room'])} 個字，現在 {len(lines[x['i']]['text'])} 個字")
+        for a, b in film.silences(lines, movie):
+            out.append(f"影片第 {a:.0f} 到 {b:.0f} 秒（{narration.stamp(movie.real(a), f['tz'])} 到 {narration.stamp(movie.real(b), f['tz'])}）"
+                       f"沒有話：補 {max(1, int((b - a - 8) // film.ASIDE))} 句閒聊句")
     marks = [(f["start"], "這一場開始")] + [(t, f"第 {n} 句") for n, t in enumerate(times, 1)] + [(f["end"], "這一場結束")]
     for (a, na), (b, nb) in zip(marks, marks[1:]):
-        if (b - a).total_seconds() > 360:
+        if not movie and (b - a).total_seconds() > 360:
             out.append(f"{na}（{narration.stamp(a, f['tz'])}）到{nb}（{narration.stamp(b, f['tz'])}）之間 {round((b - a).total_seconds() / 60)} 分鐘沒有話")
     for t0, t1, name in f["fights"]:
         if not any(not x.get("aside") and t0 - timedelta(seconds=30) <= t <= t1 + timedelta(seconds=30) for x, t in zip(lines, times)):
@@ -272,7 +302,7 @@ def section_brief(f: Dict[str, Any], style, how: str, like: Optional[str], know:
     sec, todo = secs[n - 1], plan[n - 1]
     lo, hi = _when(sec["from"]), _when(sec["to"])
     say = lambda t: narration.stamp(_when(t), f["tz"])                                         # noqa: E731
-    out = f["head"] + ["", f"## 風格：{style[0]}", style[1], "", how]
+    out = f["head"] + ["", f"## 風格：{style[0]}", style[1], "", how] + f.get("note", [])
     if like:
         out += [like, ""]
     out += ["## 整場的概況", know["overview"] or know["thread"]]
@@ -282,8 +312,10 @@ def section_brief(f: Dict[str, Any], style, how: str, like: Optional[str], know:
             "## 這一段的時間軸"] + narration.told_events(f, lo, hi)
     out += ["", "## 整場的數字"] + f["numbers"] + f["background"]
     out += ["", "## 這一段要寫的句子", "事件句："]
-    out += [f"- {say(e['t'])}" + (f"，最晚講完 {say(e['by'])}" if e.get("by") else "") + f"：{e['what']}" for e in todo["events"]] or ["- （沒有）"]
-    out += ["閒聊句："] + ([f"- 話題「{a['topic']}」：{a['say']}" for a in todo["asides"]] or ["- （沒有）"])
+    out += [f"- {say(e['t'])}" + (f"，最晚講完 {say(e['by'])}" if e.get("by") else "") + (f"，最多 {e['chars']} 個字" if e.get("chars") else "")
+            + f"：{e['what']}" for e in todo["events"]] or ["- （沒有）"]
+    out += ["閒聊句" + ("（每句 30 到 48 個字，只寫下面列的這幾句）" if f.get("film") else "") + "："]
+    out += [f"- 話題「{a['topic']}」：{a['say']}" for a in todo["asides"]] or ["- （沒有）"]
     if before:
         out += ["", "## 前一段最後講的（接著講，不要重複）"] + [f"- {x['text']}" for x in before[-6:]]
     told = [a["topic"] for p in plan[:n - 1] for a in p["asides"]]
@@ -311,6 +343,9 @@ def run(ask: Callable[[str, str, str, Optional[str]], Dict[str, Any]], f: Dict[s
     else:
         know = kept["understand"]
     secs = know["sections"]
+    if f.get("film"):                                # how many asides a stretch is asked for: what its share of the film holds
+        movie = f["film"]
+        secs = know["sections"] = [{**x, "asides": int((movie.at(x["to"]) - movie.at(x["from"])) * 0.6 // film.ASIDE)} for x in secs]
 
     if todo("plan") or len(kept["plan"]) != len(secs):
         tell(f"第 2 步：排話題（{len(secs)} 段）…")
@@ -343,8 +378,12 @@ def run(ask: Callable[[str, str, str, Optional[str]], Dict[str, Any]], f: Dict[s
                       "## 程式先看到的問題", *([f"- {x}" for x in found] or ["- （沒有）"]), "", REVIEW])
     answer = ask("review", SYSTEM["review"], user, None)
     done = reviewed(lines, answer, f)
+    cut = 0
+    if f.get("film"):                                # what the replay has no room to tell is not kept, nor spoken
+        fitted = film.fit(done["lines"], f["film"])
+        done["lines"], cut = fitted["lines"], fitted["cut"]
     left = flags(done["lines"], f, data)
     save("review", {"found": found, "fix": answer.get("fix") or [], "drop": answer.get("drop") or [], "add": answer.get("add") or [],
                     "notes": _text(answer.get("notes"), 600), "left": left})
-    return {"lines": done["lines"], "overview": know["overview"], "sections": len(secs), "found": len(found), "left": len(left),
+    return {"lines": done["lines"], "overview": know["overview"], "sections": len(secs), "found": len(found), "left": len(left), "cut": cut,
             "fixed": done["fixed"], "dropped": done["dropped"], "added": done["added"]}

@@ -50,7 +50,7 @@ from fastapi import Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, PlainTextResponse, Response
 from pydantic import BaseModel, Field
 
-from . import drafting, lore, narration
+from . import drafting, film, lore, narration
 from .admin import local_only
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -129,6 +129,11 @@ class RulesIn(BaseModel):
 class LinesIn(BaseModel):
     lines: List[Dict[str, Any]]
     overview: Optional[str] = Field(None, max_length=2000)
+
+
+class FilmIn(BaseModel):
+    total: float = Field(..., gt=0, le=36000, description="seconds the replay lasts")
+    points: List[List[float]] = Field(..., min_length=2, max_length=20000, description="[moment in ms, second of the film]")
 
 
 class TemplateIn(BaseModel):
@@ -274,6 +279,8 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
         conn.execute("CREATE TABLE IF NOT EXISTS narration_music_on (character_id TEXT NOT NULL, group_id TEXT NOT NULL, PRIMARY KEY (character_id, group_id))")
         conn.execute("CREATE TABLE IF NOT EXISTS narration_cues (character_id TEXT NOT NULL, group_id TEXT NOT NULL, cues TEXT NOT NULL, author TEXT, "
                      "updated_at TEXT, PRIMARY KEY (character_id, group_id))")
+        conn.execute("CREATE TABLE IF NOT EXISTS narration_film (character_id TEXT NOT NULL, group_id TEXT NOT NULL, total REAL NOT NULL, "
+                     "points TEXT NOT NULL, updated_at TEXT, PRIMARY KEY (character_id, group_id))")
         have = {r[1] for r in conn.execute("PRAGMA table_info(narration_music)")}
         for col in ("tags", "about"):                # added after the first servers had the table
             if col not in have:
@@ -309,6 +316,14 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
             if name and os.path.isfile(os.path.join(place(s), name)):
                 line["audio"] = f"/api/v1/shared/party/{token}/narration/audio/{name}"
         return lines
+
+    def film_of(conn, s: Dict[str, Any]) -> Optional[film.Film]:
+        """Where the session's moments fall in its replay, when the back office's page has said (film.py)."""
+        row = conn.execute("SELECT total, points FROM narration_film WHERE character_id=? AND group_id=?", (s["character_id"], s["group_id"])).fetchone()
+        try:
+            return film.Film(json.loads(row["points"]), row["total"]) if row else None
+        except (ValueError, TypeError):
+            return None
 
     def job(key: str, **more: Any) -> None:
         with lock:
@@ -368,7 +383,11 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
                 t["template"] = model.get(t["style"]) == (s["character_id"], s["group_id"])
             music = bool(conn.execute("SELECT 1 FROM narration_music_on WHERE character_id=? AND group_id=?", (s["character_id"], s["group_id"])).fetchone())
             music_all = narration.setting(conn, "music_all") == "1"
-        return {"token": token, "worked": sorted(steps - {""}), "music": music, "music_all": music_all, "started_at": s["started_at"], "ended_at": s["ended_at"],
+            movie = film_of(conn, s)
+            for t in tales:                          # what its replay has no room to tell, and what it would wait for
+                fitted = film.fit(t["lines"], movie) if movie else None
+                t["film"] = {"cut": fitted["cut"], "tight": len(fitted["tight"])} if fitted else None
+        return {"token": token, "film": round(movie.total, 1) if movie else None, "worked": sorted(steps - {""}), "music": music, "music_all": music_all, "started_at": s["started_at"], "ended_at": s["ended_at"],
                 "owner": d["owner"], "members": d["members"], "zones": d["zones"], "instances": d["instances"],
                 "encounters": [{"name": e.get("name"), "success": e.get("success"), "timestamp": e.get("timestamp")} for e in d.get("encounters") or []],
                 "duration": d.get("duration"), "has_log": bool((d.get("meter") or {}).get("members") or d.get("skills")),
@@ -379,8 +398,23 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
         """Exactly what the language model is given for this session in this style."""
         with db() as conn:
             s = by_token(conn, token)
-            return PlainTextResponse(narration.brief_for(conn, s, detail(conn, s), style, world, templated=True),
+            return PlainTextResponse(narration.brief_for(conn, s, detail(conn, s), style, world, templated=True, film=film_of(conn, s)),
                                      media_type="text/plain; charset=utf-8")
+
+    @app.put("/api/v1/admin/narration/sessions/{token}/film", include_in_schema=False, dependencies=only)
+    def save_film(token: str, body: FilmIn):
+        """Where this session's moments fall in its replay, as the replay's own code places them (the page
+        works it out with replay.js and sends it before a session is written or spoken): `points`, pairs of a
+        moment (ms) and its second of the film."""
+        try:
+            movie = film.Film([(p[0], p[1]) for p in body.points if len(p) == 2], body.total)
+        except ValueError as e:
+            raise HTTPException(422, str(e))
+        with db() as conn:
+            s = by_token(conn, token)
+            conn.execute("INSERT OR REPLACE INTO narration_film VALUES (?,?,?,?,?)",
+                         (s["character_id"], s["group_id"], movie.total, json.dumps(movie.points()), now()))
+        return {"total": round(movie.total, 1), "points": len(movie.ms)}
 
     def worked(conn, s: Dict[str, Any], style: str) -> Dict[str, Any]:
         """The steps kept for a session in a style (the understanding is the session's, whatever the style)."""
@@ -413,19 +447,23 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
 
         def work() -> str:
             with db() as conn:
-                text = narration.brief_for(conn, s, detail(conn, s), style, world, templated=True)
+                movie = film_of(conn, s)
+                text = narration.brief_for(conn, s, detail(conn, s), style, world, templated=True, film=movie)
             job(key, message="等語言模型寫稿…")
             got = parse(llm(cfg, SYSTEM, text))
             lines = narration.checked(s, got["lines"])
+            fitted = film.fit(lines, movie) if movie else {"lines": lines, "cut": 0, "tight": []}
+            lines = fitted["lines"]
             with db() as conn:
                 narration.keep(conn, s, style, lines, str(got.get("overview") or "")[:2000], cfg["llm_model"])
-            return f"寫好了，{len(lines)} 句"
+            return (f"寫好了，{len(lines)} 句" + (f"（{fitted['cut']} 句閒聊句在影片裡放不下，拿掉了）" if fitted["cut"] else "")
+                    + (f"，有 {len(fitted['tight'])} 句比它在影片裡的位子長" if fitted["tight"] else ""))
 
         def stepwise() -> str:
             with db() as conn:
                 d = detail(conn, s)
                 st = narration.style_of(conn, style)
-                f = narration.facts(conn, s, d, narration.recorder(conn, s, d), 8, world)
+                f = film.filmed(narration.facts(conn, s, d, narration.recorder(conn, s, d), 8, world), film_of(conn, s))
                 how, like = narration.rules(conn), narration.example(conn, style, s)
                 kept = {k: v["body"] for k, v in worked(conn, s, style).items()}
             asked = [0]
@@ -452,7 +490,8 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
             with db() as conn:
                 narration.keep(conn, s, style, lines, got["overview"], cfg["llm_model"] + "・分步")
             return (f"寫好了，{len(lines)} 句（分 {got['sections']} 段，問了模型 {asked[0]} 次；檢查改了 {got['fixed']} 句、"
-                    f"刪 {got['dropped']} 句、補 {got['added']} 句" + (f"，還有 {got['left']} 個地方要人看" if got["left"] else "") + "）")
+                    f"刪 {got['dropped']} 句、補 {got['added']} 句" + (f"、影片裡放不下拿掉 {got['cut']} 句" if got["cut"] else "")
+                    + (f"，還有 {got['left']} 個地方要人看" if got["left"] else "") + "）")
         return start(key, stepwise if steps else work)
 
     @app.put("/api/v1/admin/narration/sessions/{token}/lines", include_in_schema=False, dependencies=only)
@@ -515,6 +554,7 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
             cfg = config(conn)
             way = narration.style_of(conn, style)
             tale = next((t for t in narration.told(conn, s, True) if t["style"] == style), None)
+            movie = film_of(conn, s)
         if not tale:
             raise HTTPException(404, "這個風格還沒有旁白稿")
         if not voice_tag(cfg):
@@ -526,7 +566,10 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
         def work() -> str:
             os.makedirs(place(s), exist_ok=True)
             made = 0
+            told = {x["i"] for x in film.spread(tale["lines"], movie)} if movie else None      # the replay leaves the others out
             for n, line in enumerate(tale["lines"], 1):
+                if told is not None and n - 1 not in told:
+                    continue
                 text = said(cfg, way, line)
                 path = os.path.join(place(s), name_of(tuned(cfg, way), text))
                 if not os.path.isfile(path):
@@ -540,7 +583,8 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
                 now_ = next((t for t in narration.told(conn, s, True) if t["style"] == style), None)
                 if now_:
                     narration.keep(conn, s, style, voiced(cfg, s, token, now_["lines"], way), now_["overview"], now_["author"])
-            return f"語音好了，新唸了 {made} 句，共 {len(tale['lines'])} 句"
+            skipped = len(tale["lines"]) - len(told) if told is not None else 0
+            return f"語音好了，新唸了 {made} 句，共 {len(tale['lines'])} 句" + (f"（{skipped} 句閒聊句在影片裡放不下，沒有唸）" if skipped else "")
         return start(key, work)
 
     @app.get("/api/v1/shared/party/{token}/narration/audio/{name}", include_in_schema=False)

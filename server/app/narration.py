@@ -28,6 +28,7 @@ from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
 from . import lore
+from .film import filmed
 
 MAX_LINES, MAX_TEXT = 160, 300
 GAME = "魔獸世界：永恆"                 # what is kept about the game itself is background to every session
@@ -327,14 +328,15 @@ def example(conn, style: str, s: Optional[Dict[str, Any]] = None) -> Optional[st
     return "\n".join(out)
 
 
-def brief_for(conn, s: Dict[str, Any], d: Dict[str, Any], style: str, world, tz: float = 8, templated: bool = False) -> str:
+def brief_for(conn, s: Dict[str, Any], d: Dict[str, Any], style: str, world, tz: float = 8, templated: bool = False, film=None) -> str:
     """The whole brief of a session in one style, with the names and the overview looked up; `templated`:
-    with the style's template to write after (the back office only)."""
+    with the style's template to write after (the back office only); `film`: where its moments fall in
+    its replay (film.Film), when that is known."""
     st = style_of(conn, style)
     seen = conn.execute("SELECT overview FROM group_narrations WHERE character_id=? AND group_id=? AND overview IS NOT NULL "
                         "ORDER BY updated_at DESC LIMIT 1", (s["character_id"], s["group_id"])).fetchone()
     return brief(conn, s, d, recorder(conn, s, d), tz, (st["label"], st["prompt"]),
-                 world, seen["overview"] if seen else None, rules(conn), example(conn, style, s) if templated else None)
+                 world, seen["overview"] if seen else None, rules(conn), example(conn, style, s) if templated else None, film)
 
 
 def recorder(conn, s: Dict[str, Any], d: Dict[str, Any]) -> str:
@@ -348,20 +350,23 @@ def stamp(t: datetime, tz: float) -> str:
 
 def told_events(f: Dict[str, Any], lo: Optional[datetime] = None, hi: Optional[datetime] = None) -> List[str]:
     """The timeline of facts(), or the part of it between two moments."""
-    return [f"- {stamp(t, f['tz'])} {text}" for t, text in f["events"] if (lo is None or t >= lo) and (hi is None or t <= hi)] \
+    film = f.get("film")
+    on = (lambda t: f"｜影片 {film.at(t):.0f} 秒｜") if film else (lambda t: " ")                # noqa: E731
+    return [f"- {stamp(t, f['tz'])}{on(t)}{text}" for t, text in f["events"] if (lo is None or t >= lo) and (hi is None or t <= hi)] \
         or ["- （沒有紀錄到事件）"]
 
 
 def facts_text(f: Dict[str, Any]) -> str:
     """Everything known about a session, with nothing on how to tell it."""
-    return "\n".join(f["head"] + ["", "## 時間軸"] + told_events(f) + ["", "## 整場的數字"] + f["numbers"] + f["background"]) + "\n"
+    return "\n".join(f["head"] + [""] + f.get("note", []) + ["## 時間軸"] + told_events(f) + ["", "## 整場的數字"] + f["numbers"]
+                     + f["background"]) + "\n"
 
 
 def brief(conn, s: Dict[str, Any], d: Dict[str, Any], me: str, tz: float, style=("旁白", STYLES["story"][1]), world=None,
-          overview: Optional[str] = None, how: str = RULES, like: Optional[str] = None) -> str:
+          overview: Optional[str] = None, how: str = RULES, like: Optional[str] = None, film=None) -> str:
     """What happened in a session, as text an AI writes the narration from."""
-    f = facts(conn, s, d, me, tz, world)
-    out = f["head"] + ["", f"## 風格：{style[0]}", style[1], "", how]
+    f = filmed(facts(conn, s, d, me, tz, world), film)
+    out = f["head"] + ["", f"## 風格：{style[0]}", style[1], "", how] + f.get("note", [])
     if like:
         out += [like, ""]
     if overview:

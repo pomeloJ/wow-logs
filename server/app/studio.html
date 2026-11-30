@@ -205,11 +205,32 @@ async function openSession(token, keepScroll) {
 }
 async function refreshRow(token) { try { const s = await api("/sessions").then(r => r.json()); SESSIONS = s.items; drawRows(); } catch (e) { /* the list stays as it was */ } }
 
+// 影片時間: where the session's moments fall in its replay, worked out by the replay's own code and kept on the
+// server, so that the lines are written (and spoken) to the room the film has. Done before a session is
+// written or spoken; without it (no WebGL here, a session the replay cannot show) the writing guesses as before.
+async function filmed(token) {
+  try {
+    const base = "/api/v1/shared/party/" + encodeURIComponent(token);
+    const [m, d] = await Promise.all([import("/assets/replay.js"), fetch(base).then(r => r.ok ? r.json() : Promise.reject(new Error("HTTP " + r.status)))]);
+    const logged = (d.skills || []).length || (d.meter && (d.meter.members || []).length);
+    const hits = logged ? await fetch(base + "/hits.json").then(r => r.ok ? r.json() : null).catch(() => null) : null;
+    const film = m.filmOf(d, hits);
+    if (film.points.length < 2) return false;
+    await api(`/sessions/${token}/film`, { method: "PUT", body: JSON.stringify(film) });
+    return true;
+  } catch (e) { return false; }
+}
+
 function styleBlock(token, d, st) {
   const tale = d.narrations.find(t => t.style === st.style), jw = d.jobs["write|" + st.style], jv = d.jobs["voice|" + st.style];
   const busy = (jw && jw.state === "running") || (jv && jv.state === "running");
   const msg = el("div", { class: "msg" }), pre = el("pre", { hidden: true }), list = el("div", { class: "lines" });
-  const run = async (path, method, body, more = "") => { try { await api(`/sessions/${token}${path}?style=${st.style}${more}`, { method, body: body && JSON.stringify(body) }); openSession(token, true); } catch (e) { say(msg, e.message, "err"); } };
+  const run = async (path, method, body, more = "") => {
+    try {
+      if (path === "/generate" || path === "/voice") { say(msg, "算影片時間…"); if (!await filmed(token)) say(msg, "算不出影片時間，句子長短先用估的"); }
+      await api(`/sessions/${token}${path}?style=${st.style}${more}`, { method, body: body && JSON.stringify(body) }); openSession(token, true);
+    } catch (e) { say(msg, e.message, "err"); }
+  };
   const sure = () => !tale || confirm(`重新產生會蓋掉「${st.label}」現在的 ${tale.lines.length} 句（包含手動改過的）。`);
   const from = el("select", { title: "分步寫稿從哪一步開始；前面的步驟沿用上一次的結果" }, el("option", { value: "understand", text: "從頭：理解→排話題→寫稿→檢查" }));
   if (d.worked.includes(st.style)) from.append(el("option", { value: "plan", text: "從排話題開始" }), el("option", { value: "write", text: "從寫稿開始" }), el("option", { value: "review", text: "只重做檢查" }));
@@ -230,6 +251,7 @@ function styleBlock(token, d, st) {
   };
   const top = el("div", { class: "top" }, el("h3", { text: st.label }), st.enabled ? null : el("span", { class: "badge", text: "已關閉" }),
     tale ? el("span", { class: "badge on", text: `${tale.lines.length} 句・${tale.lines.filter(l => l.audio).length} 句有語音` }) : el("span", { class: "badge", text: "還沒有旁白稿" }),
+    tale && tale.film && (tale.film.cut || tale.film.tight) ? el("span", { class: "badge", title: "照回放的影片時間算的：放不下的閒聊句回放會略過（也不會唸）；比位子長的句子，回放會放慢畫面等它講完。重新產生會照影片時間排", text: [tale.film.cut ? `${tale.film.cut} 句放不下` : "", tale.film.tight ? `${tale.film.tight} 句比位子長` : ""].filter(Boolean).join("・") }) : null,
     tale ? el("span", { class: "muted small", text: `${tale.author || ""} ${local(tale.updated_at, true)}` }) : null, el("span", { class: "grow" }),
     tale && tale.template ? el("span", { class: "badge ok", text: "★ 這個風格的範本" }) : null,
     from, el("button", { class: "main", disabled: busy, title: "先讀懂整場、排好話題，再一段一段寫，最後對照資料檢查。會問模型十次上下", text: "分步寫稿", onclick: () => { if (sure()) run("/generate", "POST", null, "&steps=1&from=" + from.value); } }),
