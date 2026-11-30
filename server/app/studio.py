@@ -452,7 +452,7 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
             job(key, message="等語言模型寫稿…")
             got = parse(llm(cfg, SYSTEM, text))
             lines = narration.checked(s, got["lines"])
-            fitted = film.fit(lines, movie) if movie else {"lines": lines, "cut": 0, "tight": []}
+            fitted = film.fit(film.settle(lines, movie), movie) if movie else {"lines": lines, "cut": 0, "tight": []}
             lines = fitted["lines"]
             with db() as conn:
                 narration.keep(conn, s, style, lines, str(got.get("overview") or "")[:2000], cfg["llm_model"])

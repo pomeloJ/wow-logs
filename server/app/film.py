@@ -124,6 +124,40 @@ def spread(lines: List[Dict[str, Any]], film: Film) -> List[Dict[str, Any]]:
     return out
 
 
+def settle(lines: List[Dict[str, Any]], film: Film) -> List[Dict[str, Any]]:
+    """The lines with every aside in a silence that has room for it: one written into a silence already
+    full is moved (its `t`) to the nearest silence that still has room, later ones first. A writer knows
+    what to say in a stretch, not where the film is quiet; left as written, the asides of a stretch
+    crowd one silence and are left out while the next is empty. And a line whose `by` comes on the film
+    before the line can be said loses it: the replay would stand still there. In order of their moments."""
+    lines = [{k: v for k, v in x.items() if k != "by" or film.at(v) - film.at(x["t"]) >= need(x["text"])} for x in lines]
+    order = sorted(range(len(lines)), key=lambda i: film.at(lines[i]["t"]))
+    events = [i for i in order if not lines[i].get("aside")]
+    marks = [film.at(lines[i]["t"]) for i in events]
+    gaps = []                                        # the silence before each event line, and the one after the last: [from, to, taken]
+    for g in range(len(events) + 1):
+        prev = lines[events[g - 1]] if g else None
+        a = max(marks[g - 1] + need(prev["text"]), film.at(prev["by"]) if prev.get("by") else 0) if prev else 0.5
+        gaps.append([a, (marks[g] if g < len(events) else film.total) - 0.5, 0.0])
+    out = [dict(x) for x in lines]
+    for i in order:
+        if not lines[i].get("aside"):
+            continue
+        r, n = film.at(lines[i]["t"]), need(lines[i]["text"])
+        own = sum(1 for m in marks if m <= r)
+        for g in sorted(range(len(gaps)), key=lambda g: (abs(g - own), g < own)):
+            a, b, taken = gaps[g]
+            if taken + n <= b - a + 2:
+                gaps[g][2] += n
+                if g != own:
+                    lo = _when(lines[events[g - 1]]["t"]) if g else None
+                    hi = _when(lines[events[g]]["t"]) if g < len(events) else None
+                    t = film.real((max(a, marks[g - 1] if g else 0) + b) / 2)
+                    out[i]["t"] = _z(min(max(t, lo) if lo else t, hi) if hi else (max(t, lo) if lo else t))
+                break
+    return sorted(out, key=lambda x: x["t"])
+
+
 def fit(lines: List[Dict[str, Any]], film: Film) -> Dict[str, Any]:
     """The lines the replay has room to tell (the asides it would leave out are gone), `cut` how many
     went, and `tight`: the lines longer than their room, as (place in the lines kept, characters there

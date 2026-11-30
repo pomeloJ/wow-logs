@@ -57,6 +57,23 @@ def test_what_the_replay_has_no_room_for_is_not_kept():
     assert silences(got["lines"], film) == [] and [(round(a, 1), b) for a, b in silences(lines[:4], film)] == [(17.6, 100)]
 
 
+def test_asides_crowding_one_silence_are_moved_to_the_ones_that_have_room():
+    from app.film import fit, settle
+    film = a_film()
+    talk = "閒聊閒聊" * 10                                                                 # forty characters: 8.7 seconds
+    lines = [{"t": at(60), "text": "出發了。"},                                             # 0.5
+             *({"t": at(120), "aside": True, "text": f"{n}" + talk} for n in range(4)),     # all four before the fight: room for none there
+             {"t": at(606), "by": at(654), "text": "首領戰開打。"},                          # 7 to 23
+             {"t": at(2400), "text": "回程。"}]                                             # 69: 46 seconds of silence before it, 29 after
+    assert fit(lines, film)["cut"] == 4
+    got = settle(lines, film)
+    assert fit(got, film)["cut"] == 0 and [x["text"][0] for x in got if x.get("aside")] == ["0", "1", "2", "3"]
+    assert all(at(654) < x["t"] < at(2400) for x in got if x.get("aside"))                # after the fight, the nearest silence with room
+    assert settle(got, film) == got and lines[1]["t"] == at(120)                           # settled once is settled; what was given is untouched
+    hasty = settle([{"t": at(606), "by": at(612), "text": "這一句要講十秒" * 7}, {"t": at(2400), "by": at(3000), "text": "回程。"}], film)
+    assert "by" not in hasty[0] and hasty[1]["by"] == at(3000)                             # two seconds of film are no room for ten of talk
+
+
 def test_the_back_office_writes_and_speaks_to_the_room_the_film_has(tmp_path):
     from fastapi.testclient import TestClient
     from app.main import create_app

@@ -372,6 +372,8 @@ def run(ask: Callable[[str, str, str, Optional[str]], Dict[str, Any]], f: Dict[s
         raise RuntimeError("模型一句也沒寫出來")
 
     tell(f"第 4 步：檢查 {len(lines)} 句…")
+    if f.get("film"):                                # every aside into a silence of the film that has room for it
+        lines = film.settle(lines, f["film"])
     found = flags(lines, f, data)
     numbered = [f"{n}｜{narration.stamp(_when(x['t']), f['tz'])}｜{'閒聊' if x.get('aside') else '事件'}｜{x['text']}" for n, x in enumerate(lines, 1)]
     user = "\n".join([data, f"## 風格：{style[0]}", style[1], "", "## 旁白稿（編號｜時刻｜種類｜台詞）", *numbered, "",
@@ -380,7 +382,7 @@ def run(ask: Callable[[str, str, str, Optional[str]], Dict[str, Any]], f: Dict[s
     done = reviewed(lines, answer, f)
     cut = 0
     if f.get("film"):                                # what the replay has no room to tell is not kept, nor spoken
-        fitted = film.fit(done["lines"], f["film"])
+        fitted = film.fit(film.settle(done["lines"], f["film"]), f["film"])
         done["lines"], cut = fitted["lines"], fitted["cut"]
     left = flags(done["lines"], f, data)
     save("review", {"found": found, "fix": answer.get("fix") or [], "drop": answer.get("drop") or [], "add": answer.get("add") or [],
