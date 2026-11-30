@@ -13,7 +13,7 @@ kept, nor spoken (`fit`, the replay's own placing of asides, `spread`, done here
 """
 
 from bisect import bisect_right
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 CPS = 4.8          # characters a second, as the voices in use say them (measured: 4.7 to 4.9)
@@ -124,38 +124,65 @@ def spread(lines: List[Dict[str, Any]], film: Film) -> List[Dict[str, Any]]:
     return out
 
 
-def settle(lines: List[Dict[str, Any]], film: Film) -> List[Dict[str, Any]]:
-    """The lines with every aside in a silence that has room for it: one written into a silence already
-    full is moved (its `t`) to the nearest silence that still has room, later ones first. A writer knows
-    what to say in a stretch, not where the film is quiet; left as written, the asides of a stretch
-    crowd one silence and are left out while the next is empty. And a line whose `by` comes on the film
-    before the line can be said loses it: the replay would stand still there. In order of their moments."""
+def settle(lines: List[Dict[str, Any]], film: Film, even: float = 12.0) -> List[Dict[str, Any]]:
+    """The lines with every aside in a silence of the film that has room for it, the asides evened out over
+    the silences. A writer knows what to say in a stretch, not where the film is quiet: left as written,
+    the asides of a stretch crowd one silence and are left out while the next is empty. So one written
+    into a silence already full goes to the nearest that has room, and while some silence would leave
+    more than `even` seconds without a word between its lines, it takes an aside from the nearest silence
+    that can spare one. An aside that is moved keeps its place among the others; its `t` becomes a moment
+    of its new silence. And a line whose `by` comes on the film before the line can be said loses it: the
+    replay would stand still there. In order of their moments."""
     lines = [{k: v for k, v in x.items() if k != "by" or film.at(v) - film.at(x["t"]) >= need(x["text"])} for x in lines]
     order = sorted(range(len(lines)), key=lambda i: film.at(lines[i]["t"]))
     events = [i for i in order if not lines[i].get("aside")]
     marks = [film.at(lines[i]["t"]) for i in events]
-    gaps = []                                        # the silence before each event line, and the one after the last: [from, to, taken]
+    span = []                                        # the silence before each event line, and the one after the last
     for g in range(len(events) + 1):
         prev = lines[events[g - 1]] if g else None
         a = max(marks[g - 1] + need(prev["text"]), film.at(prev["by"]) if prev.get("by") else 0) if prev else 0.5
-        gaps.append([a, (marks[g] if g < len(events) else film.total) - 0.5, 0.0])
-    out = [dict(x) for x in lines]
+        span.append((a, (marks[g] if g < len(events) else film.total) - 0.5))
+    room = [b - a + 2 for a, b in span]
+    held: List[List[int]] = [[] for _ in span]
+    used = [0.0] * len(span)
+    say = lambda i: need(lines[i]["text"])                                                     # noqa: E731
     for i in order:
-        if not lines[i].get("aside"):
-            continue
-        r, n = film.at(lines[i]["t"]), need(lines[i]["text"])
-        own = sum(1 for m in marks if m <= r)
-        for g in sorted(range(len(gaps)), key=lambda g: (abs(g - own), g < own)):
-            a, b, taken = gaps[g]
-            if taken + n <= b - a + 2:
-                gaps[g][2] += n
-                if g != own:
-                    lo = _when(lines[events[g - 1]]["t"]) if g else None
-                    hi = _when(lines[events[g]]["t"]) if g < len(events) else None
-                    t = film.real((max(a, marks[g - 1] if g else 0) + b) / 2)
-                    out[i]["t"] = _z(min(max(t, lo) if lo else t, hi) if hi else (max(t, lo) if lo else t))
+        if lines[i].get("aside"):
+            own = sum(1 for m in marks if m <= film.at(lines[i]["t"]))
+            g = next((g for g in sorted(range(len(span)), key=lambda g: (abs(g - own), g < own)) if used[g] + say(i) <= room[g]), None)
+            held[own if g is None else g].append(i)  # no room anywhere: where it was written, to be left out
+            if g is not None:
+                used[g] += say(i)
+    still = lambda g: (room[g] - 2 - used[g]) / (len(held[g]) + 1)                             # noqa: E731
+    for _ in range(80):
+        g = max(range(len(span)), key=still)
+        if still(g) <= even:
+            break
+        for d in sorted((d for d in range(len(span)) if d != g and held[d]), key=lambda d: abs(d - g)):
+            i = held[d][0] if d > g else held[d][-1]
+            if used[g] + say(i) <= room[g] and (room[d] - 2 - used[d] + say(i)) / len(held[d]) < still(g):
+                held[d].remove(i)
+                held[g].insert(len(held[g]) if d > g else 0, i)
+                used[d], used[g] = used[d] - say(i), used[g] + say(i)
                 break
-    return sorted(out, key=lambda x: x["t"])
+        else:
+            break
+    out: List[Dict[str, Any]] = []
+    for g, (a, b) in enumerate(span):
+        lo = _when(lines[events[g - 1]]["t"]) if g else None
+        hi = _when(lines[events[g]]["t"]) if g < len(events) else None
+        for k, i in enumerate(held[g]):
+            t = film.real(a + (k + 1) * max(0.0, b - a) / (len(held[g]) + 1))
+            if hi is not None:
+                t = min(t, hi - timedelta(seconds=1))
+            if lo is not None:
+                t = max(t, lo)
+            if out:
+                t = max(t, _when(out[-1]["t"]))
+            out.append({**lines[i], "t": _z(t)})
+        if g < len(events):
+            out.append(dict(lines[events[g]]))
+    return out
 
 
 def fit(lines: List[Dict[str, Any]], film: Film) -> Dict[str, Any]:

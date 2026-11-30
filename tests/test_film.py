@@ -68,7 +68,8 @@ def test_asides_crowding_one_silence_are_moved_to_the_ones_that_have_room():
     assert fit(lines, film)["cut"] == 4
     got = settle(lines, film)
     assert fit(got, film)["cut"] == 0 and [x["text"][0] for x in got if x.get("aside")] == ["0", "1", "2", "3"]
-    assert all(at(654) < x["t"] < at(2400) for x in got if x.get("aside"))                # after the fight, the nearest silence with room
+    where = [x["t"] for x in got if x.get("aside")]                                        # after the fight, the nearest silence with room;
+    assert all(at(654) < t < at(2400) for t in where[:3]) and where[3] > at(2400)          # and one for the way home, silent otherwise
     assert settle(got, film) == got and lines[1]["t"] == at(120)                           # settled once is settled; what was given is untouched
     hasty = settle([{"t": at(606), "by": at(612), "text": "這一句要講十秒" * 7}, {"t": at(2400), "by": at(3000), "text": "回程。"}], film)
     assert "by" not in hasty[0] and hasty[1]["by"] == at(3000)                             # two seconds of film are no room for ten of talk

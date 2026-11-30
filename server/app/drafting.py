@@ -185,7 +185,7 @@ def roomed(plan: List[Dict[str, Any]], know: Dict[str, Any], f: Dict[str, Any]) 
     with the characters it can be said in, and a stretch left only the asides its silence holds."""
     movie, secs = f["film"], know["sections"]
     home = lambda t: next((s["n"] for s in reversed(secs) if _when(s["from"]) <= t), secs[0]["n"])     # noqa: E731
-    items = film.slots([e for p in plan for e in p["events"]], movie)
+    items = film.slots([{k: v for k, v in e.items() if k != "by" or fought(_when(e["t"]), f)} for p in plan for e in p["events"]], movie)
     free: Dict[int, int] = {}
     for t in film.quiet(items, movie):
         free[home(t)] = free.get(home(t), 0) + 1
@@ -209,6 +209,11 @@ def written(got: Dict[str, Any], sec: Dict[str, Any], f: Dict[str, Any]) -> List
     return out
 
 
+def fought(t: datetime, f: Dict[str, Any]) -> bool:
+    """Whether a moment is in one of the session's boss fights (or half a minute either side)."""
+    return any(t0 - timedelta(seconds=30) <= t <= t1 + timedelta(seconds=30) for t0, t1, _ in f["fights"])
+
+
 def line_of(x: Any, lo: datetime, hi: datetime, f: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     t = _when(x.get("t")) if isinstance(x, dict) else None
     text = _text(x.get("text"), narration.MAX_TEXT + 1) if isinstance(x, dict) else ""
@@ -220,7 +225,7 @@ def line_of(x: Any, lo: datetime, hi: datetime, f: Dict[str, Any]) -> Optional[D
         line["aside"] = True
     else:
         by = _when(x.get("by"))
-        if by is not None and by > t:
+        if by is not None and by > t and (not f.get("film") or fought(t, f)):      # on the film a `by` keeps the silence after its line empty: a fight's only
             line["by"] = _z(min(by, f["end"]))
     say = _text(x.get("say"), narration.MAX_TEXT + 200)
     if say and say != text:
@@ -373,7 +378,7 @@ def run(ask: Callable[[str, str, str, Optional[str]], Dict[str, Any]], f: Dict[s
 
     tell(f"第 4 步：檢查 {len(lines)} 句…")
     if f.get("film"):                                # every aside into a silence of the film that has room for it
-        lines = film.settle(lines, f["film"])
+        lines = film.settle([{k: v for k, v in x.items() if k != "by" or fought(_when(x["t"]), f)} for x in lines], f["film"])
     found = flags(lines, f, data)
     numbered = [f"{n}｜{narration.stamp(_when(x['t']), f['tz'])}｜{'閒聊' if x.get('aside') else '事件'}｜{x['text']}" for n, x in enumerate(lines, 1)]
     user = "\n".join([data, f"## 風格：{style[0]}", style[1], "", "## 旁白稿（編號｜時刻｜種類｜台詞）", *numbered, "",
