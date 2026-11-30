@@ -410,8 +410,10 @@ function openReplayHere(d, b) {
   const link = location.origin + location.pathname + "#replay";
   // 旁白: the lines someone wrote for this session, if any (the replay plays the same without them)
   const told = fetch(API + "/narration").then(r => r.ok ? r.json() : null).then(j => (j && j.styles) || []).catch(() => []);
-  return Promise.all([import("/assets/replay.js"), told])
-    .then(([m, narration]) => m.openReplay(d, { api: API, name: N, color: COLOR, link, narration,
+  const sfx = fetch("/api/v1/replay/sounds").then(r => r.ok ? r.json() : null).then(j => (j && j.sounds) || {}).catch(() => ({}));
+  const tunes = fetch(API + "/music").then(r => r.ok ? r.json() : null).then(j => (j && j.tracks) || []).catch(() => []);
+  return Promise.all([import("/assets/replay.js"), told, sfx, tunes])
+    .then(([m, narration, sounds, music]) => m.openReplay(d, { api: API, name: N, color: COLOR, link, narration, sounds, music,
       onOpen: shut => {
         replayShut = shut; hidePrep();
         if (replayCancelled) { shut(); return; }                // called off while it was loading

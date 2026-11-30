@@ -122,6 +122,16 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; background: var(--bg); bor
           <p class="note" id="tagNote"></p></div>
         <label></label><div class="rowx"><button class="main" id="saveTts">儲存</button><button id="testTts">試聽一句</button><span class="msg" id="ttsMsg" style="margin:0"></span></div>
       </div><audio id="sample" controls hidden style="margin-top:10px;width:100%"></audio></div>
+    <div class="card"><h2>回放的背景音樂</h2>
+      <p class="note">自己準備的 MP3（純演奏、能循環的最好），全站共用。每首指定用在哪種場面，回放會照場面換歌、交叉淡入淡出，旁白講話時自動壓低。預設只有在「場次」裡打開音樂的那幾場會播。</p>
+      <div class="tools" style="margin-top:10px"><input type="file" id="musicFile" accept=".mp3,audio/mpeg" style="flex:1 1 220px"><input id="musicName" placeholder="曲名" style="flex:1 1 140px">
+        <select id="musicMood" style="flex:0 0 auto"></select><button class="main" id="musicAdd">上傳</button></div>
+      <label class="small"><input type="checkbox" id="musicAll"> 每一場的回放都播（不勾：只有在場次裡打開的那幾場）</label>
+      <div class="msg" id="musicMsg"></div><div id="musicRows"></div></div>
+    <div class="card"><h2>回放的音效</h2>
+      <p class="note">回放在這些時刻播的短音效，全站共用，用 ElevenLabs 的金鑰照描述產生（英文描述效果比較好）。產生一個花一點額度；不滿意就改描述或直接再產生一次，每次都不一樣。還沒產生或刪掉的，回放在那個時刻就不出聲。</p>
+      <div class="tools" style="margin-top:10px"><button class="main" id="sfxAll">把還沒有的都產生</button><span class="msg" id="sfxMsg" style="margin:0"></span></div>
+      <div id="sfxRows"></div></div>
     <div class="card" id="voiceCard" hidden><h2>挑 ElevenLabs 的聲音</h2>
       <p class="note">「聽原聲」是聲音本身的示範錄音，不花額度。「唸一句」會用上面選的模型真的產生一句（花一點額度），可以指定用哪種旁白風格的語氣唸。聲音庫裡的聲音要先「加入我的聲音」才能用。</p>
       <div class="tools" style="margin-top:10px"><select id="voiceSource"><option value="mine">我的聲音</option><option value="library">聲音庫</option></select>
@@ -181,6 +191,8 @@ async function openSession(token, keepScroll) {
   const head = el("div", { class: "tools", style: "margin:0" },
     el("h2", { style: "margin:0", text: `${(d.instances[0] || d.zones[0] || "冒險")}・${local(d.started_at, true)}` }), el("span", { class: "grow" }),
     el("a", { href: `/party/${token}#replay`, target: "_blank", class: "small", text: "開回放 ↗" }), el("a", { href: `/party/${token}`, target: "_blank", class: "small", text: "場次頁 ↗" }),
+    el("button", { class: "mini", title: d.music_all ? "設定裡已經勾了每一場都播" : "這一場的回放要不要播背景音樂（曲子在「寫稿與語音服務」上傳）", disabled: d.music_all, text: d.music_all ? "🎵 音樂：每場都播" : d.music ? "🎵 音樂：開" : "🎵 音樂：關",
+      onclick: async () => { try { await api(`/sessions/${token}/music?on=${!d.music}`, { method: "PUT" }); openSession(token, true); } catch (e) { alert(e.message); } } }),
     el("button", { class: "mini", text: "收起", onclick: () => { open = null; box.hidden = true; clearTimeout(timer); drawRows(); } }));
   const info = el("p", { class: "note", text: `${d.owner.name}（紀錄的人）、${d.members.map(m => m.name).join("、")}・${span(d.duration)}・首領戰 ${d.encounters.length} 場・` + (d.has_log ? "有戰鬥紀錄" : "沒有戰鬥紀錄（旁白只能講路線和事件，內容會很少）") });
   const blocks = STYLES.map(st => styleBlock(token, d, st));
@@ -351,11 +363,62 @@ async function loadSettings() {
   const d = await api("/settings").then(r => r.json()); PROVIDERS = d.providers;
   $("tts_provider").replaceChildren(...d.providers.map(p => el("option", { value: p.id, text: `${p.name}（${p.cost}）` })));
   $("edge_voice").replaceChildren(...d.edge_voices.map(v => el("option", { value: v.id, text: `${v.name} ${v.id}` })));
-  fill(d.settings);
+  fill(d.settings); loadSounds(); loadMusic();
   const st = await api("/styles").then(r => r.json());
   $("voiceStyle").replaceChildren(el("option", { value: "", text: "不套風格" }), ...st.styles.map(x => el("option", { value: x.style, text: "用「" + x.label + "」的語氣" })));
 }
 $("tts_provider").addEventListener("change", showProvider);
+// ---- the replay's music
+async function loadMusic() {
+  try {
+    const d = await api("/music").then(r => r.json());
+    $("musicAll").checked = d.all;
+    if (!$("musicMood").children.length) $("musicMood").replaceChildren(...d.moods.map(m => el("option", { value: m.id, text: m.name })), el("option", { value: d.moods.map(m => m.id).join(","), text: "都用" }));
+    $("musicRows").replaceChildren(...d.tracks.map(t => {
+      const name = el("input", { value: t.name, style: "flex:1 1 160px" }), vol = el("input", { type: "number", min: 0, max: 1, step: 0.05, value: t.volume, style: "width:5em", title: "音量 0 到 1（旁白講話時會再壓低）" });
+      const boxes = d.moods.map(m => { const c = el("input", { type: "checkbox", value: m.id }); c.checked = t.moods.includes(m.id); return el("label", { class: "small" }, c, " " + m.name); });
+      const player = el("audio", { controls: true, preload: "none", src: t.url, style: "height:32px;flex:1 1 220px" });
+      const act = async (opts, done) => { try { await api("/music/" + t.id, opts); say($("musicMsg"), done, "ok"); loadMusic(); } catch (e) { say($("musicMsg"), e.message, "err"); } };
+      return el("div", { class: "style" }, el("div", { class: "top" }, name, ...boxes, vol,
+        el("button", { text: "儲存", onclick: () => act({ method: "PUT", body: JSON.stringify({ name: name.value, moods: boxes.map(b => b.firstChild).filter(c => c.checked).map(c => c.value), volume: +vol.value }) }, "已儲存") }),
+        el("button", { class: "mini danger", text: "✕", title: "刪掉這首", onclick: () => { if (confirm(`刪掉「${t.name}」？`)) act({ method: "DELETE" }, "已刪除"); } })),
+        el("div", { class: "top", style: "margin-top:8px" }, player, el("span", { class: "muted small", text: `${(t.size / 1048576).toFixed(1)} MB` })));
+    }));
+  } catch (e) { say($("musicMsg"), e.message, "err"); }
+}
+$("musicFile").addEventListener("change", () => { const f = $("musicFile").files[0]; if (f && !$("musicName").value) $("musicName").value = f.name.replace(/\.mp3$/i, "").replace(/_/g, " "); });
+$("musicAdd").addEventListener("click", async () => {
+  const f = $("musicFile").files[0]; if (!f) { say($("musicMsg"), "先選一個 MP3 檔", "err"); return; }
+  say($("musicMsg"), "上傳中…");
+  try {
+    const r = await fetch(`${A}/music?name=${encodeURIComponent($("musicName").value || f.name)}&moods=${encodeURIComponent($("musicMood").value)}`, { method: "POST", body: f, headers: { "Content-Type": "audio/mpeg" } });
+    if (!r.ok) { let m = r.status + ""; try { m = (await r.json()).detail; } catch (e) { /* not JSON */ } throw new Error(m); }
+    $("musicFile").value = $("musicName").value = ""; say($("musicMsg"), "已上傳", "ok"); loadMusic();
+  } catch (e) { say($("musicMsg"), e.message, "err"); }
+});
+$("musicAll").addEventListener("change", async () => { try { await api("/music/scope?all=" + $("musicAll").checked, { method: "PUT" }); say($("musicMsg"), $("musicAll").checked ? "每一場都會播" : "只有打開的場次會播", "ok"); } catch (e) { say($("musicMsg"), e.message, "err"); } });
+// ---- the replay's sounds
+let SOUNDS = [];
+async function makeSound(x, body, button) {
+  const was = button.textContent; button.disabled = true; button.textContent = "產生中…";
+  try { const got = await api(`/sounds/${x.key}/generate`, { method: "POST", body: JSON.stringify(body) }).then(r => r.json()); Object.assign(x, got); say($("sfxMsg"), `「${x.name}」好了`, "ok"); new Audio(x.url).play().catch(() => {}); return true; }
+  catch (e) { say($("sfxMsg"), `「${x.name}」：${e.message}`, "err"); return false; }
+  finally { button.disabled = false; button.textContent = was; drawSounds(); }
+}
+function drawSounds() {
+  $("sfxRows").replaceChildren(...SOUNDS.map(x => {
+    const prompt = el("textarea", { rows: 2 }), sec = el("input", { type: "number", min: 0.5, max: 10, step: 0.1, value: x.seconds, style: "width:5em", title: "秒數" }); prompt.value = x.prompt;
+    const make = el("button", { class: x.url ? "" : "main", text: x.url ? "重新產生" : "產生", onclick: () => makeSound(x, { prompt: prompt.value, seconds: +sec.value || null }, make) });
+    return el("div", { class: "style" }, el("div", { class: "top" }, el("h3", { text: x.name }), el("span", { class: "muted small", text: x.when }), el("span", { class: "grow" }),
+      x.url ? el("span", { class: "badge ok", text: "有了・" + local(x.updated_at, true) }) : el("span", { class: "badge", text: "還沒有" }),
+      x.url ? el("button", { class: "mini", text: "▶ 聽", onclick: () => new Audio(x.url).play() }) : null, sec, make,
+      el("button", { class: "mini", title: "把描述填回內建的", text: "內建描述", onclick: () => { prompt.value = x.default_prompt; } }),
+      x.url ? el("button", { class: "mini danger", text: "✕", title: "刪掉這個音效（回放在這個時刻不出聲）", onclick: async () => { try { await api("/sounds/" + x.key, { method: "DELETE" }); loadSounds(); } catch (e) { say($("sfxMsg"), e.message, "err"); } } }) : null),
+      el("div", { style: "margin-top:8px" }, prompt));
+  }));
+}
+async function loadSounds() { try { const d = await api("/sounds").then(r => r.json()); SOUNDS = d.sounds; drawSounds(); if (!d.key_set) say($("sfxMsg"), "還沒設定 ElevenLabs 的金鑰：語音來源選 ElevenLabs、填金鑰並儲存後才能產生"); } catch (e) { say($("sfxMsg"), e.message, "err"); } }
+$("sfxAll").addEventListener("click", async () => { const b = $("sfxAll"); for (const x of SOUNDS.filter(s => !s.url)) if (!await makeSound(x, { prompt: x.prompt, seconds: x.seconds }, b)) break; });
 async function save(keys, secret, msg) {
   const body = Object.fromEntries(keys.map(k => [k, $(k).type === "number" ? ($(k).value === "" ? null : +$(k).value) : $(k).value]));
   if (keys.includes("tts_provider")) body.voice_tags = $("voice_tags").checked;

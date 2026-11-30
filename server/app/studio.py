@@ -21,6 +21,16 @@ time, then checked against the data); what every step left is kept (narration_wo
 and a run can start again from any step. A style can be given a template: a session told well in
 it, whose lines the writer of every other session is shown as the tone to keep.
 
+音效: a few short sounds the replay plays at its moments (a level gained, a boss pulled or
+felled, somebody down or raised, a quest done, a dungeon entered, a thing looted): the same for
+every session, made once by ElevenLabs from a description (SOUNDS, which the owner may change),
+kept beside the spoken lines and given to anyone (they say nothing about anybody).
+
+背景音樂: tracks the owner puts here (MP3 files, made wherever), each for one or more moods of a
+replay (MOODS: the road, or a dungeon and its bosses). A replay plays them, quieter under a spoken
+line, in the sessions the owner switched music on for, or in every session. The files are given
+with a session's link, like its spoken lines.
+
 Writing and speaking take a while, so each runs in the background as a job the page asks about.
 """
 import asyncio
@@ -32,7 +42,7 @@ import threading
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional
 
-from fastapi import Depends, HTTPException, Query
+from fastapi import Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, PlainTextResponse, Response
 from pydantic import BaseModel, Field
 
@@ -53,6 +63,20 @@ PROVIDERS = [{"id": "browser", "name": "瀏覽器內建語音", "cost": "免費"
              {"id": "elevenlabs", "name": "ElevenLabs", "cost": "付費", "note": "需要 API 金鑰和聲音 ID"}]
 SYSTEM = "你是替一場遊戲冒險寫旁白稿的人。照使用者給的資料和規則寫。只回傳一個 JSON 物件，不要任何其他文字，也不要用程式碼框。"
 HASH = re.compile(r"^[0-9a-f]{20}\.mp3$")
+SOUND_FILE = re.compile(r"^[a-z]{2,12}-[0-9a-f]{12}\.mp3$")
+MUSIC_FILE = re.compile(r"^[0-9a-f]{16}\.mp3$")
+MUSIC_MAX = 25 * 1024 * 1024
+MOODS = {"calm": "趕路、野外、飛行", "drive": "副本裡、首領戰"}
+SOUNDS = {            # key: (name, when the replay plays it, what ElevenLabs is asked for, seconds)
+    "level": ("升級", "有人升級、拿到成就", "Bright magical level-up chime, a rising shimmer ending in a short triumphant sparkle, fantasy game sound effect", 2.0),
+    "pull": ("首領開打", "首領戰開始", "One deep war horn blast with a single heavy drum hit, the start of a boss battle, fantasy game sound effect", 2.0),
+    "boss": ("首領倒下", "打倒首領", "A huge creature collapses with a heavy thud, followed by a short triumphant brass sting, fantasy game victory sound effect", 2.5),
+    "death": ("隊友倒下", "隊伍裡有人倒下、首領戰失敗", "A low muffled thud and a short dark descending tone, a hero falls in battle, fantasy game sound effect", 1.5),
+    "revive": ("復活", "有人被救起來", "A soft swell of holy light with gentle bells, a resurrection spell, fantasy game sound effect", 2.0),
+    "quest": ("完成任務", "完成一個任務", "A short cheerful quest complete jingle, a parchment scroll flourish with one small bell, fantasy game sound effect", 1.5),
+    "enter": ("進副本", "進入副本", "A heavy stone dungeon door grinding open with a deep echo, fantasy game sound effect", 2.5),
+    "loot": ("拾取", "撿到東西（很小聲，幾秒內只響一次）", "A small pouch of coins picked up, one short soft clink, fantasy game sound effect", 0.8),
+}
 STYLE_KEY = re.compile(r"^[a-z][a-z0-9_-]{1,23}$")
 
 
@@ -95,6 +119,17 @@ class TemplateIn(BaseModel):
 
 class Unreadable(RuntimeError):
     """A model's answer that is not what was asked for: worth asking once more."""
+
+
+class TrackIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    moods: List[str] = Field(default_factory=list, max_length=4)
+    volume: float = Field(0.3, ge=0, le=1)
+
+
+class SoundIn(BaseModel):
+    prompt: Optional[str] = Field(None, max_length=450, description="what it should sound like, in English; none or empty: the server's own")
+    seconds: Optional[float] = Field(None, ge=0.5, le=10)
 
 
 class SampleIn(BaseModel):
@@ -173,6 +208,16 @@ def speak(cfg: Dict[str, str], text: str) -> bytes:
     raise RuntimeError("目前選的是瀏覽器內建語音，不需要產生聲音檔")
 
 
+def effect(cfg: Dict[str, str], text: str, seconds: float) -> bytes:
+    """A short sound as an MP3, made by ElevenLabs from a description."""
+    import httpx
+    r = httpx.post(f"{ELEVEN}/v1/sound-generation", timeout=120, params={"output_format": "mp3_44100_128"},
+                   headers={"xi-api-key": cfg["eleven_key"]}, json={"text": text, "duration_seconds": seconds, "prompt_influence": 0.4})
+    if r.status_code != 200:
+        raise RuntimeError(f"ElevenLabs 回了 {r.status_code}：{r.text[:300]}")
+    return r.content
+
+
 def parse(answer: str, need: Optional[str] = "lines") -> Dict[str, Any]:
     """The JSON object in a model's answer, whatever it wrapped it in; `need`: a list it must have."""
     a, b = answer.find("{"), answer.rfind("}")
@@ -188,10 +233,15 @@ def parse(answer: str, need: Optional[str] = "lines") -> Dict[str, Any]:
 
 
 def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Optional[Callable] = None,
-             tts: Optional[Callable] = None, kept: Optional[Dict[str, Callable]] = None) -> None:
+             tts: Optional[Callable] = None, kept: Optional[Dict[str, Callable]] = None, sfx: Optional[Callable] = None) -> None:
     """`groups`: the session helpers of groups.py (sessions, brief, by_token, detail); `kept`: the deeds of
     lore.py (the background shared by the whole server), done from here as the owner."""
-    llm, tts = llm or chat, tts or speak
+    llm, tts, sfx = llm or chat, tts or speak, sfx or effect
+    with db() as conn:
+        conn.execute("CREATE TABLE IF NOT EXISTS narration_sounds (key TEXT PRIMARY KEY, prompt TEXT, seconds REAL, file TEXT, updated_at TEXT)")
+        conn.execute("CREATE TABLE IF NOT EXISTS narration_music (id INTEGER PRIMARY KEY, name TEXT NOT NULL, file TEXT NOT NULL, moods TEXT NOT NULL, "
+                     "volume REAL NOT NULL, size INTEGER, updated_at TEXT)")
+        conn.execute("CREATE TABLE IF NOT EXISTS narration_music_on (character_id TEXT NOT NULL, group_id TEXT NOT NULL, PRIMARY KEY (character_id, group_id))")
     only = [Depends(local_only)]
     by_token, detail = groups["by_token"], groups["detail"]
     jobs: Dict[str, Dict[str, Any]] = {}
@@ -280,7 +330,9 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
             for t in tales:
                 voiced(cfg, s, token, t["lines"], ways.get(t["style"]))
                 t["template"] = model.get(t["style"]) == (s["character_id"], s["group_id"])
-        return {"token": token, "worked": sorted(steps - {""}), "started_at": s["started_at"], "ended_at": s["ended_at"],
+            music = bool(conn.execute("SELECT 1 FROM narration_music_on WHERE character_id=? AND group_id=?", (s["character_id"], s["group_id"])).fetchone())
+            music_all = narration.setting(conn, "music_all") == "1"
+        return {"token": token, "worked": sorted(steps - {""}), "music": music, "music_all": music_all, "started_at": s["started_at"], "ended_at": s["ended_at"],
                 "owner": d["owner"], "members": d["members"], "zones": d["zones"], "instances": d["instances"],
                 "encounters": [{"name": e.get("name"), "success": e.get("success"), "timestamp": e.get("timestamp")} for e in d.get("encounters") or []],
                 "duration": d.get("duration"), "has_log": bool((d.get("meter") or {}).get("members") or d.get("skills")),
@@ -466,6 +518,187 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
         if not os.path.isfile(path):
             raise HTTPException(404, "no such file")
         return FileResponse(path, media_type="audio/mpeg", headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+    # ------------------------------------------------------------------ the replay's music
+    def tracks(conn, token: Optional[str] = None) -> List[Dict[str, Any]]:
+        """The tracks kept (whose file is there); with a session's token, each with the address its replay plays it from."""
+        out = []
+        for r in conn.execute("SELECT * FROM narration_music ORDER BY id"):
+            if os.path.isfile(os.path.join(folder, "music", r["file"])):
+                out.append({"id": r["id"], "name": r["name"], "moods": [m for m in r["moods"].split(",") if m in MOODS], "volume": r["volume"],
+                            "size": r["size"], "updated_at": r["updated_at"],
+                            "url": f"/api/v1/shared/party/{token}/music/{r['file']}" if token else f"/api/v1/admin/narration/music/{r['id']}/file"})
+        return out
+
+    @app.get("/api/v1/shared/party/{token}/music")
+    def session_music(token: str):
+        """The background music of a session's replay: `tracks`, each `{name, url, moods, volume}` (`moods`: calm for
+        the road, drive for a dungeon and its bosses). Empty when the session has none."""
+        with db() as conn:
+            s = by_token(conn, token)
+            on = narration.setting(conn, "music_all") == "1" or conn.execute(
+                "SELECT 1 FROM narration_music_on WHERE character_id=? AND group_id=?", (s["character_id"], s["group_id"])).fetchone()
+            return {"tracks": [{k: t[k] for k in ("name", "url", "moods", "volume")} for t in tracks(conn, token)] if on else []}
+
+    @app.get("/api/v1/shared/party/{token}/music/{name}", include_in_schema=False)
+    def session_track(token: str, name: str):
+        with db() as conn:
+            by_token(conn, token)
+        path = os.path.join(folder, "music", name)
+        if not MUSIC_FILE.match(name) or not os.path.isfile(path):
+            raise HTTPException(404, "no such file")
+        return FileResponse(path, media_type="audio/mpeg", headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+    @app.get("/api/v1/admin/narration/music", include_in_schema=False, dependencies=only)
+    def music():
+        with db() as conn:
+            return {"tracks": tracks(conn), "all": narration.setting(conn, "music_all") == "1", "moods": [{"id": k, "name": v} for k, v in MOODS.items()]}
+
+    @app.post("/api/v1/admin/narration/music", include_in_schema=False, dependencies=only)
+    async def add_track(request: Request, name: str = Query(min_length=1, max_length=80), moods: str = "calm",
+                        volume: float = Query(0.3, ge=0, le=1)):
+        """Keep a track: the request's body is the MP3 file itself."""
+        body = await request.body()
+        if len(body) > MUSIC_MAX:
+            raise HTTPException(413, "檔案太大（最多 25 MB）")
+        if not (body[:3] == b"ID3" or (len(body) > 2 and body[0] == 0xFF and body[1] & 0xE0 == 0xE0)):
+            raise HTTPException(400, "要 MP3 檔")
+        wanted = [m for m in moods.split(",") if m in MOODS]
+        file = hashlib.sha1(body).hexdigest()[:16] + ".mp3"
+        os.makedirs(os.path.join(folder, "music"), exist_ok=True)
+        path = os.path.join(folder, "music", file)
+        with open(path + ".part", "wb") as f:
+            f.write(body)
+        os.replace(path + ".part", path)
+        with db() as conn:
+            conn.execute("DELETE FROM narration_music WHERE file=?", (file,))        # the same file again: as it is told now
+            made = conn.execute("INSERT INTO narration_music (name, file, moods, volume, size, updated_at) VALUES (?,?,?,?,?,?)",
+                                (" ".join(name.split()), file, ",".join(wanted), volume, len(body), now())).lastrowid
+            return next(t for t in tracks(conn) if t["id"] == made)
+
+    @app.put("/api/v1/admin/narration/music/scope", include_in_schema=False, dependencies=only)
+    def music_scope(every: bool = Query(alias="all")):
+        """Music in every session's replay, or only in the ones it was switched on for."""
+        with db() as conn:
+            conn.execute("INSERT OR REPLACE INTO narration_settings VALUES ('music_all', ?)", ("1" if every else "0",))
+        return {"all": every}
+
+    @app.get("/api/v1/admin/narration/music/{track_id}/file", include_in_schema=False, dependencies=only)
+    def track_file(track_id: int):
+        with db() as conn:
+            r = conn.execute("SELECT file FROM narration_music WHERE id=?", (track_id,)).fetchone()
+        if not r or not os.path.isfile(os.path.join(folder, "music", r["file"])):
+            raise HTTPException(404, "no such track")
+        return FileResponse(os.path.join(folder, "music", r["file"]), media_type="audio/mpeg", headers={"Cache-Control": "no-store"})
+
+    @app.put("/api/v1/admin/narration/music/{track_id}", include_in_schema=False, dependencies=only)
+    def save_track(track_id: int, body: TrackIn):
+        with db() as conn:
+            n = conn.execute("UPDATE narration_music SET name=?, moods=?, volume=?, updated_at=? WHERE id=?",
+                             (" ".join(body.name.split()), ",".join(m for m in body.moods if m in MOODS), body.volume, now(), track_id)).rowcount
+            if not n:
+                raise HTTPException(404, "no such track")
+            return next(t for t in tracks(conn) if t["id"] == track_id)
+
+    @app.delete("/api/v1/admin/narration/music/{track_id}", include_in_schema=False, dependencies=only)
+    def drop_track(track_id: int):
+        with db() as conn:
+            r = conn.execute("SELECT file FROM narration_music WHERE id=?", (track_id,)).fetchone()
+            conn.execute("DELETE FROM narration_music WHERE id=?", (track_id,))
+        if r and MUSIC_FILE.match(r["file"]):
+            try:
+                os.remove(os.path.join(folder, "music", r["file"]))
+            except OSError:
+                pass
+        return {"removed": bool(r)}
+
+    @app.put("/api/v1/admin/narration/sessions/{token}/music", include_in_schema=False, dependencies=only)
+    def session_music_on(token: str, on: bool = True):
+        """This session's replay has the background music (or no longer has it)."""
+        with db() as conn:
+            s = by_token(conn, token)
+            if on:
+                conn.execute("INSERT OR IGNORE INTO narration_music_on VALUES (?,?)", (s["character_id"], s["group_id"]))
+            else:
+                conn.execute("DELETE FROM narration_music_on WHERE character_id=? AND group_id=?", (s["character_id"], s["group_id"]))
+        return {"music": on}
+
+    # ------------------------------------------------------------------ the replay's sounds
+    def sounds_now(conn) -> List[Dict[str, Any]]:
+        rows = {r["key"]: r for r in conn.execute("SELECT * FROM narration_sounds")}
+        out = []
+        for key, (name, when, prompt, seconds) in SOUNDS.items():
+            r = rows.get(key)
+            there = bool(r and r["file"] and os.path.isfile(os.path.join(folder, "sounds", r["file"])))
+            out.append({"key": key, "name": name, "when": when, "prompt": (r["prompt"] if r else None) or prompt, "default_prompt": prompt,
+                        "seconds": (r["seconds"] if r else None) or seconds, "url": f"/api/v1/replay/sounds/{r['file']}" if there else None,
+                        "updated_at": r["updated_at"] if there else None})
+        return out
+
+    @app.get("/api/v1/replay/sounds")
+    def replay_sounds():
+        """The short sounds a replay plays at its moments: `sounds` by moment (level, pull, boss, death, revive,
+        quest, enter, loot), each the address of an MP3. Only the ones that have been made. The same for every session."""
+        with db() as conn:
+            return {"sounds": {x["key"]: x["url"] for x in sounds_now(conn) if x["url"]}}
+
+    @app.get("/api/v1/replay/sounds/{name}", include_in_schema=False)
+    def replay_sound(name: str):
+        path = os.path.join(folder, "sounds", name)
+        if not SOUND_FILE.match(name) or not os.path.isfile(path):
+            raise HTTPException(404, "no such file")
+        return FileResponse(path, media_type="audio/mpeg", headers={"Cache-Control": "public, max-age=31536000, immutable"})
+
+    @app.get("/api/v1/admin/narration/sounds", include_in_schema=False, dependencies=only)
+    def sounds():
+        with db() as conn:
+            return {"sounds": sounds_now(conn), "key_set": bool(config(conn)["eleven_key"])}
+
+    @app.post("/api/v1/admin/narration/sounds/{key}/generate", include_in_schema=False, dependencies=only)
+    def make_sound(key: str, body: SoundIn):
+        """Have ElevenLabs make this sound (again), from the description given or the one kept."""
+        if key not in SOUNDS:
+            raise HTTPException(404, "no such sound")
+        with db() as conn:
+            cfg = config(conn)
+            was = next(x for x in sounds_now(conn) if x["key"] == key)
+            old = conn.execute("SELECT file FROM narration_sounds WHERE key=?", (key,)).fetchone()
+        if not cfg["eleven_key"]:
+            raise HTTPException(409, "還沒設定 ElevenLabs 的金鑰（上面的語音設定）")
+        prompt = " ".join((body.prompt or "").split()) or (was["prompt"] if body.prompt is None else SOUNDS[key][2])
+        seconds = body.seconds or was["seconds"]
+        try:
+            data = sfx(cfg, prompt, seconds)
+        except Exception as e:
+            raise HTTPException(502, f"{type(e).__name__}: {e}"[:400])
+        if not data:
+            raise HTTPException(502, "ElevenLabs 沒有回傳聲音")
+        os.makedirs(os.path.join(folder, "sounds"), exist_ok=True)
+        name = f"{key}-{hashlib.sha1(data).hexdigest()[:12]}.mp3"
+        with open(os.path.join(folder, "sounds", name + ".part"), "wb") as f:
+            f.write(data)
+        os.replace(os.path.join(folder, "sounds", name + ".part"), os.path.join(folder, "sounds", name))
+        with db() as conn:
+            conn.execute("INSERT OR REPLACE INTO narration_sounds VALUES (?,?,?,?,?)", (key, prompt, seconds, name, now()))
+            if old and old["file"] and old["file"] != name and SOUND_FILE.match(old["file"]):
+                try:
+                    os.remove(os.path.join(folder, "sounds", old["file"]))
+                except OSError:
+                    pass
+            return next(x for x in sounds_now(conn) if x["key"] == key)
+
+    @app.delete("/api/v1/admin/narration/sounds/{key}", include_in_schema=False, dependencies=only)
+    def drop_sound(key: str):
+        """Remove a sound: the replay is silent at that moment (its description is kept)."""
+        with db() as conn:
+            old = conn.execute("SELECT file FROM narration_sounds WHERE key=?", (key,)).fetchone()
+            conn.execute("UPDATE narration_sounds SET file=NULL WHERE key=?", (key,))
+        if old and old["file"] and SOUND_FILE.match(old["file"]):
+            try:
+                os.remove(os.path.join(folder, "sounds", old["file"]))
+            except OSError:
+                pass
+        return {"removed": bool(old and old["file"])}
 
     # ------------------------------------------------------------------ styles and rules
     @app.get("/api/v1/admin/narration/styles", include_in_schema=False, dependencies=only)

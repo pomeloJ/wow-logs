@@ -976,3 +976,94 @@ def test_a_session_is_written_in_steps_after_the_template_of_its_style(tmp_path)
     conn.close()
     assert "## 範本" not in web.get(f"/api/v1/shared/party/{tok}/narration/brief", params={"style": "cast"}).text
     assert lan.delete(f"{A}/styles/cast/template").json() == {"removed": True} and not lan.get(f"{A}/sessions/{tok}").json()["narrations"][0]["template"]
+
+
+def test_the_replay_has_a_few_sounds_the_owner_has_made(tmp_path):
+    from fastapi.testclient import TestClient
+    from app.main import create_app
+    from conftest import TOKEN
+    asked = []
+
+    def sfx(cfg, text, seconds):
+        asked.append((cfg["eleven_key"], text, seconds))
+        if "broken" in text:
+            raise RuntimeError("ElevenLabs 回了 401")
+        return b"ID3" + f"{len(asked)}{text}".encode()
+    app = create_app(str(tmp_path / "sfx.db"), TOKEN, READ_TOKEN, narration_sfx=sfx)
+    lan, web = TestClient(app, client=("192.168.1.5", 1)), TestClient(app, client=("203.0.113.9", 1))
+    A = "/api/v1/admin/narration"
+    assert web.get(A + "/sounds").status_code == 404 and web.post(A + "/sounds/level/generate", json={}).status_code == 404
+    first = lan.get(A + "/sounds").json()
+    assert [x["key"] for x in first["sounds"]] == ["level", "pull", "boss", "death", "revive", "quest", "enter", "loot"]
+    assert not first["key_set"] and all(x["url"] is None and x["prompt"] == x["default_prompt"] for x in first["sounds"])
+    assert web.get("/api/v1/replay/sounds").json() == {"sounds": {}}                            # nothing made: a silent replay
+    assert lan.post(A + "/sounds/level/generate", json={}).status_code == 409                    # no key yet
+    lan.put(A + "/settings", json={"eleven_key": "el-secret-0123456789"})
+    assert lan.post(A + "/sounds/sneeze/generate", json={}).status_code == 404
+
+    made = lan.post(A + "/sounds/level/generate", json={}).json()                                # the server's own description
+    assert asked == [("el-secret-0123456789", made["default_prompt"], 2.0)] and made["url"].startswith("/api/v1/replay/sounds/level-")
+    assert web.get("/api/v1/replay/sounds").json() == {"sounds": {"level": made["url"]}}         # anyone's replay gets it
+    got = web.get(made["url"])
+    assert got.content.startswith(b"ID3") and got.headers["content-type"] == "audio/mpeg" and "immutable" in got.headers["cache-control"]
+    assert web.get("/api/v1/replay/sounds/..%2F..%2Fsfx.db").status_code == 404 and web.get("/api/v1/replay/sounds/level-000000000000.mp3").status_code == 404
+
+    again = lan.post(A + "/sounds/level/generate", json={"prompt": "  a tiny   bell ", "seconds": 1.2}).json()     # the owner's own, kept
+    assert asked[-1][1:] == ("a tiny bell", 1.2) and (again["prompt"], again["seconds"]) == ("a tiny bell", 1.2) and again["url"] != made["url"]
+    assert web.get(made["url"]).status_code == 404 and web.get(again["url"]).status_code == 200  # the one before is gone
+    assert lan.post(A + "/sounds/level/generate", json={}).json()["prompt"] == "a tiny bell" and asked[-1][1:] == ("a tiny bell", 1.2)
+    assert lan.post(A + "/sounds/level/generate", json={"prompt": ""}).json()["prompt"] == again["default_prompt"]   # emptied: the server's own again
+    failed = lan.post(A + "/sounds/pull/generate", json={"prompt": "broken"})
+    assert failed.status_code == 502 and "401" in failed.json()["detail"] and "pull" not in web.get("/api/v1/replay/sounds").json()["sounds"]
+    assert lan.post(A + "/sounds/level/generate", json={"seconds": 99}).status_code == 422
+
+    assert lan.delete(A + "/sounds/level").json() == {"removed": True} and web.get("/api/v1/replay/sounds").json() == {"sounds": {}}
+    assert lan.delete(A + "/sounds/level").json() == {"removed": False}
+    page, replay = lan.get("/admin/narration").text, web.get("/assets/replay.js").text
+    assert "回放的音效" in page and "ctx.sounds" in replay
+
+
+def test_a_replay_has_the_music_the_owner_put_there_in_the_sessions_it_is_on_for(tmp_path):
+    from fastapi.testclient import TestClient
+    from app.main import create_app
+    from conftest import TOKEN
+    app = create_app(str(tmp_path / "music.db"), TOKEN, READ_TOKEN)
+    lan, web = TestClient(app, client=("192.168.1.5", 1)), TestClient(app, client=("203.0.113.9", 1))
+    seed(lan)
+    A = "/api/v1/admin/narration"
+    tok = lan.get(A + "/sessions").json()["items"][0]["token"]
+    song = b"ID3" + b"\x00" * 64
+    assert web.get(A + "/music").status_code == 404 and web.post(A + "/music", params={"name": "x"}, content=song).status_code == 404
+    first = lan.get(A + "/music").json()
+    assert (first["tracks"], first["all"], [m["id"] for m in first["moods"]]) == ([], False, ["calm", "drive"])
+    assert lan.post(A + "/music", params={"name": "x"}, content=b"RIFFnot an mp3").status_code == 400
+    assert lan.post(A + "/music", params={"name": "x"}, content=b"ID3" + b"\x00" * (25 * 1024 * 1024)).status_code == 413
+    road = lan.post(A + "/music", params={"name": " The  Slow Road ", "moods": "calm,nonsense"}, content=song).json()
+    assert (road["name"], road["moods"], road["volume"], road["size"]) == ("The Slow Road", ["calm"], 0.3, 67)
+    assert lan.get(road["url"]).content == song and web.get(road["url"]).status_code == 404       # the owner listens from the back office
+    fight = lan.post(A + "/music", params={"name": "Winning Stride", "moods": "drive", "volume": 0.25}, content=b"\xff\xfb" + b"\x01" * 40).json()
+    assert [t["name"] for t in lan.get(A + "/music").json()["tracks"]] == ["The Slow Road", "Winning Stride"]
+
+    # only in the sessions it is switched on for, unless it is on for all
+    assert web.get(f"/api/v1/shared/party/{tok}/music").json() == {"tracks": []} and not lan.get(f"{A}/sessions/{tok}").json()["music"]
+    assert web.put(f"{A}/sessions/{tok}/music").status_code == 404
+    assert lan.put(f"{A}/sessions/{tok}/music", params={"on": True}).json() == {"music": True} and lan.get(f"{A}/sessions/{tok}").json()["music"]
+    got = web.get(f"/api/v1/shared/party/{tok}/music").json()["tracks"]
+    assert [(t["name"], t["moods"], t["volume"]) for t in got] == [("The Slow Road", ["calm"], 0.3), ("Winning Stride", ["drive"], 0.25)]
+    played = web.get(got[0]["url"])
+    assert played.content == song and played.headers["content-type"] == "audio/mpeg" and "immutable" in played.headers["cache-control"]
+    assert web.get(got[0]["url"].replace(tok, "wrongwrong12")).status_code == 404
+    assert web.get(f"/api/v1/shared/party/{tok}/music/..%2F..%2Fmusic.db").status_code == 404
+    assert web.get("/api/v1/shared/party/wrongwrong12/music").status_code == 404
+    lan.put(f"{A}/sessions/{tok}/music", params={"on": False})
+    assert web.get(f"/api/v1/shared/party/{tok}/music").json() == {"tracks": []}
+    assert lan.put(A + "/music/scope", params={"all": True}).json() == {"all": True} and lan.get(f"{A}/sessions/{tok}").json()["music_all"]
+    assert len(web.get(f"/api/v1/shared/party/{tok}/music").json()["tracks"]) == 2
+
+    # a track changed and removed
+    changed = lan.put(f"{A}/music/{fight['id']}", json={"name": "Stride", "moods": ["calm", "drive"], "volume": 0.4}).json()
+    assert (changed["name"], changed["moods"], changed["volume"]) == ("Stride", ["calm", "drive"], 0.4)
+    assert lan.put(f"{A}/music/999", json={"name": "x"}).status_code == 404 and lan.put(f"{A}/music/{fight['id']}", json={"name": "x", "volume": 2}).status_code == 422
+    assert lan.delete(f"{A}/music/{road['id']}").json() == {"removed": True} and lan.delete(f"{A}/music/{road['id']}").json() == {"removed": False}
+    assert [t["name"] for t in web.get(f"/api/v1/shared/party/{tok}/music").json()["tracks"]] == ["Stride"] and web.get(got[0]["url"]).status_code == 404
+    assert "回放的背景音樂" in lan.get("/admin/narration").text and "ctx.music" in web.get("/assets/replay.js").text

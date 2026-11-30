@@ -1288,6 +1288,50 @@ export async function openReplay(d, ctx) {
       synth.cancel(); synth.resume(); synth.speak(u);
     } else l.left = 1.2 + l.text.length / 5.5;                      // read, not heard: as long as reading it takes
   }
+  // ---- 音效: a short sound at a moment of the replay (ctx.sounds: moment -> address; the same for every
+  // session). Only while playing, not twice within `gap` ms, and quieter while a line is being spoken.
+  const SFX = ctx.sounds || {}, sfxLast = {};
+  let sfxOn = true;
+  try { sfxOn = localStorage.getItem("rp-sfx") !== "off"; } catch (e) { /* on */ }
+  function sfx(key, vol = 0.5, gap = 700) {
+    if (!sfxOn || !SFX[key] || !playing || first) return;
+    const at = performance.now(); if (at - (sfxLast[key] || 0) < gap) return; sfxLast[key] = at;
+    const a = new Audio(SFX[key]); a.volume = clamp(vol * (narNow && narMode === "voice" ? 0.4 : 1), 0, 1); a.play().catch(() => {});
+  }
+  // ---- 背景音樂: ctx.music is the session's tracks ({ name, url, moods, volume }); the one for the mood of the
+  // moment plays (calm on the road, drive in a dungeon and against a boss), the others fade out; a mood is
+  // kept for a few seconds before it changes; all of it quieter while a line is being spoken, silent when paused.
+  const TRACKS = (ctx.music || []).filter(t => t && t.url).map(t => ({ url: t.url, moods: t.moods || [], volume: clamp(+t.volume || 0.3, 0, 1), vol: 0, a: null, tried: 0 }));
+  let musicOn = true, musicNow = null, musicSince = 0;
+  try { musicOn = localStorage.getItem("rp-music") !== "off"; } catch (e) { /* on */ }
+  function music(dt, mood) {
+    if (!TRACKS.length) return;
+    const at = performance.now(), want = TRACKS.find(t => t.moods.includes(mood)) || musicNow || TRACKS[0];
+    if (want !== musicNow && (!musicNow || at - musicSince > 5000)) { musicNow = want; musicSince = at; }
+    const on = musicOn && playing && !first, duck = narNow && narMode === "voice" ? 0.4 : 1;
+    for (const t of TRACKS) {
+      const to = on && t === musicNow ? t.volume * duck : 0;
+      t.vol += clamp(to - t.vol, -dt * 0.3, dt * 0.3);
+      if (to > 0 && !t.a) { t.a = new Audio(t.url); t.a.loop = true; }
+      if (!t.a) continue;
+      t.a.volume = clamp(t.vol, 0, 1);
+      if (t.vol > 0.002 && t.a.paused && at - t.tried > 600) { t.tried = at; t.a.play().catch(() => {}); }
+      else if (t.vol <= 0.002 && !t.a.paused) t.a.pause();
+    }
+  }
+  const musicOff = () => { for (const t of TRACKS) if (t.a) { t.a.pause(); t.a = null; t.vol = 0; } };
+  if (TRACKS.length) {
+    const musicBtn = h("button", "rp-view"); musicBtn.type = "button"; musicBtn.title = "背景音樂";
+    const showMusic = () => { musicBtn.textContent = musicOn ? "🎵 音樂：開" : "🎵 音樂：關"; };
+    musicBtn.addEventListener("click", () => { musicOn = !musicOn; try { localStorage.setItem("rp-music", musicOn ? "on" : "off"); } catch (e) { /* not kept */ } showMusic(); });
+    showMusic(); menu.append(musicBtn);
+  }
+  if (Object.keys(SFX).length) {
+    const sfxBtn = h("button", "rp-view"); sfxBtn.type = "button"; sfxBtn.title = "音效：升級、首領、倒下、完成任務這些時刻的聲音";
+    const showSfx = () => { sfxBtn.textContent = sfxOn ? "🔔 音效：開" : "🔕 音效：關"; };
+    sfxBtn.addEventListener("click", () => { sfxOn = !sfxOn; try { localStorage.setItem("rp-sfx", sfxOn ? "on" : "off"); } catch (e) { /* not kept */ } showSfx(); });
+    showSfx(); menu.append(sfxBtn);
+  }
   if (NAR.length) {
     const narBtn = h("button", "rp-view"); narBtn.type = "button"; narBtn.title = "旁白：講解這場冒險。可以只看字幕，或關掉";
     const showNar = () => { narBtn.textContent = { voice: "🎙 旁白：語音", text: "🎙 旁白：字幕", off: "🎙 旁白：關" }[narMode] + " ᴮᴱᵀᴬ"; root.classList.toggle("nar", narMode !== "off"); };
@@ -1772,6 +1816,7 @@ export async function openReplay(d, ctx) {
     } else if (idle && playing) { cam.theta += dt * (cat === 2 ? 0.12 : 0.04); cam.want = cat === 2 ? 17 : cat === 1 ? 20 : 25; cam.r = lerp(cam.r, cam.want, Math.min(1, dt * 0.8)); }
     torch.position.set(cam.target.x, cam.target.y + 3.5, cam.target.z);
     bossBox.classList.toggle("on", !!bossNow);
+    music(dt, bossNow || sc.theme === "dungeon" ? "drive" : "calm");
     if (bossNow) { bossName.textContent = bossNow.m.title; bossFill.style.width = (bossNow.hp * 100).toFixed(1) + "%"; bossPct.textContent = Math.round(bossNow.hp * 100) + "%"; }
     const staged = cine && cine.label; cap.classList.toggle("on", !!staged);
     const resting = rest && !cat && !staged ? rest : null; restBox.classList.toggle("on", !!resting);
@@ -1890,6 +1935,9 @@ export async function openReplay(d, ctx) {
     acts.append(count, keep, go); sum.append(acts); sum.classList.add("on");
   }
   function fire(e) {
+    const sound = { boss: ["boss", 0.6], wipe: ["death", 0.55], pull: ["pull", 0.55], level: ["level", 0.5], achieve: ["level", 0.4], death: ["death", 0.5],
+                    quest: ["quest", 0.4], enter: ["enter", 0.5], loot: ["loot", 0.18, 4000] }[e.kind] || (e.kind === "note" && e.sub === "res" ? ["revive", 0.5] : null);
+    if (sound) sfx(...sound);
     const hr = e.who ? heroOf.get(e.who) : null;
     const seen = hr && hr.g.visible, pos = seen ? hr.g.position.clone() : cam.target.clone();
     if (e.kind === "kill" || e.kind === "boss") {
@@ -2001,7 +2049,7 @@ export async function openReplay(d, ctx) {
     if (shutDone) return;              // Esc, ✕ and Back can all ask for it
     shutDone = true;
     alive_ = false; cancelAnimationFrame(raf); ro.disconnect(); if (phone && phone.removeEventListener) phone.removeEventListener("change", placeMotion);
-    document.removeEventListener("keydown", onKey); hush();
+    document.removeEventListener("keydown", onKey); hush(); musicOff();
     dropFx(); disposeWorld(world);
     for (const list of Object.values(pools)) for (const o of list) dispose(o.g);
     for (const hr of heroes) { dispose(hr.g); if (hr.pet) dispose(hr.pet); }
