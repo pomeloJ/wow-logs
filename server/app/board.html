@@ -1,0 +1,432 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>AI 白板 · Adventure Hub</title>
+<style>
+:root {
+  --bg: #f4f2ee; --card: #ffffff; --ink: #1d1c1a; --muted: #6b675f; --line: #e2ddd3; --accent: #b4562b;
+  --accent-soft: #f6e5da; --pin: #9a6b00; --shade: rgba(10, 10, 12, .92); --ok: #2f7d4f; --warn: #b4562b;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #15161a; --card: #1f2126; --ink: #ecebe7; --muted: #9a9890; --line: #2e3037; --accent: #e08a5a;
+    --accent-soft: #3a2a22; --pin: #e2b54a; --ok: #6cc28f; }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.6 system-ui, -apple-system, "Segoe UI", "PingFang TC", "Microsoft JhengHei", sans-serif; }
+button { font: inherit; color: inherit; cursor: pointer; }
+header { position: sticky; top: 0; z-index: 5; background: var(--bg); border-bottom: 1px solid var(--line); padding: 10px 16px 0; }
+.top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.top h1 { font-size: 17px; margin: 0; letter-spacing: .02em; }
+.live { font-size: 12px; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; }
+.live i { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); display: inline-block; }
+.live.on i { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 25%, transparent); }
+.spacer { flex: 1; }
+.btn { border: 1px solid var(--line); background: var(--card); border-radius: 8px; padding: 4px 11px; font-size: 13px; }
+.btn:hover { border-color: var(--accent); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.mini { padding: 1px 8px; font-size: 12px; border-radius: 6px; }
+.btn[disabled] { opacity: .45; cursor: default; }
+.tabs { display: flex; gap: 4px; overflow-x: auto; padding: 10px 0 0; scrollbar-width: thin; }
+.tab { flex: none; border: 1px solid var(--line); border-bottom: none; background: transparent; border-radius: 8px 8px 0 0;
+  padding: 5px 12px; font-size: 13px; color: var(--muted); max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tab.on { background: var(--card); color: var(--ink); font-weight: 600; border-color: var(--accent); }
+.tab .n { font-size: 11px; color: var(--muted); margin-left: 4px; font-weight: 400; }
+main { padding: 16px; max-width: 1500px; margin: 0 auto; }
+.bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.bar h2 { font-size: 20px; margin: 0; }
+.meta { font-size: 12px; color: var(--muted); }
+.grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 14px; }
+.blk { grid-column: span 6; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; min-width: 0; position: relative; }
+.blk.w-half { grid-column: span 3; }
+.blk.w-third { grid-column: span 2; }
+.blk.pinned { border-color: var(--pin); }
+.blk.focus { outline: 3px solid var(--accent); outline-offset: 2px; }
+.blk.fresh { animation: fresh 1.6s ease-out; }
+@keyframes fresh { from { box-shadow: 0 0 0 4px var(--accent); } to { box-shadow: 0 0 0 0 transparent; } }
+@media (max-width: 760px) { .blk.w-half, .blk.w-third { grid-column: span 6; } }
+.blk-head { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 6px; }
+.blk-head h3 { font-size: 16px; margin: 0; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.pin-mark { color: var(--pin); font-size: 12px; white-space: nowrap; }
+.tools { display: flex; gap: 3px; flex-wrap: wrap; justify-content: flex-end; opacity: .35; transition: opacity .15s; }
+.blk:hover .tools, .blk:focus-within .tools { opacity: 1; }
+@media (hover: none) { .tools { opacity: 1; } }
+.blk-foot { font-size: 11px; color: var(--muted); margin-top: 8px; }
+.pic { display: block; width: 100%; height: auto; border-radius: 8px; cursor: zoom-in; background: var(--line); min-height: 60px; }
+.pic-wrap { position: relative; }
+.pic-err { padding: 24px; text-align: center; color: var(--muted); font-size: 13px; border: 1px dashed var(--line); border-radius: 8px; }
+.cap { font-size: 13px; color: var(--muted); margin-top: 6px; white-space: pre-wrap; }
+.md { overflow-wrap: anywhere; }
+.md h1, .md h2, .md h3, .md h4 { margin: .6em 0 .3em; line-height: 1.3; }
+.md h1 { font-size: 1.35em; } .md h2 { font-size: 1.2em; } .md h3 { font-size: 1.08em; } .md h4 { font-size: 1em; }
+.md p { margin: .4em 0; } .md ul, .md ol { margin: .3em 0; padding-left: 1.4em; }
+.md code { background: var(--accent-soft); padding: 0 4px; border-radius: 4px; font-size: .92em; }
+.md pre { background: var(--accent-soft); padding: 8px 10px; border-radius: 8px; overflow-x: auto; }
+.md pre code { background: none; padding: 0; }
+.md blockquote { margin: .4em 0; padding-left: 10px; border-left: 3px solid var(--accent); color: var(--muted); }
+.md hr { border: none; border-top: 1px solid var(--line); margin: .8em 0; }
+.md a { color: var(--accent); }
+.tbl-wrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th, td { border-bottom: 1px solid var(--line); padding: 5px 8px; text-align: left; vertical-align: top; }
+th { font-weight: 600; color: var(--muted); font-size: 12px; white-space: nowrap; }
+td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.empty { text-align: center; color: var(--muted); padding: 60px 16px; border: 2px dashed var(--line); border-radius: 14px; }
+.empty b { color: var(--ink); display: block; font-size: 17px; margin-bottom: 6px; }
+.notice { max-width: 560px; margin: 12vh auto; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 22px; }
+.notice h2 { margin-top: 0; font-size: 18px; }
+.ro { font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 99px; padding: 1px 9px; }
+/* full screen: a block the AI brought forward, or a picture opened */
+.over { position: fixed; inset: 0; z-index: 30; background: var(--shade); display: flex; flex-direction: column; color: #eee; }
+.over-top { display: flex; align-items: center; gap: 10px; padding: 10px 16px; }
+.over-top h3 { margin: 0; font-size: 16px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.over-top .btn { background: rgba(255,255,255,.08); border-color: rgba(255,255,255,.25); color: #eee; }
+.over-body { flex: 1; overflow: auto; display: flex; align-items: center; justify-content: center; padding: 0 16px 16px; }
+.over-body img { width: 100%; height: 100%; object-fit: contain; cursor: zoom-in; }
+.over-body.actual { align-items: flex-start; justify-content: flex-start; }
+.over-body.actual img { width: auto; height: auto; max-width: none; max-height: none; cursor: zoom-out; }
+.over-card { background: var(--card); color: var(--ink); border-radius: 12px; padding: 20px 24px; width: min(1100px, 100%); max-height: 100%; overflow: auto; font-size: 18px; }
+dialog { border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink); width: min(640px, calc(100vw - 32px)); padding: 16px; }
+dialog::backdrop { background: rgba(0,0,0,.5); }
+dialog label { display: block; font-size: 13px; color: var(--muted); margin: 8px 0 4px; }
+dialog input, dialog textarea { width: 100%; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }
+dialog textarea { min-height: 220px; font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
+.row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
+.toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 7px 14px; border-radius: 8px; font-size: 13px; z-index: 40; }
+</style>
+</head>
+<body>
+<header id="head" hidden>
+  <div class="top">
+    <h1>AI 白板</h1>
+    <span class="live" id="live"><i></i><span>連線中…</span></span>
+    <span class="ro" id="ro" hidden>只能觀看</span>
+    <span class="spacer"></span>
+    <button type="button" class="btn primary" id="newBoard" hidden>＋ 新白板</button>
+  </div>
+  <nav class="tabs" id="tabs" aria-label="白板"></nav>
+</header>
+<main id="main"></main>
+<script>
+"use strict";
+// The whiteboard (board.py): an AI puts pictures, text and tables here while the player talks to it.
+// The page follows every change through server-sent events and redraws; nothing needs a reload.
+// Signed in, the browser's own cookie is used (the player: may also pin). With a voice token after
+// "#t=" in the address it is sent as a bearer token; it never reaches a server log that way.
+const API = "/api/v1/boards";
+const hash = new URLSearchParams(location.hash.slice(1));
+const TOKEN = hash.get("t") || "";
+const auth = TOKEN ? { Authorization: "Bearer " + TOKEN } : {};
+const $ = id => document.getElementById(id);
+
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === "text") e.textContent = v;
+    else if (k === "class") e.className = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of kids.flat()) if (c != null && c !== false) e.append(c.nodeType ? c : document.createTextNode(String(c)));
+  return e;
+}
+
+async function call(method, path, body) {
+  const r = await fetch(path, { method, credentials: "same-origin",
+    headers: { ...auth, ...(body ? { "Content-Type": "application/json" } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  if (!r.ok) {
+    let msg = r.status + "";
+    try { const j = await r.json(); msg = typeof j.detail === "string" ? j.detail : (j.detail && j.detail.message) || msg; } catch (e) {}
+    const err = new Error(msg); err.status = r.status; throw err;
+  }
+  return r.json();
+}
+function toast(text) {
+  const t = el("div", { class: "toast", text });
+  document.body.append(t);
+  setTimeout(() => t.remove(), 2600);
+}
+const act = (method, path, body) => call(method, path, body).catch(e => toast("沒有成功：" + e.message));
+
+// ---- pictures: fetched with the same credentials, shown from a blob (an <img> cannot send a bearer token)
+const pics = new Map();
+function picture(url) {
+  if (!pics.has(url)) {
+    pics.set(url, fetch(url, { headers: auth, credentials: "same-origin" }).then(r => {
+      if (!r.ok) throw new Error(r.status === 404 ? "找不到這張圖" : "讀不到圖片（" + r.status + "）");
+      return r.blob();
+    }).then(b => URL.createObjectURL(b)).catch(e => { pics.delete(url); throw e; }));
+  }
+  return pics.get(url);
+}
+function picEl(url, onOpen) {
+  const img = el("img", { class: "pic", alt: "" });
+  const wrap = el("div", { class: "pic-wrap" }, img);
+  picture(url).then(src => { img.src = src; img.addEventListener("click", () => onOpen(src)); })
+    .catch(e => wrap.replaceChildren(el("div", { class: "pic-err", text: e.message })));
+  return wrap;
+}
+
+// ---- markdown, built as elements (never as HTML): headings, lists, quotes, code, bold, italic, links
+function inline(text) {
+  const out = [];
+  const re = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*\s][^*]*\*|\[[^\]]+\]\((https?:\/\/[^)\s]+)\))/g;
+  let last = 0, m;
+  while ((m = re.exec(text))) {
+    if (m.index > last) out.push(text.slice(last, m.index));
+    const s = m[0];
+    if (s[0] === "`") out.push(el("code", { text: s.slice(1, -1) }));
+    else if (s.startsWith("**")) out.push(el("strong", { text: s.slice(2, -2) }));
+    else if (s[0] === "*") out.push(el("em", { text: s.slice(1, -1) }));
+    else out.push(el("a", { href: m[2], target: "_blank", rel: "noopener noreferrer", text: s.slice(1, s.indexOf("]")) }));
+    last = m.index + s.length;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}
+function markdown(src) {
+  const box = el("div", { class: "md" });
+  const lines = String(src || "").replace(/\r/g, "").split("\n");
+  let list = null, para = [];
+  const flush = () => { if (para.length) { box.append(el("p", null, inline(para.join(" ")))); para = []; } };
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (/^```/.test(line)) {
+      flush(); list = null;
+      const code = [];
+      while (++i < lines.length && !/^```/.test(lines[i])) code.push(lines[i]);
+      box.append(el("pre", null, el("code", { text: code.join("\n") })));
+      continue;
+    }
+    let m;
+    if ((m = line.match(/^(#{1,4})\s+(.*)/))) { flush(); list = null; box.append(el("h" + m[1].length, null, inline(m[2]))); }
+    else if (/^\s*(-{3,}|\*{3,})\s*$/.test(line)) { flush(); list = null; box.append(el("hr")); }
+    else if ((m = line.match(/^\s*[-*+]\s+(.*)/)) || (m = line.match(/^\s*\d+[.)]\s+(.*)/))) {
+      flush();
+      const kind = /^\s*\d/.test(line) ? "ol" : "ul";
+      if (!list || list.tagName.toLowerCase() !== kind) { list = el(kind); box.append(list); }
+      list.append(el("li", null, inline(m[1])));
+    }
+    else if ((m = line.match(/^>\s?(.*)/))) { flush(); list = null; box.append(el("blockquote", null, inline(m[1]))); }
+    else if (!line.trim()) { flush(); list = null; }
+    else { list = null; para.push(line.trim()); }
+  }
+  flush();
+  return box;
+}
+function tableEl(t) {
+  if (!t || !t.columns) return el("div");
+  return el("div", { class: "tbl-wrap" }, el("table", null,
+    el("thead", null, el("tr", null, t.columns.map(c => el("th", { text: c })))),
+    el("tbody", null, (t.rows || []).map(r => el("tr", null, t.columns.map((_, i) =>
+      el("td", { class: typeof r[i] === "number" ? "num" : null, text: r[i] == null ? "" : String(r[i]) })))))));
+}
+
+// ---- state
+let S = null;          // { list, cur }: GET /boards and GET /boards/current
+let seenBlocks = new Set(), firstDraw = true, localClosed = null;
+const when = t => { if (!t) return ""; const d = new Date(t); return d.toLocaleString("zh-TW", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }); };
+
+async function load() {
+  const [list, cur] = await Promise.all([call("GET", API), call("GET", API + "/current")]);
+  S = { list, cur };
+  draw();
+}
+
+function content(b, big) {
+  const open = src => showPicture(b.title || "圖片", src);
+  if (b.type === "image") return [b.image_url ? picEl(b.image_url, open) : el("div", { class: "pic-err", text: "沒有圖片" }),
+    b.text ? el("div", { class: "cap", text: b.text }) : null];
+  if (b.type === "table") return [tableEl(b.table), b.text ? el("div", { class: "cap", text: b.text }) : null];
+  if (b.type === "markdown") return markdown(b.text);
+  return el("div", { class: "meta", text: "（這種區塊這一版還不會顯示：" + b.type + "）" });
+}
+
+function draw() {
+  const { list, cur } = S;
+  $("head").hidden = false;
+  $("ro").hidden = list.can_write;
+  $("newBoard").hidden = !list.can_write;
+  // tabs: every board; choosing one puts it on show everywhere (the AI's page and any other screen)
+  const tabs = $("tabs");
+  tabs.replaceChildren(...list.boards.map(b => el("button", {
+    type: "button", class: "tab" + (b.on_show ? " on" : ""), title: b.title, disabled: !list.can_write && !b.on_show,
+    onclick: () => { if (!b.on_show && list.can_write) act("POST", `${API}/${b.id}/show`); } },
+    b.pinned ? "📌 " : "", b.title, el("span", { class: "n", text: b.blocks }))));
+  const main = $("main");
+  const board = cur.board;
+  if (!board) {
+    main.replaceChildren(el("div", { class: "empty" }, el("b", { text: "還沒有白板" }),
+      "請 AI 把東西放上來，或按右上角「新白板」。"));
+    return;
+  }
+  const w = list.can_write, pin = list.can_pin;
+  const bar = el("div", { class: "bar" },
+    el("h2", { text: board.title }), board.pinned ? el("span", { class: "pin-mark", text: "📌 已釘選" }) : null,
+    el("span", { class: "meta", text: `最後更新 ${when(board.updated_at)} · ${board.updated_by}` }),
+    el("span", { class: "spacer" }),
+    w ? el("button", { type: "button", class: "btn mini", text: "重新命名", onclick: () => rename(board) }) : null,
+    pin ? el("button", { type: "button", class: "btn mini", text: board.pinned ? "取消釘選白板" : "釘選白板",
+      onclick: () => act("PATCH", `${API}/${board.id}`, { pinned: !board.pinned }) }) : null,
+    w ? el("button", { type: "button", class: "btn mini", text: "清空", onclick: () => {
+      if (confirm("清空這塊白板？釘選的區塊會留下。")) act("POST", `${API}/${board.id}/clear`); } }) : null,
+    w && (!board.pinned || pin) ? el("button", { type: "button", class: "btn mini", text: "刪除白板", onclick: () => {
+      if (confirm(`刪除「${board.title}」和上面的所有東西？`)) act("DELETE", `${API}/${board.id}`); } }) : null);
+  const blocks = board.blocks;
+  const grid = el("div", { class: "grid" });
+  blocks.forEach((b, i) => {
+    const mine = !b.pinned || pin;           // a pinned block is the player's
+    const tools = el("div", { class: "tools" },
+      el("button", { type: "button", class: "btn mini", title: "全螢幕", text: "⛶", onclick: () => w
+        ? act("POST", `${API}/focus`, { block_id: b.id, fullscreen: true }) : showBlock(b) }),
+      w ? el("button", { type: "button", class: "btn mini", title: "往前", text: "↑", disabled: i === 0,
+        onclick: () => move(blocks, i, -1) }) : null,
+      w ? el("button", { type: "button", class: "btn mini", title: "往後", text: "↓", disabled: i === blocks.length - 1,
+        onclick: () => move(blocks, i, 1) }) : null,
+      w ? el("button", { type: "button", class: "btn mini", title: "寬度：整行 / 一半 / 三分之一",
+        text: { full: "▭", half: "◫", third: "⫴" }[b.width] || "▭",
+        onclick: () => act("POST", `${API}/${board.id}/layout`, { widths: { [b.id]: { full: "half", half: "third", third: "full" }[b.width] } }) }) : null,
+      w && mine && b.type !== "image" ? el("button", { type: "button", class: "btn mini", title: "編輯", text: "✎", onclick: () => edit(b) }) : null,
+      pin ? el("button", { type: "button", class: "btn mini", title: b.pinned ? "取消釘選" : "釘選（AI 不能改或刪）", text: b.pinned ? "📌" : "📍",
+        onclick: () => act("PATCH", `${API}/blocks/${b.id}`, { pinned: !b.pinned }) }) : null,
+      w && mine ? el("button", { type: "button", class: "btn mini", title: "刪除", text: "✕", onclick: () => {
+        if (confirm(`刪除「${b.title || "這個區塊"}」？`)) act("DELETE", `${API}/blocks/${b.id}`); } }) : null);
+    const fresh = !firstDraw && !seenBlocks.has(b.id);
+    grid.append(el("section", { class: `blk w-${b.width}` + (b.pinned ? " pinned" : "") + (cur.focus_block_id === b.id ? " focus" : "") + (fresh ? " fresh" : ""), id: "b-" + b.id },
+      el("div", { class: "blk-head" }, el("h3", { text: b.title || "" }), b.pinned ? el("span", { class: "pin-mark", text: "📌" }) : null, tools),
+      content(b),
+      el("div", { class: "blk-foot", text: `${b.updated_by} · ${when(b.updated_at)}` })));
+  });
+  seenBlocks = new Set(blocks.map(b => b.id));
+  firstDraw = false;
+  main.replaceChildren(bar, blocks.length ? grid : el("div", { class: "empty" }, el("b", { text: "這塊白板是空的" }), "AI 放上來的圖片、文字和表格會出現在這裡。"));
+  // the block the AI brought forward, full screen, until someone lets go of it
+  const key = cur.focus_block_id || null;
+  const focusBlock = cur.fullscreen && blocks.find(b => b.id === cur.focus_block_id);
+  closeOver("focus");
+  if (!cur.focus_block_id) localClosed = null;
+  if (focusBlock && localClosed !== key) showBlock(focusBlock, key);
+  else if (cur.focus_block_id) { const n = $("b-" + cur.focus_block_id); if (n) n.scrollIntoView({ block: "nearest", behavior: "smooth" }); }
+}
+
+function move(blocks, i, d) {
+  const ids = blocks.map(b => b.id);
+  [ids[i], ids[i + d]] = [ids[i + d], ids[i]];
+  act("POST", `${API}/${S.cur.board.id}/layout`, { order: ids });
+}
+function rename(board) {
+  const t = prompt("白板名稱", board.title);
+  if (t && t.trim()) act("PATCH", `${API}/${board.id}`, { title: t.trim() });
+}
+function edit(b) {
+  const title = el("input", { value: b.title || "", maxlength: 120 });
+  const text = el("textarea", null);
+  text.value = b.type === "table" ? JSON.stringify(b.table, null, 1) : b.text || "";
+  const dlg = el("dialog", null, el("label", { text: "標題" }), title,
+    el("label", { text: b.type === "table" ? "表格（JSON：columns 和 rows）" : "內容（Markdown）" }), text,
+    el("div", { class: "row" },
+      el("button", { type: "button", class: "btn", text: "取消", onclick: () => dlg.close() }),
+      el("button", { type: "button", class: "btn primary", text: "儲存", onclick: async () => {
+        const body = { title: title.value, version: b.version };
+        if (b.type === "table") { try { body.table = JSON.parse(text.value); } catch (e) { toast("表格格式不對"); return; } }
+        else body.text = text.value;
+        try { await call("PATCH", `${API}/blocks/${b.id}`, body); dlg.close(); }
+        catch (e) { toast(e.status === 409 ? "這個區塊剛被改過，已重新載入" : "沒有成功：" + e.message); if (e.status === 409) { dlg.close(); load(); } }
+      } })));
+  dlg.addEventListener("close", () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
+}
+
+// ---- full screen
+function closeOver(kind) { document.querySelectorAll(".over" + (kind ? `[data-kind="${kind}"]` : "")).forEach(n => n.remove()); }
+function overlay(kind, title, body, onClose) {
+  const close = () => { o.remove(); document.removeEventListener("keydown", esc); if (onClose) onClose(); };
+  const esc = e => { if (!o.isConnected) document.removeEventListener("keydown", esc); else if (e.key === "Escape") close(); };
+  const o = el("div", { class: "over", "data-kind": kind },
+    el("div", { class: "over-top" }, el("h3", { text: title }),
+      el("button", { type: "button", class: "btn", text: "關閉 (Esc)", onclick: close })), body);
+  document.addEventListener("keydown", esc);
+  document.body.append(o);
+  return o;
+}
+function showPicture(title, src) {
+  const img = el("img", { src, alt: title });
+  const body = el("div", { class: "over-body" }, img);
+  img.addEventListener("click", () => body.classList.toggle("actual"));    // fit / actual size
+  overlay("picture", title, body);
+}
+function showBlock(b, key) {
+  let body;
+  if (b.type === "image" && b.image_url) {
+    const img = el("img", { alt: b.title || "" });
+    body = el("div", { class: "over-body" }, img);
+    picture(b.image_url).then(src => { img.src = src; }).catch(() => {});
+    img.addEventListener("click", () => body.classList.toggle("actual"));
+  } else body = el("div", { class: "over-body" }, el("div", { class: "over-card" }, content(b)));
+  overlay(key ? "focus" : "picture", b.title || "", body, () => {
+    if (!key) return;
+    localClosed = key;
+    if (S.list.can_write) act("POST", `${API}/focus`, { block_id: null });    // let go for every screen
+  });
+}
+
+// ---- live: server-sent events read through fetch, so the bearer token can go in a header
+function live(on, text) {
+  $("live").classList.toggle("on", on);
+  $("live").lastElementChild.textContent = text;
+}
+async function follow() {
+  let wait = 1000;
+  for (;;) {
+    try {
+      const r = await fetch(API + "/events", { headers: { ...auth, Accept: "text/event-stream" }, credentials: "same-origin", cache: "no-store" });
+      if (!r.ok || !r.body) throw new Error(r.status);
+      live(true, "即時同步中");
+      wait = 1000;
+      const reader = r.body.getReader(), dec = new TextDecoder();
+      let buf = "";
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let cut;
+        while ((cut = buf.indexOf("\n\n")) >= 0) {
+          const msg = buf.slice(0, cut); buf = buf.slice(cut + 2);
+          if (/^event: board/m.test(msg)) {
+            const v = JSON.parse((msg.match(/^data: (.*)$/m) || [, "{}"])[1]).version;
+            if (!S || v !== S.cur.version) await load().catch(() => {});
+          }
+        }
+      }
+    } catch (e) { /* fall through: try again */ }
+    live(false, "重新連線中…");
+    await new Promise(res => setTimeout(res, wait));
+    wait = Math.min(wait * 2, 15000);
+    await load().catch(() => {});      // whatever changed meanwhile
+  }
+}
+
+$("newBoard").addEventListener("click", () => {
+  const t = prompt("新白板名稱", "白板");
+  if (t && t.trim()) act("POST", API, { title: t.trim(), show: true });
+});
+
+(async () => {
+  try { await load(); }
+  catch (e) {
+    const box = el("div", { class: "notice" }, el("h2", { text: "看不到白板" }),
+      el("p", { text: e.status === 401 ? "請先在首頁用 Google 登入，再回到這一頁。" :
+        e.status === 403 ? "這個權杖沒有白板。請用帳號的語音權杖（網址 /board#t=權杖），或登入後開啟。" : "讀取失敗：" + e.message }),
+      el("p", null, el("a", { href: "/", text: "回到首頁" })));
+    $("main").replaceChildren(box);
+    return;
+  }
+  follow();
+})();
+</script>
+</body>
+</html>
