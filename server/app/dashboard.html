@@ -306,6 +306,8 @@ button.link { background: none; color: var(--muted); padding: 0; font-size: 13px
 .tk-value { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
 .tk-line { display: flex; align-items: flex-start; gap: 8px; }
 .tk-line .pchips { flex: 1 1 auto; }
+label.tk-line { align-items: center; cursor: pointer; }  /* a checkbox with its words, not a full-width input */
+.tk-line > input[type=checkbox] { width: 16px; height: 16px; flex: none; margin: 0; padding: 0; accent-color: var(--accent); cursor: pointer; }
 .tk-value .tk-secret code { flex: 1 1 180px; }
 .tk-value .parts { margin: 0; }
 .tk-how { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.9; }
