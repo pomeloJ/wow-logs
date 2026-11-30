@@ -107,8 +107,11 @@ class TableContent(BaseModel):
 class BlockIn(BaseModel):
     type: Literal["image", "markdown", "table"]
     title: Optional[str] = Field(None, max_length=120)
-    text: Optional[str] = Field(None, max_length=MAX_TEXT, description="markdown: the text (headings, lists, "
-                                "**bold**, `code`, links; no HTML). image: a caption under the picture")
+    text: Optional[str] = Field(None, max_length=MAX_TEXT, description="markdown: the text, GitHub-flavoured "
+                                "(headings, lists nested by indent, `- [x]` task lists, `| a | b |` tables with "
+                                "`|:--|--:|` alignment, > quotes, ``` code, **bold**, *italic*, ~~struck~~, `code`, "
+                                "links, this server's pictures as ![alt](/api/v1/...); a single line break is kept; "
+                                "no HTML). image and table: a caption under it, in markdown too")
     image_id: Optional[str] = Field(None, description="image: a picture uploaded to the board (POST /boards/images)")
     src: Optional[str] = Field(None, max_length=2000, description="image: instead of image_id, a picture of this "
                                "server by its address, starting /api/v1/: e.g. /api/v1/world/map/marked?map_id=1437"

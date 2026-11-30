@@ -165,7 +165,10 @@ limited token ever shows chat messages. `GET /api/v1/token` says what a token is
   player keeps `/board` open on a second screen and it changes the moment you call. `GET /boards/current` is
   what they see now; add a block to the board on show with POST `/boards/current/blocks` (`image` with `src`
   set to one of this server's pictures, e.g. `/api/v1/world/map/marked?map_id=1437&marker=56.3,40.5`, or an
-  uploaded one from POST `/boards/images`; `markdown`; `table`), change one with PATCH `/boards/blocks/{id}`,
+  uploaded one from POST `/boards/images`; `markdown`, GitHub-flavoured: headings, lists nested by indent,
+  `- [x]` task lists, `| a | b |` tables, quotes, fenced code, **bold**, ~~struck~~, links, and this server's
+  pictures inline as `![map](/api/v1/...)`, a single line break kept, no HTML; `table`; the caption of a picture
+  or table is markdown too), change one with PATCH `/boards/blocks/{id}`,
   remove it with DELETE. For a new subject start a new board (POST `/boards`, shown at once) rather than wiping
   the old one; switch what is shown with POST `/boards/{id}/show`, and bring one block up full screen with POST
   `/boards/focus`. A new block goes on top unless `position` says otherwise; `width` full, two-thirds, half or

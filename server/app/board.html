@@ -69,6 +69,16 @@ main { padding: 16px; max-width: 1500px; margin: 0 auto; }
 .md blockquote { margin: .4em 0; padding-left: 10px; border-left: 3px solid var(--accent); color: var(--muted); }
 .md hr { border: none; border-top: 1px solid var(--line); margin: .8em 0; }
 .md a { color: var(--accent); }
+.md > :first-child { margin-top: 0; } .md > :last-child { margin-bottom: 0; }
+.md h5, .md h6 { font-size: .95em; margin: .5em 0 .2em; } .md h6 { color: var(--muted); }
+.md li { margin: .1em 0; } .md li > p { margin: .2em 0; } .md li > ul, .md li > ol { margin: .1em 0; }
+.md li.task { list-style: none; margin-left: -1.3em; }
+.md li.task > input { margin: 0 .45em 0 0; vertical-align: -1px; accent-color: var(--accent); }
+.md del { color: var(--muted); }
+.md blockquote > :first-child { margin-top: 0; } .md blockquote > :last-child { margin-bottom: 0; }
+.md .tbl-wrap { margin: .5em 0; }
+.md-pic { display: block; max-width: 100%; height: auto; border-radius: 8px; margin: .4em 0; cursor: zoom-in; }
+.cap.md { white-space: normal; }
 .tbl-wrap { overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; font-size: 14px; }
 th, td { border-bottom: 1px solid var(--line); padding: 5px 8px; text-align: left; vertical-align: top; }
@@ -171,52 +181,166 @@ function picEl(url, onOpen) {
   return wrap;
 }
 
-// ---- markdown, built as elements (never as HTML): headings, lists, quotes, code, bold, italic, links
+// ---- markdown (GitHub flavoured), built as elements, never as HTML: headings, paragraphs (a single line break
+// stays a line break), nested and numbered lists, task lists, quotes, fenced code, tables with alignment, rules,
+// **bold**, *italic*, ~~struck~~, `code`, links, bare addresses, and pictures of this server (![](/api/v1/...)).
+// Raw HTML is shown as the text it is.
+function safeHref(u) {
+  return /^(https?:\/\/|\/(?!\/)|#)/i.test(u) ? u : null;
+}
+function link(href, kids) {
+  const h = safeHref(href);
+  if (!h) return el("span", null, kids);
+  return el("a", h[0] === "#" ? { href: h } : { href: h, target: "_blank", rel: "noopener noreferrer" }, kids);
+}
+function mdPicture(src, alt) {
+  if (/^\/api\/v1\//.test(src)) {
+    const img = el("img", { class: "md-pic", alt: alt || "" });
+    picture(src).then(u => { img.src = u; img.addEventListener("click", () => showPicture(alt || "圖片", u)); })
+      .catch(e => img.replaceWith(el("span", { class: "meta", text: "（" + e.message + "）" })));
+    return img;
+  }
+  // a picture elsewhere is not fetched from the player's screen: it is offered as a link
+  return link(src, ["🖼 ", alt || src]);
+}
+const INLINE = new RegExp([
+  "(`+)([^`]|[^`][\\s\\S]*?[^`])\\1(?!`)",                       // 1,2 code
+  "!\\[([^\\]]*)\\]\\(\\s*<?([^)\\s>]+)>?(?:\\s+\"[^\"]*\")?\\s*\\)", // 3,4 picture
+  "\\[((?:[^\\[\\]]|\\[[^\\]]*\\])+)\\]\\(\\s*<?([^)\\s>]+)>?(?:\\s+\"[^\"]*\")?\\s*\\)", // 5,6 link
+  "<(https?:\\/\\/[^>\\s]+)>",                                     // 7 <address>
+  "(https?:\\/\\/[^\\s<]*[^\\s<.,;:!?)\\]'\"，。、；：！？）」])",       // 8 bare address
+  "\\*\\*(?=\\S)([\\s\\S]*?\\S)\\*\\*",                            // 9 bold
+  "(?<![\\w])__(?=\\S)([\\s\\S]*?\\S)__(?![\\w])",                 // 10 bold
+  "~~(?=\\S)([\\s\\S]*?\\S)~~",                                    // 11 struck
+  "\\*(?=[^\\s*])((?:\\*\\*[\\s\\S]*?\\*\\*|[^*])*?[^\\s*])\\*",   // 12 italic
+  "(?<![\\w])_(?=[^\\s_])([\\s\\S]*?[^\\s_])_(?![\\w])",           // 13 italic
+  "\\\\([\\\\`*_{}\\[\\]()#+\\-.!~|<>])",                          // 14 escaped
+  "(?: {2,}|\\\\)?\\n",                                            // line break
+].join("|"), "g");
 function inline(text) {
   const out = [];
-  const re = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*\s][^*]*\*|\[[^\]]+\]\((https?:\/\/[^)\s]+)\))/g;
+  const re = new RegExp(INLINE.source, "g");
   let last = 0, m;
   while ((m = re.exec(text))) {
     if (m.index > last) out.push(text.slice(last, m.index));
-    const s = m[0];
-    if (s[0] === "`") out.push(el("code", { text: s.slice(1, -1) }));
-    else if (s.startsWith("**")) out.push(el("strong", { text: s.slice(2, -2) }));
-    else if (s[0] === "*") out.push(el("em", { text: s.slice(1, -1) }));
-    else out.push(el("a", { href: m[2], target: "_blank", rel: "noopener noreferrer", text: s.slice(1, s.indexOf("]")) }));
-    last = m.index + s.length;
+    if (m[2] != null) out.push(el("code", { text: m[2].replace(/^ (.*) $/, "$1") }));
+    else if (m[4] != null) out.push(mdPicture(m[4], m[3]));
+    else if (m[6] != null) out.push(link(m[6], inline(m[5])));
+    else if (m[7] != null || m[8] != null) out.push(link(m[7] || m[8], [m[7] || m[8]]));
+    else if (m[9] != null || m[10] != null) out.push(el("strong", null, inline(m[9] ?? m[10])));
+    else if (m[11] != null) out.push(el("del", null, inline(m[11])));
+    else if (m[12] != null || m[13] != null) out.push(el("em", null, inline(m[12] ?? m[13])));
+    else if (m[14] != null) out.push(m[14]);
+    else out.push(el("br"));
+    last = m.index + m[0].length;
   }
   if (last < text.length) out.push(text.slice(last));
   return out;
 }
-function markdown(src) {
-  const box = el("div", { class: "md" });
-  const lines = String(src || "").replace(/\r/g, "").split("\n");
-  let list = null, para = [];
-  const flush = () => { if (para.length) { box.append(el("p", null, inline(para.join(" ")))); para = []; } };
-  for (let i = 0; i < lines.length; i++) {
+
+const RE_FENCE = /^ {0,3}(`{3,}|~{3,})\s*([^`\s]*)/;
+const RE_HEAD = /^ {0,3}(#{1,6})(?:\s+(.*?))?(?:\s+#+)?\s*$/;
+const RE_HR = /^ {0,3}([-*_])(?:\s*\1){2,}\s*$/;
+const RE_QUOTE = /^ {0,3}>\s?/;
+const RE_ITEM = /^( *)([-*+]|\d{1,9}[.)])(?: +|$)(.*)$/;
+const RE_ALIGN = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+function cells(line) {
+  let s = line.trim();
+  if (s.startsWith("|")) s = s.slice(1);
+  if (s.endsWith("|") && !s.endsWith("\\|")) s = s.slice(0, -1);
+  return s.split(/(?<!\\)\|/).map(c => c.trim().replace(/\\\|/g, "|"));
+}
+const isTable = (lines, i) => i + 1 < lines.length && lines[i].includes("|") && RE_ALIGN.test(lines[i + 1]) && lines[i + 1].includes("-");
+const startsBlock = (lines, i) => {
+  const l = lines[i];
+  return RE_FENCE.test(l) || RE_HEAD.test(l) || RE_HR.test(l) || RE_QUOTE.test(l) || isTable(lines, i)
+    || (RE_ITEM.test(l) && RE_ITEM.exec(l)[3].trim() !== "");
+};
+
+function blocks(lines, depth) {
+  const out = [];
+  let i = 0;
+  while (i < lines.length) {
     const line = lines[i];
-    if (/^```/.test(line)) {
-      flush(); list = null;
-      const code = [];
-      while (++i < lines.length && !/^```/.test(lines[i])) code.push(lines[i]);
-      box.append(el("pre", null, el("code", { text: code.join("\n") })));
+    let m;
+    if (!line.trim()) { i++; continue; }
+    if ((m = RE_FENCE.exec(line))) {                      // ``` code ```
+      const fence = m[1], ind = line.match(/^ */)[0].length, code = [];
+      while (++i < lines.length && !new RegExp("^ {0,3}" + fence[0] + "{" + fence.length + ",}\\s*$").test(lines[i]))
+        code.push(lines[i].replace(new RegExp("^ {0," + ind + "}"), ""));
+      i++;
+      out.push(el("pre", null, el("code", { text: code.join("\n"), "data-lang": m[2] || null })));
       continue;
     }
-    let m;
-    if ((m = line.match(/^(#{1,4})\s+(.*)/))) { flush(); list = null; box.append(el("h" + m[1].length, null, inline(m[2]))); }
-    else if (/^\s*(-{3,}|\*{3,})\s*$/.test(line)) { flush(); list = null; box.append(el("hr")); }
-    else if ((m = line.match(/^\s*[-*+]\s+(.*)/)) || (m = line.match(/^\s*\d+[.)]\s+(.*)/))) {
-      flush();
-      const kind = /^\s*\d/.test(line) ? "ol" : "ul";
-      if (!list || list.tagName.toLowerCase() !== kind) { list = el(kind); box.append(list); }
-      list.append(el("li", null, inline(m[1])));
+    if ((m = RE_HEAD.exec(line))) { out.push(el("h" + m[1].length, null, inline(m[2] || ""))); i++; continue; }
+    if (RE_HR.test(line)) { out.push(el("hr")); i++; continue; }
+    if (isTable(lines, i)) {                              // | a | b |
+      const head = cells(line);
+      const align = cells(lines[i + 1]).map(c => /^:-+:$/.test(c) ? "center" : /-:$/.test(c) ? "right" : /^:-/.test(c) ? "left" : null);
+      const rows = [];
+      i += 2;
+      while (i < lines.length && lines[i].trim() && lines[i].includes("|") && !RE_QUOTE.test(lines[i])) rows.push(cells(lines[i++]));
+      const td = (tag, text, k) => el(tag, { style: align[k] ? "text-align:" + align[k] : null }, inline(text || ""));
+      out.push(el("div", { class: "tbl-wrap" }, el("table", null,
+        el("thead", null, el("tr", null, head.map((c, k) => td("th", c, k)))),
+        el("tbody", null, rows.map(r => el("tr", null, head.map((_, k) => td("td", r[k], k))))))));
+      continue;
     }
-    else if ((m = line.match(/^>\s?(.*)/))) { flush(); list = null; box.append(el("blockquote", null, inline(m[1]))); }
-    else if (!line.trim()) { flush(); list = null; }
-    else { list = null; para.push(line.trim()); }
+    if (RE_QUOTE.test(line)) {                            // > quote, which may hold anything
+      const inner = [];
+      while (i < lines.length && lines[i].trim() && (RE_QUOTE.test(lines[i]) || (inner.length && !startsBlock(lines, i))))
+        inner.push(lines[i++].replace(RE_QUOTE, ""));
+      out.push(el("blockquote", null, depth < 8 ? blocks(inner, depth + 1) : inner.join("\n")));
+      continue;
+    }
+    if ((m = RE_ITEM.exec(line))) {                       // - lists, 1. lists, - [x] tasks, nested by indent
+      const ordered = /\d/.test(m[2]), base = m[1].length, delim = m[2].slice(-1);
+      const list = el(ordered ? "ol" : "ul", ordered && parseInt(m[2], 10) !== 1 ? { start: parseInt(m[2], 10) } : null);
+      while (i < lines.length) {
+        const im = RE_ITEM.exec(lines[i]);
+        if (!im || im[1].length > base + 1 || im[1].length + 1 < base
+          || /\d/.test(im[2]) !== ordered || im[2].slice(-1) !== delim) break;
+        const pad = Math.min(im[1].length + im[2].length + 1, lines[i].length - lines[i].trimStart().length + im[2].length + 4);
+        const body = [im[3]];
+        i++;
+        while (i < lines.length) {
+          const l = lines[i];
+          const ind = l.length - l.trimStart().length;
+          if (!l.trim()) {                                // a blank line ends the item unless more of it follows
+            let j = i; while (j < lines.length && !lines[j].trim()) j++;
+            if (j < lines.length && (lines[j].length - lines[j].trimStart().length) >= base + 2) { body.push(""); i++; continue; }
+            break;
+          }
+          if (ind >= base + 2) { body.push(l.slice(Math.min(ind, pad))); i++; continue; }   // indented: still this item
+          if (!RE_ITEM.test(l) && !startsBlock(lines, i) && body[body.length - 1].trim()) { body.push(l.trim()); i++; continue; } // lazy line
+          break;
+        }
+        let task = null;
+        const t = /^\[([ xX])\]\s+/.exec(body[0]);
+        if (t) { task = t[1] !== " "; body[0] = body[0].slice(t[0].length); }
+        const kids = depth < 8 ? blocks(body, depth + 1) : [body.join("\n")];
+        if (kids.length && kids[0].tagName === "P" && !body.includes("")) kids.splice(0, 1, ...kids[0].childNodes);  // a tight item: no paragraph
+        const li = el("li", task == null ? null : { class: "task" },
+          task == null ? null : el("input", { type: "checkbox", disabled: true, checked: task || null }), kids);
+        list.append(li);
+        // a blank line between items is allowed
+        let j = i; while (j < lines.length && !lines[j].trim()) j++;
+        const nm = j < lines.length && RE_ITEM.exec(lines[j]);
+        if (j > i && nm && nm[1].length <= base + 1 && nm[1].length + 1 >= base && /\d/.test(nm[2]) === ordered) i = j;
+      }
+      out.push(list);
+      continue;
+    }
+    const para = [line.trim()];                           // a paragraph, until a blank line or another block
+    i++;
+    while (i < lines.length && lines[i].trim() && !startsBlock(lines, i)) para.push(lines[i++].replace(/^\s+/, ""));
+    out.push(el("p", null, inline(para.join("\n").replace(/\s+$/, ""))));
   }
-  flush();
-  return box;
+  return out;
+}
+function markdown(src, cls) {
+  const lines = String(src || "").replace(/\r\n?/g, "\n").replace(/\t/g, "    ").split("\n");
+  return el("div", { class: "md" + (cls ? " " + cls : "") }, blocks(lines, 0));
 }
 function tableEl(t) {
   if (!t || !t.columns) return el("div");
@@ -244,8 +368,8 @@ async function load() {
 function content(b, big) {
   const open = src => showPicture(b.title || "圖片", src);
   if (b.type === "image") return [b.image_url ? picEl(b.image_url, open) : el("div", { class: "pic-err", text: "沒有圖片" }),
-    b.text ? el("div", { class: "cap", text: b.text }) : null];
-  if (b.type === "table") return [tableEl(b.table), b.text ? el("div", { class: "cap", text: b.text }) : null];
+    b.text ? markdown(b.text, "cap") : null];
+  if (b.type === "table") return [tableEl(b.table), b.text ? markdown(b.text, "cap") : null];
   if (b.type === "markdown") return markdown(b.text);
   return el("div", { class: "meta", text: "（這種區塊這一版還不會顯示：" + b.type + "）" });
 }
