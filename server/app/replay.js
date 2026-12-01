@@ -1964,7 +1964,7 @@ export async function openReplay(d, ctx) {
       ...(heals.length ? [h("h5", null, "治療量"), ...bars(heals, 3, "#7dff6a")] : []), ...(took.length ? [h("h5", null, "承受傷害（誰被打最多）"), ...bars(took, 3, "#ff6a5a")] : []),
       ...facts.map(x2 => h("em", null, x2)));
     const count = h("i"), keep = h("button", "rp-btn ghost", "⏸ 停住"), go = h("button", "rp-btn", "繼續 ▶"), acts = h("div", "acts"); keep.type = go.type = "button";
-    halt = { left: 8, kept: false, count };
+    halt = { left: window.__film ? 3 : 8, kept: false, count };     // being filmed (filmer/): nobody is there to read it for long
     keep.addEventListener("click", () => { if (!halt) return; halt.kept = !halt.kept; keep.textContent = halt.kept ? "▶ 倒數" : "⏸ 停住"; });
     go.addEventListener("click", resume);
     acts.append(count, keep, go); sum.append(acts); sum.classList.add("on");
