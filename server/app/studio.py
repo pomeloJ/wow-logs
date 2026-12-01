@@ -88,7 +88,7 @@ SCORE = ("你是替一場遊戲冒險的回放選背景音樂的人。照使用�
 SOUNDS = {            # key: (name, when the replay plays it, what ElevenLabs is asked for, seconds)
     "level": ("升級", "有人升級、拿到成就", "Bright magical level-up chime, a rising shimmer ending in a short triumphant sparkle, fantasy game sound effect", 2.0),
     "pull": ("首領開打", "首領戰開始", "One deep war horn blast with a single heavy drum hit, the start of a boss battle, fantasy game sound effect", 2.0),
-    "boss": ("首領倒下", "打倒首領", "A huge creature collapses with a heavy thud, followed by a short triumphant brass sting, fantasy game victory sound effect", 2.5),
+    "boss": ("首領倒下", "打倒首領", "A warm, noble victory fanfare: a timpani hit, then French horns and low strings play a short rising major chord that rings out and fades, full and mellow, clearly audible, no piercing trumpets, no cymbal crash, fantasy game boss defeated sound effect", 3.0),
     "death": ("隊友倒下", "隊伍裡有人倒下、首領戰失敗", "A low muffled thud and a short dark descending tone, a hero falls in battle, fantasy game sound effect", 1.5),
     "revive": ("復活", "有人被救起來", "A soft swell of holy light with gentle bells, a resurrection spell, fantasy game sound effect", 2.0),
     "quest": ("完成任務", "完成一個任務", "A short cheerful quest complete jingle, a parchment scroll flourish with one small bell, fantasy game sound effect", 1.5),
