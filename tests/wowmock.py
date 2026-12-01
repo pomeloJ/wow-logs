@@ -34,7 +34,8 @@ function UnitName(unit)
     end
     return "測試德魯伊", nil
 end
-function UnitIsDeadOrGhost(unit) local m = mate(unit) return m and m.dead or false end
+function UnitIsDeadOrGhost(unit) local m = mate(unit) return m and (m.dead or m.ghost) or false end
+function UnitIsGhost(unit) if unit == "player" then return MOCK.ghost or false end local m = mate(unit) return m and m.ghost or false end
 function CombatLogGetCurrentEventInfo() return unpack(MOCK.cleu or {}, 1, 16) end
 function IsInGroup() return MOCK.grouped or false end
 -- The game's own combat log: asked with no argument, switched with one.

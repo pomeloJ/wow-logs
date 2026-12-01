@@ -970,3 +970,42 @@ def test_weather_told_before_the_zone_is_known_waits_for_it():
     g.mock.later[1]()
     p = dict([e for e in g.events() if e["event_type"] == "WEATHER_CHANGED"][0]["payload"])
     assert p["weather"] == "clear" and p["zone_name"] == "暴風城"
+
+
+def test_the_spirit_let_go_and_living_again_are_written_down():
+    g = Game()
+    in_group(g)
+    kinds = ("PLAYER_DIED", "SPIRIT_RELEASED", "PLAYER_REVIVED")
+    mine = lambda: [(e["event_type"], e["payload"].ghost) for e in g.events() if e["event_type"] in kinds]
+    g.fire("PLAYER_ALIVE")                               # at login the game says this too: nobody died
+    assert mine() == []
+    # died, let the spirit go, ran back to the body
+    g.fire("PLAYER_DEAD")
+    g.lua.execute("MOCK.ghost = true")
+    g.fire("PLAYER_ALIVE")
+    g.fire("PLAYER_ALIVE")                               # said twice: written once
+    g.lua.execute("MOCK.ghost = false")
+    g.fire("PLAYER_UNGHOST")
+    assert mine() == [("PLAYER_DIED", None), ("SPIRIT_RELEASED", None), ("PLAYER_REVIVED", True)]
+    assert of(g, "SPIRIT_RELEASED")[0].map_id == 1439    # with the place, like the death
+    # died and was raised where the body lay
+    g.fire("PLAYER_DEAD")
+    g.fire("PLAYER_ALIVE")
+    g.fire("PLAYER_ALIVE")                               # alive already: nothing more
+    assert mine()[3:] == [("PLAYER_DIED", None), ("PLAYER_REVIVED", False)]
+
+    # the others of the party: seen on their unit
+    mates = lambda: [(e["event_type"][13:], e["payload"].name, e["payload"].ghost) for e in g.events() if e["event_type"].startswith("PARTY_MEMBER_")]
+    g.lua.execute("MOCK.party[2].dead = true")
+    g.fire("UNIT_HEALTH", "party2")
+    g.lua.execute("MOCK.party[2].ghost = true")
+    g.fire("UNIT_HEALTH", "party2")
+    g.fire("UNIT_HEALTH", "party2")
+    g.lua.execute("MOCK.party[2].dead = false; MOCK.party[2].ghost = false")
+    g.fire("UNIT_HEALTH", "party2")
+    assert mates() == [("DIED", "波波", None), ("RELEASED", "波波", None), ("REVIVED", "波波", True)]
+    g.lua.execute("MOCK.party[1].dead = true")
+    g.fire("UNIT_HEALTH", "party1")
+    g.lua.execute("MOCK.party[1].dead = false")
+    g.fire("UNIT_HEALTH", "party1")                      # raised on the spot
+    assert mates()[3:] == [("DIED", "鈴", None), ("REVIVED", "鈴", False)]

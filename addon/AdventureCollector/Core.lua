@@ -4,7 +4,7 @@ local ADDON_NAME, ns = ...
 ADDON_NAME = ADDON_NAME or "AdventureCollector"
 ns = ns or {}
 
-local VERSION = "0.4.1"
+local VERSION = "0.4.2"
 local DEFAULTS = {
     enabled = true,
     locationEnabled = true,
@@ -770,9 +770,31 @@ function handlers.QUEST_REMOVED(questID)
     end
 end
 
+-- After a death: the spirit let go (a ghost at the graveyard), and alive again. PLAYER_ALIVE comes when
+-- the spirit is released and when someone raises the body before that (and at login, which is neither);
+-- PLAYER_UNGHOST when a ghost lives again, at the body or at the spirit healer.
+local fallen
 function handlers.PLAYER_DEAD()
     if not charId then return end
+    fallen = "dead"
     addEvent("PLAYER_DIED", here({ level = plain(safe(UnitLevel, "player")) }))
+end
+function handlers.PLAYER_ALIVE()
+    if not charId or not fallen then return end
+    if plain(safe(UnitIsGhost, "player")) then
+        if fallen == "dead" then
+            fallen = "ghost"
+            addEvent("SPIRIT_RELEASED", here({}))
+        end
+    else
+        addEvent("PLAYER_REVIVED", here({ ghost = fallen == "ghost" }))
+        fallen = nil
+    end
+end
+function handlers.PLAYER_UNGHOST()
+    if not charId then return end
+    fallen = nil
+    addEvent("PLAYER_REVIVED", here({ ghost = true }))
 end
 
 -- The loot channel also announces things that were not picked up: crafted items, and items
@@ -946,15 +968,24 @@ function handlers.UNIT_LEVEL(unit) if isGroupUnit(unit) then syncGroup() end end
 function handlers.UNIT_PET() syncGroup() end          -- a pet was called or dismissed
 
 -- A member dying: seen as their unit turning dead, since the combat log may be restricted.
+-- Likewise their spirit let go, and their living again. The place written with these is the
+-- recorder's own, as with the death.
 local deadMates = {}
 local function checkDeaths()
     if not charId or not next(groupUnits) then return end
     for name, unit in pairs(groupUnits) do
         local dead = plain(safe(UnitIsDeadOrGhost, unit)) and true or false
-        if dead and not deadMates[name] then
+        local ghost = dead and plain(safe(UnitIsGhost, unit)) and true or false
+        local was = deadMates[name]
+        if dead and not was then
             addEvent("PARTY_MEMBER_DIED", here({ group_id = (savedGroup() or {}).id, name = name }))
         end
-        deadMates[name] = dead or nil
+        if ghost and was ~= "ghost" then
+            addEvent("PARTY_MEMBER_RELEASED", here({ group_id = (savedGroup() or {}).id, name = name }))
+        elseif was and not dead then
+            addEvent("PARTY_MEMBER_REVIVED", here({ group_id = (savedGroup() or {}).id, name = name, ghost = was == "ghost" }))
+        end
+        deadMates[name] = dead and (ghost and "ghost" or "dead") or nil
     end
 end
 function handlers.UNIT_HEALTH(unit) if isGroupUnit(unit) then checkDeaths() end end

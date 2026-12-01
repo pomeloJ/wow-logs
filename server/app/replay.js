@@ -286,15 +286,22 @@ function model(d, ctx, hitsJson) {
   const flights = []; let flew = null;                             // on a flight path: from the timeline
   for (const e of d.timeline) { if (e.type === "FLIGHT_STARTED") flew = e; else if (e.type === "FLIGHT_ENDED" && flew) { flights.push([T(flew.timestamp), T(e.timestamp), flew.zone_name, e.zone_name]); flew = null; } }
   // ---- the dead: lying where they fell until they rise there; or, the spirit let go, a ghost that is suddenly at the
-  // graveyard and runs back. Told from the positions alone: the dead do not move, so the first move after a death is
-  // either a walk (risen on the spot) or a leap no one could run (the graveyard).
+  // graveyard and runs back. The game's own word for it is taken first (the addon writes it down from 0.4.2). Without
+  // it the positions tell: the dead do not move, so the first move after a death is either a walk (risen on the spot)
+  // or a leap no one could run (the graveyard).
   const walks = { [me]: own }, fates = [], stays = {};
   for (const m of d.maps) for (const [name, list] of Object.entries(m.members || {})) if (name !== me)
     (walks[name] = walks[name] || []).push(...list.filter(p => typeof p[2] === "number").map(p => ({ t: T(p[0]), x: p[1], y: p[2], map: m.map_id })));
+  for (const [name, pts] of Object.entries(walks)) if (name !== me) pts.sort((a, b) => a.t - b.t);
   const apartOf = (a, b) => a.map !== b.map ? 1e9 : Math.hypot(a.x - b.x, (a.y - b.y) * 0.667);
-  for (const e of events.filter(e => e.kind === "death")) {
-    const pts = walks[e.who]; if (!pts || pts.length < 2) continue;
-    if (e.who !== me) pts.sort((a, b) => a.t - b.t);
+  const told = d.timeline.map(e => ({ t: T(e.timestamp), who: /^PARTY_MEMBER_/.test(e.type) ? e.name : me,
+    what: e.type === "SPIRIT_RELEASED" || e.type === "PARTY_MEMBER_RELEASED" ? "gone" : e.type === "PLAYER_REVIVED" || e.type === "PARTY_MEMBER_REVIVED" ? "up" : null })).filter(x => x.what);
+  const deaths = events.filter(e => e.kind === "death");
+  for (const e of deaths) {
+    const till = Math.min(Infinity, ...deaths.filter(x => x.who === e.who && x.t > e.t).map(x => x.t));
+    const said = (what, within) => told.find(x => x.what === what && x.who === e.who && x.t > e.t && x.t < till && x.t - e.t <= within) || null;
+    const gone = said("gone", 8 * 60000), up = said("up", 40 * 60000);
+    const pts = walks[e.who] || [];
     const legs = [];                                               // how fast this one goes on foot, on the map of the death
     const pace = (a, b) => apartOf(a, b) / Math.max(1, (b.t - a.t) / 1000);
     const i = lowerBound(pts, e.t, p => p.t);
@@ -303,23 +310,32 @@ function model(d, ctx, hitsJson) {
       if (a.map === (pts[Math.max(c, 0)] || a).map && b.map === a.map && b.t - a.t <= 60000 && !flights.some(([f0, f1]) => b.t > f0 && a.t < f1)) { const v = pace(a, b); if (v > 0.03) legs.push(v); } }
     legs.sort((a, b) => a - b);
     const leap = legs.length >= 5 ? Math.max(3 * legs[legs.length >> 1], 0.3) : 1.5;
-    if (pts[i] && pts[i].t - e.t < 20000 && (c < 0 || (pts[i].map === pts[c].map && pace(pts[c], pts[i]) < leap))) c = i;   // the sample after the death: where the body lies
-    if (c < 0) continue;
-    const body = pts[c];
-    let k = c + 1; while (k < pts.length && pts[k].t - e.t < 8 * 60000 && apartOf(pts[k], body) <= 0.5) k++;
-    const b = pts[k], prev = pts[k - 1];
-    if (!b || b.t - e.t >= 8 * 60000 || b.t - prev.t > 60000) continue;                     // never seen to move: as before, up after half a minute
-    if (b.map === prev.map && pace(prev, b) < leap) { fates.push({ who: e.who, t: e.t, up: Math.max(e.t + 2500, prev.t) }); continue; }
-    let end = null;                                                // back within reach of the body: alive again
-    for (let j = k + 1; j < pts.length && pts[j].t - b.t < 10 * 60000; j++) if (apartOf(pts[j], body) < 4) {
-      end = pts[j]; while (pts[j + 1] && pts[j + 1].t - end.t < 30000 && apartOf(pts[j + 1], body) < apartOf(end, body) - 0.3) end = pts[++j];
-      break; }
-    const hold = { t: b.t - 1, x: prev.x, y: prev.y, map: prev.map };   // the body does not slide to the graveyard: there until the leap
-    pts.splice(k, 0, hold);
-    if (e.who !== me) ((stays[hold.map] = stays[hold.map] || {})[e.who] = stays[hold.map][e.who] || []).push([new Date(hold.t).toISOString(), hold.x, hold.y]);
-    fates.push({ who: e.who, t: e.t, up: b.t, ghost: [b.t, end ? end.t : b.t + 20000], body: { x: body.x, y: body.y, map: body.map } });
-    events.push({ t: b.t, kind: "note", sub: "ghost", who: e.who, icon: "👻", spell: "靈魂從墓地跑回來", text: `${N(e.who)} 的靈魂從墓地跑回屍體` });
-    if (end) events.push({ t: end.t, kind: "note", sub: "res", who: e.who, icon: "✨", spell: "復活", text: `${N(e.who)} 回到屍體旁，復活了` });
+    if (pts[i] && pts[i].t - e.t < 20000 && (!gone || pts[i].t < gone.t) && (c < 0 || (pts[i].map === pts[c].map && pace(pts[c], pts[i]) < leap))) c = i;   // the sample after the death: where the body lies
+    const body = c >= 0 ? pts[c] : null;
+    let k = -1;                                                    // the first sample after the spirit left the body
+    if (gone) k = Math.max(c + 1, lowerBound(pts, gone.t, p => p.t));
+    else if (body) {
+      k = c + 1; while (k < pts.length && pts[k].t - e.t < 8 * 60000 && apartOf(pts[k], body) <= 0.5) k++;
+      const b = pts[k], prev = pts[k - 1], moved = !!b && b.t - e.t < 8 * 60000 && b.t - prev.t <= 60000;
+      if (!moved || (b.map === prev.map && pace(prev, b) < leap)) {                 // lay still, or walked off: risen on the spot
+        if (up || moved) fates.push({ who: e.who, t: e.t, up: up ? up.t : Math.max(e.t + 2500, prev.t) });   // neither: as before, up after half a minute
+        continue; }
+    } else { if (up) fates.push({ who: e.who, t: e.t, up: up.t }); continue; }
+    const b = pts[k] || null, left = gone ? gone.t : b.t;
+    let end = up && up.t > left ? up.t : null;
+    const seen = end == null && !!body;                            // not told: back within reach of the body is alive again
+    if (seen) for (let j = k + 1; j < pts.length && pts[j].t - left < 10 * 60000; j++) if (apartOf(pts[j], body) < 4) {
+      let last = pts[j]; while (pts[j + 1] && pts[j + 1].t - last.t < 30000 && apartOf(pts[j + 1], body) < apartOf(last, body) - 0.3) last = pts[++j];
+      end = last.t; break; }
+    if (body) {                                                    // the body does not slide to the graveyard: there until the leap
+      const prev = pts[k - 1], add = [{ t: left - 1, x: prev.x, y: prev.y, map: prev.map }];
+      if (gone && b && b.t > left && b.t - left <= 60000) add.push({ t: left, x: b.x, y: b.y, map: b.map });   // and the ghost is there at once
+      pts.splice(k, 0, ...add);
+      if (e.who !== me) for (const h of add) ((stays[h.map] = stays[h.map] || {})[e.who] = stays[h.map][e.who] || []).push([new Date(h.t).toISOString(), h.x, h.y]);
+    }
+    fates.push({ who: e.who, t: e.t, up: left, ghost: [left, end != null ? end : left + 20000], body: body ? { x: body.x, y: body.y, map: body.map } : null });
+    events.push({ t: left, kind: "note", sub: "ghost", who: e.who, icon: "👻", spell: "釋放靈魂", text: body ? `${N(e.who)} 的靈魂從墓地跑回屍體` : `${N(e.who)} 釋放了靈魂` });
+    if (end != null) events.push({ t: end, kind: "note", sub: "res", who: e.who, icon: "✨", spell: "復活", text: seen ? `${N(e.who)} 回到屍體旁，復活了` : `${N(e.who)} 復活了` });
   }
   if (fates.some(f => f.ghost)) events.sort((a, b) => a.t - b.t);
   let runs = [];
@@ -382,6 +398,14 @@ function model(d, ctx, hitsJson) {
     const field = s.kind === "field";
     for (const p of roster) {
       if (p.owner) continue;
+      if (s.theme === "flight") {                                  // fought beside the recorder a minute before is not on the same bird:
+        const by = (walks[p.name] || []).filter(q => {             // only those the game placed close to the recorder on the way
+          if (q.t < s.t0 || q.t > s.t1) return false;
+          const j = lowerBound(own, q.t, o => o.t), o = [own[j - 1], own[j]].filter(o => o && Math.abs(o.t - q.t) <= 20000).sort((a, b) => Math.abs(a.t - q.t) - Math.abs(b.t - q.t))[0];
+          return !!o && apartOf(o, q) < 10; });
+        s.near[p.name] = by.length >= (s.t1 - s.t0 < 45000 ? 1 : 2) ? [[s.t0, s.t1]] : [];
+        continue;
+      }
       if (field ? !hasPos && !hasLog : !hasLog) { s.near[p.name] = null; continue; }
       const ts = (logEv[p.name] || []).filter(t => t >= s.t0 - 60000 && t <= s.t1 + 60000);
       if (field) for (const [t, map] of posEv[p.name] || []) if (map === s.map && t >= s.t0 - 60000 && t <= s.t1 + 60000) ts.push(t);
@@ -1715,7 +1739,7 @@ export async function openReplay(d, ctx) {
     if (rest) { const cx = lead.x + dir.x * 1.7, cz = lead.z + dir.z * 1.7; camp.position.set(cx, ground(cx, cz), cz); campFlame.scale.setScalar(1.5 + Math.sin(now / 90) * 0.15 + Math.random() * 0.1); campLight.intensity = 14; }
     let order = anchor && sc.kind !== "field" ? 1 : 0;             // the recorder stands where the log says: the first place of the line is theirs
     for (const hr of heroes) {
-      const here = present(hr, t, sc);
+      const here = present(hr, t, sc) && !(sc.kind !== "field" && ghostOf(hr));     // a ghost is not in the dungeon: outside, on its way back
       hr.shown = lerp(hr.shown, here ? 1 : 0, first ? 1 : Math.min(1, dt * 4));
       hr.g.visible = hr.shown > 0.02; if (hr.pet) hr.pet.visible = hr.g.visible;
       if (!here && hr.shown < 0.02) { if (hr.grave) hr.grave.visible = false; continue; }
@@ -1790,7 +1814,7 @@ export async function openReplay(d, ctx) {
       tint(hr.cur, down ? 0.7 : 0, hr.shown * nearK(hr.g.position, 2), gh ? "ghost" : fm.veil);
       hr.ring.material.opacity = (out ? 0.15 : hr.owner ? 0.95 : 0.6) * hr.shown * (chase ? 0.6 : 1);
       hr.label.material.opacity = (down ? 0.5 : gh ? 0.7 : 1) * hr.shown;
-      const lies = gh && sc.kind === "field" && gh[2].map === sc.map ? world.place(gh[2]) : null;   // the body left behind, where the ghost is going
+      const lies = gh && gh[2] && sc.kind === "field" && gh[2].map === sc.map ? world.place(gh[2]) : null;   // the body left behind, where the ghost is going
       if (lies && !hr.grave) { hr.grave = textSprite("☠", { size: 44, scale: 0.02 }); scene.add(hr.grave); }
       if (hr.grave) { hr.grave.visible = !!lies; if (lies) { hr.grave.position.set(lies[0], ground(lies[0], lies[1]) + 1.1 + Math.sin(now / 500) * 0.08, lies[1]); hr.grave.material.opacity = 0.9 * hr.shown; } }
       if (hr.pet) {
