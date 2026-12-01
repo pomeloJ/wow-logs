@@ -470,3 +470,11 @@ def test_the_window_shows_full_names_and_remembers_syncing(tmp_path):
     assert remembered(path)["auto"] is False
     (tmp_path / "window.json").write_text("not json", encoding="utf-8")
     assert remembered(path) == {}
+
+
+def test_the_browser_is_loaded_when_the_program_starts():
+    # A one-file program reads a module from its own file the first time it is imported. Built
+    # again in place while it runs, that file is another program by the time 更新 is pressed, so
+    # the browser has to be at hand from the start.
+    from adventuresync import gui
+    assert "webbrowser" in vars(gui)

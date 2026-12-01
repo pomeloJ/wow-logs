@@ -11,6 +11,8 @@ import shutil
 import sys
 import threading
 import time
+import webbrowser          # here, not when 更新 is pressed: a one-file program reads a module from its own
+                          # file when it is first imported, and that file may be a newer build by then
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -593,8 +595,14 @@ def main(config: Optional[str] = None) -> int:
             bar_button.configure(text="下載中…", state="disabled")
             worker.ask("fetch", dict(newer))
             return
-        import webbrowser
-        webbrowser.open(newer["url"])
+        try:
+            opened_page = webbrowser.open(newer["url"])
+        except Exception as e:
+            log.warning("could not open the browser: %s", e)
+            opened_page = False
+        if not opened_page:
+            note(f"開不了瀏覽器，請自己用瀏覽器開這個網址下載：{newer['url']}", False)
+            return
         note("已用瀏覽器下載新版。" + ("解壓後蓋掉舊的資料夾，" if newer["kind"] == "source" else "下載完成後，") + "關掉這個視窗，改開新的 AdventureSync。", True)
 
     def opened(path: str) -> None:
@@ -924,6 +932,14 @@ def main(config: Optional[str] = None) -> int:
 
     def note(text: str, ok: Optional[bool] = None) -> None:
         message.configure(text=text, foreground=OK if ok else BAD if ok is False else MUTED)
+
+    # a button whose work fails would otherwise do nothing at all where it is seen: Tk drops the
+    # error. Say it, and what usually causes it (the program's file replaced while it runs).
+    def failed(kind: Any, error: BaseException, tb: Any) -> None:
+        log.error("a button failed", exc_info=(kind, error, tb))
+        note(f"這個動作出錯了（{error}）。如果剛換過新版程式，請關掉這個視窗重新開啟。", False)
+
+    root.report_callback_exception = failed
 
     def save(quiet: bool = False) -> Optional[Config]:
         now = current()
