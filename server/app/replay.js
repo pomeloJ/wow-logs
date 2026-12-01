@@ -285,6 +285,43 @@ function model(d, ctx, hitsJson) {
   own.sort((a, b) => a.t - b.t);
   const flights = []; let flew = null;                             // on a flight path: from the timeline
   for (const e of d.timeline) { if (e.type === "FLIGHT_STARTED") flew = e; else if (e.type === "FLIGHT_ENDED" && flew) { flights.push([T(flew.timestamp), T(e.timestamp), flew.zone_name, e.zone_name]); flew = null; } }
+  // ---- the dead: lying where they fell until they rise there; or, the spirit let go, a ghost that is suddenly at the
+  // graveyard and runs back. Told from the positions alone: the dead do not move, so the first move after a death is
+  // either a walk (risen on the spot) or a leap no one could run (the graveyard).
+  const walks = { [me]: own }, fates = [], stays = {};
+  for (const m of d.maps) for (const [name, list] of Object.entries(m.members || {})) if (name !== me)
+    (walks[name] = walks[name] || []).push(...list.filter(p => typeof p[2] === "number").map(p => ({ t: T(p[0]), x: p[1], y: p[2], map: m.map_id })));
+  const apartOf = (a, b) => a.map !== b.map ? 1e9 : Math.hypot(a.x - b.x, (a.y - b.y) * 0.667);
+  for (const e of events.filter(e => e.kind === "death")) {
+    const pts = walks[e.who]; if (!pts || pts.length < 2) continue;
+    if (e.who !== me) pts.sort((a, b) => a.t - b.t);
+    const legs = [];                                               // how fast this one goes on foot, on the map of the death
+    const pace = (a, b) => apartOf(a, b) / Math.max(1, (b.t - a.t) / 1000);
+    const i = lowerBound(pts, e.t, p => p.t);
+    let c = pts[i - 1] && e.t - pts[i - 1].t < 60000 ? i - 1 : -1;
+    for (let k = 1; k < pts.length; k++) { const a = pts[k - 1], b = pts[k];
+      if (a.map === (pts[Math.max(c, 0)] || a).map && b.map === a.map && b.t - a.t <= 60000 && !flights.some(([f0, f1]) => b.t > f0 && a.t < f1)) { const v = pace(a, b); if (v > 0.03) legs.push(v); } }
+    legs.sort((a, b) => a - b);
+    const leap = legs.length >= 5 ? Math.max(3 * legs[legs.length >> 1], 0.3) : 1.5;
+    if (pts[i] && pts[i].t - e.t < 20000 && (c < 0 || (pts[i].map === pts[c].map && pace(pts[c], pts[i]) < leap))) c = i;   // the sample after the death: where the body lies
+    if (c < 0) continue;
+    const body = pts[c];
+    let k = c + 1; while (k < pts.length && pts[k].t - e.t < 8 * 60000 && apartOf(pts[k], body) <= 0.5) k++;
+    const b = pts[k], prev = pts[k - 1];
+    if (!b || b.t - e.t >= 8 * 60000 || b.t - prev.t > 60000) continue;                     // never seen to move: as before, up after half a minute
+    if (b.map === prev.map && pace(prev, b) < leap) { fates.push({ who: e.who, t: e.t, up: Math.max(e.t + 2500, prev.t) }); continue; }
+    let end = null;                                                // back within reach of the body: alive again
+    for (let j = k + 1; j < pts.length && pts[j].t - b.t < 10 * 60000; j++) if (apartOf(pts[j], body) < 4) {
+      end = pts[j]; while (pts[j + 1] && pts[j + 1].t - end.t < 30000 && apartOf(pts[j + 1], body) < apartOf(end, body) - 0.3) end = pts[++j];
+      break; }
+    const hold = { t: b.t - 1, x: prev.x, y: prev.y, map: prev.map };   // the body does not slide to the graveyard: there until the leap
+    pts.splice(k, 0, hold);
+    if (e.who !== me) ((stays[hold.map] = stays[hold.map] || {})[e.who] = stays[hold.map][e.who] || []).push([new Date(hold.t).toISOString(), hold.x, hold.y]);
+    fates.push({ who: e.who, t: e.t, up: b.t, ghost: [b.t, end ? end.t : b.t + 20000], body: { x: body.x, y: body.y, map: body.map } });
+    events.push({ t: b.t, kind: "note", sub: "ghost", who: e.who, icon: "👻", spell: "靈魂從墓地跑回來", text: `${N(e.who)} 的靈魂從墓地跑回屍體` });
+    if (end) events.push({ t: end.t, kind: "note", sub: "res", who: e.who, icon: "✨", spell: "復活", text: `${N(e.who)} 回到屍體旁，復活了` });
+  }
+  if (fates.some(f => f.ghost)) events.sort((a, b) => a.t - b.t);
   let runs = [];
   for (const p of own) {
     if (flights.some(([a, b]) => p.t > a && p.t < b)) continue;       // the maps flown over are not walked
@@ -431,7 +468,9 @@ function model(d, ctx, hitsJson) {
   const rally = first && first.spawnR > 18 ? first.spawnR - 10 : null;
   const H = hits.filter(h => h.way !== "death" && h.way !== "aura" && h.way !== "cast").map(h => { h.r = replayOf(h.t); return h; }).filter(h => h.r != null);
   for (const p of roster) {
-    p.down = events.filter(e => e.kind === "death" && e.who === p.name && e.r != null).map(e => [e.r, Math.max(e.r + 2.5, replayOf(e.t + 30000) || 0)]);
+    const fateOf = e => fates.find(f => f.who === p.name && f.t === e.t);
+    p.down = events.filter(e => e.kind === "death" && e.who === p.name && e.r != null).map(e => [e.r, Math.max(e.r + 2.5, replayOf((fateOf(e) || { up: e.t + 30000 }).up) || 0)]);
+    p.ghost = fates.filter(f => f.who === p.name && f.ghost && replayOf(f.ghost[0]) != null).map(f => { const a = replayOf(f.ghost[0]), b = replayOf(f.ghost[1]); return [a, b != null && b > a ? b : a + 8, f.body]; });
     p.pet = hits.some(h => h.pet && h.who === p.name);
   }
 
@@ -446,7 +485,8 @@ function model(d, ctx, hitsJson) {
   };
   return { roster, scenes, events: events.filter(e => e.r != null), monsters: monsters.filter(m => m.scene), hits: H, hasHits, forms, flights, rests, rally,
     total: off, fury, hasMeter: minutes.length > 0, realOf, replayOf, catOf, fightRate, places: parsePlaces(hitsJson, me, S - 60000, E + 60000),
-    mates: Object.fromEntries(d.maps.map(m => [m.map_id, m.members || {}])),
+    mates: Object.fromEntries(d.maps.map(m => [m.map_id, !stays[m.map_id] ? m.members || {} : Object.fromEntries(Object.entries(m.members || {}).map(([n, l]) =>
+      [n, stays[m.map_id][n] ? l.concat(stays[m.map_id][n]).sort((a, b) => T(a[0]) - T(b[0])) : l]))])),
     mapInfo: Object.fromEntries(d.maps.map(m => [m.map_id, m])) };
 }
 
@@ -1488,13 +1528,14 @@ export async function openReplay(d, ctx) {
   // in the group and really there (see the model: sc.near)
   const present = (hr, t, sc) => { if (!inGroup(hr, t)) return false; if (hr.owner) return true; const n = sc.near[hr.name]; return n == null || n.some(([a, b]) => t >= a && t <= b); };
   const isDown = hr => hr.down.some(([a, b]) => g >= a && g < b);
+  const ghostOf = hr => (hr.ghost || []).find(([a, b]) => g >= a && g < b) || null;   // the spirit let go: running back to the body
   const hpOf = (m, t) => { if (m.kill != null && t >= m.kill) return 0; if (!m.dmg.length) return m.kill != null ? clamp(1 - (t - m.spawn) / (m.kill - m.spawn), 0.05, 1) : 1;
     const i = lowerBound(m.dmg, t, x => x[0]) - 1; return clamp(1 - (i >= 0 ? m.dmg[i][1] : 0) / m.peak, 0.02, 1); };
-  const SHADOW = new THREE.Color(0x3a1a5a);
+  const SHADOW = new THREE.Color(0x3a1a5a), SPIRIT = new THREE.Color(0xcfe4ff);
   // whoever stands right in front of the lens goes see-through instead of blocking the view
   const nearK = (p, tall) => clamp((camera.position.distanceTo(V3.set(p.x, p.y + tall * 0.5, p.z)) - tall * 0.45) / 1.6, 0.1, 1);
-  const tint = (rig, grey, opacity, veil) => rig.mats.forEach((m, k) => { m.color.copy(rig.base[k]); if (veil === "shadow") m.color.lerp(SHADOW, 0.55); m.color.lerp(GREY, grey);
-    m.opacity = opacity * (rig.ghost ? 0.55 : 1) * (veil === "stealth" ? 0.32 : 1); });
+  const tint = (rig, grey, opacity, veil) => rig.mats.forEach((m, k) => { m.color.copy(rig.base[k]); if (veil === "shadow") m.color.lerp(SHADOW, 0.55); if (veil === "ghost") m.color.lerp(SPIRIT, 0.85); m.color.lerp(GREY, grey);
+    m.opacity = opacity * (rig.ghost ? 0.55 : 1) * (veil === "stealth" ? 0.32 : veil === "ghost" ? 0.42 : 1); });
   // the shape and veil someone has at a moment, from the combat log's auras
   const formAt = (hr, t) => { let shape = null, veil = null; for (const [a, b, k] of M.forms[hr.name] || []) if (t >= a && t <= b) { if (k === "stealth" || k === "shadow") veil = k; else shape = k; } return { shape, veil }; };
   const meleeStand = hr => hr.formKey === "moonkin" ? false : hr.cur.kind !== "humanoid" ? true : MELEE.has(hr.cls) && hr.cls !== "DRUID";
@@ -1677,7 +1718,7 @@ export async function openReplay(d, ctx) {
       const here = present(hr, t, sc);
       hr.shown = lerp(hr.shown, here ? 1 : 0, first ? 1 : Math.min(1, dt * 4));
       hr.g.visible = hr.shown > 0.02; if (hr.pet) hr.pet.visible = hr.g.visible;
-      if (!here && hr.shown < 0.02) continue;
+      if (!here && hr.shown < 0.02) { if (hr.grave) hr.grave.visible = false; continue; }
       const fm = formAt(hr, t), wantForm = fm.shape || "human";
       if (wantForm !== hr.formKey) {                               // shape-shift: swap the body
         let r2 = hr.rigs[wantForm];
@@ -1694,7 +1735,7 @@ export async function openReplay(d, ctx) {
       }
       const hp = PL && here ? stood(PL.heroes.get(hr.name), 5000) : null;
       if (hp) { x = hp[0]; z = hp[1]; real = true; }
-      const down = isDown(hr);
+      const gh = ghostOf(hr), down = !gh && isDown(hr), out = down || !!gh;
       const fight = hr.foe && alive.find(a => a.m === hr.foe) || (alive.length ? nearest(lead.x, lead.z) : null);
       if (hp) {                                                    // figures are wider than a yard: not inside the monster, nor inside each other
         const out = (px, pz, min) => { let ax = x - px, az = z - pz, l = Math.hypot(ax, az); if (l >= min) return; if (l < 0.05) { ax = Math.sin(hp[2] + Math.PI + hr.i); az = Math.cos(hp[2] + Math.PI + hr.i); l = 1; } x = px + ax / l * min; z = pz + az / l * min; };
@@ -1705,7 +1746,7 @@ export async function openReplay(d, ctx) {
       if (!real) {
         const k = sc.kind === "field" ? ++order : order++;
         const [sx, sf] = slot(k); x = lead.x + right.x * sx + dir.x * sf; z = lead.z + right.z * sx + dir.z * sf;
-        if (fight && !down) {
+        if (fight && !out) {
           const [mx, mz] = fight.p, a = Math.atan2(x - mx, z - mz), reach = meleeStand(hr) ? 1.5 + (fight.m.boss ? 1.6 : 0) : 6.5;
           const dd = Math.hypot(x - mx, z - mz);
           if (meleeStand(hr) || dd > reach) { x = lerp(x, mx + Math.sin(a) * reach, 0.85); z = lerp(z, mz + Math.cos(a) * reach, 0.85); }
@@ -1730,7 +1771,7 @@ export async function openReplay(d, ctx) {
       hr.sky = aloft ? (hr.sky == null || first ? gy + 15 : lerp(hr.sky, gy + 15, Math.min(1, dt * 0.45))) : null;
       hr.g.position.y = aloft ? lerp(gy, hr.sky, hr.alt) : gy;
       const step = Math.hypot(hr.g.position.x - hr.last.x, hr.g.position.z - hr.last.z);
-      const want = hp && !down ? hp[2] : fight && !down ? Math.atan2(fight.p[0] - hr.g.position.x, fight.p[1] - hr.g.position.z) : step > 0.01 ? Math.atan2(hr.g.position.x - hr.last.x, hr.g.position.z - hr.last.z) : hr.face;
+      const want = hp && !out ? hp[2] : fight && !out ? Math.atan2(fight.p[0] - hr.g.position.x, fight.p[1] - hr.g.position.z) : step > 0.01 ? Math.atan2(hr.g.position.x - hr.last.x, hr.g.position.z - hr.last.z) : hr.face;
       hr.face = first ? want : angLerp(hr.face, want, Math.min(1, dt * 10));
       hr.last.copy(hr.g.position);
       const walking = step / Math.max(dt, 0.001) > 0.6 && !down && !aloft;
@@ -1746,17 +1787,20 @@ export async function openReplay(d, ctx) {
       if (hr.bub) { hr.bub.s.visible = hr.sit > 0.5 && (hr.i + Math.floor(now / 1500)) % 2 === 0; hr.bub.s.position.y = hr.cur.height + 0.35 + Math.sin(now / 300 + hr.i) * 0.06; }
       hr.cur.pose({ walk: hr.walk, phase: hr.phase, act, f, down, sit: hr.sit, t: now / 1000 + hr.i });
       if (hr.cur.glow) hr.cur.glow.scale.setScalar(0.6 + (act === "cast" ? Math.sin(f * Math.PI) * 2.2 : 0));
-      tint(hr.cur, down ? 0.7 : 0, hr.shown * nearK(hr.g.position, 2), fm.veil);
-      hr.ring.material.opacity = (down ? 0.15 : hr.owner ? 0.95 : 0.6) * hr.shown * (chase ? 0.6 : 1);
-      hr.label.material.opacity = (down ? 0.5 : 1) * hr.shown;
+      tint(hr.cur, down ? 0.7 : 0, hr.shown * nearK(hr.g.position, 2), gh ? "ghost" : fm.veil);
+      hr.ring.material.opacity = (out ? 0.15 : hr.owner ? 0.95 : 0.6) * hr.shown * (chase ? 0.6 : 1);
+      hr.label.material.opacity = (down ? 0.5 : gh ? 0.7 : 1) * hr.shown;
+      const lies = gh && sc.kind === "field" && gh[2].map === sc.map ? world.place(gh[2]) : null;   // the body left behind, where the ghost is going
+      if (lies && !hr.grave) { hr.grave = textSprite("☠", { size: 44, scale: 0.02 }); scene.add(hr.grave); }
+      if (hr.grave) { hr.grave.visible = !!lies; if (lies) { hr.grave.position.set(lies[0], ground(lies[0], lies[1]) + 1.1 + Math.sin(now / 500) * 0.08, lies[1]); hr.grave.material.opacity = 0.9 * hr.shown; } }
       if (hr.pet) {
         const pp = PL && here ? stood(PL.pets.get(hr.name), 5000) : null;
-        const pa = pp ? pp : fight && !down ? [fight.p[0] + Math.sin(hr.face + 2.2) * 1.4, fight.p[1] + Math.cos(hr.face + 2.2) * 1.4] : [hr.g.position.x + right.x * 1.1 - dir.x * 0.4, hr.g.position.z + right.z * 1.1 - dir.z * 0.4];
+        const pa = pp ? pp : fight && !out ? [fight.p[0] + Math.sin(hr.face + 2.2) * 1.4, fight.p[1] + Math.cos(hr.face + 2.2) * 1.4] : [hr.g.position.x + right.x * 1.1 - dir.x * 0.4, hr.g.position.z + right.z * 1.1 - dir.z * 0.4];
         hr.pet.position.set(lerp(hr.pet.position.x, pa[0], first ? 1 : Math.min(1, dt * 6)), 0, lerp(hr.pet.position.z, pa[1], first ? 1 : Math.min(1, dt * 6)));
         hr.pet.position.y = ground(hr.pet.position.x, hr.pet.position.z); if (aloft) hr.pet.visible = false;
         hr.pet.rotation.y = pp ? pp[2] : fight ? Math.atan2(fight.p[0] - hr.pet.position.x, fight.p[1] - hr.pet.position.z) : hr.face;
       }
-      if (playing && fight && !fight.m.logged && !down && here && !hr.act) {
+      if (playing && fight && !fight.m.logged && !out && here && !hr.act) {
         hr.charge += dt * (0.6 + (M.hasMeter ? M.fury(hr.name, t) : 0.5) * 2.2) * Math.min(2, +speed.value);
         if (hr.charge >= 1) { hr.charge = 0; attack(hr, fight.m, { kind: meleeStand(hr) ? "swing" : WEAPON[hr.cls] === "bow" ? "range" : "spell", amount: 0, school: hr.cls === "MAGE" ? 16 : hr.cls === "WARLOCK" ? 32 : hr.cls === "PRIEST" ? 2 : hr.cls === "DRUID" ? 8 : 1 }); }
       }
@@ -1870,7 +1914,7 @@ export async function openReplay(d, ctx) {
       }
       for (const hr of heroes) {
         const here = present(hr, t, sc), member = inGroup(hr, t);
-        hr.ui.m.classList.toggle("away", !member); hr.ui.m.classList.toggle("far", member && !here); hr.ui.m.classList.toggle("down", here && isDown(hr));
+        hr.ui.m.classList.toggle("away", !member); hr.ui.m.classList.toggle("far", member && !here); hr.ui.m.classList.toggle("down", here && (isDown(hr) || !!ghostOf(hr)));
         if (M.hasMeter) hr.ui.u.style.width = (here ? Math.round(M.fury(hr.name, t) * 100) : 0) + "%";
       }
     }
@@ -1879,7 +1923,7 @@ export async function openReplay(d, ctx) {
 
   function take(x, t) {
     if (x.way === "out" || x.way === "heal") {
-      const hr = heroOf.get(x.who); if (!hr || !hr.g.visible || isDown(hr)) return;
+      const hr = heroOf.get(x.who); if (!hr || !hr.g.visible || isDown(hr) || ghostOf(hr)) return;
       if (x.way === "out" && x.mob) { hr.foe = x.mob; }
       const p = hr.pend || (hr.pend = { way: x.way, amount: 0, crit: false, n: 0, best: null, miss: null, mob: null, to: null, pet: false });
       if (p.way !== x.way) { flush(hr); return take(x, t); }
@@ -2089,7 +2133,7 @@ export async function openReplay(d, ctx) {
     document.removeEventListener("keydown", onKey); hush(); musicOff();
     dropFx(); disposeWorld(world);
     for (const list of Object.values(pools)) for (const o of list) dispose(o.g);
-    for (const hr of heroes) { dispose(hr.g); if (hr.pet) dispose(hr.pet); }
+    for (const hr of heroes) { dispose(hr.g); if (hr.pet) dispose(hr.pet); if (hr.grave) { scene.remove(hr.grave); dispose(hr.grave); } }
     dispose(camp); iceMat.dispose();
     dispose(motes); sky.dispose();
     for (const geo of shared) geo.dispose();

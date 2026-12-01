@@ -197,8 +197,15 @@ async function openSession(token, keepScroll) {
       onclick: async () => { try { await api(`/sessions/${token}/music?on=${!d.music}`, { method: "PUT" }); openSession(token, true); } catch (e) { alert(e.message); } } }),
     el("button", { class: "mini", text: "收起", onclick: () => { open = null; box.hidden = true; clearTimeout(timer); drawRows(); } }));
   const info = el("p", { class: "note", text: `${d.owner.name}（紀錄的人）、${d.members.map(m => m.name).join("、")}・${span(d.duration)}・首領戰 ${d.encounters.length} 場・` + (d.has_log ? "有戰鬥紀錄" : "沒有戰鬥紀錄（旁白只能講路線和事件，內容會很少）") });
+  const jl = d.jobs["lore|all"], loreMsg = el("span", { class: "msg", style: "margin:0" });
+  if (jl) say(loreMsg, `${jl.state === "running" ? "進行中，" : ""}${jl.message}`, jl.state === "error" ? "err" : jl.state === "done" ? "ok" : "");
+  const fillLore = again => async () => { try { await api(`/sessions/${token}/lore?again=${again}`, { method: "POST" }); openSession(token, true); } catch (e) { say(loreMsg, e.message, "err"); } };
+  const lore = el("div", { class: "tools", style: "margin:8px 0 0" },
+    el("span", { class: "small muted", text: d.lacking.length ? `還沒有背景的：${d.lacking.join("、")}` : "這一場的副本、首領和地區都有背景了（或之前找過找不到）" }),
+    d.lacking.length ? el("button", { class: "mini", disabled: jl && jl.state === "running", title: "請模型找出維基條目、抓下來、寫成草稿筆記。分步寫稿從頭開始時也會自動做", text: "補背景知識", onclick: fillLore(false) })
+      : el("button", { class: "mini", disabled: jl && jl.state === "running", title: "之前找不到的名字也再試一次", text: "再找一次", onclick: fillLore(true) }), loreMsg);
   const blocks = STYLES.map(st => styleBlock(token, d, st));
-  box.replaceChildren(head, info, ...blocks);
+  box.replaceChildren(head, info, lore, ...blocks);
   if (!keepScroll) box.scrollIntoView({ block: "start", behavior: "smooth" });
   if (Object.values(d.jobs).some(j => j.state === "running")) timer = setTimeout(() => openSession(token, true), 2000);
   else if (Object.keys(d.jobs).length) refreshRow(token);

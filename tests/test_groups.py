@@ -885,6 +885,8 @@ def test_a_session_is_written_in_steps_after_the_template_of_its_style(tmp_path)
     asked, broken = [], {"plan": 1}
 
     def llm(cfg, system, user):
+        if "英文名稱" in system:                     # background first: this model knows no page for the dungeon
+            return json.dumps({"pages": [{"name": "死亡礦坑", "title": None}]})
         asked.append((system, user))
         if "事前功課" in system:                     # the session cut into stretches; what is not a time is left out
             return json.dumps({"overview": "三個人的礦坑。", "thread": "下礦坑", "highlights": [{"t": "2026-11-22T12:09:00Z", "what": "小德倒下"}],
@@ -926,7 +928,7 @@ def test_a_session_is_written_in_steps_after_the_template_of_its_style(tmp_path)
 
     lan.post(f"{A}/sessions/{tok}/generate", params={"style": "cast", "steps": 1})
     done = wait()
-    assert done["state"] == "done" and "寫好了，4 句（分 2 段，問了模型 6 次；檢查改了 1 句、刪 0 句、補 1 句" in done["message"], done
+    assert done["state"] == "done" and "寫好了，4 句（分 2 段，問了模型 7 次；檢查改了 1 句、刪 0 句、補 1 句" in done["message"], done
     one = lan.get(f"{A}/sessions/{tok}").json()
     tale, = one["narrations"]
     assert one["worked"] == ["cast"] and (tale["author"], tale["overview"], tale["template"]) == ("M・分步", "三個人的礦坑。", False)
@@ -1102,3 +1104,72 @@ def test_a_feign_death_is_not_kept_as_a_death():
     ways = {r["pos"]: r["way"] for r in conn.execute("SELECT pos, way FROM combat_hits WHERE way IN ('death','feign')")}
     assert ways == {1: "feign", 4: "death", 6: "death", 9: "death", 11: "death", 13: "death", 15: "feign", 17: "death"}
     assert combat.mark_feigned(conn, "c1", 0, 300_000) == 0     # nothing more on a second pass
+
+
+def test_the_background_a_session_lacks_is_found_on_the_wiki_and_written_as_drafts(tmp_path):
+    import json
+    import time
+    from fastapi.testclient import TestClient
+    from app.main import create_app
+    from conftest import TOKEN
+    asked, fetched, known = [], [], {"pages": [{"n": 1, "title": "The Deadmines"}, {"n": 9, "title": "Elwynn Forest"}]}
+
+    def llm(cfg, system, user):
+        asked.append((system, user))
+        if "英文名稱" in system:
+            return json.dumps(known)
+        if "講別的" in user:
+            return json.dumps({"match": False})
+        return json.dumps({"match": True, "title": "死亡礦坑的來歷", "text": "死亡礦坑在西部荒野的月溪鎮底下，原本是出產黃金的礦坑，後來成了迪菲亞兄弟會的巢穴。"})
+
+    def wiki(site, title):
+        fetched.append(title)
+        if title == "Nowhere":
+            return None
+        return {"title": title, "url": "https://warcraft.wiki.gg/wiki/x", "revision": 3, "revised_at": "2026-11-20T00:00:00Z",
+                "text": "講別的" if title == "Westfall" else "The Deadmines are a mine beneath Moonbrook in Westfall, now the Defias Brotherhood's hideout."}
+    app = create_app(str(tmp_path / "fill.db"), TOKEN, READ_TOKEN, narration_llm=llm, lore_fetch=wiki)
+    lan, web = TestClient(app, client=("192.168.1.5", 1)), TestClient(app, client=("203.0.113.9", 1))
+    seed(lan)
+    A = "/api/v1/admin/narration"
+    tok = lan.get(A + "/sessions").json()["items"][0]["token"]
+    lacks = lan.get(f"{A}/sessions/{tok}").json()["lacking"]
+    assert lacks == ["死亡礦坑"] and web.post(f"{A}/sessions/{tok}/lore").status_code == 404
+    assert lan.post(f"{A}/sessions/{tok}/lore").status_code == 409                               # no model set up
+    lan.put(A + "/settings", json={"llm_key": "sk-secret-0123456789", "llm_model": "M"})
+
+    def wait():
+        for _ in range(300):
+            job = lan.get(f"{A}/sessions/{tok}").json()["jobs"].get("lore|all")
+            if job and job["state"] != "running":
+                return job
+            time.sleep(0.02)
+        raise AssertionError("the job never ended")
+
+    lan.post(f"{A}/sessions/{tok}/lore")
+    done = wait()
+    assert done["state"] == "done" and "寫了 1 則草稿（死亡礦坑）" in done["message"] and "找不到" not in done["message"], done
+    assert fetched == ["The Deadmines"]                                                          # only what the session lacks, only a title it was sure of
+    assert "1. 死亡礦坑（副本）" in asked[0][1] and "The Deadmines are a mine" in asked[1][1] and "替「死亡礦坑」（副本）" in asked[1][1]
+    note, = lan.get(A + "/lore").json()["notes"]
+    page, = lan.get(A + "/lore").json()["pages"]
+    assert (note["status"], note["about"], note["sources"], note["written_by"]) == ("draft", ["死亡礦坑"], [f"page:{page['id']}"], "M（自動）")
+    assert "迪菲亞兄弟會的巢穴。（草稿，還沒確認）" in lan.get(f"{A}/sessions/{tok}/brief").text and "還沒有背景資料的" not in lan.get(f"{A}/sessions/{tok}/brief").text
+    assert lan.get(f"{A}/sessions/{tok}").json()["lacking"] == []                                # written, or looked for in vain: not again by itself
+
+    asked.clear()
+    lan.post(f"{A}/sessions/{tok}/lore")
+    assert "都已經有背景了" in wait()["message"] and not asked
+    # a page that is about something else gives no note; a name that led nowhere is not tried again unless asked to
+    lan.delete(f"{A}/lore/notes/{note['id']}")
+    lan.delete(f"{A}/lore/pages/{page['id']}")
+    known["pages"] = [{"n": 1, "title": "Westfall"}]
+    lan.post(f"{A}/sessions/{tok}/lore")
+    assert "1 個找不到（死亡礦坑）" in wait()["message"] and fetched[-1] == "Westfall" and lan.get(A + "/lore").json() | {"game": 0, "classes": 0} == {"notes": [], "pages": [], "game": 0, "classes": 0}
+    assert lan.get(f"{A}/sessions/{tok}").json()["lacking"] == []
+    asked.clear()
+    lan.post(f"{A}/sessions/{tok}/lore")
+    assert "都已經有背景了" in wait()["message"] and not asked
+    known["pages"] = [{"n": 1, "title": "The Deadmines"}]
+    lan.post(f"{A}/sessions/{tok}/lore", params={"again": True})
+    assert "寫了 1 則草稿（死亡礦坑）" in wait()["message"] and len(asked) == 2 and len(lan.get(A + "/lore").json()["notes"]) == 1

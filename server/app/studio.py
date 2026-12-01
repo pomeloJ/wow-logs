@@ -26,6 +26,13 @@ felled, somebody down or raised, a quest done, a dungeon entered, a thing looted
 every session, made once by ElevenLabs from a description (SOUNDS, which the owner may change),
 kept beside the spoken lines and given to anyone (they say nothing about anybody).
 
+補背景: what a session's dungeons, bosses and zones are, when nothing is kept about them yet (lore.py):
+the model names the wiki page of each (the game shows their names in Chinese, the wiki is in
+English), the page is fetched from the one wiki lore.py knows and kept, and the model writes a
+short note from it, a draft like any other until the owner confirms it. A page that turns out to
+be about something else gives no note. A name that led nowhere is remembered (lore_misses) and
+not tried again unless asked to. Done before a session is written in steps, or on its own.
+
 背景音樂: tracks the owner puts here (MP3 files, made wherever), each for one or more moods of a
 replay (MOODS), with tags and a few words about what it sounds like. A replay plays them, quieter
 under a spoken line, in the sessions the owner switched music on for, or in every session. The
@@ -65,6 +72,23 @@ EDGE_VOICES = [{"id": "zh-TW-HsiaoChenNeural", "name": "曉臻（女）"}, {"id"
 PROVIDERS = [{"id": "browser", "name": "瀏覽器內建語音", "cost": "免費", "note": "不產生聲音檔，由看回放的人的瀏覽器唸；好不好聽看對方的瀏覽器"},
              {"id": "edge", "name": "Microsoft Edge 線上語音", "cost": "免費", "note": "接近真人；不是正式服務，哪天可能失效"},
              {"id": "elevenlabs", "name": "ElevenLabs", "cost": "付費", "note": "需要 API 金鑰和聲音 ID"}]
+FIND = ("你熟悉《魔獸世界》的中文（臺灣）和英文名稱。只回傳一個 JSON 物件，不要任何其他文字，也不要用程式碼框。",
+        """下面是遊戲裡顯示的中文名字。給每一個在 Warcraft Wiki（warcraft.wiki.gg，英文）上那個條目的標題。
+回傳：{"pages": [{"n": 下面的編號, "title": "英文條目標題"}]}
+- 標題要是條目的正式英文名稱（例如 黑澗深淵 是 Blackfathom Deeps，阿庫麥爾 是 Aku'mai）。
+- 不確定是哪一個條目的，`title` 給 null，不要猜。
+
+""")
+NOTE = ("你替遊戲回放的旁白整理背景筆記：讀一頁英文維基，用繁體中文寫幾句。只回傳一個 JSON 物件，不要任何其他文字，也不要用程式碼框。",
+        """## 要做的事
+上面是 Warcraft Wiki 的一頁。替「{name}」（{kind}）寫一則背景筆記，回傳：
+{{"match": true, "title": "筆記的標題（十個字以內，例如 {name}的來歷）", "text": "筆記"}}
+- 繁體中文、臺灣用語，三到五句，80 到 220 個字。講它是什麼、有什麼來歷、有什麼值得在旁白裡提的趣事。
+- 只寫這一頁裡有的事，不要加自己知道的。只寫事實，不要寫「旁白可以怎麼講」這種給寫稿的人的建議。
+- 這一頁可能寫到好幾個資料片的事。玩家玩的是最早那個時期（等級上限 60）的版本：只取那個時期的事，後來的改版、資料片裡的變化都不要寫。
+- 專有名詞用遊戲裡的中文名字；這個東西本身就叫「{name}」。不知道中文名字的人名、地名，保留英文。
+- 這一頁如果講的不是「{name}」，回傳 {{"match": false}}。
+""")
 SYSTEM = "你是替一場遊戲冒險寫旁白稿的人。照使用者給的資料和規則寫。只回傳一個 JSON 物件，不要任何其他文字，也不要用程式碼框。"
 HASH = re.compile(r"^[0-9a-f]{20}\.mp3$")
 SOUND_FILE = re.compile(r"^[a-z]{2,12}-[0-9a-f]{12}\.mp3$")
@@ -274,6 +298,7 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
     llm, tts, sfx = llm or chat, tts or speak, sfx or effect
     with db() as conn:
         conn.execute("CREATE TABLE IF NOT EXISTS narration_sounds (key TEXT PRIMARY KEY, prompt TEXT, seconds REAL, file TEXT, updated_at TEXT)")
+        conn.execute("CREATE TABLE IF NOT EXISTS lore_misses (name TEXT PRIMARY KEY, why TEXT, tried_at TEXT)")
         conn.execute("CREATE TABLE IF NOT EXISTS narration_music (id INTEGER PRIMARY KEY, name TEXT NOT NULL, file TEXT NOT NULL, moods TEXT NOT NULL, "
                      "volume REAL NOT NULL, size INTEGER, updated_at TEXT)")
         conn.execute("CREATE TABLE IF NOT EXISTS narration_music_on (character_id TEXT NOT NULL, group_id TEXT NOT NULL, PRIMARY KEY (character_id, group_id))")
@@ -345,6 +370,122 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
         threading.Thread(target=run, daemon=True).start()
         return jobs[key]
 
+    # ------------------------------------------------------------------ background a session lacks
+    def lacking(conn, d: Dict[str, Any], again: bool = False) -> List[Dict[str, Any]]:
+        """The dungeons, bosses and zones of a session nothing is written about yet: [{name, kind, page}], `page` a
+        kept page about it that no note was written from. Without `again`, not the ones that led nowhere before."""
+        inst = (d.get("instances") or [None])[0]
+        names: Dict[str, str] = {}
+        for n in d.get("instances") or []:
+            names.setdefault(n, "副本")
+        for e in d.get("encounters") or []:
+            if e.get("name"):
+                names.setdefault(e["name"], f"首領，在副本{inst}裡" if inst else "首領")
+        spent: Dict[str, float] = {}                 # the zones the party stayed in, not the ones flown over or passed through
+        at, zone, flying = None, None, False
+        for e in [*(d.get("timeline") or []), {"type": "END", "timestamp": d.get("ended_at")}]:
+            try:
+                t = datetime.fromisoformat(str(e.get("timestamp")).replace("Z", "+00:00"))
+            except ValueError:
+                continue
+            if zone and at and not flying:
+                spent[zone] = spent.get(zone, 0) + (t - at).total_seconds()
+            at = t
+            if e["type"] in ("FLIGHT_STARTED", "FLIGHT_ENDED"):
+                flying = e["type"] == "FLIGHT_STARTED"
+            if e["type"] == "ZONE_CHANGED" and e.get("zone_name"):
+                zone = e["zone_name"]
+        for n in sorted((z for z in spent if spent[z] >= 300), key=lambda z: -spent[z])[:4]:
+            names.setdefault(n, "地區")
+        names.pop(None, None)
+        got = lore.about(conn, list(names))
+        noted = {a for n in got["notes"] for a in n["about"]}
+        missed = set() if again else {r["name"] for r in conn.execute("SELECT name FROM lore_misses")}
+        paged = {a: p for p in got["pages"] for a in p["about"]}
+        return [{"name": n, "kind": k, "page": paged.get(n)} for n, k in names.items() if n and n not in noted and n not in missed][:8]
+
+    def fill(s: Dict[str, Any], cfg: Dict[str, str], tell: Callable[[str], None], again: bool = False) -> Dict[str, Any]:
+        """Write a draft note about everything the session lacks background on. {made: [names], missed: [names], asked}."""
+        with db() as conn:
+            want = lacking(conn, detail(conn, s), again)
+        made, missed, asked = [], [], 0
+        if not want or not kept:
+            return {"made": made, "missed": missed, "asked": asked}
+
+        def miss(name: str, why: str, remember: bool = True) -> None:
+            missed.append(name)
+            if remember:                             # not tried again by itself; an answer that could not be read is
+                with db() as conn:
+                    conn.execute("INSERT OR REPLACE INTO lore_misses VALUES (?,?,?)", (name, why[:200], now()))
+        look = [x for x in want if not x["page"]]
+        titles: Dict[str, str] = {}
+        got: Optional[Dict[str, Any]] = None
+        if look:
+            tell(f"補背景：找 {len(look)} 個名字的維基條目…")
+            asked += 1
+            try:
+                got = parse(llm(cfg, FIND[0], FIND[1] + "\n".join(f"{n}. {x['name']}（{x['kind']}）" for n, x in enumerate(look, 1))), "pages")
+            except Unreadable:
+                got = None
+            for p in got["pages"] if got else []:
+                if (isinstance(p, dict) and isinstance(p.get("title"), str) and lore.TITLE.match(" ".join(p["title"].split()))
+                        and isinstance(p.get("n"), int) and 1 <= p["n"] <= len(look)):
+                    titles[look[p["n"] - 1]["name"]] = " ".join(p["title"].split())
+        for x in want:
+            name, page = x["name"], x["page"]
+            if not page:
+                if name not in titles:
+                    miss(name, "模型不確定是哪個條目", got is not None)
+                    continue
+                tell(f"補背景：抓「{name}」的維基頁面（{titles[name]}）…")
+                try:
+                    page = kept["fetch"](lore.FetchIn(title=titles[name], about=[name]), "自動")
+                except HTTPException as e:
+                    miss(name, f"{titles[name]}：{e.detail}")
+                    continue
+            tell(f"補背景：寫「{name}」的筆記…")
+            asked += 1
+            try:
+                note = parse(llm(cfg, NOTE[0], f"# {page['title']}\n\n{page['text'][:7000]}\n\n" + NOTE[1].format(name=name, kind=x["kind"])), None)
+            except Unreadable as e:
+                miss(name, str(e), False)
+                continue
+            text = " ".join(str(note.get("text") or "").split())
+            if note.get("match") is False or len(text) < 20:
+                miss(name, f"{page['title']} 這一頁講的不是它")
+                with db() as conn:                   # the page is not about this name after all; kept only if it is about another
+                    left = [a for a in page["about"] if a != name]
+                    if left:
+                        conn.execute("UPDATE lore_pages SET about=? WHERE id=?", (json.dumps(left, ensure_ascii=False), page["id"]))
+                    else:
+                        conn.execute("DELETE FROM lore_pages WHERE id=?", (page["id"],))
+                continue
+            kept["write"](lore.NoteIn(title=" ".join(str(note.get("title") or f"{name}的來歷").split())[:120], text=text[:4000], about=[name],
+                                      sources=[f"page:{page['id']}"], by=cfg["llm_model"] + "（自動）"), "自動")
+            with db() as conn:
+                conn.execute("DELETE FROM lore_misses WHERE name=?", (name,))
+            made.append(name)
+        return {"made": made, "missed": missed, "asked": asked}
+
+    @app.post("/api/v1/admin/narration/sessions/{token}/lore", include_in_schema=False, dependencies=only)
+    def fill_lore(token: str, again: bool = False):
+        """Have the model find and write the background this session lacks (`again`: also what led nowhere before)."""
+        with db() as conn:
+            s = by_token(conn, token)
+            cfg = config(conn)
+        if not cfg["llm_key"] or not cfg["llm_model"]:
+            raise HTTPException(409, "還沒設定語言模型的金鑰或模型名稱（設定分頁）")
+        key = f"{token}|lore|all"
+
+        def work() -> str:
+            got = fill(s, cfg, lambda m: job(key, message=m), again)
+            if not got["made"] and not got["missed"]:
+                return "這一場的副本、首領和地區都已經有背景了"
+            return ("、".join(filter(None, [f"寫了 {len(got['made'])} 則草稿（{'、'.join(got['made'])}）" if got["made"] else "",
+                                            f"{len(got['missed'])} 個找不到（{'、'.join(got['missed'])}）" if got["missed"] else ""]))
+                    + "。草稿在「背景知識」分頁，對過再按確認")
+        return start(key, work)
+
     # ------------------------------------------------------------------ the page and the sessions
     @app.get("/admin/narration", include_in_schema=False, dependencies=only)
     def page():
@@ -381,13 +522,15 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
             for t in tales:
                 voiced(cfg, s, token, t["lines"], ways.get(t["style"]))
                 t["template"] = model.get(t["style"]) == (s["character_id"], s["group_id"])
+            lacks = [x["name"] for x in lacking(conn, d)]
             music = bool(conn.execute("SELECT 1 FROM narration_music_on WHERE character_id=? AND group_id=?", (s["character_id"], s["group_id"])).fetchone())
             music_all = narration.setting(conn, "music_all") == "1"
             movie = film_of(conn, s)
             for t in tales:                          # what its replay has no room to tell, and what it would wait for
                 fitted = film.fit(t["lines"], movie) if movie else None
                 t["film"] = {"cut": fitted["cut"], "tight": len(fitted["tight"])} if fitted else None
-        return {"token": token, "film": round(movie.total, 1) if movie else None, "worked": sorted(steps - {""}), "music": music, "music_all": music_all, "started_at": s["started_at"], "ended_at": s["ended_at"],
+        return {"token": token, "film": round(movie.total, 1) if movie else None, "worked": sorted(steps - {""}), "music": music, "music_all": music_all, "lacking": lacks,
+                "started_at": s["started_at"], "ended_at": s["ended_at"],
                 "owner": d["owner"], "members": d["members"], "zones": d["zones"], "instances": d["instances"],
                 "encounters": [{"name": e.get("name"), "success": e.get("success"), "timestamp": e.get("timestamp")} for e in d.get("encounters") or []],
                 "duration": d.get("duration"), "has_log": bool((d.get("meter") or {}).get("members") or d.get("skills")),
@@ -460,13 +603,19 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
                     + (f"，有 {len(fitted['tight'])} 句比它在影片裡的位子長" if fitted["tight"] else ""))
 
         def stepwise() -> str:
+            filled = {"made": [], "asked": 0}
+            if start_at == "understand":             # background first, so the lines can use it; the writing goes on without it
+                try:
+                    filled = fill(s, cfg, lambda m: job(key, message=m))
+                except Exception:
+                    pass
             with db() as conn:
                 d = detail(conn, s)
                 st = narration.style_of(conn, style)
                 f = film.filmed(narration.facts(conn, s, d, narration.recorder(conn, s, d), 8, world), film_of(conn, s))
                 how, like = narration.rules(conn), narration.example(conn, style, s)
                 kept = {k: v["body"] for k, v in worked(conn, s, style).items()}
-            asked = [0]
+            asked = [filled["asked"]]
 
             def ask(step: str, system: str, user: str, need: Optional[str]) -> Dict[str, Any]:
                 for again in (False, True):          # an answer that cannot be read is asked for once more
@@ -491,7 +640,8 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
                 narration.keep(conn, s, style, lines, got["overview"], cfg["llm_model"] + "・分步")
             return (f"寫好了，{len(lines)} 句（分 {got['sections']} 段，問了模型 {asked[0]} 次；檢查改了 {got['fixed']} 句、"
                     f"刪 {got['dropped']} 句、補 {got['added']} 句" + (f"、影片裡放不下拿掉 {got['cut']} 句" if got["cut"] else "")
-                    + (f"，還有 {got['left']} 個地方要人看" if got["left"] else "") + "）")
+                    + (f"，還有 {got['left']} 個地方要人看" if got["left"] else "") + "）"
+                    + (f"。先補了 {len(filled['made'])} 則背景草稿（{'、'.join(filled['made'])}）" if filled["made"] else ""))
         return start(key, stepwise if steps else work)
 
     @app.put("/api/v1/admin/narration/sessions/{token}/lines", include_in_schema=False, dependencies=only)
