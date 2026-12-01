@@ -1,0 +1,135 @@
+import io
+import json
+from datetime import datetime, timedelta, timezone
+
+from conftest import AUTH, READ_TOKEN, TOKEN
+
+READ = {"Authorization": f"Bearer {READ_TOKEN}"}
+T0 = datetime(2026, 11, 30, 15, 0, tzinfo=timezone.utc)
+POS = {"map_id": 1437, "x": 40.0, "y": 50.0, "zone_name": "濕地"}
+
+
+def at(minutes):
+    return T0 + timedelta(minutes=minutes)
+
+
+def a_night():
+    """A long stretch (a dungeon entered twice, two levels), 50 minutes of nothing, a short one, 50 more, an empty one."""
+    rows = [(0, "MOB_KILLED", {**POS, "monster_name": "雜斑迅猛龍", "player_level": 29})]
+    rows += [(m, "MOB_KILLED", {**POS, "monster_name": "雜斑迅猛龍"}) for m in range(5, 60, 5)]
+    rows += [(20, "WEATHER_CHANGED", {"weather": "rain", "zone_name": "濕地"}), (30, "MONEY_CHANGED", {"total": 900, "delta": -100}),
+             (40, "ITEM_LOOTED", {"item_name": "碎頭者", "sell_price": 6125}), (41, "ITEM_LOOTED", {"item_name": "亞麻布", "sell_price": 13}),
+             (60, "GROUP_JOINED", {"group_id": "g", "members": [{"name": "戴恩", "class": "DRUID", "level": 32}]}),
+             # flown over on the way: neither where the night was spent nor its weather
+             (61, "FLIGHT_STARTED", POS), (62, "WEATHER_CHANGED", {"weather": "snow", "zone_name": "丹莫洛"}),
+             *((63, "LOCATION_SAMPLE", {**POS, "zone_name": "丹莫洛"}) for _ in range(4)), (65, "FLIGHT_ENDED", POS),
+             (115, "GROUP_MEMBER_JOINED", {"name": "我愛", "class": "DRUID", "level": 30}),
+             (70, "INSTANCE_ENTERED", {"name": "暴風城監獄"}), (71, "INSTANCE_LEFT", {"name": "暴風城監獄"}),
+             (72, "INSTANCE_ENTERED", {"name": "暴風城監獄"}),
+             (80, "GROUP_ENCOUNTER", {"name": "卡姆·深怒", "success": True, "duration": 16, "damage": {"": 720, "戴恩": 1233}, "taken": {"": 425}}),
+             (90, "INSTANCE_LEFT", {"name": "暴風城監獄"}), (91, "INSTANCE_ENTERED", {"name": "暴風城監獄"}),
+             (100, "GROUP_ENCOUNTER", {"name": "哈姆霍克", "success": True, "duration": 10, "damage": {"": 678}}),
+             (110, "INSTANCE_LEFT", {"name": "暴風城監獄"}), (111, "QUEST_COMPLETED", {**POS, "quest_name": "監獄暴動"}),
+             (111, "LEVEL_UP", {"level": 30}), (112, "CHAT_MESSAGE", {"message": "秘密的話", "channel_type": "party"}),
+             (120, "PLAYER_DIED", POS), (130, "LEVEL_UP", {"level": 31}), (140, "MONEY_CHANGED", {"total": 1500, "delta": 600}),
+             # 50 minutes later: a short stretch with enough in it
+             (190, "QUEST_COMPLETED", {**POS, "quest_name": "發現歷史"}), (200, "QUEST_COMPLETED", {**POS, "quest_name": "來自灰燼"}),
+             (205, "INSTANCE_ENTERED", {"name": "死亡礦坑"}), (206, "GROUP_ENCOUNTER", {"name": "拉克佐", "success": True, "duration": 9, "damage": {"": 5}}),
+             # chat an hour later is not play and continues nothing; then a stretch with nothing to tell
+             (230, "CHAT_MESSAGE", {"message": "有人嗎", "channel_type": "general"}),
+             (260, "LOCATION_SAMPLE", POS), (265, "MOB_KILLED", {**POS, "monster_name": "骷髏"})]
+    return rows
+
+
+def seed(client, rows, cid="c1"):
+    client.put(f"/api/v1/characters/{cid}/snapshot", headers=AUTH, json={
+        "captured_at": T0.isoformat(), "device_id": "pc", "data": {"name": "亞克", "level": 31, "class": "DRUID", "race": "NightElf"}})
+    events = [{"event_id": f"{cid}:{i:04d}", "character_id": cid, "event_type": t, "timestamp": at(m).isoformat(), "payload": p}
+              for i, (m, t, p) in enumerate(sorted(rows, key=lambda r: r[0]))]
+    assert client.post("/api/v1/events/batch", headers=AUTH, json={"schema_version": 1, "device_id": "pc", "events": events}).json()["accepted"] == len(rows)
+
+
+def test_play_is_cut_where_it_stops_and_a_long_stretch_gives_posts_of_its_own():
+    from app import feed
+    events = [(at(m), t, p) for m, t, p in sorted(a_night(), key=lambda r: r[0])]
+    parts = feed.stretches(events)
+    assert [(p[0][0], p[-1][0]) for p in parts] == [(at(0), at(140)), (at(190), at(230)), (at(260), at(265))]
+    who = {"name": "亞克", "level": 31}
+    long, short, empty = (feed.planned(p, who) for p in parts)
+    assert [(p["kind"], p["title"]) for p in long] == [("diary", "濕地"), ("dungeon", "暴風城監獄"), ("level", "升到 31 級")]
+    f = long[0]["facts"]
+    assert (f["level_from"], f["level_to"], f["kills"], f["money"], f["weather"]) == (29, 31, 12, 500, "rain")
+    assert f["fights"][0]["damage"] == {"亞克": 720, "戴恩": 1233} and [x["name"] for x in f["loot"]] == ["碎頭者"]
+    # the door walked through twice is one visit told once; the look inside with no boss is none
+    assert f["dungeons"] == [{"name": "暴風城監獄", "bosses": 2, "times": 2, "minutes": 38}]
+    assert f["zones"] == ["濕地"] and [m["name"] for m in f["party"]] == ["戴恩", "我愛"]
+    # the dungeon's own post: who was there then, at the level it was done at
+    d = long[1]["facts"]
+    assert [m["name"] for m in d["party"]] == ["戴恩"] and len(d["fights"]) == 2 and (d["level_from"], d["level_to"]) == (29, 29)
+    # a short stretch is its diary only, whatever is in it; one with nothing to tell gives nothing
+    assert [p["kind"] for p in short] == ["diary"] and empty == []
+    told = feed.brief(long[0], {"name": "亞克", "race": "NightElf", "class": "DRUID"})
+    assert "少了" not in told and "多了 5 銀" in told and "23:00 到 01:20" in told and "秘密" not in told
+
+
+def test_the_server_tells_what_ended_once_and_only_to_the_person(tmp_path):
+    from fastapi.testclient import TestClient
+    from PIL import Image
+    from app.main import create_app
+    asked, painted, fail = [], [], []
+
+    def llm(cfg, system, user):
+        asked.append(user)
+        return json.dumps({"caption": "今晚刷了監獄。", "tags": ["#監獄", "熊坦"], "image": "a bear in a prison"})
+
+    def painter(cfg, prompt):
+        if fail:
+            raise RuntimeError(fail.pop())
+        painted.append((cfg["feed_image_model"], prompt))
+        out = io.BytesIO()
+        Image.new("RGB", (2000, 2000), "red").save(out, "PNG")
+        return out.getvalue()
+    app = create_app(str(tmp_path / "feed.db"), TOKEN, READ_TOKEN, narration_llm=llm, feed_painter=painter)
+    lan, web = TestClient(app, client=("192.168.1.5", 1)), TestClient(app, client=("203.0.113.9", 1))
+    seed(lan, a_night())
+    seed(lan, [(0, "LEVEL_UP", {"level": 5})], "c2")
+    A, tick = "/api/v1/admin/feed", app.state.feed_tick
+    assert web.get(A).status_code == 404 and lan.get(A).json()["image_model"] == "nano-banana-2"
+
+    # nobody is told until the owner says who
+    assert tick(now=at(400)) == {"noted": 0, "made": 0}
+    lan.put("/api/v1/admin/narration/settings", json={"llm_key": "sk-secret-0123456789", "llm_model": "M"})
+    assert lan.put(A, json={"characters": ["nobody"]}).status_code == 404
+    assert [c["on"] for c in lan.put(A, json={"characters": ["c1"]}).json()["characters"] if c["id"] == "c1"] == [True]
+
+    # while the last stretch may still go on it is not told; the first try fails and is tried again
+    fail.append("沒額度")
+    assert tick(now=at(215)) == {"noted": 3, "made": 2}
+    assert [p["state"] for p in lan.get(A).json()["posts"]].count("failed") == 1
+    assert tick(now=at(400)) == {"noted": 1, "made": 2}
+    assert tick(now=at(400)) == {"noted": 0, "made": 0} and len(asked) == 5 and len(painted) == 4
+    assert painted[0][0] == "nano-banana-2" and painted[0][1].startswith("Square 1:1") and painted[0][1].endswith("a bear in a prison")
+
+    posts = web.get("/api/v1/feed", headers=READ).json()["posts"]
+    assert [(p["kind"], p["title"]) for p in posts] == [("diary", "濕地"), ("diary", "濕地"), ("level", "升到 31 級"), ("dungeon", "暴風城監獄")]
+    top = posts[0]
+    assert top["caption"] == "今晚刷了監獄。" and top["tags"] == ["監獄", "熊坦"] and top["name"] == "亞克" and top["facts"]["fights"][0]["name"] == "拉克佐"
+    got = web.get(top["image"], headers=READ)
+    assert got.headers["content-type"] == "image/jpeg" and Image.open(io.BytesIO(got.content)).size == (1080, 1080)
+    page = web.get("/api/v1/feed?limit=1", headers=READ).json()
+    assert web.get(f"/api/v1/feed?limit=5&before={page['next']}", headers=READ).json()["posts"][0]["id"] == posts[1]["id"]
+
+    # read by the person only: no token, an unknown one and a sharing link are refused, pictures too
+    assert web.get("/api/v1/feed").status_code == 401 and web.get(top["image"]).status_code == 401
+    assert web.get("/api/v1/feed", headers={"Authorization": "Bearer nobody"}).status_code == 403
+    assert web.get("/feed").status_code == 200 and "冒險動態" in web.get("/feed").text and 'id="feed"' in web.get("/").text
+
+    # the owner takes a post off or has it made again; a stretch told is not told twice
+    assert web.delete(f"{A}/posts/{top['id']}").status_code == 404
+    assert lan.delete(f"{A}/posts/{top['id']}").json() == {"state": "hidden"} and web.get(top["image"], headers=READ).status_code == 404
+    assert lan.post(f"{A}/posts/{posts[1]['id']}/redo").json() == {"state": "pending"}
+    assert lan.post(f"{A}/run?wait=true").json() == {"noted": 0, "made": 1} and len(painted) == 5
+    assert len(web.get("/api/v1/feed", headers=READ).json()["posts"]) == 3
+    assert web.get(posts[1]["image"], headers=READ).status_code == 404           # the old picture went with the new one
+    lan.put(A, json={"image_model": "gpt-image-2"})
+    assert lan.get(A).json()["image_model"] == "gpt-image-2"

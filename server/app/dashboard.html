@@ -479,6 +479,7 @@ header .btn2 { padding: 4px 12px; font-size: 13px; }
     <span class="sync" id="sync"></span>
     <button type="button" class="btn2 nav" id="notes" hidden>知識庫</button>
     <a class="btn2 nav" id="board" href="/board" target="_blank" rel="noopener" hidden>白板</a>
+    <a class="btn2 nav" id="feed" href="/feed" target="_blank" rel="noopener" hidden>動態</a>
     <button type="button" class="btn2 nav" id="friends" hidden>好友</button>
     <button type="button" class="btn2 nav" id="tokens" hidden>管理權杖</button>
     <span class="me" id="me" hidden></span>
@@ -2229,6 +2230,10 @@ async function load(quiet) {
   const boardLink = document.getElementById("board");
   boardLink.hidden = SHARED || !(session || token);
   boardLink.href = session ? "/board" : "/board#t=" + encodeURIComponent(token);
+  // 冒險動態 (feed.html): the posts the server writes about the person's own characters, never through a sharing link
+  const feedLink = document.getElementById("feed");
+  feedLink.hidden = SHARED || !(session || token);
+  feedLink.href = session ? "/feed" : "/feed#t=" + encodeURIComponent(token);
   const busy = document.getElementById("busy");
   if (!quiet) busy.classList.add("on");
   const slow = setTimeout(() => { const n = document.getElementById("slow"); if (n) n.hidden = false; }, 4000);

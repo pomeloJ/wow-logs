@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>冒險動態</title>
+<style>
+:root {
+  --bg: #f4f1ea; --panel: #fffdf8; --ink: #2a2520; --muted: #7a7065; --line: #e2dbcd;
+  --accent: #b5651d; --accent-soft: #f0dcc4; --ok: #3d7a4a; --warn: #b3541e;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #17140f; --panel: #211d17; --ink: #ece5d8; --muted: #9c9182; --line: #3a332a;
+          --accent: #e0964a; --accent-soft: #4a3520; --ok: #7fc08a; --warn: #e89a6a; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 15px/1.6 -apple-system, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif; }
+main { max-width: 552px; margin: 0 auto; padding: 20px 16px 56px; display: flex; flex-direction: column; gap: 22px; }
+header { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+header h1 { margin: 0; font-size: 22px; }
+header a { margin-left: auto; color: var(--accent); font-size: 13px; text-decoration: none; }
+.who-pick { display: flex; gap: 6px; flex-wrap: wrap; }
+.who-pick button { font: inherit; font-size: 13px; padding: 3px 12px; border-radius: 99px; border: 1px solid var(--line);
+  background: var(--panel); color: var(--ink); cursor: pointer; }
+.who-pick button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.empty { color: var(--muted); border: 1px dashed var(--line); border-radius: 8px; padding: 18px 14px; }
+article { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.who { display: flex; align-items: center; gap: 10px; padding: 12px 14px; }
+.face { width: 38px; height: 38px; border-radius: 50%; background: var(--accent-soft); border: 2px solid var(--c, var(--accent));
+  display: grid; place-items: center; font-weight: 700; color: var(--c, var(--accent)); flex: none; }
+.who div { min-width: 0; line-height: 1.3; }
+.who strong { color: var(--c, var(--accent)); }
+.who small { display: block; color: var(--muted); font-size: 12px; }
+.kind { margin-left: auto; font-size: 11px; letter-spacing: .08em; color: var(--accent); border: 1px solid var(--accent);
+  border-radius: 99px; padding: 1px 9px; flex: none; }
+.pic { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; background: var(--accent-soft); }
+.body { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 12px; }
+.body p { margin: 0; white-space: pre-line; }
+.tags { color: var(--accent); font-size: 13px; }
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); border: 1px solid var(--line); border-radius: 8px; }
+.stats div { padding: 8px 4px; text-align: center; border-left: 1px solid var(--line); min-width: 0; }
+.stats div:first-child { border-left: 0; }
+.stats b { display: block; font: 600 16px/1.2 ui-monospace, "Cascadia Mono", Consolas, monospace; font-variant-numeric: tabular-nums; }
+.stats span { font-size: 11px; color: var(--muted); }
+.up { color: var(--ok); } .down { color: var(--warn); }
+h3 { margin: 0; font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: .08em; }
+.block { display: flex; flex-direction: column; gap: 6px; }
+.bar { display: grid; grid-template-columns: 6em 1fr 3.4em; align-items: center; gap: 8px; font-size: 13px; }
+.bar span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar i { display: block; height: 8px; border-radius: 4px; background: var(--accent); }
+.bar em { font: normal 12px ui-monospace, Consolas, monospace; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chips span { font-size: 12px; border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px; }
+.route { font-size: 13px; color: var(--muted); }
+.route b { color: var(--ink); font-weight: 600; }
+.foot { font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); padding: 9px 14px; }
+#more { align-self: center; font: inherit; padding: 6px 22px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--panel); color: var(--ink); cursor: pointer; }
+button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+</style>
+</head>
+<body>
+<main>
+  <header><h1>冒險動態</h1><span style="color:var(--muted);font-size:13px">角色自己寫的近況，圖是 AI 畫的</span><a id="home" href="/">← 總覽</a></header>
+  <div class="who-pick" id="pick" hidden></div>
+  <div id="list"></div>
+  <button type="button" id="more" hidden>看更早的</button>
+</main>
+<script>
+"use strict";
+// 冒險動態 (feed.py): the posts the server wrote about the reader's characters, newest first.
+// Signed in, the browser's own cookie is used; with a token after "#t=" in the address it is sent
+// as a bearer token (pictures too, so they are fetched and shown from memory).
+const TOKEN = new URLSearchParams(location.hash.slice(1)).get("t") || "";
+const auth = TOKEN ? { Authorization: "Bearer " + TOKEN } : {};
+const CLASS = { DRUID: ["德魯伊", "#ff7d0a"], HUNTER: ["獵人", "#8fb04a"], PALADIN: ["聖騎士", "#e58aab"], PRIEST: ["牧師", "#9a9a9a"],
+  WARRIOR: ["戰士", "#b08d5b"], MAGE: ["法師", "#3fa7d6"], ROGUE: ["盜賊", "#c9b037"], WARLOCK: ["術士", "#8788ee"], SHAMAN: ["薩滿", "#2f7fe0"] };
+const $ = id => document.getElementById(id);
+const list = $("list");
+list.style.cssText = "display:flex;flex-direction:column;gap:22px";
+let next = null, only = "";
+
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === "text") e.textContent = v; else if (k === "class") e.className = v; else e.setAttribute(k, v);
+  }
+  for (const k of kids) if (k != null) e.append(k);
+  return e;
+}
+const when = ts => new Date(ts);
+const hm = d => String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+const span = m => m >= 60 ? `${Math.floor(m / 60)} 小時${m % 60 ? ` ${m % 60} 分` : ""}` : `${m} 分鐘`;
+function coins(c) {
+  const n = Math.abs(c), g = Math.floor(n / 10000), s = Math.floor(n / 100) % 100;
+  return [g ? g + " 金" : "", s ? s + " 銀" : "", !g && n % 100 ? n % 100 + " 銅" : ""].filter(Boolean).join(" ") || "0";
+}
+function bars(title, rows) {
+  const top = Math.max(1, ...rows.map(r => r[1]));
+  return el("div", { class: "block" }, el("h3", { text: title }), ...rows.map(([n, v]) => {
+    const bar = el("i"); bar.style.width = Math.max(2, v / top * 100) + "%";
+    return el("div", { class: "bar" }, el("span", { text: n }), bar, el("em", { text: v.toLocaleString() }));
+  }));
+}
+function stat(value, label, cls) { return el("div", null, el("b", { text: value, class: cls }), el("span", { text: label })); }
+
+function card(p) {
+  const f = p.facts, a = when(p.started_at), b = when(p.ended_at), [cls, color] = CLASS[p.class] || [p.class || "", ""];
+  const name = p.name || "?";
+  const head = el("div", { class: "who" }, el("span", { class: "face", text: name[0] }),
+    el("div", null, el("strong", { text: name }), ` · ${f.level_to || "?"} 級 ${cls}`,
+      el("small", { text: `${a.getMonth() + 1} 月 ${a.getDate()} 日 · ${p.title || ""}${p.kind === "level" ? "" : " · " + span(f.minutes)}` })),
+    el("span", { class: "kind", text: p.kind_name }));
+  if (color) head.style.setProperty("--c", color);
+  const art = el("article", null, head);
+  if (p.image) {
+    const img = el("img", { class: "pic", alt: p.title || "", loading: "lazy" });
+    if (TOKEN) fetch(p.image, { headers: auth }).then(r => r.ok ? r.blob() : null).then(x => { if (x) img.src = URL.createObjectURL(x); });
+    else img.src = p.image;
+    art.append(img);
+  }
+  const body = el("div", { class: "body" }, el("p", { text: p.caption || "" }));
+  if (p.tags.length) body.append(el("div", { class: "tags", text: p.tags.map(t => "#" + t).join(" ") }));
+  const stats = el("div", { class: "stats" });
+  stats.append(f.level_from !== f.level_to ? stat(`${f.level_from}→${f.level_to}`, "等級", "up") : stat(String(f.level_to ?? "?"), "等級"));
+  stats.append(f.fights.length ? stat(String(f.fights.length), "首領戰") : stat(String(f.kills), "擊殺"));
+  stats.append(stat(String(f.quests.length), "任務"));
+  stats.append(f.deaths.length ? stat(String(f.deaths.length), "陣亡", "down")
+    : stat((f.money > 0 ? "+" : f.money < 0 ? "−" : "") + coins(f.money), "金錢", f.money > 0 ? "up" : f.money < 0 ? "down" : ""));
+  body.append(stats);
+  const fight = [...f.fights].sort((x, y) => (y.seconds || 0) - (x.seconds || 0))[0];
+  if (fight && Object.keys(fight.damage).length)
+    body.append(bars(`${fight.name} · ${fight.seconds} 秒 · 傷害`, Object.entries(fight.damage).sort((x, y) => y[1] - x[1]).slice(0, 5)));
+  else if (f.top_kills.length) body.append(bars("打最多的", f.top_kills.slice(0, 4)));
+  if (f.loot.length) body.append(el("div", { class: "block" }, el("h3", { text: "到手" }),
+    el("div", { class: "chips" }, ...f.loot.map(x => el("span", { text: x.name })))));
+  const line = el("div", { class: "route" });
+  if (f.zones.length) line.append(el("b", { text: "足跡" }), "　" + f.zones.join(" → "));
+  if (f.party.length) line.append(f.zones.length ? "　·　" : "", el("b", { text: "同行" }), "　" + f.party.map(m => m.name).join("、"));
+  if (line.childNodes.length) body.append(line);
+  art.append(body, el("div", { class: "foot", text: `${hm(a)} – ${hm(b)}` }));
+  return art;
+}
+
+async function load(reset) {
+  if (reset) { list.replaceChildren(); next = null; }
+  const q = new URLSearchParams({ limit: "10" });
+  if (next) q.set("before", next);
+  if (only) q.set("character_id", only);
+  const r = await fetch("/api/v1/feed?" + q, { headers: auth });
+  if (!r.ok) {
+    list.replaceChildren(el("div", { class: "empty", text: r.status === 401 ? "要先在總覽登入，或從總覽上的「動態」按鈕進來。"
+      : r.status === 403 ? "這個連結的權杖不能看動態（分享連結看不到，要用自己的同步權杖或登入）。" : `讀不到動態（${r.status}）。` }));
+    $("more").hidden = true;
+    return;
+  }
+  const got = await r.json();
+  for (const p of got.posts) list.append(card(p));
+  if (!list.childNodes.length) list.append(el("div", { class: "empty", text: "還沒有貼文。角色玩完一段、停下來 45 分鐘之後，伺服器會自己寫一則。" }));
+  next = got.next;
+  $("more").hidden = !next;
+  if (reset && !only) {
+    const seen = new Map(got.posts.map(p => [p.character_id, p.name]));
+    const pick = $("pick");
+    pick.hidden = seen.size < 2;
+    pick.replaceChildren(...[["", "全部"], ...seen].map(([id, n]) => {
+      const b = el("button", { type: "button", text: n, "aria-pressed": String(id === only) });
+      b.addEventListener("click", () => { only = id; for (const x of pick.children) x.setAttribute("aria-pressed", String(x === b)); load(true); });
+      return b;
+    }));
+  }
+}
+$("more").addEventListener("click", () => load(false));
+load(true);
+</script>
+</body>
+</html>
