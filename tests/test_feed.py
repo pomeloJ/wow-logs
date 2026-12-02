@@ -83,6 +83,17 @@ def test_play_is_cut_where_it_stops_and_a_long_stretch_gives_posts_of_its_own():
     assert not any(x in told for x in ("秘密", "23:", "720", "1233", "5 銀")) and "不要重講" in feed.brief(long[2], me)
     assert feed.awards(f, "亞克") == [{"title": "火力擔當", "who": "亞克"}, {"title": "人肉沙包", "who": "亞克"},
                                       {"title": "連升 2 級", "who": "亞克"}, {"title": "今晚的苦主", "who": "雜斑迅猛龍"}]
+    # the serial: what runs on from the diaries before (the latest first) into this one
+    last = {"dungeons": [{"name": "暴風城監獄"}], "fights": [{"name": "哈姆霍克", "won": False}], "deaths": [{"zone": "濕地"}],
+            "party": [{"name": "戴恩"}], "main_zones": ["濕地"], "top_kills": [["雜斑迅猛龍", 9]]}
+    assert feed.threads([last, last], f) == ["第 3 次進暴風城監獄", "之前輸給哈姆霍克，這次打倒了", "連續 3 段都有陣亡", "上一段也在濕地躺過", "和戴恩連續 3 段同隊"]
+    assert feed.threads([last], d, "dungeon") == ["第 2 次進暴風城監獄", "之前輸給哈姆霍克，這次打倒了"] and feed.threads([], f) == []
+    assert feed.threads([last], short[0]["facts"]) == ["上一段躺了 1 次，這次一次都沒死", "連續 2 段都泡在濕地"]
+    serial = feed.brief({**long[0], "threads": ["連續 3 段都有陣亡"], "last_hook": "下次不躺", "note": "是我自己拉錯怪",
+                         "recent": [{"title": "日記・濕地", "caption": "昨天的事"}]}, me)
+    assert all(x in serial for x in ("## 連續劇", "- 連續 3 段都有陣亡", "上一則結尾留的話：「下次不躺」", "之前的貼文（日記・濕地）：昨天的事",
+                                     "## 玩家自己補充（當事人說的真相）\n是我自己拉錯怪"))
+    assert "## 連續劇" not in told and "## 玩家自己補充" not in told
     assert [feed.about(n) for n in (7, 13, 25, 42, 60, 137, 192)] == ["7", "十幾", "二十幾", "四十幾", "六十", "一百多", "快兩百"]
     assert feed.rough(2294) == "二十幾銀"
     assert [feed.rough(n) for n in (23612, 7146, 30100)] == ["兩金多", "七十幾銀", "三金"] and feed.lasted(212) == "三個半小時"
@@ -96,7 +107,8 @@ def test_the_server_tells_what_ended_once_and_only_to_the_person(tmp_path):
 
     def llm(cfg, system, user):
         asked.append(user)
-        return json.dumps({"caption": "今晚刷了監獄。", "tags": ["#監獄", "熊坦"], "image": "a bear in a prison"})
+        return json.dumps({"caption": "今晚刷了監獄。" if "玩家自己補充（" not in user else "其實是我拉錯怪。", "tags": ["#監獄", "熊坦"],
+                           "image": "a bear in a prison", "hook": "下次不躺"})
 
     def painter(cfg, prompt):
         if fail:
@@ -136,6 +148,29 @@ def test_the_server_tells_what_ended_once_and_only_to_the_person(tmp_path):
     page = web.get("/api/v1/feed?limit=1", headers=READ).json()
     assert web.get(f"/api/v1/feed?limit=5&before={page['next']}", headers=READ).json()["posts"][0]["id"] == posts[1]["id"]
 
+    # the serial: a later post is written knowing the ones before it and the line the last diary ended on
+    assert "## 連續劇" not in asked[0] and "之前的貼文（日記・濕地）：今晚刷了監獄。" in asked[-1] and "上一則結尾留的話：「下次不躺」" in asked[-1]
+    assert top["threads"] == ["上一段躺了 1 次，這次一次都沒死", "連續 2 段都泡在濕地"] and posts[1]["threads"] == []
+
+    # 補一句: the owner says what really happened and the post is written and painted again with it; the
+    # server's read-only token and an outsider may not; a rewrite that fails leaves the post as it was
+    N = f"/api/v1/feed/posts/{top['id']}"
+    assert web.put(N + "/note", headers=READ, json={"text": "x"}).status_code == 403 and web.put(N + "/note", json={"text": "x"}).status_code == 401
+    assert web.put(N + "/note", headers=AUTH, json={"text": "x" * 301}).status_code == 422
+    said = web.put(N + "/note", headers=AUTH, json={"text": "  是我自己\n拉錯怪 "}).json()
+    assert said["rewriting"] is True and said["caption"] == "今晚刷了監獄。"
+    now = web.get(N, headers=READ).json()
+    assert (now["note"], now["caption"], now["rewriting"], now["rewrite_error"]) == ("是我自己 拉錯怪", "其實是我拉錯怪。", False, None)
+    assert now["image"] != top["image"] and web.get(top["image"], headers=READ).status_code == 404 and "是我自己 拉錯怪" in asked[-1]
+    fail.append("沒額度")
+    web.put(N + "/note", headers=AUTH, json={"text": "再改"})
+    now = web.get(N, headers=READ).json()
+    assert now["caption"] == "其實是我拉錯怪。" and "沒額度" in now["rewrite_error"] and not now["rewriting"] and web.get(now["image"], headers=READ).status_code == 200
+    web.put(N + "/note", headers=AUTH, json={"text": ""})
+    assert web.get(N, headers=READ).json()["note"] is None and web.get(N, headers=READ).json()["caption"] == "今晚刷了監獄。"
+    top = web.get(N, headers=READ).json()
+    painted_before = len(painted)
+
     # read by the person only: no token, an unknown one and a sharing link are refused, pictures too
     assert web.get("/api/v1/feed").status_code == 401 and web.get(top["image"]).status_code == 401
     assert web.get("/api/v1/feed", headers={"Authorization": "Bearer nobody"}).status_code == 403
@@ -145,7 +180,7 @@ def test_the_server_tells_what_ended_once_and_only_to_the_person(tmp_path):
     assert web.delete(f"{A}/posts/{top['id']}").status_code == 404
     assert lan.delete(f"{A}/posts/{top['id']}").json() == {"state": "hidden"} and web.get(top["image"], headers=READ).status_code == 404
     assert lan.post(f"{A}/posts/{posts[1]['id']}/redo").json() == {"state": "pending"}
-    assert lan.post(f"{A}/run?wait=true").json() == {"noted": 0, "made": 1} and len(painted) == 5
+    assert lan.post(f"{A}/run?wait=true").json() == {"noted": 0, "made": 1} and len(painted) == painted_before + 1
     assert len(web.get("/api/v1/feed", headers=READ).json()["posts"]) == 3
     assert web.get(posts[1]["image"], headers=READ).status_code == 404           # the old picture went with the new one
     assert top["awards"] == [] and posts[3]["awards"][0] == {"title": "火力擔當", "who": "亞克"}

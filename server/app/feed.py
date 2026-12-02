@@ -19,6 +19,14 @@ through the same chat-completions address (Poe answers with the picture's addres
 out: the character's name, race and class, the names of the party's members, and what they did.
 Never chat. A post that could not be made is tried again a few times, then left as failed.
 
+Two things make it more than a log. 補一句: under a post its owner may say what really happened (what no
+record shows: "I pulled the wrong pack myself"); the post is then written and painted again with that as
+the truth, and stays up as it was until the new one is ready. 連續劇: a post knows the ones before it.
+The writer is given the threads that run through the character's diaries (threads: the same dungeon
+again, nights in a row with the same companion or in the same zone, dying again where it died, a boss
+lost to before and felled now), the last posts' words (so a joke is carried on, not told twice) and
+the line the last one ended on as a promise for next time (hook).
+
 Who reads the feed: the person whose characters they are (their sync tokens, their signed-in
 browser) and the server's own tokens. Not sharing links, voice tokens or friends.
 """
@@ -70,7 +78,7 @@ FILE = re.compile(r"^[0-9a-f]{32}\.jpg$")
 SYSTEM = "你替一個《魔獸世界》角色經營他自己的社群動態。照使用者給的資料寫。只回傳一個 JSON 物件，不要任何其他文字，也不要用程式碼框。"
 RULES = """## 要做的事
 上面是這個角色一段遊戲時間裡實際發生的事。替他寫一則貼文，回傳：
-{{"caption": "貼文的文字", "tags": ["標籤", "標籤"], "image": "an English description of the picture"}}
+{{"caption": "貼文的文字", "tags": ["標籤", "標籤"], "image": "an English description of the picture", "hook": "給下一次的一句話"}}
 - `caption`：用這個角色自己的口吻（第一人稱「我」），像玩家發在 IG、Threads 的近況，繁體中文、臺灣用語、口語。
   60 到 150 個字，可以分兩段（用 \\n\\n）。不要用表情符號，不要用「——」。
 - 語氣：{tone}
@@ -78,6 +86,10 @@ RULES = """## 要做的事
   「快一個小時」這種說法。等級、打了幾個首領、躺了幾次這種小數字可以寫。不要把隊友一個一個點名，提一兩個有戲的就好。
 - 發生過的事不能改：地點、誰在場、贏或輸、升到幾級照資料；資料沒說的事不要當成發生過。誇飾和玩笑要一聽就知道是玩笑。
 - 挑這一段最值得說的一兩件事寫，不要把資料從頭念一遍。資料裡說「另有一則貼文」的事，一句帶過或不提。
+- 「連續劇」那一段有線索、或上一則留了話，而這次的事接得上，就自然地接一句（「又」「這次終於」「說好的…」）；接不上就不要提。
+  最近幾則用過的梗、比喻和句型不要再用一次，換新的。
+- 「玩家自己補充」那一段是當事人說的真相：一定要寫進去，跟資料的推測不合時以它為準。
+- `hook`：這個角色對下一次的一句預告、嘴硬或立旗（二十個字以內，跟這則的內容有關），沒有就給空字串。
 - `tags`：3 到 5 個，不要加 #，每個八個字以內，可以有一個是梗。
 - `image`：一張圖的英文描述，50 到 100 個英文字。畫這一段裡最好笑、最糗或最誇張的一刻，要有一個一眼看得懂的笑點
   （誇張的表情、懸殊的體型、倒楣的瞬間、荒謬的對比），不要畫成正經的宣傳圖或全員合照。寫清楚：在哪裡、主角在做什麼、
@@ -93,6 +105,10 @@ class SettingsIn(BaseModel):
     tone: Optional[str] = Field(None, description="how the words are written: a key of TONES")
     look: Optional[str] = Field(None, description="how the pictures look: a key of LOOKS")
     image_style: Optional[str] = Field(None, max_length=600, description="the owner's own words for the painter; empty: the look's")
+
+
+class NoteIn(BaseModel):
+    text: str = Field(max_length=300)
 
 
 def _at(ts: str) -> datetime:
@@ -176,6 +192,54 @@ def awards(f: Dict[str, Any], me: str, kind: str = "diary") -> List[Dict[str, st
     if abs(f.get("money") or 0) >= 10000:
         out.append({"title": "荷包大失血" if f["money"] < 0 else "發了一筆", "who": me})
     return out[:4]
+
+
+def threads(before: List[Dict[str, Any]], f: Dict[str, Any], kind: str = "diary") -> List[str]:
+    """What runs on from the character's earlier diaries into this stretch, said in a few words each.
+    `before`: the facts of those diaries, the latest first."""
+    out: List[str] = []
+
+    def run(test: Callable[[Dict[str, Any]], bool]) -> int:
+        n = 0
+        for g in before:
+            if not test(g):
+                break
+            n += 1
+        return n
+    for d in f.get("dungeons") or []:
+        times = sum(1 for g in before for x in g.get("dungeons") or [] if x.get("name") == d["name"])
+        if times:
+            out.append(f"第 {times + 1} 次進{d['name']}")
+    lost = {x["name"] for g in before for x in g.get("fights") or [] if not x.get("won")}
+    won = {x["name"] for g in before for x in g.get("fights") or [] if x.get("won")}
+    for name in dict.fromkeys(x["name"] for x in f.get("fights") or [] if x.get("won")):
+        if name in lost and name not in won:
+            out.append(f"之前輸給{name}，這次打倒了")
+    if kind != "diary":
+        return out[:3]
+    here = [x.get("zone") for x in f.get("deaths") or []]
+    if here:
+        n = run(lambda g: bool(g.get("deaths")))
+        if n:
+            out.append(f"連續 {n + 1} 段都有陣亡")
+        again = next((z for z in here if z and before and z in [x.get("zone") for x in before[0].get("deaths") or []]), None)
+        if again:
+            out.append(f"上一段也在{again}躺過")
+    elif before and before[0].get("deaths"):
+        out.append(f"上一段躺了 {len(before[0]['deaths'])} 次，這次一次都沒死")
+    for m in f.get("party") or []:
+        n = run(lambda g: m["name"] in [x.get("name") for x in g.get("party") or []])
+        if n >= 2:
+            out.append(f"和{m['name']}連續 {n + 1} 段同隊")
+            break
+    zone = (f.get("main_zones") or [None])[0]
+    n = run(lambda g: bool(zone) and (g.get("main_zones") or [None])[0] == zone)
+    if n >= 1:
+        out.append(f"連續 {n + 1} 段都泡在{zone}")
+    top = (f.get("top_kills") or [[None]])[0][0]
+    if top and before and (before[0].get("top_kills") or [[None]])[0][0] == top:
+        out.append(f"跟上一段一樣，打最多的又是{top}")
+    return out[:5]
 
 
 def stretches(events: List[Tuple[datetime, str, Dict[str, Any]]], gap: int = GAP) -> List[List[Tuple[datetime, str, Dict[str, Any]]]]:
@@ -432,6 +496,15 @@ def brief(post: Dict[str, Any], who: Dict[str, Any], tone: str = "funny", tz: fl
         lines.append("成就：" + "、".join(f["achievements"]))
     if abs(f["money"]) >= 100:
         lines.append(f"身上的錢{'多' if f['money'] > 0 else '少'}了{rough(f['money'])}")
+    if post.get("threads") or post.get("recent") or post.get("last_hook"):
+        lines.append("## 連續劇（跟之前的貼文接得上的地方）")
+        lines += [f"- {x}" for x in post.get("threads") or []]
+        if post.get("last_hook"):
+            lines.append(f"上一則結尾留的話：「{post['last_hook']}」")
+        for x in post.get("recent") or []:
+            lines.append(f"之前的貼文（{x['title']}）：{x['caption']}")
+    if post.get("note"):
+        lines.append(f"## 玩家自己補充（當事人說的真相）\n{post['note']}")
     return "\n".join(lines) + "\n\n" + RULES.format(tone=TONES.get(tone, TONES["funny"])[1])
 
 
@@ -462,11 +535,14 @@ def as_jpeg(data: bytes, side: int = 1080) -> bytes:
     return out.getvalue()
 
 
-def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = None, painter: Optional[Callable] = None) -> Callable:
-    """`reader`: a dependency giving the characters a request may read the feed of (None: every one).
+def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = None, painter: Optional[Callable] = None,
+             writer: Optional[Callable] = None, wait_for_rewrites: bool = False) -> Callable:
+    """`reader`: a dependency giving the characters a request may read the feed of (None: every one); `writer`:
+    the same for the one who may add a word to their posts. `wait_for_rewrites`: a note's rewrite is done before
+    the answer (tests).
     Returns `tick`, one look for stretches to tell (the server takes it by itself every few minutes)."""
     from .studio import chat, parse
-    llm, painter = llm or chat, painter or paint
+    llm, painter, writer = llm or chat, painter or paint, writer or reader
     only = [Depends(local_only)]
     busy = threading.Lock()
     state: Dict[str, Any] = {"last": None, "error": None}
@@ -476,6 +552,11 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                      "image_prompt TEXT, image TEXT, state TEXT NOT NULL, tries INTEGER NOT NULL DEFAULT 0, error TEXT, "
                      "created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE (character_id, kind, started_at))")
         conn.execute("CREATE INDEX IF NOT EXISTS ix_feed_char_time ON feed_posts(character_id, ended_at)")
+        have = {r[1] for r in conn.execute("PRAGMA table_info(feed_posts)")}
+        for col, kind in (("note", "TEXT"), ("hook", "TEXT"), ("threads", "TEXT"), ("redo", "INTEGER NOT NULL DEFAULT 0")):
+            if col not in have:                      # added after the first servers had the table
+                conn.execute(f"ALTER TABLE feed_posts ADD COLUMN {col} {kind}")
+        conn.execute("UPDATE feed_posts SET redo=0 WHERE redo!=0")       # a rewrite the server stopped in the middle of
 
     def config(conn) -> Dict[str, str]:
         keys = ("llm_base", "llm_key", "llm_model", *DEFAULTS)
@@ -521,12 +602,20 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
         try:
             if not cfg["llm_key"] or not cfg["llm_model"]:
                 raise RuntimeError("旁白後台還沒有設定語言模型的金鑰和模型")
-            post = {"kind": row["kind"], "title": row["title"], "facts": json.loads(row["facts"])}
+            post = {"kind": row["kind"], "title": row["title"], "facts": json.loads(row["facts"]), "note": row["note"]}
+            with db() as conn:                       # the serial: what the diaries before this one hold
+                past = conn.execute("SELECT kind, title, facts, caption, hook FROM feed_posts WHERE character_id=? AND started_at<? AND id!=? "
+                                    "AND caption IS NOT NULL ORDER BY started_at DESC LIMIT 12", (row["character_id"], row["started_at"], post_id)).fetchall()
+            diaries = [r for r in past if r["kind"] == "diary"]
+            post["threads"] = threads([json.loads(r["facts"]) for r in diaries], post["facts"], row["kind"]) if row["kind"] != "level" else []
+            post["recent"] = [{"title": f"{KINDS.get(r['kind'], r['kind'])}・{r['title']}", "caption": r["caption"].replace("\n", " ")[:220]} for r in past[:3]]
+            post["last_hook"] = next((r["hook"] for r in diaries[:1] if r["hook"]), None) if row["kind"] == "diary" else None
             got = parse(llm(cfg, SYSTEM, brief(post, who, cfg["feed_tone"])), None)
             caption, scene = str(got.get("caption") or "").strip()[:1200], str(got.get("image") or "").strip()[:1500]
             if not caption or not scene:
                 raise RuntimeError("模型的回答裡沒有 caption 或 image")
             tags = [str(t).lstrip("#＃").strip()[:16] for t in (got.get("tags") or []) if str(t).strip()][:5]
+            hook = str(got.get("hook") or "").strip()[:60] or None
             name = uuid.uuid4().hex + ".jpg"
             look = cfg["feed_image_style"].strip() or LOOKS.get(cfg["feed_look"], LOOKS["comic"])[1]
             data = as_jpeg(painter(cfg, look + NO_TEXT + " " + scene))
@@ -535,16 +624,17 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                 fh.write(data)
             with db() as conn:
                 old = conn.execute("SELECT image FROM feed_posts WHERE id=?", (post_id,)).fetchone()
-                conn.execute("UPDATE feed_posts SET caption=?, tags=?, image_prompt=?, image=?, state='ready', error=NULL, updated_at=? WHERE id=?",
-                             (caption, json.dumps(tags, ensure_ascii=False), scene, name, _z(datetime.now(timezone.utc)), post_id))
+                conn.execute("UPDATE feed_posts SET caption=?, tags=?, image_prompt=?, image=?, hook=?, threads=?, state='ready', redo=0, error=NULL, "
+                             "updated_at=? WHERE id=?", (caption, json.dumps(tags, ensure_ascii=False), scene, name, hook,
+                                                         json.dumps(post["threads"], ensure_ascii=False), _z(datetime.now(timezone.utc)), post_id))
             if old and old["image"] and old["image"] != name:
                 try:
                     os.remove(os.path.join(folder, old["image"]))
                 except OSError:
                     pass
         except Exception as e:                       # kept with the post: the next look tries it again
-            with db() as conn:
-                conn.execute("UPDATE feed_posts SET state='failed', error=?, updated_at=? WHERE id=?",
+            with db() as conn:                       # a post that was up stays up as it was when its rewrite fails
+                conn.execute("UPDATE feed_posts SET state=CASE WHEN redo=1 THEN 'ready' ELSE 'failed' END, redo=0, error=?, updated_at=? WHERE id=?",
                              (f"{type(e).__name__}: {e}"[:600], _z(datetime.now(timezone.utc)), post_id))
 
     def tick(now: Optional[datetime] = None, days: float = DAYS) -> Dict[str, int]:
@@ -588,7 +678,9 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
         return {"id": r["id"], "character_id": r["character_id"], "name": r["full_name"] or r["name"], "class": r["class"], "kind": r["kind"],
                 "kind_name": KINDS.get(r["kind"], r["kind"]), "title": r["title"], "started_at": r["started_at"], "ended_at": r["ended_at"],
                 "caption": r["caption"], "tags": json.loads(r["tags"] or "[]"), "image": f"/api/v1/feed/images/{r['image']}" if r["image"] else None,
-                "facts": json.loads(r["facts"]), "awards": awards(json.loads(r["facts"]), r["name"] or "", r["kind"])}
+                "facts": json.loads(r["facts"]), "awards": awards(json.loads(r["facts"]), r["name"] or "", r["kind"]),
+                "threads": json.loads(r["threads"] or "[]"), "note": r["note"], "rewriting": bool(r["redo"]),
+                "rewrite_error": r["error"] if r["note"] else None}
 
     @app.get("/api/v1/feed")
     def feed(mine: Optional[List[str]] = Depends(reader), character_id: Optional[str] = None,
@@ -613,6 +705,39 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                                 + " AND ".join(where) + " ORDER BY p.ended_at DESC, p.kind LIMIT ?", (*args, limit + 1)).fetchall()
         posts = [shown(r) for r in rows[:limit]]
         return {"posts": posts, "next": posts[-1]["ended_at"] if len(rows) > limit else None}
+
+    def one(conn, post_id: str, mine: Optional[List[str]]):
+        r = conn.execute("SELECT p.*, c.name, c.full_name, c.class FROM feed_posts p LEFT JOIN characters c ON c.id=p.character_id "
+                         "WHERE p.id=? AND p.state='ready'", (post_id,)).fetchone()
+        if r is None or (mine is not None and r["character_id"] not in mine):
+            raise HTTPException(404, "no such post")
+        return r
+
+    @app.get("/api/v1/feed/posts/{post_id}")
+    def post_of(post_id: str, mine: Optional[List[str]] = Depends(reader)):
+        """One post, as /feed gives it. `rewriting`: it is being written again after a note."""
+        with db() as conn:
+            return shown(one(conn, post_id, mine))
+
+    @app.put("/api/v1/feed/posts/{post_id}/note")
+    def note(post_id: str, body: NoteIn, mine: Optional[List[str]] = Depends(writer)):
+        """補一句: what really happened, said by the one who was there (at most 300 characters; empty: taken
+        back). The post is written and painted again with it as the truth; it stays as it was until the new
+        one is ready (`rewriting`), and if that fails (`rewrite_error`)."""
+        text = " ".join(body.text.split())
+        with db() as conn:
+            r = one(conn, post_id, mine)
+            if r["redo"]:
+                raise HTTPException(409, "這一則還在重寫")
+            if text == (r["note"] or ""):
+                return shown(r)
+            conn.execute("UPDATE feed_posts SET note=?, redo=1, error=NULL WHERE id=?", (text or None, post_id))
+            out = shown(one(conn, post_id, mine))
+        if wait_for_rewrites:
+            make(post_id)
+        else:
+            threading.Thread(target=make, args=(post_id,), daemon=True).start()
+        return out
 
     @app.get("/api/v1/feed/images/{name}")
     def picture(name: str, mine: Optional[List[str]] = Depends(reader)):

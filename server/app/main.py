@@ -1105,22 +1105,27 @@ def create_app(
     board.register(app, db, whiteboard, os.path.join(os.path.dirname(os.path.abspath(db_path)), "board-images"))
     from . import feed
 
-    def feed_reader(request: Request, authorization: Optional[str] = Header(None)) -> Optional[List[str]]:
+    def feed_access(request: Request, authorization: Optional[str], write: bool) -> Optional[List[str]]:
         """Whose 冒險動態 a request may read (feed.py): None for every character (the server's own tokens, an
         account bound to them), else the characters of the person: their sync tokens, their signed-in
-        browser. Sharing links, voice tokens and friends: never."""
+        browser. Sharing links, voice tokens and friends: never. To add a word to a post (`write`): the same,
+        but not the server's read-only token, and a signed-in browser only from this site's own pages."""
         def chars(conn, person: str) -> List[str]:
             return [r["character_id"] for r in conn.execute("SELECT character_id FROM token_characters WHERE token=?", (person,))]
         if authorization is None:
             link = signed_in["link"](request)
             if link is None:
                 raise HTTPException(401, "missing bearer token")
+            if write:                           # a form on another site cannot use the sign-in cookie
+                origin = request.headers.get("origin")
+                if origin and urlsplit(origin).netloc.lower() != request.headers.get("host", "").lower():
+                    raise HTTPException(403, "not from this site")
             if link["kind"] == "all":
                 return None
             with db() as conn:
                 return chars(conn, person_of(conn, link["token"]) or link["token"])
         t = _token(authorization)
-        if _eq(t, write_token) or _eq(t, read_token):
+        if _eq(t, write_token) or (_eq(t, read_token) and not write):
             return None
         with db() as conn:
             p = person_of(conn, t)
@@ -1129,6 +1134,12 @@ def create_app(
         raise HTTPException(403, {"error": "no_feed", "message": "this token does not read the feed (use a sync token, "
                                   "or sign in)"})
 
+    def feed_reader(request: Request, authorization: Optional[str] = Header(None)) -> Optional[List[str]]:
+        return feed_access(request, authorization, False)
+
+    def feed_writer(request: Request, authorization: Optional[str] = Header(None)) -> Optional[List[str]]:
+        return feed_access(request, authorization, True)
+
     app.state.feed_tick = feed.register(app, db, feed_reader, os.path.join(os.path.dirname(os.path.abspath(db_path)), "feed-images"),
-                                        narration_llm, feed_painter)
+                                        narration_llm, feed_painter, feed_writer, wait_for_rewrites=feed_painter is not None)
     return app
