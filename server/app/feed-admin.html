@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>動態後台</title>
+<style>
+:root {
+  --bg: #f4f1ea; --panel: #fffdf8; --ink: #2a2520; --muted: #7a7065; --line: #e2dbcd;
+  --accent: #b5651d; --accent-soft: #f0dcc4; --ok: #3d7a4a; --warn: #b3541e;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #17140f; --panel: #211d17; --ink: #ece5d8; --muted: #9c9182; --line: #3a332a;
+          --accent: #e0964a; --accent-soft: #4a3520; --ok: #7fc08a; --warn: #e89a6a; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 15px/1.6 -apple-system, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif; }
+main { max-width: 860px; margin: 0 auto; padding: 20px 16px 56px; display: flex; flex-direction: column; gap: 18px; }
+h1 { margin: 0; font-size: 22px; }
+h1 small { font-size: 13px; font-weight: 400; color: var(--muted); margin-left: 8px; }
+h2 { margin: 0 0 10px; font-size: 15px; }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+.grid { display: grid; grid-template-columns: 7em 1fr; gap: 10px 12px; align-items: start; }
+.grid > label { color: var(--muted); font-size: 13px; padding-top: 5px; }
+select, input[type=text], textarea { font: inherit; width: 100%; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--bg); color: var(--ink); }
+textarea { min-height: 62px; resize: vertical; }
+.hint { font-size: 12px; color: var(--muted); margin-top: 3px; }
+button { font: inherit; padding: 5px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); cursor: pointer; }
+button.main { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.bad { color: var(--warn); border-color: var(--warn); }
+button:disabled { opacity: .5; cursor: default; }
+button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#say { font-size: 13px; color: var(--muted); }
+#say.bad { color: var(--warn); }
+.post { display: grid; grid-template-columns: 84px 1fr auto; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); align-items: start; }
+.post:first-of-type { border-top: 0; }
+.post img, .post .none { width: 84px; height: 84px; border-radius: 6px; object-fit: cover; background: var(--accent-soft); display: block; }
+.post .what { min-width: 0; }
+.post .what b { font-size: 13px; }
+.post .what p { margin: 2px 0 0; font-size: 13px; color: var(--muted); white-space: pre-line; overflow-wrap: anywhere; }
+.post .do { display: flex; flex-direction: column; gap: 6px; }
+.state { font-size: 11px; border-radius: 99px; padding: 0 8px; border: 1px solid var(--line); margin-left: 6px; }
+.state.failed { color: var(--warn); border-color: var(--warn); }
+.state.ready { color: var(--ok); border-color: var(--ok); }
+@media (max-width: 560px) { .post { grid-template-columns: 64px 1fr; } .post img, .post .none { width: 64px; height: 64px; }
+  .post .do { grid-column: 1 / -1; flex-direction: row; } .grid { grid-template-columns: 1fr; } .grid > label { padding-top: 0; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>動態後台<small>只有內網打得開 · <a href="/feed" style="color:var(--accent)">看動態牆</a></small></h1>
+
+  <section>
+    <h2>寫哪些角色</h2>
+    <div class="row" id="chars"></div>
+    <div class="hint">開啟一個角色時只寫最近三天的；之後每段玩完、停 45 分鐘就自己寫。</div>
+  </section>
+
+  <section>
+    <h2>風格</h2>
+    <div class="grid">
+      <label for="tone">文字語氣</label>
+      <div><select id="tone"></select><div class="hint" id="tone-how"></div></div>
+      <label for="look">圖片風格</label>
+      <div><select id="look"></select><div class="hint" id="look-how"></div></div>
+      <label for="style">自訂畫風</label>
+      <div><textarea id="style" placeholder="留空就用上面選的圖片風格。要自己寫的話用英文描述畫風（不用寫場景）。"></textarea></div>
+      <label for="model">出圖模型</label>
+      <div><input type="text" id="model"><div class="hint">文字用旁白後台設定的語言模型（<span id="writer"></span>）。</div></div>
+      <label for="auto">自動發文</label>
+      <div><label><input type="checkbox" id="auto"> 玩完一段就自己寫</label></div>
+    </div>
+    <div class="row" style="margin-top:12px"><button type="button" class="main" id="save">儲存</button><span class="hint">改了風格只影響之後寫的；要讓舊貼文也換，用下面的「重寫」。</span></div>
+  </section>
+
+  <section>
+    <h2>現在就做</h2>
+    <div class="row">
+      <button type="button" id="run">檢查有沒有新的一段</button>
+      <button type="button" class="bad" id="again">最近三天全部重寫</button>
+      <span id="confirm" hidden>會重新切段、重寫、重畫（花出圖額度）。<button type="button" class="bad" id="yes">確定重寫</button> <button type="button" id="no">取消</button></span>
+    </div>
+    <div id="say" role="status" style="margin-top:8px"></div>
+  </section>
+
+  <section>
+    <h2>貼文</h2>
+    <div id="posts"></div>
+  </section>
+</main>
+<script>
+"use strict";
+// 動態後台 (feed.py): who is told, in what tone, with what pictures; and each post, to be made again or taken off.
+const A = "/api/v1/admin/feed";
+const $ = id => document.getElementById(id);
+let now = null, timer = null;
+
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === "text") e.textContent = v; else if (k === "class") e.className = v; else e.setAttribute(k, v);
+  }
+  for (const k of kids) if (k != null) e.append(k);
+  return e;
+}
+async function call(method, path, body) {
+  const r = await fetch(A + path, { method, headers: body ? { "content-type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || "伺服器回了 " + r.status);
+  return r.json();
+}
+function say(text, bad) { $("say").textContent = text; $("say").className = bad ? "bad" : ""; }
+const KIND = { diary: "日記", dungeon: "副本戰報", level: "里程碑" };
+const STATE = { ready: "已發", pending: "等著寫", failed: "失敗", hidden: "已拿掉" };
+
+function options(sel, items, chosen, how) {
+  sel.replaceChildren(...items.map(x => el("option", { value: x.id, text: x.name, selected: x.id === chosen })));
+  const show = () => { how.textContent = (items.find(x => x.id === sel.value) || {}).how || ""; };
+  sel.onchange = show; show();
+}
+function draw(d, form) {
+  now = d;
+  if (form) {
+    $("chars").replaceChildren(...d.characters.map(c => el("label", null,
+      el("input", { type: "checkbox", value: c.id, checked: c.on, id: "c-" + c.id }), ` ${c.name || c.id}（${c.level ?? "?"} 級）`)));
+    options($("tone"), d.tones, d.tone, $("tone-how"));
+    options($("look"), d.looks, d.look, $("look-how"));
+    $("style").value = d.image_style || ""; $("model").value = d.image_model; $("auto").checked = d.auto;
+    $("writer").textContent = d.writer.key ? d.writer.model || "還沒選模型" : "還沒設定金鑰";
+  }
+  const names = new Map(d.characters.map(c => [c.id, c.name]));
+  $("posts").replaceChildren(...(d.posts.length ? d.posts.map(p => {
+    const t = new Date(p.started_at);
+    const redo = el("button", { type: "button", text: "重寫" }), hide = el("button", { type: "button", class: "bad", text: "拿掉" });
+    redo.onclick = () => act(() => call("POST", `/posts/${p.id}/redo`).then(() => call("POST", "/run")), "重寫中…");
+    hide.onclick = () => act(() => call("DELETE", `/posts/${p.id}`), "拿掉了");
+    return el("div", { class: "post" }, p.image ? el("img", { src: p.image, alt: "", loading: "lazy" }) : el("div", { class: "none" }),
+      el("div", { class: "what" }, el("b", { text: `${names.get(p.character_id) || "?"} · ${t.getMonth() + 1}/${t.getDate()} · ${KIND[p.kind] || p.kind} · ${p.title || ""}` }),
+        el("span", { class: "state " + p.state, text: STATE[p.state] || p.state }), el("p", { text: p.error || p.caption || "" })),
+      el("div", { class: "do" }, redo, p.state === "hidden" ? null : hide));
+  }) : [el("div", { class: "hint", text: "還沒有貼文。" })]));
+  for (const id of ["run", "again", "yes"]) $(id).disabled = d.running;
+  if (d.running) { say("正在寫貼文…"); clearTimeout(timer); timer = setTimeout(() => load(false), 4000); }
+  else if ($("say").textContent.endsWith("…")) say(d.error ? "出錯了：" + d.error : "做完了。", !!d.error);
+}
+async function load(form) { try { draw(await call("GET", ""), form); } catch (e) { say(e.message, true); } }
+async function act(work, done) {
+  try { await work(); say(done); await load(false); } catch (e) { say(e.message, true); }
+}
+$("save").onclick = () => act(() => call("PUT", "", {
+  characters: [...$("chars").querySelectorAll("input:checked")].map(i => i.value), tone: $("tone").value, look: $("look").value,
+  image_style: $("style").value.trim(), image_model: $("model").value.trim() || now.image_model, auto: $("auto").checked }), "存好了");
+$("run").onclick = () => act(() => call("POST", "/run"), "正在檢查…");
+$("again").onclick = () => { $("confirm").hidden = false; };
+$("no").onclick = () => { $("confirm").hidden = true; };
+$("yes").onclick = () => { $("confirm").hidden = true; act(() => call("POST", "/run?again=true"), "正在重寫…"); };
+load(true);
+</script>
+</body>
+</html>

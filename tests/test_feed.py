@@ -61,15 +61,27 @@ def test_play_is_cut_where_it_stops_and_a_long_stretch_gives_posts_of_its_own():
     assert (f["level_from"], f["level_to"], f["kills"], f["money"], f["weather"]) == (29, 31, 12, 500, "rain")
     assert f["fights"][0]["damage"] == {"亞克": 720, "戴恩": 1233} and [x["name"] for x in f["loot"]] == ["碎頭者"]
     # the door walked through twice is one visit told once; the look inside with no boss is none
-    assert f["dungeons"] == [{"name": "暴風城監獄", "bosses": 2, "times": 2, "minutes": 38}]
+    assert {k: f["dungeons"][0][k] for k in ("name", "bosses", "times", "minutes")} == {"name": "暴風城監獄", "bosses": 2, "times": 2, "minutes": 38}
     assert f["zones"] == ["濕地"] and [m["name"] for m in f["party"]] == ["戴恩", "我愛"]
     # the dungeon's own post: who was there then, at the level it was done at
     d = long[1]["facts"]
     assert [m["name"] for m in d["party"]] == ["戴恩"] and len(d["fights"]) == 2 and (d["level_from"], d["level_to"]) == (29, 29)
     # a short stretch is its diary only, whatever is in it; one with nothing to tell gives nothing
     assert [p["kind"] for p in short] == ["diary"] and empty == []
-    told = feed.brief(long[0], {"name": "亞克", "race": "NightElf", "class": "DRUID"})
-    assert "少了" not in told and "多了 5 銀" in told and "23:00 到 01:20" in told and "秘密" not in told
+    assert f["dungeons"][0]["with"] == ["戴恩"] and f["also"] == ["副本戰報（暴風城監獄）", "里程碑（升到 31 級）"]
+    # the levels' own post is about the moments they came at, not the night again
+    up = long[2]["facts"]
+    assert [x["name"] for x in up["fights"]] == ["哈姆霍克"] and up["was_in"] == ["暴風城監獄"] and up["kills"] == 0 and up["minutes"] == 140
+    # a post says things the way a feed does: no clock, roughly how much, titles instead of figures
+    me = {"name": "亞克", "race": "NightElf", "class": "DRUID"}
+    told = feed.brief(long[0], me, "brag")
+    assert "晚上，整段玩了兩個半小時" in told and "多了幾銀" in told and "打倒的怪：十幾隻" in told and "傷害排名（高到低）：亞克、戴恩；亞克排第 1" in told
+    assert "誇張到一看就知道在吹牛" in told and "另有一則貼文專門講：副本戰報（暴風城監獄）" in told
+    assert not any(x in told for x in ("秘密", "23:", "720", "1233", "5 銀")) and "不要重講" in feed.brief(long[2], me)
+    assert feed.awards(f, "亞克") == [{"title": "火力擔當", "who": "亞克"}, {"title": "人肉沙包", "who": "亞克"},
+                                      {"title": "連升 2 級", "who": "亞克"}, {"title": "今晚的苦主", "who": "雜斑迅猛龍"}]
+    assert [feed.about(n) for n in (7, 13, 42, 60, 137, 192)] == ["7", "十幾", "四十幾", "六十", "一百多", "快兩百"]
+    assert [feed.rough(n) for n in (23612, 7146, 30100)] == ["兩金多", "七十幾銀", "三金"] and feed.lasted(212) == "三個半小時"
 
 
 def test_the_server_tells_what_ended_once_and_only_to_the_person(tmp_path):
@@ -108,7 +120,8 @@ def test_the_server_tells_what_ended_once_and_only_to_the_person(tmp_path):
     assert [p["state"] for p in lan.get(A).json()["posts"]].count("failed") == 1
     assert tick(now=at(400)) == {"noted": 1, "made": 2}
     assert tick(now=at(400)) == {"noted": 0, "made": 0} and len(asked) == 5 and len(painted) == 4
-    assert painted[0][0] == "nano-banana-2" and painted[0][1].startswith("Square 1:1") and painted[0][1].endswith("a bear in a prison")
+    assert painted[0][0] == "nano-banana-2" and painted[0][1].startswith("Square 1:1 humorous cartoon") and painted[0][1].endswith("no watermark. a bear in a prison")
+    assert "幽默、愛自嘲" in asked[0]
 
     posts = web.get("/api/v1/feed", headers=READ).json()["posts"]
     assert [(p["kind"], p["title"]) for p in posts] == [("diary", "濕地"), ("diary", "濕地"), ("level", "升到 31 級"), ("dungeon", "暴風城監獄")]
@@ -131,5 +144,21 @@ def test_the_server_tells_what_ended_once_and_only_to_the_person(tmp_path):
     assert lan.post(f"{A}/run?wait=true").json() == {"noted": 0, "made": 1} and len(painted) == 5
     assert len(web.get("/api/v1/feed", headers=READ).json()["posts"]) == 3
     assert web.get(posts[1]["image"], headers=READ).status_code == 404           # the old picture went with the new one
-    lan.put(A, json={"image_model": "gpt-image-2"})
-    assert lan.get(A).json()["image_model"] == "gpt-image-2"
+    assert top["awards"] == [] and posts[3]["awards"][0] == {"title": "火力擔當", "who": "亞克"}
+
+    # the owner's page: the tone of the words and the look of the pictures are chosen there, and what was told
+    # can be told anew that way (what the owner took off stays off)
+    assert web.get("/admin/feed").status_code == 404 and "動態後台" in lan.get("/admin/feed").text
+    assert lan.put(A, json={"tone": "shouting"}).status_code == 422 and lan.put(A, json={"look": "oil"}).status_code == 422
+    now = lan.put(A, json={"image_model": "gpt-image-2", "tone": "brag", "look": "selfie"}).json()
+    assert (now["image_model"], now["tone"], now["look"]) == ("gpt-image-2", "brag", "selfie") and len(now["tones"]) == 3 and len(now["looks"]) == 4
+    shown = [p for p in now["posts"] if p["state"] == "ready"][0]
+    assert shown["caption"] == "今晚刷了監獄。" and lan.get(shown["image"]).status_code == 200 and web.get(shown["image"]).status_code == 404
+    del asked[:], painted[:]
+    assert lan.post(f"{A}/run?wait=true&again=true&days=60").json()["busy" if False else "made"] == 3
+    assert "誇張到一看就知道在吹牛" in asked[0] and painted[0][0] == "gpt-image-2" and "wide-angle selfie" in painted[0][1]
+    assert sorted(p["state"] for p in lan.get(A).json()["posts"]) == ["hidden", "ready", "ready", "ready"]
+    lan.put(A, json={"image_style": "Square pixel art."})
+    lan.post(f"{A}/posts/{lan.get(A).json()['posts'][0]['id']}/redo")
+    lan.post(f"{A}/run?wait=true")
+    assert painted[-1][1].startswith("Square pixel art. No text")

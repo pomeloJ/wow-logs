@@ -47,15 +47,13 @@ article { background: var(--panel); border: 1px solid var(--line); border-radius
 .up { color: var(--ok); } .down { color: var(--warn); }
 h3 { margin: 0; font-size: 12px; font-weight: 600; color: var(--muted); letter-spacing: .08em; }
 .block { display: flex; flex-direction: column; gap: 6px; }
-.bar { display: grid; grid-template-columns: 6em 1fr 3.4em; align-items: center; gap: 8px; font-size: 13px; }
-.bar span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bar i { display: block; height: 8px; border-radius: 4px; background: var(--accent); }
-.bar em { font: normal 12px ui-monospace, Consolas, monospace; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.awards { display: flex; flex-wrap: wrap; gap: 6px; }
+.awards span { font-size: 13px; background: var(--accent-soft); border-radius: 99px; padding: 2px 12px 2px 4px; display: inline-flex; gap: 8px; align-items: center; }
+.awards b { font-size: 11px; font-weight: 600; background: var(--accent); color: var(--panel); border-radius: 99px; padding: 1px 9px; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chips span { font-size: 12px; border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px; }
 .route { font-size: 13px; color: var(--muted); }
 .route b { color: var(--ink); font-weight: 600; }
-.foot { font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); padding: 9px 14px; }
 #more { align-self: center; font: inherit; padding: 6px 22px; border-radius: 8px; border: 1px solid var(--line);
   background: var(--panel); color: var(--ink); cursor: pointer; }
 button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -92,19 +90,13 @@ function el(tag, attrs, ...kids) {
   return e;
 }
 const when = ts => new Date(ts);
-const hm = d => String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
-const span = m => m >= 60 ? `${Math.floor(m / 60)} 小時${m % 60 ? ` ${m % 60} 分` : ""}` : `${m} 分鐘`;
+const part = d => d.getHours() < 5 ? "半夜" : d.getHours() < 12 ? "早上" : d.getHours() < 18 ? "下午" : "晚上";
 function coins(c) {
   const n = Math.abs(c), g = Math.floor(n / 10000), s = Math.floor(n / 100) % 100;
-  return [g ? g + " 金" : "", s ? s + " 銀" : "", !g && n % 100 ? n % 100 + " 銅" : ""].filter(Boolean).join(" ") || "0";
+  return g ? `${g} 金${s >= 15 ? "多" : ""}` : s >= 10 ? `${Math.floor(s / 10) * 10} 幾銀` : n ? "一點點" : "沒變";
 }
-function bars(title, rows) {
-  const top = Math.max(1, ...rows.map(r => r[1]));
-  return el("div", { class: "block" }, el("h3", { text: title }), ...rows.map(([n, v]) => {
-    const bar = el("i"); bar.style.width = Math.max(2, v / top * 100) + "%";
-    return el("div", { class: "bar" }, el("span", { text: n }), bar, el("em", { text: v.toLocaleString() }));
-  }));
-}
+// a feed says roughly how much, not the figure
+const lots = n => n < 20 ? String(n) : Math.floor(n / 10) * 10 + "+";
 function stat(value, label, cls) { return el("div", null, el("b", { text: value, class: cls }), el("span", { text: label })); }
 
 function card(p) {
@@ -112,7 +104,7 @@ function card(p) {
   const name = p.name || "?";
   const head = el("div", { class: "who" }, el("span", { class: "face", text: name[0] }),
     el("div", null, el("strong", { text: name }), ` · ${f.level_to || "?"} 級 ${cls}`,
-      el("small", { text: `${a.getMonth() + 1} 月 ${a.getDate()} 日 · ${p.title || ""}${p.kind === "level" ? "" : " · " + span(f.minutes)}` })),
+      el("small", { text: `${a.getMonth() + 1} 月 ${a.getDate()} 日 ${part(a)} · ${p.title || ""}` })),
     el("span", { class: "kind", text: p.kind_name }));
   if (color) head.style.setProperty("--c", color);
   const art = el("article", null, head);
@@ -126,22 +118,20 @@ function card(p) {
   if (p.tags.length) body.append(el("div", { class: "tags", text: p.tags.map(t => "#" + t).join(" ") }));
   const stats = el("div", { class: "stats" });
   stats.append(f.level_from !== f.level_to ? stat(`${f.level_from}→${f.level_to}`, "等級", "up") : stat(String(f.level_to ?? "?"), "等級"));
-  stats.append(f.fights.length ? stat(String(f.fights.length), "首領戰") : stat(String(f.kills), "擊殺"));
+  stats.append(f.fights.length ? stat(String(f.fights.length), "首領戰") : stat(lots(f.kills), "擊殺"));
   stats.append(stat(String(f.quests.length), "任務"));
   stats.append(f.deaths.length ? stat(String(f.deaths.length), "陣亡", "down")
     : stat((f.money > 0 ? "+" : f.money < 0 ? "−" : "") + coins(f.money), "金錢", f.money > 0 ? "up" : f.money < 0 ? "down" : ""));
   body.append(stats);
-  const fight = [...f.fights].sort((x, y) => (y.seconds || 0) - (x.seconds || 0))[0];
-  if (fight && Object.keys(fight.damage).length)
-    body.append(bars(`${fight.name} · ${fight.seconds} 秒 · 傷害`, Object.entries(fight.damage).sort((x, y) => y[1] - x[1]).slice(0, 5)));
-  else if (f.top_kills.length) body.append(bars("打最多的", f.top_kills.slice(0, 4)));
+  if ((p.awards || []).length) body.append(el("div", { class: "block" }, el("h3", { text: "本場頒獎" }),
+    el("div", { class: "awards" }, ...p.awards.map(a => el("span", null, el("b", { text: a.title }), a.who)))));
   if (f.loot.length) body.append(el("div", { class: "block" }, el("h3", { text: "到手" }),
     el("div", { class: "chips" }, ...f.loot.map(x => el("span", { text: x.name })))));
   const line = el("div", { class: "route" });
   if (f.zones.length) line.append(el("b", { text: "足跡" }), "　" + f.zones.join(" → "));
   if (f.party.length) line.append(f.zones.length ? "　·　" : "", el("b", { text: "同行" }), "　" + f.party.map(m => m.name).join("、"));
   if (line.childNodes.length) body.append(line);
-  art.append(body, el("div", { class: "foot", text: `${hm(a)} – ${hm(b)}` }));
+  art.append(body);
   return art;
 }
 

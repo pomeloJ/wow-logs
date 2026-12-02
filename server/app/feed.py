@@ -47,24 +47,42 @@ TRIES = 3
 EVERY = 300                   # seconds between two looks for stretches that ended
 IDLE = ("WEATHER_CHANGED", "CHAT_MESSAGE", "SESSION_START", "MAP_RECT", "MAP_SCREENSHOT", "AI_SCREENSHOT")   # not play
 KINDS = {"diary": "日記", "dungeon": "副本戰報", "level": "里程碑"}
-DEFAULTS = {"feed_characters": "[]", "feed_auto": "1", "feed_image_model": "nano-banana-2",
-            "feed_image_style": "Square 1:1 painterly fantasy MMORPG illustration, cinematic lighting, like a snapshot posted "
-                                "to a social feed. No text, no letters, no UI, no watermark."}
+TONES = {            # key: (name, how the words are written)
+    "funny": ("幽默自嘲", "幽默、愛自嘲，像在跟朋友講今晚的蠢事：挑最糗、最荒謬的一兩件事來講，有梗，結尾可以補一刀。"),
+    "brag": ("誇張吹牛", "誇張到一看就知道在吹牛：把小事講成史詩，把自己講成傳說，丟臉的事也硬拗成戰術。越浮誇越好，但發生過的事不能改。"),
+    "chill": ("日常碎念", "平淡的日常碎念，像睡前隨手發一則：累、懶、小確幸，不用刻意搞笑。"),
+}
+LOOKS = {            # key: (name, what the painter is told before the scene)
+    "comic": ("搞笑漫畫", "Square 1:1 humorous cartoon illustration in the style of a funny webcomic panel: exaggerated facial expressions and "
+                          "proportions, slapstick energy, bold outlines, bright saturated colors, one clear visual gag."),
+    "chibi": ("Q 版貼圖", "Square 1:1 cute chibi illustration like a sticker: big heads, tiny bodies, over-the-top emotions, sweat drops and "
+                          "sparkles, soft bright fantasy colors, one clear visual gag."),
+    "selfie": ("自拍照", "Square 1:1 playful fantasy cartoon framed as a wide-angle selfie taken by the main character, who grins or panics "
+                         "into the lens in the foreground while the chaos of the scene goes on behind; goofy, candid, bright colors."),
+    "painting": ("奇幻插畫", "Square 1:1 painterly fantasy MMORPG illustration, cinematic lighting, like a snapshot posted to a social feed."),
+}
+NO_TEXT = " No text, no letters, no speech bubbles, no UI, no watermark."
+DEFAULTS = {"feed_characters": "[]", "feed_auto": "1", "feed_image_model": "nano-banana-2", "feed_tone": "funny", "feed_look": "comic",
+            "feed_image_style": ""}           # feed_image_style: the owner's own words for the painter, instead of a look
 CLASSES = {"DRUID": "德魯伊", "HUNTER": "獵人", "PALADIN": "聖騎士", "PRIEST": "牧師", "WARRIOR": "戰士", "MAGE": "法師",
            "ROGUE": "盜賊", "WARLOCK": "術士", "SHAMAN": "薩滿"}
 FILE = re.compile(r"^[0-9a-f]{32}\.jpg$")
 SYSTEM = "你替一個《魔獸世界》角色經營他自己的社群動態。照使用者給的資料寫。只回傳一個 JSON 物件，不要任何其他文字，也不要用程式碼框。"
 RULES = """## 要做的事
 上面是這個角色一段遊戲時間裡實際發生的事。替他寫一則貼文，回傳：
-{"caption": "貼文的文字", "tags": ["標籤", "標籤"], "image": "an English description of the picture"}
-- `caption`：用這個角色自己的口吻（第一人稱「我」），像玩家發在 IG 的近況，繁體中文、臺灣用語，口語、可以自嘲，
-  80 到 180 個字，可以分兩段（用 \\n\\n）。不要用表情符號，不要用「——」。
-- 只寫資料裡有的事。數字、名字、地名照資料寫，不要自己加；資料沒說的（誰補血、誰拉怪、心情以外的細節）不要編。
-- 挑這一段最值得說的一兩件事寫，不要把資料從頭念一遍；底下的數字頁面會另外列出來。
-- `tags`：3 到 5 個，不要加 #，每個八個字以內。
-- `image`：一張圖的英文描述，60 到 110 個英文字，只畫這一段裡最有畫面的一個場景：在哪裡（地方的樣子）、角色在做什麼、
-  對手是什麼、身邊有誰（幾個人、什麼職業）、天氣和光線。角色的種族和職業照資料；德魯伊戰鬥時畫成熊或豹的形態。
-  不要寫畫風，不要要求任何文字出現在圖裡，不要寫角色或玩家的名字。
+{{"caption": "貼文的文字", "tags": ["標籤", "標籤"], "image": "an English description of the picture"}}
+- `caption`：用這個角色自己的口吻（第一人稱「我」），像玩家發在 IG、Threads 的近況，繁體中文、臺灣用語、口語。
+  60 到 150 個字，可以分兩段（用 \\n\\n）。不要用表情符號，不要用「——」。
+- 語氣：{tone}
+- 這是社群貼文，不是戰報：不要寫幾點幾分；不要寫精確的數字（傷害、金額、擊殺數、幾分鐘），要講就用「十幾隻」「兩金多」
+  「快一個小時」這種說法。等級、打了幾個首領、躺了幾次這種小數字可以寫。不要把隊友一個一個點名，提一兩個有戲的就好。
+- 發生過的事不能改：地點、誰在場、贏或輸、升到幾級照資料；資料沒說的事不要當成發生過。誇飾和玩笑要一聽就知道是玩笑。
+- 挑這一段最值得說的一兩件事寫，不要把資料從頭念一遍。資料裡說「另有一則貼文」的事，一句帶過或不提。
+- `tags`：3 到 5 個，不要加 #，每個八個字以內，可以有一個是梗。
+- `image`：一張圖的英文描述，50 到 100 個英文字。畫這一段裡最好笑、最糗或最誇張的一刻，要有一個一眼看得懂的笑點
+  （誇張的表情、懸殊的體型、倒楣的瞬間、荒謬的對比），不要畫成正經的宣傳圖或全員合照。寫清楚：在哪裡、主角在做什麼、
+  笑點是什麼、身邊有誰（最多兩三個）。主角的種族和職業照資料；德魯伊戰鬥時是熊或豹的形態。
+  不要寫畫風，不要要求任何文字或對話框出現在圖裡，不要寫角色或玩家的名字。
 """
 
 
@@ -72,7 +90,9 @@ class SettingsIn(BaseModel):
     characters: Optional[List[str]] = Field(None, max_length=50, description="the characters told, by id")
     auto: Optional[bool] = None
     image_model: Optional[str] = Field(None, min_length=1, max_length=120)
-    image_style: Optional[str] = Field(None, min_length=1, max_length=600)
+    tone: Optional[str] = Field(None, description="how the words are written: a key of TONES")
+    look: Optional[str] = Field(None, description="how the pictures look: a key of LOOKS")
+    image_style: Optional[str] = Field(None, max_length=600, description="the owner's own words for the painter; empty: the look's")
 
 
 def _at(ts: str) -> datetime:
@@ -88,6 +108,70 @@ def coins(copper: int) -> str:
     n = abs(int(copper))
     g, s, c = n // 10000, n // 100 % 100, n % 100
     return " ".join(x for x in (f"{g} 金" if g else "", f"{s} 銀" if s else "", f"{c} 銅" if c and not g else "") if x) or "0"
+
+
+def rough(copper: int) -> str:
+    """Money the way it is said in passing: 23612 -> 兩金多, 7146 -> 七十幾銀, 500 -> 幾銀."""
+    n = abs(int(copper))
+    digit = "零一兩三四五六七八九"
+    if n >= 100000:
+        return f"{n // 10000} 金左右"
+    if n >= 10000:
+        return f"{digit[n // 10000]}金多" if n % 10000 >= 1500 else f"{digit[n // 10000]}金"
+    if n >= 1000:
+        return f"{digit[n // 1000]}十幾銀"
+    return "幾銀" if n >= 100 else "幾個銅板"
+
+
+def about(n: int) -> str:
+    """A count the way it is said in passing: 192 -> 快兩百, 42 -> 四十幾."""
+    digit = "零一兩三四五六七八九"
+    if n < 10:
+        return str(n)
+    if n < 20:
+        return "十幾"
+    if n < 100:
+        return f"{digit[n // 10]}十幾" if n % 10 else f"{digit[n // 10]}十"
+    if n < 1000:
+        h, r = divmod(n, 100)
+        return f"快{digit[h + 1] if h < 9 else '一千'}{'百' if h < 9 else ''}" if r >= 80 else f"{digit[h]}百{'多' if r >= 10 else ''}"
+    return f"{n // 1000} 千多"
+
+
+def lasted(minutes: int) -> str:
+    """A length of play the way it is said in passing: 212 -> 三個半小時."""
+    if minutes < 50:
+        return "半小時左右" if minutes >= 20 else "一下子"
+    half = round(minutes / 30)
+    hours = half // 2
+    return f"{'零一兩三四五六七八九'[hours] if hours < 10 else hours}個{'半' if half % 2 else ''}小時"
+
+
+def awards(f: Dict[str, Any], me: str) -> List[Dict[str, str]]:
+    """The titles a stretch hands out, for the page to show instead of numbers: [{title, who}], at most four."""
+    out: List[Dict[str, str]] = []
+    total: Dict[str, Counter] = {"damage": Counter(), "taken": Counter(), "healing": Counter()}
+    for x in f.get("fights") or []:
+        for k in total:
+            total[k].update(x.get(k) or {})
+    dmg = total["damage"].most_common()
+    if len(dmg) >= 2:
+        out.append({"title": "火力擔當", "who": dmg[0][0]})
+        if total["taken"]:
+            out.append({"title": "人肉沙包", "who": total["taken"].most_common(1)[0][0]})
+        if total["healing"]:
+            out.append({"title": "救命恩人", "who": total["healing"].most_common(1)[0][0]})
+        if len(dmg) >= 3 and dmg[-1][0] == me and out[0]["who"] != me:
+            out.append({"title": "傷害墊底", "who": me})
+    if len(f.get("levels") or []) >= 2:
+        out.append({"title": f"連升 {len(f['levels'])} 級", "who": me})
+    if len(f.get("deaths") or []) >= 2:
+        out.append({"title": "地板常客", "who": me})
+    if (f.get("top_kills") or []) and f["top_kills"][0][1] >= 8:
+        out.append({"title": "今晚的苦主", "who": f["top_kills"][0][0]})
+    if abs(f.get("money") or 0) >= 10000:
+        out.append({"title": "荷包大失血" if f["money"] < 0 else "發了一筆", "who": me})
+    return out[:4]
 
 
 def stretches(events: List[Tuple[datetime, str, Dict[str, Any]]], gap: int = GAP) -> List[List[Tuple[datetime, str, Dict[str, Any]]]]:
@@ -239,10 +323,13 @@ def planned(part: List[Tuple[datetime, str, Dict[str, Any]]], who: Dict[str, Any
     f = facts(part, who)
     if not worth(f):
         return []
+    visits = runs(part)
+    for d, r in zip(f["dungeons"], visits):            # who of the stretch's company was inside
+        d["with"] = sorted(company(part, r["start"], r["end"]))
     out = [{"kind": "diary", "started_at": f["started_at"], "ended_at": f["ended_at"], "title": "、".join(f["main_zones"]) or "冒險", "facts": f}]
     if (part[-1][0] - part[0][0]).total_seconds() < LONG:
         return out
-    for r in runs(part):
+    for r in visits:
         inside = [e for e in part if r["start"] <= e[0] <= r["end"]]
         before = [x["level"] for x in f["levels"] if _at(x["at"]) < r["start"]]
         g = facts(inside, {**who, "level": max(before) if before else f["level_from"]})
@@ -250,54 +337,82 @@ def planned(part: List[Tuple[datetime, str, Dict[str, Any]]], who: Dict[str, Any
         g["party"] = [m for m in f["party"] if m["name"] in there]
         out.append({"kind": "dungeon", "started_at": _z(r["start"]), "ended_at": _z(r["end"]), "title": r["name"], "facts": g})
     if f["levels"]:
+        # the level's own post is about the moments it came at, not the whole stretch again
+        ups = [_at(x["at"]) for x in f["levels"]]
+        near = [e for e in part if any(u - timedelta(minutes=20) <= e[0] <= u for u in ups)]
+        g = facts(near, who)
+        there = set().union(*(company(part, u - timedelta(minutes=20), u) for u in ups))
+        g["party"], g["minutes"], g["dungeons"] = [m for m in f["party"] if m["name"] in there], f["minutes"], []
+        g["was_in"] = sorted({r["name"] for r in visits for u in ups if r["start"] <= u <= r["end"] + timedelta(minutes=5)})
         out.append({"kind": "level", "started_at": f["levels"][0]["at"], "ended_at": f["levels"][-1]["at"],
-                    "title": f"升到 {f['level_to']} 級", "facts": f})
+                    "title": f"升到 {f['level_to']} 級", "facts": g})
+    f["also"] = [f"{KINDS[p['kind']]}（{p['title']}）" for p in out[1:]]
     return out
 
 
-def brief(post: Dict[str, Any], who: Dict[str, Any], tz: float = 8) -> str:
-    """What the writer of a post is told: who the character is and what happened, as text."""
-    f = post["facts"]
+def brief(post: Dict[str, Any], who: Dict[str, Any], tone: str = "funny", tz: float = 8) -> str:
+    """What the writer of a post is told: who the character is and what happened, as text. Said the way a
+    post says things: the order of what happened, not its clock; roughly how much, not the figure."""
+    f, me = post["facts"], who.get("name") or "我"
+    start = _at(f["started_at"]) + timedelta(hours=tz)
+    hour = start.hour
+    time_of_day = "半夜" if hour < 5 else "早上" if hour < 12 else "下午" if hour < 18 else "晚上"
 
-    def hm(ts: str) -> str:
-        return (_at(ts) + timedelta(hours=tz)).strftime("%H:%M")
-
-    def rank(d: Dict[str, int]) -> str:
-        return "、".join(f"{n} {v}" for n, v in sorted(d.items(), key=lambda x: -x[1])[:6])
-    day = (_at(f["started_at"]) + timedelta(hours=tz)).strftime("%m 月 %d 日")
-    lines = [f"## 角色\n{who.get('name')}，{who.get('race') or ''} {CLASSES.get(who.get('class') or '', who.get('class') or '')}，現在 {f['level_to']} 級。",
+    def order(d: Dict[str, int]) -> List[str]:
+        return [n for n, _ in sorted(d.items(), key=lambda x: -x[1])]
+    lines = [f"## 角色\n{me}，{who.get('race') or ''} {CLASSES.get(who.get('class') or '', who.get('class') or '')}，這時候 {f['level_to']} 級。",
              f"## 這則貼文\n種類：{KINDS[post['kind']]}（{post['title']}）。"
              + {"diary": "寫這一整段遊戲時間。", "dungeon": "只寫這個副本裡的事。",
-                "level": f"主題是升級：從 {f['level_from']} 級到 {f['level_to']} 級，寫升級的那一刻和怎麼升上來的。"}[post["kind"]],
-             f"## 發生的事（{day} {hm(f['started_at'])} 到 {hm(f['ended_at'])}，共 {f['minutes']} 分鐘）"]
+                "level": f"主題是升級：從 {f['level_from']} 級到 {f['level_to']} 級。只寫升級前後那一下：在哪裡、做了什麼就升了、當下的感覺。"
+                         "這一晚其他的事另有日記，不要重講。"}[post["kind"]],
+             f"## 發生的事（{time_of_day}，{'整段玩了' if post['kind'] != 'level' else '這一晚玩了'}{lasted(f['minutes'])}）"]
+    if f.get("also"):
+        lines.append("這一段另有一則貼文專門講：" + "、".join(f["also"]) + "。這裡一句帶過就好。")
     if f["zones"]:
-        lines.append("到過（照順序）：" + " → ".join(f["zones"]))
+        lines.append("待過的地方（照順序）：" + " → ".join(f["zones"][:6]))
+    if f.get("was_in"):
+        lines.append("升級時人在副本：" + "、".join(f["was_in"]))
     if f["weather"]:
         lines.append(f"天氣：{ {'rain': '下雨', 'snow': '下雪', 'storm': '沙暴'}.get(f['weather'], f['weather']) }")
     if f["party"]:
-        lines.append("同行：" + "、".join(f"{m['name']}（{m.get('level') or '?'} 級{CLASSES.get(m.get('class') or '', '')}）" for m in f["party"]))
+        lines.append(("這一段裡先後同隊過的人（不一定同時在）：" if post["kind"] == "diary" else "一起的隊友：")
+                     + "、".join(f"{m['name']}（{m.get('level') or '?'} 級{CLASSES.get(m.get('class') or '', '')}）" for m in f["party"]))
     for d in f["dungeons"]:
-        lines.append(f"副本：{d['name']}，進去 {d['times']} 趟，打了 {d['bosses']} 場首領戰，共 {d['minutes']} 分鐘")
-    for x in f["fights"][:12]:
-        lines.append(f"- {hm(x['at'])} 首領 {x['name']}：{'打倒' if x['won'] else '失敗'}，{x['seconds']} 秒；傷害 {rank(x['damage'])}"
-                     + (f"；治療 {rank(x['healing'])}" if x["healing"] else "") + (f"；承受傷害 {rank(x['taken'])}" if x["taken"] else ""))
-    for x in f["levels"]:
-        lines.append(f"- {hm(x['at'])} 升到 {x['level']} 級")
-    for x in f["deaths"]:
-        lines.append(f"- {hm(x['at'])} 陣亡（{x['zone'] or '不明'}）")
+        lines.append(f"副本：{d['name']}，進去 {d['times']} 趟，打了 {d['bosses']} 場首領戰，{lasted(d['minutes'])}"
+                     + (f"；在裡面的隊友：{'、'.join(d['with'])}" if d.get("with") else ""))
+    if f["fights"]:
+        won = sum(1 for x in f["fights"] if x["won"])
+        names = list(dict.fromkeys(x["name"] for x in f["fights"]))
+        lines.append(f"首領戰 {len(f['fights'])} 場，贏 {won} 場" + (f"、輸 {len(f['fights']) - won} 場" if won < len(f["fights"]) else "")
+                     + "：" + "、".join(names[:8]))
+        total: Dict[str, Counter] = {"damage": Counter(), "taken": Counter(), "healing": Counter()}
+        for x in f["fights"]:
+            for k in total:
+                total[k].update(x.get(k) or {})
+        dmg = order(total["damage"])
+        if len(dmg) >= 2:
+            lines.append(f"傷害排名（高到低）：{'、'.join(dmg[:6])}" + (f"；{me}排第 {dmg.index(me) + 1}（共 {len(dmg)} 人）" if me in dmg else ""))
+        if total["taken"]:
+            lines.append(f"挨打最多的：{order(total['taken'])[0]}")
+        if total["healing"]:
+            lines.append(f"補血的：{order(total['healing'])[0]}")
+    if f["levels"]:
+        lines.append("升級：" + "、".join(f"升到 {x['level']} 級" for x in f["levels"]))
+    if f["deaths"]:
+        lines.append(f"自己陣亡 {len(f['deaths'])} 次：" + "、".join(x["zone"] or "不明" for x in f["deaths"]))
     if f["kills"]:
-        lines.append(f"擊殺 {f['kills']} 隻，最多的是：" + "、".join(f"{n} {c}" for n, c in f["top_kills"]))
+        lines.append(f"打倒的怪：{about(f['kills'])}隻，最多的是（多到少）：" + "、".join(n for n, _ in f["top_kills"]))
     if f["quests"]:
-        lines.append(f"完成任務 {len(f['quests'])} 個：" + "、".join(f["quests"][:14]))
+        lines.append(f"完成任務 {about(len(f['quests']))} 個，例如：" + "、".join(f["quests"][:6]))
     if f["loot"]:
-        lines.append("拿到：" + "、".join(x["name"] for x in f["loot"]))
-    for x in f["trades"][:4]:
-        lines.append(f"和 {x['with']} 交易" + (f"，拿到 {'、'.join(x['got'])}" if x["got"] else "") + (f"，給了 {'、'.join(x['gave'])}" if x["gave"] else ""))
+        lines.append("拿到：" + "、".join(x["name"] for x in f["loot"][:4]))
+    for x in f["trades"][:2]:
+        lines.append(f"和 {x['with']} 交易" + (f"，拿到 {'、'.join(x['got'][:3])}" if x["got"] else "") + (f"，給了 {'、'.join(x['gave'][:3])}" if x["gave"] else ""))
     if f["achievements"]:
         lines.append("成就：" + "、".join(f["achievements"]))
-    if f["money"]:
-        lines.append(f"身上的錢{'多' if f['money'] > 0 else '少'}了 {coins(f['money'])}")
-    return "\n".join(lines) + "\n\n" + RULES
+    if abs(f["money"]) >= 100:
+        lines.append(f"身上的錢{'多' if f['money'] > 0 else '少'}了{rough(f['money'])}")
+    return "\n".join(lines) + "\n\n" + RULES.format(tone=TONES.get(tone, TONES["funny"])[1])
 
 
 def paint(cfg: Dict[str, str], prompt: str) -> bytes:
@@ -387,13 +502,14 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
             if not cfg["llm_key"] or not cfg["llm_model"]:
                 raise RuntimeError("旁白後台還沒有設定語言模型的金鑰和模型")
             post = {"kind": row["kind"], "title": row["title"], "facts": json.loads(row["facts"])}
-            got = parse(llm(cfg, SYSTEM, brief(post, who)), None)
+            got = parse(llm(cfg, SYSTEM, brief(post, who, cfg["feed_tone"])), None)
             caption, scene = str(got.get("caption") or "").strip()[:1200], str(got.get("image") or "").strip()[:1500]
             if not caption or not scene:
                 raise RuntimeError("模型的回答裡沒有 caption 或 image")
             tags = [str(t).lstrip("#＃").strip()[:16] for t in (got.get("tags") or []) if str(t).strip()][:5]
             name = uuid.uuid4().hex + ".jpg"
-            data = as_jpeg(painter(cfg, cfg["feed_image_style"].strip() + " " + scene))
+            look = cfg["feed_image_style"].strip() or LOOKS.get(cfg["feed_look"], LOOKS["comic"])[1]
+            data = as_jpeg(painter(cfg, look + NO_TEXT + " " + scene))
             os.makedirs(folder, exist_ok=True)
             with open(os.path.join(folder, name), "wb") as fh:
                 fh.write(data)
@@ -452,7 +568,7 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
         return {"id": r["id"], "character_id": r["character_id"], "name": r["full_name"] or r["name"], "class": r["class"], "kind": r["kind"],
                 "kind_name": KINDS.get(r["kind"], r["kind"]), "title": r["title"], "started_at": r["started_at"], "ended_at": r["ended_at"],
                 "caption": r["caption"], "tags": json.loads(r["tags"] or "[]"), "image": f"/api/v1/feed/images/{r['image']}" if r["image"] else None,
-                "facts": json.loads(r["facts"])}
+                "facts": json.loads(r["facts"]), "awards": awards(json.loads(r["facts"]), r["name"] or "")}
 
     @app.get("/api/v1/feed")
     def feed(mine: Optional[List[str]] = Depends(reader), character_id: Optional[str] = None,
@@ -495,6 +611,17 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
         return FileResponse(os.path.join(HERE, "feed.html"), media_type="text/html", headers={"Cache-Control": "no-cache"})
 
     # ------------------------------------------------------------------ the owner's side (local network only)
+    @app.get("/admin/feed", include_in_schema=False, dependencies=only)
+    def back_office():
+        return FileResponse(os.path.join(HERE, "feed-admin.html"), media_type="text/html", headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/v1/admin/feed/images/{name}", include_in_schema=False, dependencies=only)
+    def any_picture(name: str):
+        path = os.path.join(folder, name)
+        if not FILE.match(name) or not os.path.isfile(path):
+            raise HTTPException(404, "no such picture")
+        return FileResponse(path, media_type="image/jpeg")
+
     @app.get("/api/v1/admin/feed", include_in_schema=False, dependencies=only)
     def overview():
         with db() as conn:
@@ -502,9 +629,13 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
             on = set(told(cfg))
             chars = [{"id": r["id"], "name": r["full_name"] or r["name"], "level": r["level"], "on": r["id"] in on}
                      for r in conn.execute("SELECT id, name, full_name, level FROM characters ORDER BY updated_at DESC")]
-            posts = [{k: r[k] for k in ("id", "character_id", "kind", "title", "started_at", "ended_at", "state", "tries", "error")}
+            posts = [{**{k: r[k] for k in ("id", "character_id", "kind", "title", "started_at", "ended_at", "state", "tries", "error", "caption")},
+                      "image": f"/api/v1/admin/feed/images/{r['image']}" if r["image"] else None}
                      for r in conn.execute("SELECT * FROM feed_posts ORDER BY ended_at DESC LIMIT 100")]
         return {"auto": cfg["feed_auto"] == "1", "image_model": cfg["feed_image_model"], "image_style": cfg["feed_image_style"],
+                "tone": cfg["feed_tone"] if cfg["feed_tone"] in TONES else "funny", "look": cfg["feed_look"] if cfg["feed_look"] in LOOKS else "comic",
+                "tones": [{"id": k, "name": v[0], "how": v[1]} for k, v in TONES.items()],
+                "looks": [{"id": k, "name": v[0], "how": v[1]} for k, v in LOOKS.items()],
                 "writer": {"model": cfg["llm_model"], "key": bool(cfg["llm_key"])}, "characters": chars, "posts": posts,
                 "running": busy.locked(), **state}
 
@@ -522,15 +653,36 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                 keep("feed_auto", "1" if body.auto else "0")
             if body.image_model is not None:
                 keep("feed_image_model", body.image_model.strip())
+            if body.tone is not None:
+                if body.tone not in TONES:
+                    raise HTTPException(422, "no such tone")
+                keep("feed_tone", body.tone)
+            if body.look is not None:
+                if body.look not in LOOKS:
+                    raise HTTPException(422, "no such look")
+                keep("feed_look", body.look)
             if body.image_style is not None:
                 keep("feed_image_style", body.image_style.strip())
         return overview()
 
     @app.post("/api/v1/admin/feed/run", include_in_schema=False, dependencies=only)
-    def run(days: float = Query(DAYS, gt=0, le=60), wait: bool = False):
-        """Look now, `days` back (the way to tell older stretches). Answers at once unless `wait`."""
+    def run(days: float = Query(DAYS, gt=0, le=60), wait: bool = False, again: bool = False):
+        """Look now, `days` back (the way to tell older stretches). Answers at once unless `wait`. `again`: what
+        was told of those days is forgotten first (not what the owner took off), so it is cut, counted, written
+        and painted anew: the way to have a change of the rules, the tone or the look reach old posts."""
         if busy.locked():
             raise HTTPException(409, "還在產生上一批貼文")
+        if again:
+            with db() as conn:
+                since = _z(datetime.now(timezone.utc) - timedelta(days=days))
+                gone = conn.execute("SELECT id, image FROM feed_posts WHERE state!='hidden' AND ended_at>=?", (since,)).fetchall()
+                conn.execute("DELETE FROM feed_posts WHERE state!='hidden' AND ended_at>=?", (since,))
+            for r in gone:
+                if r["image"]:
+                    try:
+                        os.remove(os.path.join(folder, r["image"]))
+                    except OSError:
+                        pass
         if wait:
             return tick(days=days)
         threading.Thread(target=lambda: tick(days=days), daemon=True).start()
