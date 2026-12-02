@@ -71,7 +71,10 @@ def test_play_is_cut_where_it_stops_and_a_long_stretch_gives_posts_of_its_own():
     assert f["dungeons"][0]["with"] == ["戴恩"] and f["also"] == ["副本戰報（暴風城監獄）", "里程碑（升到 31 級）"]
     # the levels' own post is about the moments they came at, not the night again
     up = long[2]["facts"]
-    assert [x["name"] for x in up["fights"]] == ["哈姆霍克"] and up["was_in"] == ["暴風城監獄"] and up["kills"] == 0 and up["minutes"] == 140
+    assert [x["name"] for x in up["fights"]] == ["哈姆霍克"] and up["kills"] == 0 and up["minutes"] == 140
+    assert [(x["level"], x["where"], x["by"]) for x in up["levels"]] == [(30, "濕地", "剛交了任務「監獄暴動」"), (31, "濕地", None)]
+    assert f["story"] == ["進暴風城監獄", "升到 30 級", "在濕地陣亡", "升到 31 級"] and feed.awards(up, "亞克", "level") == [{"title": "連升 2 級", "who": "亞克"}]
+    assert "事情的先後（不要講反）：進暴風城監獄 → 升到 30 級" in feed.brief(long[0], {"name": "亞克"}) and "升到 30 級：人在濕地，剛交了任務「監獄暴動」" in feed.brief(long[2], {"name": "亞克"})
     # a post says things the way a feed does: no clock, roughly how much, titles instead of figures
     me = {"name": "亞克", "race": "NightElf", "class": "DRUID"}
     told = feed.brief(long[0], me, "brag")
@@ -161,4 +164,4 @@ def test_the_server_tells_what_ended_once_and_only_to_the_person(tmp_path):
     lan.put(A, json={"image_style": "Square pixel art."})
     lan.post(f"{A}/posts/{lan.get(A).json()['posts'][0]['id']}/redo")
     lan.post(f"{A}/run?wait=true")
-    assert painted[-1][1].startswith("Square pixel art. No text")
+    assert painted[-1][1].startswith("Square pixel art. The picture fills the whole square")

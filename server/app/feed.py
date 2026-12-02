@@ -61,7 +61,7 @@ LOOKS = {            # key: (name, what the painter is told before the scene)
                          "into the lens in the foreground while the chaos of the scene goes on behind; goofy, candid, bright colors."),
     "painting": ("奇幻插畫", "Square 1:1 painterly fantasy MMORPG illustration, cinematic lighting, like a snapshot posted to a social feed."),
 }
-NO_TEXT = " No text, no letters, no speech bubbles, no UI, no watermark."
+NO_TEXT = " The picture fills the whole square: no border, no frame, no panel edges. No text, no letters, no speech bubbles, no UI, no watermark."
 DEFAULTS = {"feed_characters": "[]", "feed_auto": "1", "feed_image_model": "nano-banana-2", "feed_tone": "funny", "feed_look": "comic",
             "feed_image_style": ""}           # feed_image_style: the owner's own words for the painter, instead of a look
 CLASSES = {"DRUID": "德魯伊", "HUNTER": "獵人", "PALADIN": "聖騎士", "PRIEST": "牧師", "WARRIOR": "戰士", "MAGE": "法師",
@@ -147,9 +147,12 @@ def lasted(minutes: int) -> str:
     return f"{'零一兩三四五六七八九'[hours] if hours < 10 else hours}個{'半' if half % 2 else ''}小時"
 
 
-def awards(f: Dict[str, Any], me: str) -> List[Dict[str, str]]:
-    """The titles a stretch hands out, for the page to show instead of numbers: [{title, who}], at most four."""
+def awards(f: Dict[str, Any], me: str, kind: str = "diary") -> List[Dict[str, str]]:
+    """The titles a stretch hands out, for the page to show instead of numbers: [{title, who}], at most four.
+    A level's post hands out only its own."""
     out: List[Dict[str, str]] = []
+    if kind == "level":
+        return [{"title": f"連升 {len(f['levels'])} 級", "who": me}] if len(f.get("levels") or []) >= 2 else []
     total: Dict[str, Counter] = {"damage": Counter(), "taken": Counter(), "healing": Counter()}
     for x in f.get("fights") or []:
         for k in total:
@@ -231,8 +234,18 @@ def facts(part: List[Tuple[datetime, str, Dict[str, Any]]], who: Dict[str, Any])
     party: Dict[str, Dict[str, Any]] = {}
     skies: List[Tuple[Optional[str], str]] = []
     level, flying = None, False
+    story: List[str] = []                # the turns of the stretch in the order they came
+    here: Optional[str] = None           # where the character is, and the dungeon it is inside
+    inside: Optional[str] = None
     for t, kind, p in part:
         zone = p.get("zone_name")
+        here = zone or here
+        if kind == "INSTANCE_ENTERED":
+            inside = p.get("name") or "副本"
+            if f"進{inside}" not in story[-1:]:
+                story.append(f"進{inside}")
+        elif kind == "INSTANCE_LEFT":
+            inside = None
         if kind in ("FLIGHT_STARTED", "FLIGHT_ENDED"):
             flying = kind == "FLIGHT_STARTED"
         # where the stretch was spent: something done there counts for more than standing there, flown over for nothing
@@ -241,14 +254,19 @@ def facts(part: List[Tuple[datetime, str, Dict[str, Any]]], who: Dict[str, Any])
             if zone not in order:
                 order.append(zone)
         if kind == "MOB_KILLED":
-            kills[p.get("monster_name") or "?"] += 1
+            kills[p.get("monster_name") or ""] += 1
             level = level or p.get("player_level")
         elif kind == "LEVEL_UP" and p.get("level"):
-            f["levels"].append({"level": p["level"], "at": _z(t)})
+            by = next((f"剛交了任務「{q['quest_name']}」" if k == "QUEST_COMPLETED" else f"剛打倒{q.get('monster_name') or '一隻怪'}"
+                       for u, k, q in reversed(part) if k in ("QUEST_COMPLETED", "MOB_KILLED") and 0 <= (t - u).total_seconds() <= 90
+                       and (k == "MOB_KILLED" or q.get("quest_name"))), None)
+            f["levels"].append({"level": p["level"], "at": _z(t), "where": inside or here, "by": by})
+            story.append(f"升到 {p['level']} 級")
         elif kind == "QUEST_COMPLETED" and p.get("quest_name"):
             f["quests"].append(p["quest_name"])
         elif kind == "PLAYER_DIED":
             f["deaths"].append({"at": _z(t), "zone": zone})
+            story.append(f"在{inside or zone or '路上'}陣亡")
         elif kind == "MONEY_CHANGED" and isinstance(p.get("total"), int):
             if not money:
                 money.append(p["total"] - (p.get("delta") or 0))        # what there was before the first change
@@ -278,7 +296,8 @@ def facts(part: List[Tuple[datetime, str, Dict[str, Any]]], who: Dict[str, Any])
     f["dungeons"] = [{"name": r["name"], "bosses": r["bosses"], "times": r["times"],
                       "minutes": round((r["end"] - r["start"]).total_seconds() / 60)} for r in runs(part)]
     f["minutes"] = round((part[-1][0] - part[0][0]).total_seconds() / 60)
-    f["kills"], f["top_kills"] = sum(kills.values()), [[n, c] for n, c in kills.most_common(5)]
+    f["story"] = story[:14]
+    f["kills"], f["top_kills"] = sum(kills.values()), [[n, c] for n, c in kills.most_common(6) if n][:5]
     f["zones"] = [z for z in order if zones[z] >= 3][:8] or order[:3]
     f["main_zones"] = [z for z, _ in zones.most_common(2)]
     f["weather"] = next((w for z, w in skies if z is None or z in f["zones"]), None)       # the weather where it was played
@@ -343,7 +362,7 @@ def planned(part: List[Tuple[datetime, str, Dict[str, Any]]], who: Dict[str, Any
         g = facts(near, who)
         there = set().union(*(company(part, u - timedelta(minutes=20), u) for u in ups))
         g["party"], g["minutes"], g["dungeons"] = [m for m in f["party"] if m["name"] in there], f["minutes"], []
-        g["was_in"] = sorted({r["name"] for r in visits for u in ups if r["start"] <= u <= r["end"] + timedelta(minutes=5)})
+        g["levels"] = f["levels"]                       # where and by what each came is known from the whole stretch
         out.append({"kind": "level", "started_at": f["levels"][0]["at"], "ended_at": f["levels"][-1]["at"],
                     "title": f"升到 {f['level_to']} 級", "facts": g})
     f["also"] = [f"{KINDS[p['kind']]}（{p['title']}）" for p in out[1:]]
@@ -370,8 +389,6 @@ def brief(post: Dict[str, Any], who: Dict[str, Any], tone: str = "funny", tz: fl
         lines.append("這一段另有一則貼文專門講：" + "、".join(f["also"]) + "。這裡一句帶過就好。")
     if f["zones"]:
         lines.append("待過的地方（照順序）：" + " → ".join(f["zones"][:6]))
-    if f.get("was_in"):
-        lines.append("升級時人在副本：" + "、".join(f["was_in"]))
     if f["weather"]:
         lines.append(f"天氣：{ {'rain': '下雨', 'snow': '下雪', 'storm': '沙暴'}.get(f['weather'], f['weather']) }")
     if f["party"]:
@@ -396,8 +413,10 @@ def brief(post: Dict[str, Any], who: Dict[str, Any], tone: str = "funny", tz: fl
             lines.append(f"挨打最多的：{order(total['taken'])[0]}")
         if total["healing"]:
             lines.append(f"補血的：{order(total['healing'])[0]}")
-    if f["levels"]:
-        lines.append("升級：" + "、".join(f"升到 {x['level']} 級" for x in f["levels"]))
+    for x in f["levels"]:
+        lines.append(f"升到 {x['level']} 級" + (f"：人在{x['where']}" if x.get("where") else "") + (f"，{x['by']}" if x.get("by") else ""))
+    if len(f.get("story") or []) >= 2:
+        lines.append("事情的先後（不要講反）：" + " → ".join(f["story"]))
     if f["deaths"]:
         lines.append(f"自己陣亡 {len(f['deaths'])} 次：" + "、".join(x["zone"] or "不明" for x in f["deaths"]))
     if f["kills"]:
@@ -568,7 +587,7 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
         return {"id": r["id"], "character_id": r["character_id"], "name": r["full_name"] or r["name"], "class": r["class"], "kind": r["kind"],
                 "kind_name": KINDS.get(r["kind"], r["kind"]), "title": r["title"], "started_at": r["started_at"], "ended_at": r["ended_at"],
                 "caption": r["caption"], "tags": json.loads(r["tags"] or "[]"), "image": f"/api/v1/feed/images/{r['image']}" if r["image"] else None,
-                "facts": json.loads(r["facts"]), "awards": awards(json.loads(r["facts"]), r["name"] or "")}
+                "facts": json.loads(r["facts"]), "awards": awards(json.loads(r["facts"]), r["name"] or "", r["kind"])}
 
     @app.get("/api/v1/feed")
     def feed(mine: Optional[List[str]] = Depends(reader), character_id: Optional[str] = None,
