@@ -83,7 +83,8 @@ def test_play_is_cut_where_it_stops_and_a_long_stretch_gives_posts_of_its_own():
     assert not any(x in told for x in ("秘密", "23:", "720", "1233", "5 銀")) and "不要重講" in feed.brief(long[2], me)
     assert feed.awards(f, "亞克") == [{"title": "火力擔當", "who": "亞克"}, {"title": "人肉沙包", "who": "亞克"},
                                       {"title": "連升 2 級", "who": "亞克"}, {"title": "今晚的苦主", "who": "雜斑迅猛龍"}]
-    assert [feed.about(n) for n in (7, 13, 42, 60, 137, 192)] == ["7", "十幾", "四十幾", "六十", "一百多", "快兩百"]
+    assert [feed.about(n) for n in (7, 13, 25, 42, 60, 137, 192)] == ["7", "十幾", "二十幾", "四十幾", "六十", "一百多", "快兩百"]
+    assert feed.rough(2294) == "二十幾銀"
     assert [feed.rough(n) for n in (23612, 7146, 30100)] == ["兩金多", "七十幾銀", "三金"] and feed.lasted(212) == "三個半小時"
 
 
