@@ -86,10 +86,13 @@ RULES = """## 要做的事
   「快一個小時」這種說法。等級、打了幾個首領、躺了幾次這種小數字可以寫。不要把隊友一個一個點名，提一兩個有戲的就好。
 - 發生過的事不能改：地點、誰在場、贏或輸、升到幾級照資料；資料沒說的事不要當成發生過。誇飾和玩笑要一聽就知道是玩笑。
 - 挑這一段最值得說的一兩件事寫，不要把資料從頭念一遍。資料裡說「另有一則貼文」的事，一句帶過或不提。
-- 「連續劇」那一段有線索、或上一則留了話，而這次的事接得上，就自然地接一句（「又」「這次終於」「說好的…」）；接不上就不要提。
-  最近幾則用過的梗、比喻和句型不要再用一次，換新的。
+- 「連續劇」那一段有線索、或上一則留了話，而這次的事接得上，最多接一句，放在中間或結尾（「又」「這次終於」）；接不上就完全不要提。
+  開頭直接講這次的事：不要用「上次說…結果…」「說好的…」開頭。
+- 「之前的貼文」是寫過的：開頭的方式、梗、比喻、句型都要跟它們不一樣，不要沿用同一個自嘲（例如每則都說自己是沙包）。
+- 隊友用名字或職業稱呼，不要猜性別（不要用「她」「他」）。
 - 「玩家自己補充」那一段是當事人說的真相：一定要寫進去，跟資料的推測不合時以它為準。
-- `hook`：這個角色對下一次的一句預告、嘴硬或立旗（二十個字以內，跟這則的內容有關），沒有就給空字串。
+- `hook`：這個角色對下一次的一句預告、嘴硬或立旗（二十個字以內，要提到這則裡的一個地方、怪或隊友），句型不要跟「用過的結尾」一樣；
+  沒有好的就給空字串。
 - `tags`：3 到 5 個，不要加 #，每個八個字以內，可以有一個是梗。
 - `image`：一張圖的英文描述，50 到 100 個英文字。畫這一段裡最好笑、最糗或最誇張的一刻，要有一個一眼看得懂的笑點
   （誇張的表情、懸殊的體型、倒楣的瞬間、荒謬的對比），不要畫成正經的宣傳圖或全員合照。寫清楚：在哪裡、主角在做什麼、
@@ -500,7 +503,9 @@ def brief(post: Dict[str, Any], who: Dict[str, Any], tone: str = "funny", tz: fl
         lines.append("## 連續劇（跟之前的貼文接得上的地方）")
         lines += [f"- {x}" for x in post.get("threads") or []]
         if post.get("last_hook"):
-            lines.append(f"上一則結尾留的話：「{post['last_hook']}」")
+            lines.append(f"上一則結尾留的話（這次的事正好碰到它講的）：「{post['last_hook']}」")
+        if post.get("hooks"):
+            lines.append("用過的結尾：" + "／".join(post["hooks"]))
         for x in post.get("recent") or []:
             lines.append(f"之前的貼文（{x['title']}）：{x['caption']}")
     if post.get("note"):
@@ -604,12 +609,18 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                 raise RuntimeError("旁白後台還沒有設定語言模型的金鑰和模型")
             post = {"kind": row["kind"], "title": row["title"], "facts": json.loads(row["facts"]), "note": row["note"]}
             with db() as conn:                       # the serial: what the diaries before this one hold
-                past = conn.execute("SELECT kind, title, facts, caption, hook FROM feed_posts WHERE character_id=? AND started_at<? AND id!=? "
+                past = conn.execute("SELECT kind, title, facts, caption, hook, ended_at FROM feed_posts WHERE character_id=? AND started_at<? AND id!=? "
                                     "AND caption IS NOT NULL ORDER BY started_at DESC LIMIT 12", (row["character_id"], row["started_at"], post_id)).fetchall()
-            diaries = [r for r in past if r["kind"] == "diary"]
+            diaries = [r for r in past if r["kind"] == "diary" and r["ended_at"] < row["started_at"]]      # not its own stretch's
             post["threads"] = threads([json.loads(r["facts"]) for r in diaries], post["facts"], row["kind"]) if row["kind"] != "level" else []
             post["recent"] = [{"title": f"{KINDS.get(r['kind'], r['kind'])}・{r['title']}", "caption": r["caption"].replace("\n", " ")[:220]} for r in past[:3]]
-            post["last_hook"] = next((r["hook"] for r in diaries[:1] if r["hook"]), None) if row["kind"] == "diary" else None
+            # the line the last diary ended on is brought up only when this stretch touches what it spoke of
+            f = post["facts"]
+            names = [*f.get("zones", []), *(d["name"] for d in f.get("dungeons", [])), *(n for n, _ in f.get("top_kills", [])),
+                     *(m["name"] for m in f.get("party", []))]
+            last = next((r["hook"] for r in diaries[:1] if r["hook"]), None) if row["kind"] == "diary" else None
+            post["last_hook"] = last if last and any(n and n in last for n in names) else None
+            post["hooks"] = [r["hook"] for r in past[:4] if r["hook"]]
             got = parse(llm(cfg, SYSTEM, brief(post, who, cfg["feed_tone"])), None)
             caption, scene = str(got.get("caption") or "").strip()[:1200], str(got.get("image") or "").strip()[:1500]
             if not caption or not scene:

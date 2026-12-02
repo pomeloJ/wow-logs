@@ -91,7 +91,7 @@ def test_play_is_cut_where_it_stops_and_a_long_stretch_gives_posts_of_its_own():
     assert feed.threads([last], short[0]["facts"]) == ["上一段躺了 1 次，這次一次都沒死", "連續 2 段都泡在濕地"]
     serial = feed.brief({**long[0], "threads": ["連續 3 段都有陣亡"], "last_hook": "下次不躺", "note": "是我自己拉錯怪",
                          "recent": [{"title": "日記・濕地", "caption": "昨天的事"}]}, me)
-    assert all(x in serial for x in ("## 連續劇", "- 連續 3 段都有陣亡", "上一則結尾留的話：「下次不躺」", "之前的貼文（日記・濕地）：昨天的事",
+    assert all(x in serial for x in ("## 連續劇", "- 連續 3 段都有陣亡", "上一則結尾留的話（這次的事正好碰到它講的）：「下次不躺」", "之前的貼文（日記・濕地）：昨天的事",
                                      "## 玩家自己補充（當事人說的真相）\n是我自己拉錯怪"))
     assert "## 連續劇" not in told and "## 玩家自己補充" not in told
     assert [feed.about(n) for n in (7, 13, 25, 42, 60, 137, 192)] == ["7", "十幾", "二十幾", "四十幾", "六十", "一百多", "快兩百"]
@@ -108,7 +108,7 @@ def test_the_server_tells_what_ended_once_and_only_to_the_person(tmp_path):
     def llm(cfg, system, user):
         asked.append(user)
         return json.dumps({"caption": "今晚刷了監獄。" if "玩家自己補充（" not in user else "其實是我拉錯怪。", "tags": ["#監獄", "熊坦"],
-                           "image": "a bear in a prison", "hook": "下次不躺"})
+                           "image": "a bear in a prison", "hook": "下次不在濕地躺"})
 
     def painter(cfg, prompt):
         if fail:
@@ -149,7 +149,8 @@ def test_the_server_tells_what_ended_once_and_only_to_the_person(tmp_path):
     assert web.get(f"/api/v1/feed?limit=5&before={page['next']}", headers=READ).json()["posts"][0]["id"] == posts[1]["id"]
 
     # the serial: a later post is written knowing the ones before it and the line the last diary ended on
-    assert "## 連續劇" not in asked[0] and "之前的貼文（日記・濕地）：今晚刷了監獄。" in asked[-1] and "上一則結尾留的話：「下次不躺」" in asked[-1]
+    assert "## 連續劇" not in asked[0] and "之前的貼文（日記・濕地）：今晚刷了監獄。" in asked[-1] and "正好碰到它講的）：「下次不在濕地躺」" in asked[-1] and "用過的結尾：下次不在濕地躺" in asked[-1]
+    assert "第 2 次進" not in asked[1] and "正好碰到" not in asked[1]          # a dungeon's own post does not count its stretch's diary as a time before
     assert top["threads"] == ["上一段躺了 1 次，這次一次都沒死", "連續 2 段都泡在濕地"] and posts[1]["threads"] == []
 
     # 補一句: the owner says what really happened and the post is written and painted again with it; the
