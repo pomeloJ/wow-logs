@@ -2,6 +2,9 @@
 a browser (render.py does it in Blender).
 
     python dump.py scan URL OUT            every frame's mark (boss fight? staged moment?) into OUT/marks.json
+    python dump.py shots URL OUT 5400,7300 [local]
+                                           the browser's own picture of those frames; local: the replay's scripts
+                                           are this computer's (server/app), not the server's, to try a change
     python dump.py dump URL OUT A B        frames A..B into OUT/frames.jsonl, with the browser's own picture of
                                            each in OUT/ref/ to set beside what is drawn from them
 
@@ -23,6 +26,7 @@ import urllib.request
 import websockets
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+APP = os.path.join(HERE, "..", "..", "server", "app")
 sys.path.insert(0, os.path.dirname(HERE))
 from adventurefilm import core  # noqa: E402
 
@@ -66,15 +70,7 @@ class Tab:
         return got["result"].get("value")
 
 
-FIG_ANCHOR = "  });\n  return G;\n}"
-FIG_HOOK = """  });
-  for (const [k, d] of Object.entries(globalThis.__parts || {})) { const b = new THREE.BufferGeometry();
-    b.setAttribute("position", new THREE.Float32BufferAttribute(d.p, 3)); b.setAttribute("normal", new THREE.Float32BufferAttribute(d.n, 3)); G[k] = b; }
-  return G;
-}"""
-
-
-async def run(mode, url, out, a=0, b=0, parts=None, wanted=()):
+async def run(mode, url, out, a=0, b=0, local=False, wanted=()):
     os.makedirs(os.path.join(out, "ref"), exist_ok=True)
     work = tempfile.mkdtemp(prefix="filmlab-")
     with socket.socket() as s:
@@ -97,26 +93,23 @@ async def run(mode, url, out, a=0, b=0, parts=None, wanted=()):
             hooked = []
 
             async def paused(p):                                  # replay.js on its way to the page: one line more
-                rid = p["requestId"]
-                body = await tab.call("Fetch.getResponseBody", requestId=rid)
-                text = (base64.b64decode(body["body"]) if body["base64Encoded"] else body["body"].encode("utf-8")).decode("utf-8")
-                if ANCHOR in text:
+                rid, name = p["requestId"], p["request"]["url"].split("?")[0].rsplit("/", 1)[-1]
+                if local and os.path.exists(os.path.join(APP, name)):  # this computer's copy, not the server's: for trying a change
+                    text = open(os.path.join(APP, name), encoding="utf-8").read()
+                    hooked.append(name)
+                else:
+                    body = await tab.call("Fetch.getResponseBody", requestId=rid)
+                    text = (base64.b64decode(body["body"]) if body["base64Encoded"] else body["body"].encode("utf-8")).decode("utf-8")
+                if name == "replay.js" and ANCHOR in text:
                     text = text.replace(ANCHOR, ANCHOR + HOOK, 1)
                     hooked.append(1)
-                text = text.replace("\r\n", "\n")
-                if FIG_ANCHOR in text and "function geos()" in text:    # figures.js: parts made elsewhere may be handed to it
-                    text = text.replace(FIG_ANCHOR, FIG_HOOK, 1)
-                    hooked.append("parts")
                 await tab.call("Fetch.fulfillRequest", requestId=rid, responseCode=200,
                                responseHeaders=[{"name": "Content-Type", "value": "text/javascript"}, {"name": "Cache-Control", "value": "no-store"}],
                                body=base64.b64encode(text.encode("utf-8")).decode("ascii"))
 
             tab.on["Fetch.requestPaused"] = paused
             await tab.call("Page.enable")
-            await tab.call("Fetch.enable", patterns=[{"urlPattern": "*/assets/replay.js*", "requestStage": "Response"},
-                                                        {"urlPattern": "*/assets/figures.js*", "requestStage": "Response"}])
-            if parts:
-                await tab.call("Page.addScriptToEvaluateOnNewDocument", source="window.__parts = " + open(parts, encoding="utf-8").read())
+            await tab.call("Fetch.enable", patterns=[{"urlPattern": "*/assets/*.js*", "requestStage": "Response"}])
             await tab.call("Emulation.setDeviceMetricsOverride", width=W, height=H, deviceScaleFactor=1, mobile=False)
             for name in (core.resource("shim.js"), os.path.join(HERE, "stage.js")):
                 await tab.call("Page.addScriptToEvaluateOnNewDocument", source=open(name, encoding="utf-8").read())
@@ -163,8 +156,7 @@ async def run(mode, url, out, a=0, b=0, parts=None, wanted=()):
                 print(f"{frame} frames in {time.time() - t0:.0f}s")
                 return
             if mode == "shots":                                     # the browser's own picture of a few frames, no more
-                if parts and "parts" not in hooked:
-                    raise RuntimeError("figures.js was not found to hand the parts to")
+                print("from this computer:", sorted(x for x in hooked if x != 1), flush=True)
                 for want in sorted(wanted):
                     while frame <= want:
                         await step()
@@ -205,7 +197,7 @@ async def run(mode, url, out, a=0, b=0, parts=None, wanted=()):
 if __name__ == "__main__":
     mode, url, out = sys.argv[1:4]
     a, b = (int(sys.argv[4]), int(sys.argv[5])) if mode == "dump" else (0, 0)
-    if mode == "shots":                                             # python dump.py shots URL OUT 5400,7300 [PARTS.json]
-        asyncio.run(run(mode, url, out, wanted=[int(x) for x in sys.argv[4].split(",")], parts=sys.argv[5] if len(sys.argv) > 5 else None))
+    if mode == "shots":
+        asyncio.run(run(mode, url, out, wanted=[int(x) for x in sys.argv[4].split(",")], local="local" in sys.argv[5:]))
     else:
         asyncio.run(run(mode, url, out, a, b))

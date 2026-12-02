@@ -1,7 +1,7 @@
-"""An experiment: the replay's people stood in a row and photographed, as they are and wearing the parts made
-in Blender (parts.py). The replay's own figures.js is used, with one line more so that parts can be handed to it.
+"""An experiment: the replay's people stood in a row and photographed, without and with the parts made
+in Blender (parts.py). The replay's own figures.js is used as it is.
 
-    python bench.py PARTS.json OUTDIR
+    python bench.py OUTDIR [PARTS.js]         (PARTS.js: server/app/parts.js unless another is named)
 """
 import functools
 import http.server
@@ -16,19 +16,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(os.path.dirname(HERE)))
 from adventurefilm import core  # noqa: E402
 
+BEFORE = "ecc5287"                                             # figures.js as it was before it wore parts
 APP = os.path.join(HERE, "..", "..", "..", "server", "app")
-ANCHOR = "  });\n  return G;\n}"
-HOOK = """  });
-  for (const [k, d] of Object.entries(globalThis.__parts || {})) { const b = new THREE.BufferGeometry();
-    b.setAttribute("position", new THREE.Float32BufferAttribute(d.p, 3)); b.setAttribute("normal", new THREE.Float32BufferAttribute(d.n, 3)); G[k] = b; }
-  return G;
-}"""
 PAGE = """<!doctype html><meta charset="utf-8"><style>html,body{margin:0;background:#11151c}canvas{display:block}</style><canvas id="c"></canvas>
 <script type="module">
 import * as THREE from "./three.module.min.js";
 const q = new URLSearchParams(location.search);
-if (q.get("parts") === "1") globalThis.__parts = await (await fetch("./parts.json")).json();
-const F = await import("./figures.js");
+const F = await import(q.get("parts") === "1" ? "./new/figures.js" : "./old/figures.js");
 const W = 1920, H = 1080, renderer = new THREE.WebGLRenderer({ canvas: document.getElementById("c"), antialias: true });
 renderer.setSize(W, H); renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap; renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.15;
 const scene = new THREE.Scene(); scene.background = new THREE.Color(0x1a2230);
@@ -41,7 +35,11 @@ const CLS = { WARRIOR: 0xC79C6E, PALADIN: 0xF58CBA, HUNTER: 0xABD473, ROGUE: 0xF
 const POSE = [{ walk: 1, phase: 0.9 }, {}, { act: "shoot", f: 0.6 }, { act: "swing", f: 0.3 }, { act: "cast", f: 0.5 }, { walk: 1, phase: 4 }, { act: "cast", f: 0.5 }, {}, { walk: 1, phase: 2.2 }];
 const SKIN = [0xe0b48c, 0xc79a74, 0x8a5a3c, 0xf0c8a8], HAIR = [0x2a2018, 0x6b4a2b, 0xc8a050, 0x8a3018];
 const view = q.get("view") || "row", names = Object.keys(CLS), pick = view === "row" ? names : (q.get("who") || "WARRIOR,MAGE,ROGUE").split(",");
-pick.forEach((cls, k) => {
+const stand = (rig, k, n, pose, gap = 1.9) => { rig.pose({ t: 1, ...pose }); rig.root.position.x = (k - (n - 1) / 2) * gap; rig.root.rotation.y = 0.6; rig.root.traverse(o => { if (o.isMesh) o.receiveShadow = true; }); scene.add(rig.root); };
+if (view === "beasts") [["wolf", 0x6b5034], ["cat", 0x3a3046], ["bear", 0x5a3a24], ["stag", 0x8a6a44], ["seal", 0x6a7a8a], ["spider", 0x4a3a5a]].forEach(([shape, color], k) => stand(F.beast({ color, shape }), k, 6, k % 2 ? { walk: 1, phase: 1 } : {}));
+if (view === "foes") ["豺狼人", "魚人", "骷髏戰士", "迪菲亞盜賊", "暗影法師", "暴風城衛兵"].forEach((name, k) => stand(F.humanoid({ armor: 0x6a2a24, trim: 0x3a1a14, skin: 0xc79a74, hair: 0x1a1410, ...F.foeLook(name, k) }), k, 7, k % 2 ? { act: "swing", f: 0.3 } : {}, 1.5));
+if (view === "foes") stand(F.formRig("moonkin"), 6, 7, {}, 1.5);
+if (view !== "beasts" && view !== "foes") pick.forEach((cls, k) => {
   const col = new THREE.Color(CLS[cls]);
   const rig = F.humanoid({ ...F.heroLook(cls), armor: col.clone(), trim: col.clone().multiplyScalar(0.5), skin: SKIN[k % 4], hair: HAIR[k % 4], cape: view === "row" && k % 3 === 0 ? 0x802020 : null });
   rig.pose({ t: 1, ...(view === "row" ? POSE[k] : {}) });
@@ -51,28 +49,34 @@ pick.forEach((cls, k) => {
 });
 const camera = new THREE.PerspectiveCamera(view === "row" ? 30 : 26, W / H, 0.1, 200);
 if (view === "row") { camera.position.set(0, 3.4, 15); camera.lookAt(0, 1.0, 0); }
+else if (view === "beasts" || view === "foes") { camera.position.set(0, 3.2, 17); camera.lookAt(0, 0.9, 0); }
 else if (view === "far") { camera.fov = 48; camera.updateProjectionMatrix(); camera.position.set(0, 9, 13); camera.lookAt(0, 0.8, 0); }
 else { camera.position.set(0.6, 1.9, 6.2); camera.lookAt(0, 1.12, 0); }
 renderer.render(scene, camera); document.title = "done";
 </script>"""
 
 
-def main(parts, out):
+def main(out, parts):
     os.makedirs(out, exist_ok=True)
     web = tempfile.mkdtemp(prefix="figbench-")
-    src = open(os.path.join(APP, "figures.js"), encoding="utf-8").read().replace("\r\n", "\n")
-    if ANCHOR not in src:
-        raise SystemExit("figures.js: the line the parts are handed in after was not found")
-    open(os.path.join(web, "figures.js"), "w", encoding="utf-8", newline="\n").write(src.replace(ANCHOR, HOOK, 1))
-    shutil.copy(os.path.join(APP, "scenery.js"), web)
+    for kind in ("old", "new"):                                  # old: the same figures.js with no parts to wear
+        os.makedirs(os.path.join(web, kind))
+        for name in ("figures.js", "scenery.js"):
+            shutil.copy(os.path.join(APP, name), os.path.join(web, kind))
+        text = (subprocess.run(["git", "show", BEFORE + ":server/app/figures.js"], capture_output=True, cwd=APP, check=True).stdout.decode("utf-8")
+                .replace('import { lerp, glowTex }', 'const PARTS = {};' + chr(10) + 'import { lerp, glowTex }') if kind == "old"
+                else open(os.path.join(APP, "figures.js"), encoding="utf-8").read()).replace('"./three.module.min.js"', '"../three.module.min.js"')
+        open(os.path.join(web, kind, "figures.js"), "w", encoding="utf-8").write(text)
+        text = open(os.path.join(APP, "scenery.js"), encoding="utf-8").read().replace('"./three.module.min.js"', '"../three.module.min.js"')
+        open(os.path.join(web, kind, "scenery.js"), "w", encoding="utf-8").write(text)
+    shutil.copy(parts, os.path.join(web, "new", "parts.js"))
     shutil.copy(os.path.join(APP, "vendor", "three.module.min.js"), web)
-    shutil.copy(parts, os.path.join(web, "parts.json"))
     open(os.path.join(web, "index.html"), "w", encoding="utf-8").write(PAGE)
     handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=web)
     handler.log_message = lambda *a: None
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    for view in ("row", "near", "far"):
+    for view in ("row", "near", "far", "beasts", "foes"):
         for p in (0, 1):
             shot = os.path.join(out, f"{view}-{'new' if p else 'old'}.png")
             subprocess.run([core.browser(), "--headless=new", "--use-angle=d3d11", "--enable-gpu", "--ignore-gpu-blocklist", "--hide-scrollbars", "--no-first-run",
@@ -83,4 +87,4 @@ def main(parts, out):
 
 
 if __name__ == "__main__":
-    main(os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2]))
+    main(os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2] if len(sys.argv) > 2 else os.path.join(APP, "parts.js")))

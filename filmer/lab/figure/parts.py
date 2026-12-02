@@ -1,7 +1,10 @@
 """An experiment: the parts a person in the replay is put together from (server/app/figures.js, geos()),
 made in Blender instead of out of three.js's balls and tubes, and written out for the replay to wear.
 
-    blender -b --python parts.py -- OUT.json [OUT.blend]
+    blender -b --python parts.py -- OUT.json [OUT.blend] [--js server/app/parts.js] [--from FILE.blend]
+
+--js writes the parts as the replay reads them (server/app/parts.js: for each, its triangles' points as 16-bit
+numbers of a tenth of a millimetre, in base64).
 
 Each part keeps the name, the size and the joint (its own zero point) of the one it stands in for, so the
 replay moves it as it moved the old one. Parts are thought of here as three.js has them (y up, facing +z);
@@ -16,7 +19,8 @@ import bpy
 
 args = sys.argv[sys.argv.index("--") + 1:]
 SRC = args[args.index("--from") + 1] if "--from" in args else None
-rest = [a for k, a in enumerate(args) if a != "--from" and (k == 0 or args[k - 1] != "--from")]
+JS = args[args.index("--js") + 1] if "--js" in args else None
+rest = [a for k, a in enumerate(args) if a not in ("--from", "--js") and (k == 0 or args[k - 1] not in ("--from", "--js"))]
 OUT = rest[0]
 BLEND = rest[1] if len(rest) > 1 else None
 
@@ -96,7 +100,7 @@ PARTS["capTop"] = loft([(0.04, 0.208, 0.21), (0.1, 0.19, 0.195), (0.17, 0.12, 0.
 # ------------------------------------------------------------------ arms
 PARTS["upper"] = loft([(-0.335, 0.05, 0.05), (-0.3, 0.06, 0.064), (-0.11, 0.076, 0.082), (0, 0.08, 0.08), (0.035, 0.05, 0.05)], n=6)
 PARTS["fore"] = loft([(-0.3, 0.046, 0.048), (-0.27, 0.058, 0.06), (-0.1, 0.074, 0.076), (-0.02, 0.066, 0.068), (0.03, 0.048, 0.048)], n=6)
-PARTS["elbow"] = ico(0.082)
+PARTS["elbow"] = loft([(-0.07, 0.04, 0.045), (-0.03, 0.074, 0.08), (0.03, 0.074, 0.08), (0.07, 0.04, 0.045)], n=6, bevel=0.006)
 PARTS["glove"] = loft([(-0.075, 0.05, 0.06), (-0.04, 0.066, 0.078), (0.03, 0.062, 0.07), (0.07, 0.05, 0.052)], n=6, bevel=0.012)
 PARTS["padPlate"] = loft([(-0.055, 0.17, 0.17), (-0.04, 0.184, 0.184), (0.05, 0.17, 0.17), (0.125, 0.11, 0.11), (0.17, 0.035, 0.035)], n=8, bevel=0.008)
 PARTS["padSoft"] = loft([(-0.03, 0.13, 0.13), (0.04, 0.125, 0.125), (0.1, 0.08, 0.08), (0.13, 0.03, 0.03)], n=6, bevel=0.008)
@@ -112,6 +116,97 @@ PARTS["shield"] = mesh([(x, y, -0.02) for x, y in _rim] + [(x * 0.93, y * 0.93, 
                        + [(8, 9, 16), (9, 10, 16), (8, 16, 17, 15), (16, 10, 11, 17), (15, 17, 18, 14), (17, 11, 12, 18), (14, 18, 13), (18, 12, 13)], 0.006)
 PARTS["maceHead"] = ico(0.13)
 PARTS["orb"] = ico(0.095, sub=2)
+
+
+def join(*shapes, bevel=0):
+    pts, faces = [], []
+    for p, f, _ in shapes:
+        faces += [tuple(i + len(pts) for i in face) for face in f]
+        pts += p
+    return pts, faces, bevel
+
+
+def turned(shape, ax, move=(0, 0, 0)):
+    """A shape leant about x (towards +z for a positive angle) and moved."""
+    c, s_ = math.cos(ax), math.sin(ax)
+    return [(x + move[0], y * c - z * s_ + move[1], y * s_ + z * c + move[2]) for x, y, z in shape[0]], shape[1], shape[2]
+
+
+def bow():
+    """A recurved bow in the x-y plane, bent about the hand (as the half ring it stands in for), thick at the grip, and its string."""
+    pts, faces, n = [], [], 13
+    for k in range(n):
+        u = math.pi * k / (n - 1)
+        mid = math.sin(u)
+        R = 0.44 + 0.07 * abs(math.cos(u)) ** 3
+        t, w = 0.01 + 0.016 * mid ** 2, 0.014 + 0.012 * mid ** 2
+        cx, cy = R * math.cos(u), R * math.sin(u)
+        for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+            pts.append((cx + math.cos(u) * t * a, cy + math.sin(u) * t * a, w * b))
+    for k in range(n - 1):
+        for j in range(4):
+            a, b = k * 4 + j, k * 4 + (j + 1) % 4
+            faces.append((a, b, b + 4, a + 4))
+    faces += [(0, 1, 2, 3), tuple(range(n * 4 - 1, n * 4 - 5, -1))]
+    x0 = 0.44 + 0.07
+    string = [(x, y, z) for x in (-x0, x0) for y, z in ((-0.004, -0.004), (0.004, -0.004), (0.004, 0.004), (-0.004, 0.004))]
+    sf = [(0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7), (0, 3, 2, 1), (4, 5, 6, 7)]
+    return join((pts, faces, 0), (string, sf, 0))
+
+
+# a pointed hat with its point fallen back, and its brim; a bow; a tine of an antler, forked
+PARTS["hat"] = loft([(-0.26, 0.205, 0.205), (-0.25, 0.21, 0.21), (-0.17, 0.165, 0.165, -0.004), (-0.15, 0.15, 0.15, -0.006), (0.02, 0.085, 0.085, -0.03),
+                     (0.15, 0.04, 0.04, -0.085), (0.24, 0.012, 0.012, -0.16)], n=8, bevel=0.006)
+PARTS["brim"] = loft([(-0.022, 0.335, 0.335), (-0.008, 0.35, 0.35), (0.004, 0.345, 0.345), (0.016, 0.2, 0.2)], n=10, bevel=0)
+PARTS["bow"] = bow()
+PARTS["tine"] = join(loft([(-0.1, 0.022, 0.022), (0.0, 0.017, 0.017, -0.006), (0.1, 0.005, 0.005, 0.004)], n=5, flat=False, bevel=0),
+                     turned(loft([(0, 0.011, 0.011), (0.085, 0.003, 0.003)], n=4, flat=False, bevel=0), 0.95, (0, -0.02, 0)))
+
+
+def lying(shape):
+    """A shape made standing, laid along z (its top to the front)."""
+    return turned(shape, math.pi / 2)
+
+
+def across(shape, move=(0, 0, 0)):
+    """A shape made standing, laid along x."""
+    return [(y + move[0], x + move[1], z + move[2]) for x, y, z in shape[0]], shape[1], shape[2]
+
+
+# ------------------------------------------------------------------ the rest of what a person wears or carries
+PARTS["horn"] = loft([(-0.13, 0.046, 0.046), (-0.03, 0.036, 0.036), (0.06, 0.022, 0.022, 0.014), (0.13, 0.005, 0.005, 0.045)], n=5, flat=False, bevel=0)
+PARTS["feather"] = side([(0, -0.15), (0.012, -0.05), (0.04, 0.03), (0.03, 0.11), (0, 0.15), (-0.03, 0.11), (-0.04, 0.03), (-0.012, -0.05)], [0.004] * 8, bevel=0)
+PARTS["plume"] = loft([(-0.16, 0.03, 0.03), (-0.05, 0.055, 0.06), (0.06, 0.045, 0.06, -0.03), (0.16, 0.01, 0.02, -0.09)], n=5, bevel=0)
+PARTS["axeHead"] = side([(-0.03, 0.05), (0.06, 0.04), (0.2, 0.14), (0.24, 0), (0.2, -0.14), (0.06, -0.04), (-0.03, -0.05)], [0.02, 0.018, 0.008, 0.002, 0.008, 0.018, 0.02], bevel=0)
+PARTS["staff"] = loft([(-0.8, 0.03, 0.03), (-0.5, 0.034, 0.034, 0.006), (-0.2, 0.031, 0.031, -0.005, 0.005), (0.1, 0.03, 0.03, 0.006, -0.004), (0.4, 0.027, 0.027, -0.004),
+                       (0.7, 0.03, 0.03, 0.003), (0.8, 0.024, 0.024)], n=6, bevel=0.004)
+PARTS["prong"] = loft([(-0.1, 0.016, 0.016), (-0.03, 0.027, 0.027), (0.1, 0.003, 0.003)], n=4, flat=False, bevel=0)
+PARTS["hoodTip"] = loft([(-0.11, 0.09, 0.09), (0, 0.06, 0.06), (0.11, 0.008, 0.008)], n=6, bevel=0)
+PARTS["spike"] = loft([(-0.08, 0.04, 0.04), (0.08, 0.003, 0.003)], n=4, flat=False, bevel=0)
+PARTS["ear"] = loft([(-0.045, 0.035, 0.02), (0.045, 0.004, 0.004)], n=4, flat=False, bevel=0)
+PARTS["xguard"] = across(loft([(-0.155, 0.012, 0.02), (-0.13, 0.027, 0.032), (0, 0.02, 0.036), (0.13, 0.027, 0.032), (0.155, 0.012, 0.02)], n=6, bevel=0), (0, 0.1, 0))
+PARTS["grip"] = loft([(-0.11, 0.026, 0.026), (-0.04, 0.032, 0.032), (0.04, 0.032, 0.032), (0.11, 0.026, 0.026)], n=6, bevel=0)
+PARTS["pommel"] = ico(0.042, y=-0.12)
+PARTS["boss"] = ico(0.08)
+PARTS["strap"] = loft([(-0.24, 0.05, 0.046), (0.24, 0.05, 0.046)], n=4, bevel=0.004)
+PARTS["snoutHead"] = loft([(-0.14, 0.12, 0.13), (-0.04, 0.155, 0.165), (0.08, 0.155, 0.165), (0.14, 0.1, 0.11)], n=8, bevel=0.008)
+PARTS["snout"] = side([(-0.1, -0.065), (0.1, -0.05), (0.1, 0.02), (0.06, 0.055), (-0.1, 0.065)], [0.085, 0.06, 0.06, 0.066, 0.085], bevel=0.006)
+PARTS["fishHead"] = ico(0.24)
+PARTS["fin"] = side([(-0.06, -0.12), (0.06, -0.12), (0, 0.12)], [0.012, 0.012, 0.002], bevel=0)
+PARTS["beak"] = loft([(-0.08, 0.06, 0.045), (0.08, 0.004, 0.004)], n=4, bevel=0)
+# ------------------------------------------------------------------ beasts: made one unit big, and sized by figures.js for each kind
+PARTS["beastTrunk"] = lying(loft([(-0.5, 0.2, 0.22), (-0.42, 0.4, 0.42), (-0.15, 0.46, 0.47), (0.2, 0.5, 0.53, 0.03), (0.42, 0.42, 0.45), (0.5, 0.22, 0.26)], n=8, bevel=0))
+PARTS["beastHump"] = ico(1)
+PARTS["beastHead"] = side([(-0.5, -0.4), (0.5, -0.35), (0.5, 0.15), (0.2, 0.5), (-0.5, 0.5)], [0.5, 0.36, 0.36, 0.46, 0.5], bevel=0)
+PARTS["beastSnout"] = side([(-0.5, -0.5), (0.5, -0.4), (0.5, 0.1), (0.3, 0.4), (-0.5, 0.5)], [0.5, 0.38, 0.38, 0.42, 0.5], bevel=0)
+PARTS["beastEar"] = loft([(-0.08, 0.06, 0.03), (0.08, 0.004, 0.004)], n=4, flat=False, bevel=0)
+PARTS["beastEarRound"] = ico(0.07)
+PARTS["beastLeg"] = loft([(-1, 0.95, 1.15, 0.3), (-0.93, 0.8, 0.85, 0.1), (-0.7, 0.7, 0.75), (-0.35, 1.1, 1.3, -0.12), (0, 0.9, 1.0)], n=6, bevel=0)
+PARTS["beastTail"] = loft([(-0.5, 0.05, 0.05), (-0.1, 0.075, 0.075), (0.3, 0.06, 0.06), (0.5, 0.015, 0.015)], n=5, bevel=0)
+PARTS["spiderBody"] = ico(0.42)
+PARTS["spiderHead"] = ico(0.24)
+PARTS["spiderUp"] = loft([(0, 0.03, 0.03), (0.25, 0.046, 0.046), (0.5, 0.03, 0.03)], n=4, flat=False, bevel=0)
+PARTS["spiderLow"] = loft([(-0.57, 0.005, 0.005), (-0.3, 0.036, 0.036), (0, 0.03, 0.03)], n=4, flat=False, bevel=0)
 
 
 def to_blender(p):
@@ -156,4 +251,16 @@ for o in bpy.context.scene.objects:
             n += [round(t.normal.x, 3), round(t.normal.z, 3), round(-t.normal.y, 3)]
     out[o.name] = {"p": p, "n": n}
 json.dump(out, open(OUT, "w"), separators=(",", ":"))
+if JS:
+    import base64
+    import struct
+    with open(JS, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("// The parts a person in the replay is put together from, made in Blender. Written by filmer/lab/figure/parts.py:\n"
+                 "// not to be changed by hand. For each part its triangles' points (x, y, z; three to a triangle, none shared) as\n"
+                 "// 16-bit numbers of a tenth of a millimetre, low byte first, in base64. Read by figures.js (geos).\n"
+                 "export const PARTS = {\n")
+        for name in sorted(out):
+            raw = struct.pack(f"<{len(out[name]['p'])}h", *(round(v * 1e4) for v in out[name]["p"]))
+            fh.write(f'  {name}: "{base64.b64encode(raw).decode("ascii")}",\n')
+        fh.write("};\n")
 print("PARTS", len(out), "parts,", sum(len(v["p"]) // 9 for v in out.values()), "triangles")

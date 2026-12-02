@@ -2,6 +2,7 @@
 // the forms a shape-shifter takes. Every figure has pose({walk, phase, act, f, down, fall, t}).
 import * as THREE from "./three.module.min.js";
 import { lerp, glowTex } from "./scenery.js";
+import { PARTS } from "./parts.js";
 
 // ---------------------------------------------------------------- jointed figures
 const BEAST = ["狼", "豹", "熊", "豬", "蜘蛛", "蛛", "鷹", "鷲", "蛇", "鱷", "狐", "狗", "鼠", "蠍", "獅", "虎", "蟹", "鳥", "猩", "蝙蝠", "迅猛龍", "山貓", "陸行鳥", "蜥蜴", "龜", "鹿", "牛", "羊", "馬", "駝", "貓", "蝠", "蟲"];
@@ -68,6 +69,13 @@ function geos() {
     prong: new THREE.ConeGeometry(0.025, 0.2, 5), maceHead: new THREE.DodecahedronGeometry(0.13, 0), axeHead: new THREE.BoxGeometry(0.03, 0.22, 0.26).translate(0, 0, 0.1),
     bow: new THREE.TorusGeometry(0.46, 0.022, 5, 22, Math.PI), shield: new THREE.CylinderGeometry(0.32, 0.32, 0.05, 16).rotateX(Math.PI / 2), boss: new THREE.SphereGeometry(0.08, 8, 6),
   });
+  // parts made in Blender (parts.js, written by filmer/lab/figure/parts.py) stand in for the ones above of the same
+  // name: each keeps the size and the joint of the one it replaces, so nothing that moves them need know
+  for (const [name, b64] of Object.entries(PARTS)) {
+    const raw = atob(b64), n = raw.length >> 1, p = new Float32Array(n);
+    for (let i = 0; i < n; i++) { const v = raw.charCodeAt(2 * i) | raw.charCodeAt(2 * i + 1) << 8; p[i] = (v > 32767 ? v - 65536 : v) / 1e4; }
+    G[name] = new THREE.BufferGeometry().setAttribute("position", new THREE.BufferAttribute(p, 3)); G[name].computeVertexNormals();   // facets: no points are shared
+  }
   return G;
 }
 const mat = (c, kind = "cloth") => new THREE.MeshStandardMaterial({ color: c, transparent: true, roughness: kind === "metal" ? 0.32 : kind === "leather" ? 0.7 : 0.88, metalness: kind === "metal" ? 0.7 : 0.04 });
@@ -235,25 +243,24 @@ export function beast(o) {
   const horn = new THREE.MeshStandardMaterial({ color: 0xd8cbb0, roughness: 0.6, transparent: true });
   if (o.ghost) for (const m of [fur, dark]) { m.emissive = new THREE.Color(0x4aa8ff); m.emissiveIntensity = 0.7; }
   const mk = (geo, m, x, y, z, parent = body) => { const n = new THREE.Mesh(geo, m); n.position.set(x, y, z); n.castShadow = true; parent.add(n); return n; };
-  const lh = P.leg + 0.16, [bw, bh, bl] = P.body;
-  const trunk = mk(new THREE.CapsuleGeometry(bh / 2, bl - bh, 4, 10).rotateX(Math.PI / 2), fur, 0, lh + bh * 0.35, 0); trunk.scale.x = bw / bh;
-  if (P.hump) mk(new THREE.SphereGeometry(bh * 0.45, 10, 8), fur, 0, lh + bh * 0.75, bl * 0.18);
+  const lh = P.leg + 0.16, [bw, bh, bl] = P.body, g = geos();      // a beast's parts are one unit big (parts.js), and sized here
+  mk(g.beastTrunk, fur, 0, lh + bh * 0.35, 0).scale.set(bw, bh, bl);
+  if (P.hump) mk(g.beastHump, fur, 0, lh + bh * 0.75, bl * 0.18).scale.setScalar(bh * 0.45);
   const neck = new THREE.Group(); neck.position.set(0, P.neckY, bl / 2 + 0.02); body.add(neck);
   if (P.neckY - (lh + bh * 0.35) > 0.25) { const len = P.neckY - (lh + bh * 0.35); const nk = mk(new THREE.CylinderGeometry(0.08, 0.12, len + 0.1, 8), fur, 0, -len / 2, -0.05, neck); nk.rotation.x = 0.35; }
   const [hw, hh, hl] = P.head, [sw, sh, sl] = P.snout;
-  mk(new THREE.BoxGeometry(hw, hh, hl), fur, 0, 0.04, hl * 0.4, neck);
-  mk(new THREE.BoxGeometry(sw, sh, sl), dark, 0, -0.02, hl * 0.4 + hl / 2 + sl / 2 - 0.02, neck);
+  mk(g.beastHead, fur, 0, 0.04, hl * 0.4, neck).scale.set(hw, hh, hl);
+  mk(g.beastSnout, dark, 0, -0.02, hl * 0.4 + hl / 2 + sl / 2 - 0.02, neck).scale.set(sw, sh, sl);
   for (const s of [-1, 1]) {
     mk(new THREE.SphereGeometry(0.032, 8, 6), eyeM, hw * 0.32 * s, hh * 0.22, hl * 0.4 + hl / 2, neck);
-    if (P.ears === "point") mk(new THREE.ConeGeometry(0.06, 0.16, 4), dark, hw * 0.3 * s, hh / 2 + 0.07, hl * 0.25, neck);
-    else if (P.ears === "round") mk(new THREE.SphereGeometry(0.07, 8, 6), dark, hw * 0.38 * s, hh / 2 + 0.02, hl * 0.2, neck);
-    if (P.antlers) for (let k = 0; k < 3; k++) { const t = mk(new THREE.CylinderGeometry(0.012, 0.025, 0.28, 5), horn, (0.08 + k * 0.06) * s, hh / 2 + 0.12 + k * 0.1, hl * 0.2 - k * 0.04, neck); t.rotation.z = (-0.5 - k * 0.3) * s; t.rotation.x = -0.3; }
+    if (P.ears === "point") mk(g.beastEar, dark, hw * 0.3 * s, hh / 2 + 0.07, hl * 0.25, neck);
+    else if (P.ears === "round") mk(g.beastEarRound, dark, hw * 0.38 * s, hh / 2 + 0.02, hl * 0.2, neck);
+    if (P.antlers) for (let k = 0; k < 3; k++) { const t = mk(g.tine, horn, (0.08 + k * 0.06) * s, hh / 2 + 0.12 + k * 0.1, hl * 0.2 - k * 0.04, neck); t.rotation.z = (-0.5 - k * 0.3) * s; t.rotation.x = -0.3; t.scale.setScalar(1.4); }
   }
-  const legGeo = new THREE.CapsuleGeometry(P.legR, P.leg, 3, 6).translate(0, -(P.leg / 2 + P.legR), 0);
-  const legs = [[-1, 1], [1, 1], [-1, -1], [1, -1]].map(([sx, sz]) => { const l = new THREE.Group(); l.position.set(bw * 0.36 * sx, lh, bl * 0.36 * sz); body.add(l); mk(legGeo, dark, 0, 0, 0, l); return l; });
+  const legs = [[-1, 1], [1, 1], [-1, -1], [1, -1]].map(([sx, sz]) => { const l = new THREE.Group(); l.position.set(bw * 0.36 * sx, lh, bl * 0.36 * sz); body.add(l); mk(g.beastLeg, dark, 0, 0, 0, l).scale.set(P.legR, P.leg + P.legR * 2, P.legR); return l; });
   const tail = new THREE.Group(); tail.position.set(0, lh + bh * 0.5, -bl / 2); body.add(tail);
-  if (P.tail > 0.12) mk(new THREE.CylinderGeometry(0.025, 0.06, P.tail, 6).rotateX(-1.1).translate(0, P.tail * 0.2, -P.tail * 0.45), dark, 0, 0, 0, tail);
-  else mk(new THREE.SphereGeometry(0.07, 6, 5), dark, 0, 0, 0, tail);
+  if (P.tail > 0.12) { const tl = mk(g.beastTail, dark, 0, P.tail * 0.2, -P.tail * 0.45, tail); tl.scale.y = P.tail; tl.rotation.x = -1.1; }
+  else mk(g.beastEarRound, dark, 0, 0, 0, tail);
   const mats = [fur, dark, eyeM, horn];
   if (o.ghost) for (const m of mats) m.opacity = 0.55;
   const S = o.scale || 1; root.scale.setScalar(S);
@@ -276,11 +283,12 @@ function spider(o) {
   const dark = new THREE.MeshStandardMaterial({ color: new THREE.Color(o.color).multiplyScalar(0.45), roughness: 0.6, transparent: true });
   const eyeM = new THREE.MeshBasicMaterial({ color: 0xff3030, transparent: true });
   const mk = (geo, m, x, y, z, parent = body) => { const n = new THREE.Mesh(geo, m); n.position.set(x, y, z); n.castShadow = true; parent.add(n); return n; };
-  mk(new THREE.SphereGeometry(0.42, 12, 10), shell, 0, 0.6, -0.4).scale.set(1, 0.85, 1.15);
+  const g = geos();
+  mk(g.spiderBody, shell, 0, 0.6, -0.4).scale.set(1, 0.85, 1.15);
   const front = new THREE.Group(); front.position.set(0, 0.55, 0.15); body.add(front);
-  mk(new THREE.SphereGeometry(0.24, 10, 8), dark, 0, 0, 0, front);
+  mk(g.spiderHead, dark, 0, 0, 0, front);
   for (const s of [-1, 1]) for (let k = 0; k < 2; k++) mk(new THREE.SphereGeometry(0.035, 6, 5), eyeM, (0.06 + k * 0.06) * s, 0.08 + k * 0.03, 0.21, front);
-  const up = new THREE.CapsuleGeometry(0.035, 0.42, 3, 5).translate(0, 0.25, 0), low = new THREE.CapsuleGeometry(0.03, 0.5, 3, 5).translate(0, -0.28, 0);
+  const up = g.spiderUp, low = g.spiderLow;
   const legs = [];
   for (const s of [-1, 1]) for (let k = 0; k < 4; k++) {
     const hip = new THREE.Group(); hip.position.set(0.18 * s, 0.55, 0.22 - k * 0.15); hip.rotation.y = (-0.6 + k * 0.4) * s; body.add(hip);
