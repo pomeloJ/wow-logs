@@ -1,0 +1,7 @@
+# what the experiments make: frames, films, sound, Blender files
+out/
+*.blend
+*.blend1
+*.mp4
+*.wav
+__pycache__/
