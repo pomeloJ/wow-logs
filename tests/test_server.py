@@ -314,3 +314,14 @@ def test_the_chatgpt_guide_and_its_mcp_address(tmp_path, make_client):
         assert r.status_code == 200 and r.headers["content-type"] == "image/webp" and r.content[:4] == b"RIFF"
     assert web.get("/guide/img/..%2Fmain.py").status_code == 404
     assert web.get("/guide/img/nothing.webp").status_code == 404
+
+
+def test_icons_are_open(client):
+    r = client.get("/favicon.ico")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/x-icon" and r.content[:4] == b"\x00\x00\x01\x00"
+    for path in ("/apple-touch-icon.png", "/icons/icon-192.png", "/icons/icon-32.png"):
+        r = client.get(path)
+        assert r.status_code == 200 and r.content[:8] == b"\x89PNG\r\n\x1a\n", path
+    assert client.get("/icons/../main.py").status_code == 404
+    assert client.get("/icons/nope.png").status_code == 404
+    assert 'href="/favicon.ico"' in client.get("/").text

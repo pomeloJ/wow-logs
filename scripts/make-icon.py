@@ -1,72 +1,75 @@
 #!/usr/bin/env python3
-"""Draw the sync program's icon: a gold compass in a ring on the window header's navy.
+"""Make the icons from scripts/icon-source.jpg: the orange cat, painted as a rounded square.
 
-Writes agent/adventuresync/assets/icon.png and icon-16/32/48.png (the window's icon: Tk cannot
-read the .ico Pillow writes, whose pictures are stored as PNG) and icon.ico (the Windows
-program's, 16 to 256 px, which Windows reads). Drawn at 1024 px and scaled down, so it stays
-sharp small.
+The picture is a JPEG with white corners, so it is cut out with a rounded mask (transparent
+corners). Below 48 px the whole cat turns into an orange blur, so the small sizes show only its
+face (eyes, nose, mouth), which still reads at 16 px.
+
+Writes, for the sync program, agent/adventuresync/assets/icon.png and icon-16/32/48.png (the
+window's icon: Tk cannot read the .ico Pillow writes, whose pictures are stored as PNG) and
+icon.ico (the Windows program's, 16 to 256 px); and, for the web pages, server/app/icons/:
+favicon.ico, icon-32.png, icon-192.png, icon-512.png and apple-touch-icon.png (180 px, square:
+the phone rounds it itself).
 
     python scripts/make-icon.py
 """
-import math
 from pathlib import Path
 
 from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parent.parent
-OUT = ROOT / "agent" / "adventuresync" / "assets"
+SOURCE = Path(__file__).resolve().parent / "icon-source.jpg"
+APP = ROOT / "agent" / "adventuresync" / "assets"
+WEB = ROOT / "server" / "app" / "icons"
 N = 1024
-GOLD, GOLD_DARK, GOLD_DEEP = (240, 196, 92), (196, 144, 48), (150, 104, 28)
+EDGE, RADIUS = 14, 190          # where the painted rounded square lies in the 1024 px picture
+FACE = (230, 250, 830, 850)     # the face, for the small sizes
 
 
-def draw() -> Image.Image:
-    img = Image.new("RGBA", (N, N), (0, 0, 0, 0))
-    # navy rounded square, lighter at the top
-    back = Image.new("RGBA", (N, N))
-    top, bottom = (46, 62, 104), (20, 28, 48)
-    for y in range(N):
-        t = y / (N - 1)
-        back.paste(tuple(round(a + (b - a) * t) for a, b in zip(top, bottom)) + (255,), (0, y, N, y + 1))
-    mask = Image.new("L", (N, N), 0)
-    ImageDraw.Draw(mask).rounded_rectangle((24, 24, N - 24, N - 24), radius=210, fill=255)
-    img.paste(back, (0, 0), mask)
-    d = ImageDraw.Draw(img)
-    c = N / 2
-    # the ring, with tick marks at the four quarters
-    r = 352
-    d.ellipse((c - r, c - r, c + r, c + r), outline=GOLD_DARK, width=38)
-    for k in range(4):
-        a = math.pi / 2 * k + math.pi / 4
-        x, y = math.cos(a), math.sin(a)
-        d.line((c + x * (r - 40), c + y * (r - 40), c + x * (r + 4), c + y * (r + 4)), fill=GOLD_DARK, width=26)
+def rounded(img: Image.Image, inset: int, radius: int) -> Image.Image:
+    """The picture with everything outside a rounded square transparent (drawn 4x, smooth edges)."""
+    s = img.width
+    mask = Image.new("L", (s * 4, s * 4), 0)
+    ImageDraw.Draw(mask).rounded_rectangle((inset * 4, inset * 4, (s - inset) * 4 - 1, (s - inset) * 4 - 1),
+                                           radius=radius * 4, fill=255)
+    out = img.convert("RGBA")
+    out.putalpha(mask.resize((s, s), Image.LANCZOS))
+    return out
 
-    def star(length: float, inner: float, turn: float, light: tuple, dark: tuple) -> None:
-        """A four-pointed star; each point in a light and a dark half, so it looks raised."""
-        for k in range(4):
-            a = turn + math.pi / 2 * k
-            tip = (c + math.cos(a) * length, c + math.sin(a) * length)
-            left = (c + math.cos(a - math.pi / 4) * inner, c + math.sin(a - math.pi / 4) * inner)
-            right = (c + math.cos(a + math.pi / 4) * inner, c + math.sin(a + math.pi / 4) * inner)
-            d.polygon([tip, left, (c, c)], fill=light)
-            d.polygon([tip, right, (c, c)], fill=dark)
 
-    star(250, 62, math.pi / 4, GOLD_DARK, GOLD_DEEP)              # the small diagonal points behind
-    star(318, 84, -math.pi / 2, GOLD, GOLD_DARK)                  # north, east, south, west in front
-    d.ellipse((c - 30, c - 30, c + 30, c + 30), fill=(20, 28, 48))
-    d.ellipse((c - 16, c - 16, c + 16, c + 16), fill=GOLD)
-    return img
+def pictures() -> tuple:
+    src = Image.open(SOURCE).convert("RGB").resize((N, N), Image.LANCZOS)
+    whole = rounded(src, EDGE, RADIUS)
+    face = src.crop(FACE)
+    face = rounded(face, 0, round(face.width * 0.2))
+    # the whole cat on a square filled to the edges (no white corners), for a phone's home screen
+    full = src.crop((EDGE + 30, EDGE + 30, N - EDGE - 30, N - EDGE - 30))
+    return whole, face, full
+
+
+def sized(whole: Image.Image, face: Image.Image, s: int) -> Image.Image:
+    return (face if s < 48 else whole).resize((s, s), Image.LANCZOS)
 
 
 def main() -> None:
-    OUT.mkdir(parents=True, exist_ok=True)
-    big = draw()
-    big.resize((256, 256), Image.LANCZOS).save(OUT / "icon.png")
+    whole, face, full = pictures()
+    APP.mkdir(parents=True, exist_ok=True)
+    WEB.mkdir(parents=True, exist_ok=True)
+    sized(whole, face, 256).save(APP / "icon.png")
     for s in (16, 32, 48):
-        big.resize((s, s), Image.LANCZOS).save(OUT / f"icon-{s}.png")
+        sized(whole, face, s).save(APP / f"icon-{s}.png")
     sizes = [16, 24, 32, 48, 64, 128, 256]
-    frames = [big.resize((s, s), Image.LANCZOS) for s in sizes]
-    frames[-1].save(OUT / "icon.ico", sizes=[(s, s) for s in sizes], append_images=frames[:-1])
-    print("wrote", OUT / "icon.png", "and", OUT / "icon.ico")
+    frames = [sized(whole, face, s) for s in sizes]
+    frames[-1].save(APP / "icon.ico", sizes=[(s, s) for s in sizes], append_images=frames[:-1])
+
+    web = [16, 32, 48]
+    frames = [sized(whole, face, s) for s in web]
+    frames[-1].save(WEB / "favicon.ico", sizes=[(s, s) for s in web], append_images=frames[:-1])
+    sized(whole, face, 32).save(WEB / "icon-32.png")
+    for s in (192, 512):
+        sized(whole, face, s).save(WEB / f"icon-{s}.png")
+    full.resize((180, 180), Image.LANCZOS).save(WEB / "apple-touch-icon.png")
+    print("wrote", APP, "and", WEB)
 
 
 if __name__ == "__main__":

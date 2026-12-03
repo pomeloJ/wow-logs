@@ -579,6 +579,29 @@ def create_app(
         return FileResponse(os.path.join(os.path.dirname(__file__), "dashboard.html"),
                             media_type="text/html", headers={"Cache-Control": "no-cache"})
 
+    # The site's icon (scripts/make-icon.py makes them): open to all, cached for a day.
+    icons = os.path.join(os.path.dirname(__file__), "icons")
+    ICONS = {"favicon.ico": "image/x-icon", "icon-32.png": "image/png", "icon-192.png": "image/png",
+             "icon-512.png": "image/png", "apple-touch-icon.png": "image/png"}
+
+    def icon_file(name: str):
+        if name not in ICONS:
+            raise HTTPException(404, "no such icon")
+        return FileResponse(os.path.join(icons, name), media_type=ICONS[name],
+                            headers={"Cache-Control": "public, max-age=86400"})
+
+    @app.get("/favicon.ico", include_in_schema=False)
+    def favicon():
+        return icon_file("favicon.ico")
+
+    @app.get("/apple-touch-icon.png", include_in_schema=False)
+    def touch_icon():
+        return icon_file("apple-touch-icon.png")
+
+    @app.get("/icons/{name}", include_in_schema=False)
+    def icon(name: str):
+        return icon_file(name)
+
     @app.get("/share/{link}", include_in_schema=False)
     def shared_dashboard(link: str):
         # The same page for a sharing link: it reads the token from the address and keeps it
