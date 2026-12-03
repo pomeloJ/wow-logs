@@ -2,7 +2,17 @@
 // image, sky by the hour, trees, grass, a mine-like dungeon, and jointed figures. Everything is
 // generated here from shapes and canvas textures; nothing is taken from the game.
 import * as THREE from "./three.module.min.js";
+import { PARTS, UNIT } from "./parts.js";
 
+// a part made in Blender (parts.js, written by filmer/lab/figure/parts.py) as a shape, once; null if there is none of that name
+const parts = {};
+export function part(name) {
+  if (parts[name] || !PARTS[name]) return parts[name] || null;
+  const raw = atob(PARTS[name]), n = raw.length >> 1, p = new Float32Array(n), u = (UNIT && UNIT[name]) || 1e4;
+  for (let i = 0; i < n; i++) { const v = raw.charCodeAt(2 * i) | raw.charCodeAt(2 * i + 1) << 8; p[i] = (v > 32767 ? v - 65536 : v) / u; }
+  const g = parts[name] = new THREE.BufferGeometry().setAttribute("position", new THREE.BufferAttribute(p, 3)); g.computeVertexNormals();   // facets: no points are shared
+  return g;
+}
 export const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 export const lerp = (a, b, f) => a + (b - a) * f;
 export function rng(seed) { let s = seed >>> 0 || 1; return () => { s ^= s << 13; s >>>= 0; s ^= s >> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; }; }
@@ -280,14 +290,14 @@ export function scatter(T, opts) {
   const group = new THREE.Group(), r = rng(T.seed ^ 0x5151), { size } = T;
   const cx = opts.cx, cz = opts.cz;
   const kinds = {
-    pine: { trunk: new THREE.CylinderGeometry(0.16, 0.28, 2.0, 6).translate(0, 1, 0), crown: mergeCones() },
-    broad: { trunk: new THREE.CylinderGeometry(0.18, 0.3, 2.2, 6).translate(0, 1.1, 0), crown: new THREE.IcosahedronGeometry(1.5, 0).translate(0, 3.2, 0) },
-    bush: { trunk: null, crown: new THREE.DodecahedronGeometry(0.8, 0).translate(0, 0.5, 0) },
-    palm: { trunk: new THREE.CylinderGeometry(0.1, 0.17, 4.2, 6).translate(0, 2.1, 0), crown: mergeGeos(Array.from({ length: 7 }, (_, k) => new THREE.ConeGeometry(0.34, 2.3, 4).scale(1, 1, 0.25).rotateX(1.95).translate(0, 4.05, 0.95).rotateY(k / 7 * Math.PI * 2))) },
-    dead: { trunk: new THREE.CylinderGeometry(0.1, 0.24, 2.6, 5).translate(0, 1.3, 0), crown: mergeGeos([[0.9, 0.7, 0], [-0.8, 1.0, 2.1], [0.6, 1.3, 4.2]].map(([t, l, a]) => new THREE.CylinderGeometry(0.03, 0.08, 1.5 * l, 4).translate(0, 0.75 * l, 0).rotateZ(t).rotateY(a).translate(0, 1.9, 0))), bare: true },
-    cactus: { trunk: null, crown: mergeGeos([new THREE.CapsuleGeometry(0.22, 1.5, 3, 7).translate(0, 0.95, 0), new THREE.CapsuleGeometry(0.13, 0.5, 3, 6).translate(0.45, 1.25, 0), new THREE.CapsuleGeometry(0.13, 0.3, 3, 6).rotateZ(Math.PI / 2).translate(0.25, 0.95, 0),
+    pine: { trunk: part("treePineTrunk") || new THREE.CylinderGeometry(0.16, 0.28, 2.0, 6).translate(0, 1, 0), crown: part("treePine") || mergeCones() },
+    broad: { trunk: part("treeBroadTrunk") || new THREE.CylinderGeometry(0.18, 0.3, 2.2, 6).translate(0, 1.1, 0), crown: part("treeBroad") || new THREE.IcosahedronGeometry(1.5, 0).translate(0, 3.2, 0) },
+    bush: { trunk: null, crown: part("treeBush") || new THREE.DodecahedronGeometry(0.8, 0).translate(0, 0.5, 0) },
+    palm: { trunk: part("treePalmTrunk") || new THREE.CylinderGeometry(0.1, 0.17, 4.2, 6).translate(0, 2.1, 0), crown: part("treePalm") || mergeGeos(Array.from({ length: 7 }, (_, k) => new THREE.ConeGeometry(0.34, 2.3, 4).scale(1, 1, 0.25).rotateX(1.95).translate(0, 4.05, 0.95).rotateY(k / 7 * Math.PI * 2))) },
+    dead: { trunk: part("treeDeadTrunk") || new THREE.CylinderGeometry(0.1, 0.24, 2.6, 5).translate(0, 1.3, 0), crown: part("treeDead") || mergeGeos([[0.9, 0.7, 0], [-0.8, 1.0, 2.1], [0.6, 1.3, 4.2]].map(([t, l, a]) => new THREE.CylinderGeometry(0.03, 0.08, 1.5 * l, 4).translate(0, 0.75 * l, 0).rotateZ(t).rotateY(a).translate(0, 1.9, 0))), bare: true },
+    cactus: { trunk: null, crown: part("treeCactus") || mergeGeos([new THREE.CapsuleGeometry(0.22, 1.5, 3, 7).translate(0, 0.95, 0), new THREE.CapsuleGeometry(0.13, 0.5, 3, 6).translate(0.45, 1.25, 0), new THREE.CapsuleGeometry(0.13, 0.3, 3, 6).rotateZ(Math.PI / 2).translate(0.25, 0.95, 0),
       new THREE.CapsuleGeometry(0.12, 0.4, 3, 6).translate(-0.42, 1.0, 0), new THREE.CapsuleGeometry(0.12, 0.25, 3, 6).rotateZ(Math.PI / 2).translate(-0.24, 0.78, 0)]) },
-    giant: { trunk: new THREE.CylinderGeometry(0.34, 0.6, 5.5, 7).translate(0, 2.75, 0), crown: mergeGeos([new THREE.IcosahedronGeometry(2.6, 0).scale(1, 0.55, 1).translate(0, 6.2, 0), new THREE.IcosahedronGeometry(1.7, 0).scale(1, 0.6, 1).translate(1.4, 5.0, 0.6), new THREE.IcosahedronGeometry(1.5, 0).scale(1, 0.6, 1).translate(-1.3, 5.3, -0.7)]) },
+    giant: { trunk: part("treeGiantTrunk") || new THREE.CylinderGeometry(0.34, 0.6, 5.5, 7).translate(0, 2.75, 0), crown: part("treeGiant") || mergeGeos([new THREE.IcosahedronGeometry(2.6, 0).scale(1, 0.55, 1).translate(0, 6.2, 0), new THREE.IcosahedronGeometry(1.7, 0).scale(1, 0.6, 1).translate(1.4, 5.0, 0.6), new THREE.IcosahedronGeometry(1.5, 0).scale(1, 0.6, 1).translate(-1.3, 5.3, -0.7)]) },
   };
   const bio = opts.biome || {}, weights = bio.trees ? Object.entries(bio.trees) : null, wsum = weights ? weights.reduce((n, w) => n + w[1], 0) : 0;
   const byBiome = () => { let v = r() * wsum; for (const [k, w] of weights) if ((v -= w) <= 0) return k; return weights[0][0]; };
@@ -306,7 +316,7 @@ export function scatter(T, opts) {
     picks[kind].push([x, T.height(x, z), z, 0.7 + r() * 0.8, r() * 6, b]);
   }
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), c = new THREE.Color();
-  const barkMat = new THREE.MeshStandardMaterial({ color: 0x5a3d26, roughness: 1 });
+  const barkMat = new THREE.MeshStandardMaterial({ color: 0x5a3d26, roughness: 1, flatShading: true });
   const leafMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85, flatShading: true });
   for (const [kind, list] of Object.entries(picks)) {
     if (!list.length) continue;
@@ -359,6 +369,21 @@ export function sights(T, opts, biome) {
   const cloth = new THREE.MeshStandardMaterial({ color: 0xb89a6a, roughness: 1, flatShading: true }), bone = new THREE.MeshStandardMaterial({ color: 0xe0d8c0, roughness: 0.8 });
   const dark = new THREE.MeshStandardMaterial({ color: 0x2b2b2b, roughness: 0.6, metalness: 0.5 }), gt = glowTex();
   const mk = (g, geo, m, x, y, z) => { const n = new THREE.Mesh(geo, m); n.position.set(x, y, z); n.castShadow = true; n.receiveShadow = true; g.add(n); return n; };
+  const glass = new THREE.MeshStandardMaterial({ color: 0x2a2018, roughness: 0.4 });          // a window's dark
+  // a gabled roof w long and d deep, rising h to the ridge, as two shapes: the slopes (a thin plate, a face above and below)
+  // and the two triangles of wall under its ends (wall wide); both from the eaves up
+  const gable = (w, d, h, wall) => {
+    const x = w / 2, z = d / 2, t = 0.09, v = [];
+    const quad = (a, b, c, e) => v.push(...a, ...b, ...c, ...a, ...c, ...e);
+    quad([-x, 0, z], [x, 0, z], [x, h, 0], [-x, h, 0]); quad([-x, -t, z], [-x, h - t, 0], [x, h - t, 0], [x, -t, z]);             // the front slope, above and below
+    quad([-x, -t, z], [-x, 0, z], [-x, h, 0], [-x, h - t, 0]); quad([x, -t, z], [x, h - t, 0], [x, h, 0], [x, 0, z]); quad([-x, -t, z], [x, -t, z], [x, 0, z], [-x, 0, z]);
+    for (let i = 0, n = v.length; i < n; i += 9) v.push(v[i], v[i + 1], -v[i + 2], v[i + 6], v[i + 7], -v[i + 8], v[i + 3], v[i + 4], -v[i + 5]);   // the back: mirrored, turned about
+    const rf = new THREE.BufferGeometry(); rf.setAttribute("position", new THREE.Float32BufferAttribute(v, 3)); rf.computeVertexNormals();
+    const wx = wall / 2, zz = z - 0.35, hh = h * (zz / z), u = [];
+    for (const s of [1, -1]) u.push(s * wx, 0, s * zz, s * wx, 0, -s * zz, s * wx, hh, 0);
+    const gb = new THREE.BufferGeometry(); gb.setAttribute("position", new THREE.Float32BufferAttribute(u, 3)); gb.computeVertexNormals();
+    return [rf, gb];
+  };
   const flame = (g, x, y, z, color, size, power) => {
     const f = new THREE.Sprite(new THREE.SpriteMaterial({ map: gt, color, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false }));
     f.position.set(x, y, z); f.scale.setScalar(size); f.userData.ph = r() * 6; g.add(f); flames.push(f);
@@ -367,19 +392,47 @@ export function sights(T, opts, biome) {
   const make = {
     camp(g) { mk(g, new THREE.ConeGeometry(1.7, 2.3, 4), cloth, -1.6, 1.15, 0.4).rotation.y = 0.6; for (let k = 0; k < 3; k++) mk(g, new THREE.CylinderGeometry(0.07, 0.07, 0.9, 5), wood, 1.5, 0.12, 0).rotation.set(Math.PI / 2, 0, k * 2.1); flame(g, 1.5, 0.55, 0, 0xff9a40, 1.5, 16); mk(g, new THREE.BoxGeometry(0.6, 0.5, 0.6), wood, 0.2, 0.25, -1.4); },
     stones(g) { const n = 5 + Math.floor(r() * 3); for (let k = 0; k < n; k++) { const a = k / n * Math.PI * 2, h = 1.6 + r() * 1.6; mk(g, new THREE.BoxGeometry(0.7, h, 0.45), stone, Math.cos(a) * 3, h / 2 - 0.2, Math.sin(a) * 3).rotation.set((r() - 0.5) * 0.25, -a, (r() - 0.5) * 0.2); } },
-    ruin(g) { mk(g, new THREE.BoxGeometry(5, 0.3, 4), stone, 0, 0.05, 0); for (let k = 0; k < 5; k++) { const h = 1 + r() * 3.2; mk(g, new THREE.CylinderGeometry(0.32, 0.38, h, 8), stone, (k % 3 - 1) * 2, h / 2, k < 3 ? -1.5 : 1.5); } mk(g, new THREE.CylinderGeometry(0.32, 0.32, 2.6, 8), stone, 0.6, 0.4, 2.6).rotation.set(Math.PI / 2, 0, 0.5); },
-    house(g) { const w = 3.4 + r() * 1.4, d = 3 + r() * 1.2, m = Math.max(w, d); mk(g, new THREE.BoxGeometry(w, 2.4, d), wall, 0, 1.2, 0); const rf = mk(g, new THREE.ConeGeometry(m * 0.82, 1.8, 4), roof, 0, 3.3, 0); rf.rotation.y = Math.PI / 4; rf.scale.set(w / m, 1, d / m); mk(g, new THREE.BoxGeometry(0.8, 1.5, 0.08), wood, 0, 0.75, d / 2 + 0.02); mk(g, new THREE.BoxGeometry(0.4, 1, 0.4), stone, w * 0.25, 3.5, 0); },
+    ruin(g) {                                                       // a broken floor, stumps of columns, a wall worn down unevenly, a fallen drum, rubble
+      const q = rng((Math.round(g.position.x * 97) * 73856093 ^ Math.round(g.position.z * 89) * 19349663) >>> 0);   // its own draws, so the sights after it stand where they stood
+      mk(g, new THREE.BoxGeometry(5, 0.3, 4), stone, 0, 0.05, 0);
+      for (let k = 0; k < 5; k++) { const h = 1 + r() * 3.2, x = (k % 3 - 1) * 2, z = k < 3 ? -1.5 : 1.5; mk(g, new THREE.CylinderGeometry(0.32, 0.38, h, 8), stone, x, h / 2, z); mk(g, new THREE.BoxGeometry(0.95, 0.25, 0.95), stone, x, 0.12, z); if (h > 3) mk(g, new THREE.BoxGeometry(0.9, 0.25, 0.9), stone, x, h + 0.1, z); }
+      for (let k = 0; k < 6; k++) { const h = 0.5 + q() * 2.2 * (1 - Math.abs(k - 2) / 4); mk(g, new THREE.BoxGeometry(0.82, h, 0.5), stone, -2.85, h / 2, -1.9 + k * 0.78); }
+      mk(g, new THREE.CylinderGeometry(0.32, 0.32, 2.6, 8), stone, 0.6, 0.4, 2.6).rotation.set(Math.PI / 2, 0, 0.5);
+      for (let k = 0; k < 5; k++) { const sz = 0.2 + q() * 0.3; mk(g, new THREE.DodecahedronGeometry(sz, 0), stone, (q() - 0.5) * 5, sz * 0.5, (q() - 0.5) * 4).rotation.set(q() * 3, q() * 3, 0); }
+    },
+    house(g) {                                                      // timber-framed, on a stone footing, under a gabled roof that overhangs
+      const w = 3.4 + r() * 1.4, d = 3 + r() * 1.2, H = 2.3, y0 = 0.35;
+      mk(g, new THREE.BoxGeometry(w + 0.24, y0, d + 0.24), stone, 0, y0 / 2, 0); mk(g, new THREE.BoxGeometry(w, H, d), wall, 0, y0 + H / 2, 0);
+      for (const [x, z] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) mk(g, new THREE.BoxGeometry(0.2, H, 0.2), wood, x * (w / 2 - 0.02), y0 + H / 2, z * (d / 2 - 0.02));
+      for (const y of [y0 + 0.08, y0 + H * 0.55, y0 + H - 0.08]) { mk(g, new THREE.BoxGeometry(w + 0.04, 0.14, 0.06), wood, 0, y, d / 2 + 0.02); mk(g, new THREE.BoxGeometry(w + 0.04, 0.14, 0.06), wood, 0, y, -d / 2 - 0.02); }
+      const [rf, gb] = gable(d + 0.6, w + 0.7, w * 0.5, d); mk(g, rf, roof, 0, y0 + H - 0.05, 0).rotation.y = Math.PI / 2; mk(g, gb, wall, 0, y0 + H - 0.05, 0).rotation.y = Math.PI / 2;   // the gable end to the road
+      mk(g, new THREE.BoxGeometry(0.85, 1.55, 0.1), wood, 0, y0 + 0.78, d / 2 + 0.04);
+      for (const x of [-1, 1]) { mk(g, new THREE.BoxGeometry(0.55, 0.55, 0.06), glass, x * w * 0.3, y0 + 1.45, d / 2 + 0.03); mk(g, new THREE.BoxGeometry(0.06, 0.55, 0.55), glass, x * (w / 2 + 0.03), y0 + 1.45, 0); }
+      mk(g, new THREE.BoxGeometry(0.4, 0.4, 0.06), glass, 0, y0 + H + w * 0.2, d / 2 + 0.03);   // a small window up in the gable
+      mk(g, new THREE.BoxGeometry(0.45, 1.6, 0.45), stone, w * 0.22, y0 + H + w * 0.3, -d * 0.25);
+    },
     lamp(g) { mk(g, new THREE.CylinderGeometry(0.06, 0.09, 3, 6), dark, 0, 1.5, 0); mk(g, new THREE.BoxGeometry(0.28, 0.34, 0.28), dark, 0, 3.1, 0); flame(g, 0, 3.1, 0, 0xffc060, 1.0, 14); },
     lantern(g) { mk(g, new THREE.CylinderGeometry(0.07, 0.12, 2.6, 6), stone, 0, 1.3, 0); flame(g, 0, 2.9, 0, 0x8ac8ff, 1.2, 14); },
     brazier(g) { mk(g, new THREE.CylinderGeometry(0.2, 0.35, 1.2, 6), dark, 0, 0.6, 0); mk(g, new THREE.CylinderGeometry(0.8, 0.4, 0.5, 10), dark, 0, 1.4, 0); flame(g, 0, 2.2, 0, 0xff7a2a, 2.4, 22); },
     column(g) { const h = 9 + r() * 5; mk(g, new THREE.CylinderGeometry(0.9, 1.1, h, 10), stone, 0, h / 2, 0); mk(g, new THREE.BoxGeometry(2.6, 0.6, 2.6), stone, 0, 0.3, 0); mk(g, new THREE.BoxGeometry(2.4, 0.5, 2.4), stone, 0, h, 0); },
-    well(g) { mk(g, new THREE.CylinderGeometry(1, 1, 0.8, 12), stone, 0, 0.4, 0); for (const x of [-0.9, 0.9]) mk(g, new THREE.BoxGeometry(0.14, 2, 0.14), wood, x, 1, 0); mk(g, new THREE.ConeGeometry(1.4, 0.8, 4), roof, 0, 2.3, 0).rotation.y = Math.PI / 4; },
+    well(g) {                                                       // a stone ring under a little gabled roof, a winch and its bucket
+      mk(g, new THREE.CylinderGeometry(1, 1.05, 0.8, 10), stone, 0, 0.4, 0); mk(g, new THREE.CylinderGeometry(1.08, 1.08, 0.14, 10), stone, 0, 0.82, 0);
+      for (const x of [-0.9, 0.9]) mk(g, new THREE.BoxGeometry(0.14, 2, 0.14), wood, x, 1, 0);
+      const [rf, gb] = gable(2.2, 1.9, 0.75, 1.9); mk(g, rf, roof, 0, 1.95, 0); mk(g, gb, wood, 0, 1.95, 0);
+      mk(g, new THREE.CylinderGeometry(0.07, 0.07, 1.8, 6), wood, 0, 1.6, 0).rotation.z = Math.PI / 2; mk(g, new THREE.CylinderGeometry(0.16, 0.13, 0.26, 7), wood, 0.2, 1.05, 0);
+    },
     moonwell(g) { mk(g, new THREE.TorusGeometry(1.8, 0.3, 6, 18), stone, 0, 0.2, 0).rotation.x = Math.PI / 2; const w = mk(g, new THREE.CircleGeometry(1.7, 20), new THREE.MeshBasicMaterial({ color: 0x9ad8ff, transparent: true, opacity: 0.85 }), 0, 0.3, 0); w.rotation.x = -Math.PI / 2; w.castShadow = false; flame(g, 0, 0.9, 0, 0x8ac8ff, 3, 18); },
     bones(g) { for (let k = 0; k < 5; k++) mk(g, new THREE.TorusGeometry(1.5 - k * 0.12, 0.09, 5, 12, Math.PI), bone, 0, 0, -2 + k); mk(g, new THREE.SphereGeometry(0.55, 8, 6), bone, 0, 0.4, 3.3).scale.set(1, 0.8, 1.4); },
     totem(g) { let y = 0; for (let k = 0; k < 4; k++) { const h = 0.9 - k * 0.1; mk(g, new THREE.BoxGeometry(0.8 - k * 0.1, h, 0.8 - k * 0.1), k % 2 ? roof : wood, 0, y + h / 2, 0); y += h; } mk(g, new THREE.BoxGeometry(2.4, 0.3, 0.12), wood, 0, y - 0.6, 0); },
     tomb(g) { const n = 4 + Math.floor(r() * 4); for (let k = 0; k < n; k++) mk(g, new THREE.BoxGeometry(0.6, 0.9 + r() * 0.5, 0.16), stone, (k % 3 - 1) * 1.5 + (r() - 0.5) * 0.4, 0.4, Math.floor(k / 3) * 1.8 - 1).rotation.z = (r() - 0.5) * 0.3; },
     obelisk(g) { mk(g, new THREE.CylinderGeometry(0.3, 0.7, 6, 4), stone, 0, 3, 0); mk(g, new THREE.ConeGeometry(0.42, 0.8, 4), stone, 0, 6.4, 0); flame(g, 0, 7, 0, 0x6ae0ff, 1.4, 0); },
-    tower(g) { mk(g, new THREE.CylinderGeometry(1.5, 1.8, 7, 10), stone, 0, 3.5, 0); mk(g, new THREE.ConeGeometry(2.1, 2.4, 10), roof, 0, 8.2, 0); },
+    tower(g) {                                                      // a round stone tower on a plinth, slit windows, a corbelled rim and a tall roof
+      mk(g, new THREE.CylinderGeometry(2.05, 2.25, 0.7, 8), stone, 0, 0.35, 0); mk(g, new THREE.CylinderGeometry(1.5, 1.75, 7, 8), stone, 0, 4.2, 0);
+      mk(g, new THREE.CylinderGeometry(1.8, 1.55, 0.45, 8), stone, 0, 7.85, 0);
+      for (let k = 0; k < 4; k++) { const a = k * Math.PI / 2 + 0.4, y = 2.6 + (k % 2) * 2.2; mk(g, new THREE.BoxGeometry(0.22, 0.85, 0.1), glass, Math.sin(a) * 1.62, y, Math.cos(a) * 1.62).rotation.y = a; }
+      mk(g, new THREE.ConeGeometry(2.15, 3.2, 8), roof, 0, 9.65, 0); mk(g, new THREE.ConeGeometry(0.12, 0.8, 4), dark, 0, 11.6, 0);
+      mk(g, new THREE.BoxGeometry(0.9, 1.6, 0.12), wood, 0, 1.5, 1.72);
+    },
     sign(g) { mk(g, new THREE.CylinderGeometry(0.06, 0.08, 2.2, 5), wood, 0, 1.1, 0); mk(g, new THREE.BoxGeometry(1.1, 0.3, 0.06), wood, 0.35, 1.9, 0).rotation.y = 0.2; mk(g, new THREE.BoxGeometry(0.9, 0.26, 0.06), wood, -0.3, 1.5, 0).rotation.y = -0.4; },
   };
   const every = 46 / (biome.dense || 1), n = clamp(Math.round(len / every), 3, 26);

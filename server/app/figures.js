@@ -1,7 +1,7 @@
 // Jointed figures for the replay: people (dressed by class or by name), beasts, spiders, oozes and
 // the forms a shape-shifter takes. Every figure has pose({walk, phase, act, f, down, fall, t}).
 import * as THREE from "./three.module.min.js";
-import { lerp, glowTex } from "./scenery.js";
+import { lerp, glowTex, part } from "./scenery.js";
 import { PARTS } from "./parts.js";
 
 // ---------------------------------------------------------------- jointed figures
@@ -71,11 +71,7 @@ function geos() {
   });
   // parts made in Blender (parts.js, written by filmer/lab/figure/parts.py) stand in for the ones above of the same
   // name: each keeps the size and the joint of the one it replaces, so nothing that moves them need know
-  for (const [name, b64] of Object.entries(PARTS)) {
-    const raw = atob(b64), n = raw.length >> 1, p = new Float32Array(n);
-    for (let i = 0; i < n; i++) { const v = raw.charCodeAt(2 * i) | raw.charCodeAt(2 * i + 1) << 8; p[i] = (v > 32767 ? v - 65536 : v) / 1e4; }
-    G[name] = new THREE.BufferGeometry().setAttribute("position", new THREE.BufferAttribute(p, 3)); G[name].computeVertexNormals();   // facets: no points are shared
-  }
+  for (const name of Object.keys(PARTS)) G[name] = part(name);
   return G;
 }
 const mat = (c, kind = "cloth") => new THREE.MeshStandardMaterial({ color: c, transparent: true, roughness: kind === "metal" ? 0.32 : kind === "leather" ? 0.7 : 0.88, metalness: kind === "metal" ? 0.7 : 0.04 });

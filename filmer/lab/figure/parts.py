@@ -294,6 +294,125 @@ PARTS["spiderUp"] = loft([(0, 0.03, 0.03), (0.25, 0.046, 0.046), (0.5, 0.03, 0.0
 PARTS["spiderLow"] = loft([(-0.57, 0.005, 0.005), (-0.3, 0.036, 0.036), (0, 0.03, 0.03)], n=4, flat=False, bevel=0)
 
 
+
+# ------------------------------------------------------------------ trees (scenery.js, scatter): metres, standing on y 0
+import random
+
+
+def lump(r, at=(0, 0, 0), sq=(1, 1, 1), seed=1, rough=0.14):
+    """An icosahedron with its points pushed in and out a little: a clump of leaves, a stone."""
+    rr = random.Random(seed)
+    pts, faces, _ = ico(1)
+    out = []
+    for x, y, z in pts:
+        k = r * (1 + (rr.random() - 0.5) * 2 * rough)
+        out.append((at[0] + x * k * sq[0], at[1] + y * k * sq[1], at[2] + z * k * sq[2]))
+    return out, faces, 0
+
+
+def bough(a, b, r0, r1, n=5):
+    """A limb from a to b, r0 thick at a and r1 at b."""
+    dx, dy, dz = (b[i] - a[i] for i in range(3))
+    L = math.sqrt(dx * dx + dy * dy + dz * dz)
+    pts, faces, _ = loft([(0, r0, r0), (L, r1, r1)], n=n, flat=False, bevel=0)
+    ux, uy, uz = dx / L, dy / L, dz / L                        # turn +y onto the limb
+    ax, az = uz, -ux                                           # about the axis y x u
+    s_ = math.sqrt(ax * ax + az * az)
+    ang = math.acos(max(-1, min(1, uy)))
+    if s_ < 1e-6:
+        rot = lambda v: v if uy > 0 else (v[0], -v[1], -v[2])
+    else:
+        ax, az = ax / s_, az / s_
+        c, sn = math.cos(ang), math.sin(ang)
+        def rot(v):                                            # Rodrigues, about (ax, 0, az)
+            x, y, z = v
+            d = ax * x + az * z
+            cx, cy, cz = -az * y, az * x - ax * z, ax * y      # axis x v, the axis being (ax, 0, az)
+            return (x * c + cx * sn + ax * d * (1 - c), y * c + cy * sn, z * c + cz * sn + az * d * (1 - c))
+    return [tuple(q + o for q, o in zip(rot(v), a)) for v in pts], faces, 0
+
+
+def tiers(spec, n=8, droop=0.22, seed=3):
+    """A fir's crown: cones one above another, the rim of each cut in points that hang down."""
+    rr, shapes = random.Random(seed), []
+    for i, (R, y0, y1) in enumerate(spec):
+        ph = rr.random() * math.tau
+        rim = []
+        for k in range(n):
+            a = ph + math.tau * k / n
+            out = R * (1.1 if k % 2 else 0.86)
+            rim.append((out * math.sin(a), y0 - (droop if k % 2 else 0), out * math.cos(a)))
+        pts = rim + [(0, y1, 0), (0, y0 + (y1 - y0) * 0.25, 0)]
+        top, under = n, n + 1
+        faces = [(k, (k + 1) % n, top) for k in range(n)] + [((k + 1) % n, k, under) for k in range(n)]
+        shapes.append((pts, faces, 0))
+    return join(*shapes)
+
+
+def trunk(h, r0, r1, flare=1.5, n=6, lean=0.0):
+    return loft([(0, r0 * flare, r0 * flare), (0.25, r0, r0), (h * 0.5, (r0 + r1) / 2, (r0 + r1) / 2, 0, lean * 0.4), (h, r1, r1, 0, lean)], n=n, flat=False, bevel=0)
+
+
+PARTS["treePineTrunk"] = trunk(4.2, 0.24, 0.07)
+PARTS["treePine"] = tiers([(1.5, 1.35, 3.1), (1.2, 2.2, 3.9), (0.9, 3.05, 4.6), (0.55, 3.9, 5.35)])
+PARTS["treeBroadTrunk"] = join(trunk(2.9, 0.26, 0.14), bough((0, 2.0, 0), (0.75, 2.95, 0.3), 0.11, 0.05), bough((0, 2.3, 0), (-0.65, 3.1, -0.35), 0.1, 0.05))
+PARTS["treeBroad"] = join(lump(1.2, (0, 3.35, 0), (1, 0.85, 1), 11), lump(0.9, (0.85, 2.95, 0.35), (1, 0.8, 1), 12), lump(0.92, (-0.75, 3.05, -0.4), (1, 0.8, 1), 13),
+                          lump(0.82, (0.1, 4.0, -0.15), (1, 0.8, 1), 14), lump(0.7, (-0.2, 2.9, 0.75), (1, 0.8, 1), 15))
+PARTS["treeBush"] = join(lump(0.62, (0, 0.5, 0), (1, 0.8, 1), 21), lump(0.48, (0.5, 0.38, 0.2), (1, 0.8, 1), 22), lump(0.44, (-0.42, 0.36, -0.25), (1, 0.8, 1), 23))
+PARTS["treeGiantTrunk"] = join(trunk(5.8, 0.55, 0.3, flare=1.6, n=7), bough((0, 4.2, 0), (1.5, 5.1, 0.6), 0.22, 0.1), bough((0, 4.6, 0), (-1.4, 5.4, -0.7), 0.2, 0.1),
+                               bough((0, 3.6, 0), (0.3, 4.6, -1.3), 0.18, 0.08))
+PARTS["treeGiant"] = join(lump(2.4, (0, 6.3, 0), (1, 0.55, 1), 31), lump(1.7, (1.5, 5.2, 0.6), (1, 0.6, 1), 32), lump(1.5, (-1.4, 5.5, -0.7), (1, 0.6, 1), 33),
+                          lump(1.3, (0.3, 5.0, -1.4), (1, 0.6, 1), 34), lump(1.4, (-0.4, 7.0, 0.5), (1, 0.55, 1), 35))
+PARTS["treeDeadTrunk"] = trunk(2.6, 0.22, 0.08, n=5, lean=0.15)
+PARTS["treeDead"] = join(bough((0.03, 1.7, 0), (0.85, 2.7, 0.2), 0.09, 0.03, 4), bough((0.6, 2.45, 0.14), (0.95, 3.2, -0.2), 0.04, 0.015, 4),
+                         bough((0.05, 2.0, 0), (-0.75, 2.9, -0.3), 0.08, 0.025, 4), bough((-0.5, 2.6, -0.2), (-0.9, 3.4, 0.1), 0.035, 0.012, 4),
+                         bough((0.1, 2.5, 0), (0.25, 3.6, 0.6), 0.07, 0.02, 4), bough((0.12, 2.3, 0), (-0.2, 2.9, 0.9), 0.05, 0.015, 4))
+
+
+def palm():
+    """Fronds: each a spine arching out and down, with leaflets cut in a zigzag, a thin plate with a face above and below."""
+    shapes = []
+    for f in range(7):
+        a0 = math.tau * f / 7 + 0.3 * (f % 2)
+        ca, sa = math.cos(a0), math.sin(a0)
+        spine = []
+        for k in range(7):
+            t = k / 6
+            spine.append((2.3 * t, 4.15 + 0.55 * math.sin(t * 2.2) - 1.1 * t * t))
+        top, bot = [], []
+        for k, (d, y) in enumerate(spine):
+            w = 0.36 * math.sin(math.pi * min(1, (k + 0.3) / 6.3)) * (1.25 if k % 2 else 0.8)
+            for side in (-1, 1):
+                top.append((d, y, side * w))
+        pts, faces = [], []
+        for d, y, w in top:
+            pts.append((d, y + 0.02, w)); pts.append((d, y - 0.02, w))
+        for k in range(len(spine) - 1):
+            a, b, c, e = 4 * k, 4 * k + 2, 4 * k + 4, 4 * k + 6                # top: left, right of this pair and the next
+            faces += [(a, c, e, b), (a + 1, b + 1, e + 1, c + 1)]
+        pts = [(x * sa + z * ca, y, x * ca - z * sa) for x, y, z in pts]
+        shapes.append((pts, faces, 0))
+    for k in range(3):
+        shapes.append(lump(0.13, (0.22 * math.cos(k * 2.1), 3.95, 0.22 * math.sin(k * 2.1)), seed=40 + k))
+    return join(*shapes)
+
+
+PARTS["treePalmTrunk"] = loft([(0, 0.24, 0.24), (0.3, 0.18, 0.18), (1.0, 0.16, 0.16, 0, 0.05), (1.1, 0.19, 0.19, 0, 0.06), (2.0, 0.15, 0.15, 0, 0.16), (2.1, 0.18, 0.18, 0, 0.18),
+                                (3.0, 0.13, 0.13, 0, 0.32), (3.1, 0.16, 0.16, 0, 0.34), (4.1, 0.12, 0.12, 0, 0.5)], n=6, flat=False, bevel=0)
+PARTS["treePalm"] = palm()
+
+
+def cactus():
+    rib = lambda k, y: 0.84 if k % 2 else 1.0
+    body = loft([(0, 0.2, 0.2), (0.15, 0.24, 0.24), (1.4, 0.23, 0.23), (1.85, 0.2, 0.2), (2.0, 0.1, 0.1)], n=8, wave=rib, flat=False, bevel=0)
+    arm = lambda s, y0, out, up: join(bough((0.15 * s, y0, 0), (out * s, y0 + 0.05, 0), 0.12, 0.12, 6), loft([(y0, 0.13, 0.13, 0, out * s), (y0 + up, 0.12, 0.12, 0, out * s),
+                                                                                                              (y0 + up + 0.15, 0.05, 0.05, 0, out * s)], n=8, wave=rib, flat=False, bevel=0))
+    return join(body, arm(1, 0.85, 0.45, 0.55), arm(-1, 0.7, 0.42, 0.4))
+
+
+PARTS["treeCactus"] = cactus()
+
+
 def to_blender(p):
     return (p[0], -p[2], p[1])
 
@@ -340,12 +459,15 @@ if JS:
     import base64
     import struct
     with open(JS, "w", encoding="utf-8", newline="\n") as fh:
-        fh.write("// The parts a person in the replay is put together from, made in Blender. Written by filmer/lab/figure/parts.py:\n"
+        fh.write("// The parts the replay's figures and trees are put together from, made in Blender. Written by filmer/lab/figure/parts.py:\n"
                  "// not to be changed by hand. For each part its triangles' points (x, y, z; three to a triangle, none shared) as\n"
-                 "// 16-bit numbers of a tenth of a millimetre, low byte first, in base64. Read by figures.js (geos).\n"
+                 "// 16-bit numbers of a tenth of a millimetre (a millimetre for those in UNIT), low byte first, in base64.\n"
+                 "// Read by figures.js (geos) and scenery.js (part).\n"
                  "export const PARTS = {\n")
+        unit = {name: 1e3 if max(abs(v) for v in out[name]["p"]) > 3.2 else 1e4 for name in out}   # a big part (a tree): millimetres
         for name in sorted(out):
-            raw = struct.pack(f"<{len(out[name]['p'])}h", *(round(v * 1e4) for v in out[name]["p"]))
+            raw = struct.pack(f"<{len(out[name]['p'])}h", *(round(v * unit[name]) for v in out[name]["p"]))
             fh.write(f'  {name}: "{base64.b64encode(raw).decode("ascii")}",\n')
-        fh.write("};\n")
-print("PARTS", len(out), "parts,", sum(len(v["p"]) // 9 for v in out.values()), "triangles")
+        fh.write("};\n// those written in millimetres, too big for tenths of one\n")
+        fh.write("export const UNIT = {" + ", ".join(f"{k}: 1000" for k in sorted(out) if unit[k] == 1e3) + "};\n")
+print("PARTS", len(out), "parts,", sum(len(v["p"]) // 9 for v in out.values()), "triangles;", ", ".join(f"{k} {len(v['p']) // 9}" for k, v in out.items() if k.startswith("tree")))
