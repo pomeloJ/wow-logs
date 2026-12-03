@@ -140,7 +140,8 @@ function headgear(kind, head, m, mk, g) {
   const face = (skin, eyes = true) => {
     mk(g.head, skin, 0, 0, 0, head).scale.set(1, 1.08, 1);
     if (eyes) { mk(g.eye, m.eyeM, -0.065, 0.02, 0.165, head); mk(g.eye, m.eyeM, 0.065, 0.02, 0.165, head);
-      mk(g.brow, m.dark, -0.065, 0.065, 0.17, head); mk(g.brow, m.dark, 0.065, 0.065, 0.17, head); mk(g.nose, skin, 0, -0.02, 0.185, head); }
+      mk(g.brow, m.dark, -0.065, 0.065, 0.17, head); mk(g.brow, m.dark, 0.065, 0.065, 0.17, head); mk(g.nose, skin, 0, -0.02, 0.185, head);
+      const lip = mat(skin.color.clone().multiplyScalar(0.55)); m.mats.push(lip); mk(g.brow, lip, 0, -0.085, 0.152, head).scale.set(0.7, 0.8, 1); }   // a mouth
   };
   if (kind === "snout") {                                         // a dog-like head
     mk(g.snoutHead, m.skin, 0, 0, 0.02, head); mk(g.snout, m.dark, 0, -0.05, 0.22, head);

@@ -89,10 +89,10 @@ PARTS["plate"] = mesh([(-0.2, 0.13, 0), (0, 0.15, 0.02), (0.2, 0.13, 0), (0.215,
                        (0, 0.1, 0.085), (0, -0.07, 0.07), (-0.12, 0.03, 0.062), (0.12, 0.03, 0.062)],
                       [(0, 8, 6), (0, 6, 1), (1, 6, 9), (1, 9, 2), (2, 9, 3), (3, 9, 7), (3, 7, 4), (4, 7, 5), (5, 7, 8), (5, 8, 0), (8, 7, 6), (6, 7, 9)], 0.006)
 # ------------------------------------------------------------------ head
-PARTS["head"] = loft([(-0.195, 0.05, 0.06, 0.045), (-0.14, 0.105, 0.115, 0.03), (-0.05, 0.158, 0.165, 0.008), (0.035, 0.172, 0.18, 0), (0.115, 0.165, 0.172, -0.006),
+PARTS["head"] = loft([(-0.192, 0.068, 0.07, 0.045), (-0.14, 0.12, 0.122, 0.028), (-0.05, 0.158, 0.165, 0.008), (0.035, 0.172, 0.18, 0), (0.115, 0.165, 0.172, -0.006),
                       (0.175, 0.115, 0.12, -0.01), (0.2, 0.05, 0.05, -0.01)], n=8, bevel=0.01)
 PARTS["nose"] = mesh([(-0.028, -0.035, -0.02), (0.028, -0.035, -0.02), (0, 0.04, -0.02), (0, -0.03, 0.04)], [(0, 2, 1), (0, 3, 2), (1, 2, 3), (0, 1, 3)], 0.003)
-PARTS["hair"] = loft([(-0.13, 0.15, 0.09, -0.115), (-0.03, 0.2, 0.13, -0.08), (0.075, 0.204, 0.2, -0.008), (0.15, 0.165, 0.165, -0.01), (0.215, 0.07, 0.075, -0.015)], n=8, bevel=0.01)
+PARTS["hair"] = None                                          # made below (hair()), once the head is known
 PARTS["helm"] = loft([(-0.075, 0.212, 0.218), (-0.055, 0.226, 0.232), (0.05, 0.226, 0.232), (0.14, 0.175, 0.18), (0.2, 0.09, 0.1), (0.235, 0.02, 0.03)], n=8, bevel=0.008)
 PARTS["guard"] = side([(-0.012, -0.075), (0.02, -0.06), (0.02, 0.06), (-0.012, 0.075)], [0.016, 0.02, 0.02, 0.016], bevel=0.003)
 # a hood that leaves the face out, a great helm, a cap
@@ -117,6 +117,54 @@ PARTS["shield"] = mesh([(x, y, -0.02) for x, y in _rim] + [(x * 0.93, y * 0.93, 
                        + [(8, 9, 16), (9, 10, 16), (8, 16, 17, 15), (16, 10, 11, 17), (15, 17, 18, 14), (17, 11, 12, 18), (14, 18, 13), (18, 12, 13)], 0.006)
 PARTS["maceHead"] = ico(0.13)
 PARTS["orb"] = ico(0.095, sub=2)
+
+
+_HEAD = [(-0.192, 0.068, 0.07, 0.045), (-0.14, 0.12, 0.122, 0.028), (-0.05, 0.158, 0.165, 0.008), (0.035, 0.172, 0.18, 0), (0.115, 0.165, 0.172, -0.006),
+         (0.175, 0.115, 0.12, -0.01), (0.2, 0.05, 0.05, -0.01)]
+
+
+def hair():
+    """Hair lying close over the head (which figures.js makes 1.08 tall, the hair being set 0.02 up and 0.01 back): high over
+    the brow with a fringe cut in points, lower over the ears, down to the nape behind, and a crown on top."""
+    def head_at(y):                                            # the head's ring at this height of the hair, in the head's own measure
+        y = (y + 0.02) / 1.08
+        if y >= _HEAD[-1][0]:                                  # over the head's top ring: closing in to the top
+            k = max(0.0, 1 - (y - _HEAD[-1][0]) / 0.02)
+            return [_HEAD[-1][1] * k, _HEAD[-1][2] * k, _HEAD[-1][3]]
+        for (y0, *r0), (y1, *r1) in zip(_HEAD, _HEAD[1:]):
+            if y0 <= y <= y1:
+                t = min(1, max(0, (y - y0) / (y1 - y0)))
+                return [u + (v - u) * t for u, v in zip(r0, r1)]
+        return list(_HEAD[0][1:])
+    n, rings, pts, faces = 16, 5, [], []
+    for j in range(rings):
+        s_ = j / rings
+        for k in range(n):
+            a = math.tau * k / n
+            edge = -0.12 + 0.2 * ((1 + math.cos(a)) / 2) ** 1.3
+            if j == 0 and math.cos(a) > 0.5 and k % 2:          # the fringe: every other point in front cut lower
+                edge -= 0.03
+            y = edge + (0.205 - edge) * (1 - (1 - s_) ** 1.6) if j else edge
+            rx, rz, cz = head_at(y)
+            t = 0.018 if j else 0.01
+            pts.append(((rx + t) * math.sin(a), y, cz + 0.01 + (rz + t) * math.cos(a)))
+    pts.append((0, 0.226, -0.005))
+    top = len(pts) - 1
+    for j in range(rings - 1):
+        for k in range(n):
+            a, b = j * n + k, j * n + (k + 1) % n
+            faces.append((a, b, b + n, a + n))
+    for k in range(n):
+        faces.append(((rings - 1) * n + k, (rings - 1) * n + (k + 1) % n, top))
+    inner = [(x * 0.93, y, z * 0.93 - 0.002) for x, y, z in pts[:n]]   # an inside edge, so the hair has a thickness at its rim
+    base = len(pts)
+    pts += inner
+    for k in range(n):
+        faces.append((base + k, base + (k + 1) % n, (k + 1) % n, k))
+    return pts, faces, 0
+
+
+PARTS["hair"] = hair()
 
 
 def join(*shapes, bevel=0):
