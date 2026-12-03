@@ -259,7 +259,7 @@ def test_the_owner_makes_posts_by_hand_text_first_and_the_picture_when_asked(tmp
     assert web.post(f"{S}/posts/{one}/paint", headers=READ).status_code == 403
     # a scene the writer called simple is painted by the cheaper painter, a busy one by the better (the draft says which)
     d = web.get(S, headers=AUTH).json()["characters"][0]["drafts"]
-    assert [(x["cheap"], x["painter"]) for x in d][0] == (True, "Nano-Banana-2-Lite") and "產生圖片並發佈" in web.get("/feed").text
+    assert [(x["cheap"], x["painter"]) for x in d][0] == (True, "Nano-Banana-2-Lite") and "畫圖並發佈" in web.get("/feed").text
     assert all(x["painter"] == "nano-banana-2" for x in d if x["kind"] == "dungeon") and any(x["kind"] == "dungeon" for x in d)   # a dungeon: always the better
     assert web.post(f"{S}/posts/{one}/paint", headers=AUTH).json() == {"working": True} and painted == [("Nano-Banana-2-Lite", painted[0][1])]
     assert web.get("/api/v1/admin/feed").status_code == 404
