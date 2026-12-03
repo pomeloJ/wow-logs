@@ -497,7 +497,7 @@ const CLASS = { WARRIOR: "戰士", PALADIN: "聖騎士", HUNTER: "獵人", ROGUE
 const RACE = { Human: "人類", Dwarf: "矮人", NightElf: "夜精靈", Gnome: "地精", Orc: "獸人",
   Scourge: "不死族", Tauren: "牛頭人", Troll: "食人妖", BloodElf: "血精靈", Draenei: "德萊尼" };
 const FACTION = { Alliance: "聯盟", Horde: "部落" };
-const EVENT = { LOCATION_SAMPLE: "位置", ZONE_CHANGED: "換區", WEATHER_CHANGED: "天氣", LEVEL_UP: "升級", SESSION_START: "登入",
+const EVENT = { LOCATION_SAMPLE: "位置", ZONE_CHANGED: "換區", WEATHER_CHANGED: "天氣", NPC_SPEECH: "台詞", LOOT_ROLL: "骰裝", PET_SUMMONED: "寵物", QUEST_PROGRESS: "任務進度", LEVEL_UP: "升級", SESSION_START: "登入",
   QUEST_ACCEPTED: "接任務", QUEST_COMPLETED: "完成任務", QUEST_REMOVED: "任務移除", PLAYER_DIED: "死亡",
   ITEM_LOOTED: "拾取", MOB_KILLED: "擊殺", MAP_SCREENSHOT: "地圖截圖", MONEY_CHANGED: "金錢", XP_GAINED: "經驗",
   SKILL_UP: "技能提升", GROUP_JOINED: "組隊", GROUP_LEFT: "隊伍解散", GROUP_MEMBER_JOINED: "隊友加入", GROUP_MEMBER_LEFT: "隊友離隊",
@@ -1715,6 +1715,8 @@ function drawXp(canvas, points) {
 }
 
 const WEATHER = { clear: "晴", rain: "雨", snow: "雪", sandstorm: "沙塵暴", other: "其他天氣" };
+const MONEY_WHY = { repair: "修裝", buy: "購買", sell: "賣出", mail: "郵件", auction: "拍賣場", trainer: "訓練師", flight: "飛行", bank: "銀行", trade: "交易", loot: "拾取", quest: "任務獎勵" };
+const ROLL_WHY = { need: "需求", need_offspec: "需求（副天賦）", transmog: "塑形", greed: "貪婪", pass: "放棄", none: "沒骰" };
 const weatherText = (kind, strength) => !kind ? "" : (WEATHER[kind] || kind)
   + (kind !== "clear" && typeof strength === "number" ? `（強度 ${strength.toFixed(2)}）` : "");
 function describe(e) {
@@ -1736,7 +1738,12 @@ function describe(e) {
   if (e.event_type === "GROUP_MEMBER_JOINED" && p.update) return `${p.name || ""}（等級確認為 ${p.level}）`;
   if (e.event_type === "GROUP_MEMBER_JOINED" || e.event_type === "GROUP_MEMBER_LEFT") return p.name || "";
   if (e.event_type === "GROUP_LEFT") return "持續 " + duration(p.duration || 0);
-  if (e.event_type === "MONEY_CHANGED") return (p.delta > 0 ? "+" : "−") + money(Math.abs(p.delta)) + "（餘 " + money(p.total) + "）";
+  if (e.event_type === "MONEY_CHANGED") return (p.delta > 0 ? "+" : "−") + money(Math.abs(p.delta)) + (MONEY_WHY[p.reason] ? " " + MONEY_WHY[p.reason] : "") + "（餘 " + money(p.total) + "）";
+  if (e.event_type === "NPC_SPEECH") return /emote/.test(p.kind || "") ? p.text || "" : `${p.speaker || "NPC"}：「${p.text || ""}」`;
+  if (e.event_type === "LOOT_ROLL") return (p.item_name || "物品 #" + p.item_id) + "　" + (p.all_passed ? "都放棄" : `${p.winner} ${p.winner_roll ?? ""} 點得手`)
+    + (list(p.rolls).length ? "（" + list(p.rolls).map(r => `${r.name} ${ROLL_WHY[r.choice] || r.choice || ""}${r.roll != null ? " " + r.roll : ""}`).join("、") + "）" : "");
+  if (e.event_type === "PET_SUMMONED") return `${p.owner || ""}：${p.pet_name || ""}` + (p.family ? `（${p.family}）` : "");
+  if (e.event_type === "QUEST_PROGRESS") return (p.quest_name || "任務 #" + p.quest_id) + "　" + (p.objective || "");
   if (e.event_type === "XP_GAINED") return "+" + p.amount + " 經驗" + at;
   if (e.event_type === "SKILL_UP") return p.text || "";
   if (e.event_type === "COMBAT") return "持續 " + duration(p.duration || 0) + at;

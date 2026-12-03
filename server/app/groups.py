@@ -23,7 +23,8 @@ ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"
 # window's link instead of the item. Those records are left out wherever loot is counted.
 ROLL_LINES = ("戰利品", "Loot")
 HIDDEN = ("LOCATION_SAMPLE", "CHAT_MESSAGE", "MAP_SCREENSHOT", "PARTY_POSITIONS", "GROUP_METER", "PARTY_LOOT",
-          "GROUP_ENCOUNTER", "THREAT", "TRADE_COMPLETED")
+          "GROUP_ENCOUNTER", "THREAT", "TRADE_COMPLETED", "QUEST_PROGRESS", "PET_SUMMONED")
+LOOKS = ("race", "sex")             # what a member looks like, from addon 0.4.3 on
 HIGHLIGHTS = ("LEVEL_UP", "ACHIEVEMENT_EARNED", "PLAYER_DIED", "PARTY_MEMBER_DIED", "GROUP_MEMBER_LEVEL_UP",
               "INSTANCE_ENTERED", "ENCOUNTER_END")
 SOLO_GAP = 20 * 60 * 1000          # ms without a hit after which a stretch of fighting alone is over
@@ -56,7 +57,7 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
         rows = conn.execute(
             "SELECT event_type, timestamp, payload_json FROM events WHERE character_id=? AND "
             "event_type IN ('GROUP_JOINED','GROUP_MEMBER_JOINED','GROUP_MEMBER_LEFT','GROUP_MEMBER_LEVEL_UP',"
-            "'GROUP_LEFT') "
+            "'GROUP_LEFT','PET_SUMMONED') "
             "ORDER BY timestamp, event_id", (character_id,)).fetchall()
         last = conn.execute("SELECT MAX(timestamp) t FROM events WHERE character_id=?",
                             (character_id,)).fetchone()["t"]
@@ -78,7 +79,10 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
                     if isinstance(m, dict) and m.get("name"):
                         s["members"][m["name"]] = {"name": m["name"], "class": m.get("class"),
                                                    "level": m.get("level"), "left": False,
-                                                   "spans": [[r["timestamp"], None]]}
+                                                   "spans": [[r["timestamp"], None]],
+                                                   **{k: m[k] for k in LOOKS if m.get(k)}}
+                        if isinstance(m.get("pet"), dict) and m["pet"].get("name"):
+                            s["members"][m["name"]]["pet"] = {"name": m["pet"]["name"], "family": m["pet"].get("family")}
                 by_id[gid] = s
                 out.append(s)
                 continue
@@ -90,11 +94,12 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
                 m = s["members"].get(p["name"])
                 if m and p.get("update"):           # sent again when a far-away member's level becomes known
                     m["level"] = p.get("level") or m["level"]
+                    m.update({k: p[k] for k in LOOKS if p.get(k)})
                     continue
                 if m is None:
                     m = s["members"][p["name"]] = {"name": p["name"], "spans": []}
                 m.update({"class": p.get("class") or m.get("class"), "level": p.get("level") or m.get("level"),
-                          "left": False})
+                          "left": False, **{k: p[k] for k in LOOKS if p.get(k)}})
                 if not m["spans"] or m["spans"][-1][1] is not None:
                     m["spans"].append([r["timestamp"], None])
             elif r["event_type"] == "GROUP_MEMBER_LEFT" and p.get("name") in s["members"]:
@@ -104,6 +109,12 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
                     m["spans"][-1][1] = r["timestamp"]
             elif r["event_type"] == "GROUP_MEMBER_LEVEL_UP" and p.get("name") in s["members"]:
                 s["members"][p["name"]]["level"] = p.get("level")      # show the level they ended on
+            elif r["event_type"] == "PET_SUMMONED" and p.get("pet_name"):
+                pet = {"name": p["pet_name"], "family": p.get("family")}
+                if p.get("mine"):
+                    s["my_pet"] = pet                       # the recorder's own: the last one called
+                elif p.get("owner") in s["members"]:
+                    s["members"][p["owner"]]["pet"] = pet
             elif r["event_type"] == "GROUP_LEFT":
                 s["ended_at"], s["ongoing"] = r["timestamp"], False
         for k, s in enumerate(out):
@@ -331,7 +342,10 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
             if kind == "GROUP_MEMBER_JOINED" and p.get("update"):
                 continue                          # only fills in a level; nobody new joined
             keep = {k: p[k] for k in ("monster_name", "killed_by", "item_name", "count", "quest_name", "level",
-                                      "name", "zone_name", "text", "success", "sell_price", "weather", "intensity", "ghost") if k in p}
+                                      "name", "zone_name", "text", "success", "sell_price", "weather", "intensity", "ghost",
+                                      "speaker", "winner", "winner_roll", "all_passed") if k in p}
+            if kind == "NPC_SPEECH":
+                keep["kind"] = p.get("kind")          # an emote already names who does it
             timeline.append({"type": kind, "timestamp": r["timestamp"], **keep})
         # the map where most of the session happened comes first; sub-zone names share a map,
         # so the name seen most often is the zone itself
@@ -354,6 +368,15 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
         out = {k: s[k] for k in ("group_id", "started_at", "ended_at", "ongoing", "duration", "raid",
                                  "leader", "members")}
         out["solo"] = bool(s.get("solo"))
+        # what the recorder looks like and the pet they had, for drawing them (addon 0.4.3 on)
+        snap = conn.execute("SELECT payload_json FROM character_snapshots WHERE character_id=?", (cid,)).fetchone()
+        try:
+            sdata = json.loads(snap["payload_json"]) if snap else {}
+        except ValueError:
+            sdata = {}
+        sdata = sdata.get("data", sdata) if isinstance(sdata, dict) else {}
+        out["owner_looks"] = {"race": who["race"] if who else None, "sex": sdata.get("sex"),
+                              "pet": s.get("my_pet") or (sdata.get("pet") if isinstance(sdata.get("pet"), dict) else None)}
         out.update({
             "owner": {"name": me, "class": who["class"] if who else None, "level": who["level"] if who else None},
             "zones": zones, "instances": instances,

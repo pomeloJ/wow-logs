@@ -1174,3 +1174,44 @@ def test_the_background_a_session_lacks_is_found_on_the_wiki_and_written_as_draf
     known["pages"] = [{"n": 1, "title": "The Deadmines"}]
     lan.post(f"{A}/sessions/{tok}/lore", params={"again": True})
     assert "寫了 1 則草稿（死亡礦坑）" in wait()["message"] and len(asked) == 2 and len(lan.get(A + "/lore").json()["notes"]) == 1
+
+
+def test_members_looks_pets_boss_lines_and_rolls_reach_the_party_page(client):
+    seed(client)
+    snap = {"captured_at": (T0 + timedelta(minutes=1)).isoformat(), "device_id": "mac",
+            "data": {"name": "小德", "level": 22, "class": "DRUID", "race": "NightElf", "sex": "female"}}
+    client.put("/api/v1/characters/c1/snapshot", json=snap, headers=AUTH)
+    pos = {"map_id": 1436, "x": 40.0, "y": 50.0, "zone_name": "西部荒野"}
+    rows = [
+        (0, "GROUP_MEMBER_JOINED", {"group_id": GID, "name": "艾莉", "class": "PRIEST", "level": 23,
+                                    "race": "Tauren", "sex": "male", "update": True}),
+        (3, "PET_SUMMONED", {**pos, "group_id": GID, "owner": "波波", "pet_name": "灰牙", "family": "狼"}),
+        (3, "PET_SUMMONED", {**pos, "group_id": GID, "owner": "小德", "pet_name": "小黑", "family": "豹", "mine": True}),
+        (8, "NPC_SPEECH", {**pos, "group_id": GID, "kind": "yell", "speaker": "范克里夫", "text": "你們會死在這裡！"}),
+        (9, "LOOT_ROLL", {"group_id": GID, "item_id": 2169, "item_name": "蜘蛛之劍", "winner": "波波", "winner_roll": 98,
+                          "rolls": [{"name": "波波", "choice": "need", "roll": 98, "won": True}]}),
+        (9, "QUEST_PROGRESS", {**pos, "quest_id": 12, "quest_name": "人民軍", "objective": "4/15", "have": 4, "need": 15}),
+    ]
+    events = [{"event_id": f"c1:x{i:03d}", "character_id": "c1", "event_type": t,
+               "timestamp": (T0 + timedelta(minutes=m, seconds=30)).isoformat(), "payload": p}
+              for i, (m, t, p) in enumerate(rows)]
+    assert client.post("/api/v1/events/batch", headers=AUTH,
+                       json={"schema_version": 1, "device_id": "mac", "events": events}).json()["accepted"] == len(rows)
+    tok = client.get("/api/v1/groups?character_id=c1", headers=READ).json()["items"][0]["token"]
+    d = client.get(f"/api/v1/shared/party/{tok}").json()
+    members = {m["name"]: m for m in d["members"]}
+    assert (members["艾莉"]["race"], members["艾莉"]["sex"]) == ("Tauren", "male")
+    assert members["波波"]["pet"] == {"name": "灰牙", "family": "狼"}
+    assert d["owner_looks"] == {"race": "NightElf", "sex": "female", "pet": {"name": "小黑", "family": "豹"}}
+    shown = {e["type"]: e for e in d["timeline"]}
+    assert shown["NPC_SPEECH"]["speaker"] == "范克里夫" and shown["NPC_SPEECH"]["kind"] == "yell"
+    assert shown["LOOT_ROLL"]["winner"] == "波波" and shown["LOOT_ROLL"]["winner_roll"] == 98
+    assert "QUEST_PROGRESS" not in shown and "PET_SUMMONED" not in shown
+
+
+def test_new_records_are_said_in_words():
+    from app import voice
+    assert voice.describe("MONEY_CHANGED", {"delta": -40000, "reason": "repair"}) == "花費 4金（修裝）"
+    assert voice.describe("NPC_SPEECH", {"kind": "yell", "speaker": "范克里夫", "text": "你們會死在這裡！"}) \
+        == "范克里夫大喊：「你們會死在這裡！」"
+    assert voice.describe("LOOT_ROLL", {"item_name": "蜘蛛之劍", "winner": "波波", "winner_roll": 98}) == "波波 以 98 點骰到 蜘蛛之劍"

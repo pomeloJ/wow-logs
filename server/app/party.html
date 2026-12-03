@@ -231,7 +231,7 @@ const app = document.getElementById("app");
 const CLASS = { WARRIOR: "戰士", PALADIN: "聖騎士", HUNTER: "獵人", ROGUE: "盜賊", PRIEST: "牧師", SHAMAN: "薩滿", MAGE: "法師", WARLOCK: "術士", DRUID: "德魯伊" };
 const COLOR = { WARRIOR: "#C69B6D", PALADIN: "#F48CBA", HUNTER: "#AAD372", ROGUE: "#E6D94C", PRIEST: "#C9CED6", SHAMAN: "#2E8BE6", MAGE: "#3FC7EB", WARLOCK: "#8788EE", DRUID: "#FF7C0A" };
 const LABEL = { PARTY_MEMBER_DIED: "隊友死亡", SPIRIT_RELEASED: "釋放靈魂", PLAYER_REVIVED: "復活", PARTY_MEMBER_RELEASED: "隊友釋放靈魂", PARTY_MEMBER_REVIVED: "隊友復活", GROUP_MEMBER_LEVEL_UP: "隊友升級", GROUP_JOINED: "組隊", GROUP_MEMBER_JOINED: "加入", GROUP_MEMBER_LEFT: "離隊", GROUP_LEFT: "解散", MOB_KILLED: "擊殺", ITEM_LOOTED: "拾取",
-  PLAYER_DIED: "死亡", LEVEL_UP: "升級", QUEST_ACCEPTED: "接任務", QUEST_COMPLETED: "完成任務", QUEST_REMOVED: "任務移除", ZONE_CHANGED: "換區", WEATHER_CHANGED: "天氣",
+  PLAYER_DIED: "死亡", LEVEL_UP: "升級", QUEST_ACCEPTED: "接任務", QUEST_COMPLETED: "完成任務", QUEST_REMOVED: "任務移除", ZONE_CHANGED: "換區", WEATHER_CHANGED: "天氣", NPC_SPEECH: "台詞", LOOT_ROLL: "骰裝",
   INSTANCE_ENTERED: "進副本", INSTANCE_LEFT: "離開副本", ENCOUNTER_END: "首領戰", SKILL_UP: "技能", ACHIEVEMENT_EARNED: "成就",
   NPC_INTERACTION: "互動", FLIGHT_STARTED: "起飛", FLIGHT_ENDED: "降落", SESSION_START: "登入" };
 
@@ -261,6 +261,8 @@ function describe(e) {
   if (e.type === "WEATHER_CHANGED") return ({ clear: "晴", rain: "雨", snow: "雪", sandstorm: "沙塵暴" }[e.weather] || "其他天氣")
     + (e.zone_name ? "　" + e.zone_name : "");
   if (e.type === "SKILL_UP") return e.text || "";
+  if (e.type === "NPC_SPEECH") return e.speaker && !/emote/.test(e.kind || "") ? `${e.speaker}：「${e.text || ""}」` : e.text || "";
+  if (e.type === "LOOT_ROLL") return (e.item_name || "物品") + (e.all_passed ? "　都放棄" : `　${N(e.winner) || ""} ${e.winner_roll ?? ""} 點得手`);
   if (e.type === "ENCOUNTER_END") return (e.name || "首領") + (e.success ? "　擊敗" : "　失敗");
   return e.name || e.zone_name || "";
 }

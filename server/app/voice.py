@@ -50,7 +50,8 @@ HELP = """# 冒險紀錄查詢說明
   today、yesterday、week、all，或 3h 這種「最近幾小時」
 - q：名稱關鍵字，篩選任務、背包、聲望、擊殺、拾取、事件
 - type：只用於 events，事件類型，例如 MOB_KILLED、ITEM_LOOTED、LEVEL_UP、
-  QUEST_ACCEPTED、QUEST_COMPLETED、PLAYER_DIED、ZONE_CHANGED、SKILL_UP、WEATHER_CHANGED
+  QUEST_ACCEPTED、QUEST_COMPLETED、PLAYER_DIED、ZONE_CHANGED、SKILL_UP、WEATHER_CHANGED、
+  NPC_SPEECH（首領與 NPC 的台詞）、LOOT_ROLL（骰裝）、PET_SUMMONED、QUEST_PROGRESS
 - limit：清單筆數上限，預設 20，最多 100
 - tz：時區與 UTC 的小時差，預設 8
 """
@@ -86,6 +87,11 @@ def duration(sec: Any) -> str:
     return f"{m}分鐘" if m else f"{sec}秒"
 
 
+MONEY_REASON = {"repair": "修裝", "buy": "向商人買", "sell": "賣給商人", "mail": "郵件", "auction": "拍賣場",
+                "trainer": "訓練師", "flight": "飛行點", "bank": "銀行", "trade": "交易", "loot": "拾取",
+                "quest": "任務獎勵"}
+
+
 def describe(kind: str, p: Dict[str, Any]) -> str:
     """One spoken-friendly line for an event."""
     where = f"（{p['zone_name']}）" if p.get("zone_name") else ""
@@ -111,7 +117,22 @@ def describe(kind: str, p: Dict[str, Any]) -> str:
         return f"獲得經驗 {p.get('amount')}"
     if kind == "MONEY_CHANGED":
         d = p.get("delta") or 0
-        return ("獲得 " if d >= 0 else "花費 ") + money(abs(d))
+        why = MONEY_REASON.get(p.get("reason") or "")
+        return ("獲得 " if d >= 0 else "花費 ") + money(abs(d)) + (f"（{why}）" if why else "")
+    if kind == "NPC_SPEECH":
+        verb = {"yell": "大喊", "emote": "", "boss_emote": "", "whisper": "低語"}.get(p.get("kind"), "說")
+        if p.get("kind") in ("emote", "boss_emote"):
+            return f"〔{p.get('text')}〕"
+        return f"{p.get('speaker') or 'NPC'}{verb}：「{p.get('text')}」"
+    if kind == "LOOT_ROLL":
+        item = p.get("item_name") or p.get("item_id")
+        if p.get("all_passed"):
+            return f"{item} 大家都放棄"
+        return f"{p.get('winner')} 以 {p.get('winner_roll')} 點骰到 {item}"
+    if kind == "PET_SUMMONED":
+        return f"{p.get('owner')} 叫出寵物 {p.get('pet_name')}" + (f"（{p['family']}）" if p.get("family") else "")
+    if kind == "QUEST_PROGRESS":
+        return f"任務 {p.get('quest_name') or p.get('quest_id')}：{p.get('objective')}"
     if kind == "LEVEL_UP":
         return f"升到 {p.get('level')} 級"
     if kind in ("QUEST_ACCEPTED", "QUEST_COMPLETED", "QUEST_REMOVED"):

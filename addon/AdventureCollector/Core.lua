@@ -4,7 +4,7 @@ local ADDON_NAME, ns = ...
 ADDON_NAME = ADDON_NAME or "AdventureCollector"
 ns = ns or {}
 
-local VERSION = "0.4.2"
+local VERSION = "0.4.3"
 local DEFAULTS = {
     enabled = true,
     locationEnabled = true,
@@ -226,6 +226,43 @@ end
 
 local function zoneName()
     return plain(safe(GetRealZoneText)) or plain(safe(GetZoneText))
+end
+
+-- What a unit looks like, for drawing it: its race in the game's own word ("Tauren") and
+-- whether it is male or female (nil when the game does not say).
+local SEX = { [2] = "male", [3] = "female" }
+local function looks(unit)
+    local _, raceFile = safe(UnitRace, unit)
+    return plain(raceFile), SEX[plain(safe(UnitSex, unit))]
+end
+
+-- The time of day in the game world ("21:05"), which is not the computer's clock.
+local function gameTime()
+    local h, m = safe(GetGameTime)
+    h, m = plain(h), plain(m)
+    if type(h) ~= "number" or type(m) ~= "number" then return nil end
+    return string.format("%02d:%02d", h, m)
+end
+
+-- How the player is getting about. Only what is so is written, so a sample on foot carries
+-- nothing more; the second value is the same as a short word, to see that it changed.
+local function getAbout()
+    local out, word = {}, ""
+    for _, k in ipairs({ { "mounted", IsMounted }, { "swimming", IsSwimming }, { "flying", IsFlying },
+                         { "resting", IsResting } }) do
+        if plain(safe(k[2])) then
+            out[k[1]] = true
+            word = word .. k[1]:sub(1, 1)
+        end
+    end
+    return out, word
+end
+
+-- A pet (one's own "pet", a member's "partypet1"...): its name and kind of beast (狼, 豹...).
+local function petOf(unit)
+    local name = plain(safe(UnitName, unit))
+    if type(name) ~= "string" or name == "" or name == UNKNOWNOBJECT then return nil end
+    return { name = name, family = plain(safe(UnitCreatureFamily, unit)) }
 end
 
 -- The weather around the player (this client has C_Weather; older ones do not: nil then).
@@ -523,6 +560,10 @@ local function takeSnapshot(levelOverride)
     }
     local data = db.characters[charId].data
     data.weather, _, data.weather_intensity = currentWeather()
+    _, data.sex = looks("player")
+    data.game_time = gameTime()
+    data.swimming = plain(safe(IsSwimming)) or nil
+    data.pet = petOf("pet")
     for key, scan in pairs(scanners) do
         if dirty[key] then
             -- A failed scan (restricted or secret data) keeps the previous result.
@@ -583,11 +624,15 @@ local function samplePosition(force)
     if not mapID or not x then return end
     local t = now()
     local s = db.settings
+    local about, word = getAbout()
     local moved = last.map ~= mapID or not last.x
         or math.abs(x - last.x) >= s.minMove or math.abs(y - last.y) >= s.minMove
+        or word ~= (last.about or "")              -- got on a mount, into the water... where they stood
     if not (force or moved or (t - last.t) >= s.heartbeat) then return end
-    if addEvent("LOCATION_SAMPLE", { map_id = mapID, x = x, y = y, zone_name = zoneName() }) then
-        last.map, last.x, last.y, last.t = mapID, x, y, t
+    local sample = { map_id = mapID, x = x, y = y, zone_name = zoneName() }
+    for k, v in pairs(about) do sample[k] = v end
+    if addEvent("LOCATION_SAMPLE", sample) then
+        last.map, last.x, last.y, last.t, last.about = mapID, x, y, t, word
         takeSnapshot() -- keep the snapshot current while position data is valid
         remindMapBackground(mapID)
         pcall(recordMapRect, mapID)
@@ -675,6 +720,7 @@ end
 local function here(payload)
     local mapID, x, y = getPosition()
     payload.map_id, payload.x, payload.y, payload.zone_name = mapID, x, y, zoneName()
+    payload.game_time = gameTime()
     return payload
 end
 
@@ -720,7 +766,6 @@ end
 -- The client loads item data lazily; rescan once it arrives so prices and stats fill in.
 function handlers.GET_ITEM_INFO_RECEIVED() dirty.equipment, dirty.bags = true, true end
 function handlers.PLAYER_EQUIPMENT_CHANGED() dirty.equipment, dirty.stats = true, true end
-function handlers.QUEST_LOG_UPDATE() dirty.quests = true end
 function handlers.SKILL_LINES_CHANGED() dirty.professions = true end
 
 local function questTitle(id)
@@ -729,11 +774,77 @@ local function questTitle(id)
     return questTitles[id]
 end
 
+-- What a quest asks and why, as the quest log tells it. The log shows the selected quest, so
+-- this one is selected for the moment and the player's own choice put back.
+local function questText(id)
+    if type(C_QuestLog) ~= "table" then return nil end
+    local index = plain(safe(C_QuestLog.GetLogIndexForQuestID, id))
+    if type(index) ~= "number" then return nil end
+    local before = plain(safe(C_QuestLog.GetSelectedQuest))
+    safe(C_QuestLog.SetSelectedQuest, id)
+    local description, objectives = safe(GetQuestLogQuestText, index)
+    if before then safe(C_QuestLog.SetSelectedQuest, before) end
+    return plain(description), plain(objectives)
+end
+
+local function questGoals(id)
+    local out = {}
+    local list = type(C_QuestLog) == "table" and safe(C_QuestLog.GetQuestObjectives, id)
+    if type(list) ~= "table" then return out end
+    for _, o in ipairs(list) do
+        if type(o) == "table" and plain(o.text) then
+            out[#out + 1] = { text = plain(o.text), have = plain(o.numFulfilled), need = plain(o.numRequired),
+                              done = plain(o.finished) and true or false }
+        end
+    end
+    return out
+end
+
 function handlers.QUEST_ACCEPTED(questID)
     questID = plain(questID)
     if not charId or type(questID) ~= "number" then return end
-    addEvent("QUEST_ACCEPTED", here({ quest_id = questID, quest_name = questTitle(questID) }))
+    local description, objectives = questText(questID)
+    addEvent("QUEST_ACCEPTED", here({ quest_id = questID, quest_name = questTitle(questID),
+                                     description = description, objectives_text = objectives,
+                                     objectives = questGoals(questID) }))
     dirty.quests = true
+end
+
+-- A quest's goals moving on (wolves 3/10 -> 4/10). The first look at a quest only remembers
+-- where it stood, so a login or a /reload writes nothing.
+local goalsSeen = {}
+local function checkGoals()
+    if not charId or type(C_QuestLog) ~= "table" then return end
+    local n = plain(safe(C_QuestLog.GetNumQuestLogEntries))
+    if type(n) ~= "number" then return end
+    for i = 1, n do
+        local info = safe(C_QuestLog.GetInfo, i)
+        local id = type(info) == "table" and not info.isHeader and not info.isHidden and plain(info.questID)
+        if type(id) == "number" then
+            local was = goalsSeen[id]
+            local goals = questGoals(id)
+            local now_ = {}
+            for k, o in ipairs(goals) do
+                now_[k] = o.have or (o.done and 1 or 0)
+                if was and type(o.have) == "number" and o.have > (was[k] or 0) then
+                    addEvent("QUEST_PROGRESS", here({ quest_id = id, quest_name = questTitle(id), objective = o.text,
+                                                     have = o.have, need = o.need, done = o.done or nil }))
+                end
+            end
+            goalsSeen[id] = now_
+        end
+    end
+end
+local goalsWaiting
+function handlers.QUEST_LOG_UPDATE()
+    dirty.quests = true
+    if goalsWaiting then return end
+    if type(C_Timer) == "table" and type(C_Timer.After) == "function" then
+        goalsWaiting = true                          -- the log says it changed many times in a row
+        C_Timer.After(0.5, function() goalsWaiting = nil pcall(checkGoals) end)
+    else
+        pcall(checkGoals)
+    end
 end
 
 local turnedIn = {}
@@ -742,6 +853,7 @@ function handlers.QUEST_TURNED_IN(questID, xpReward, moneyReward)
     questID = plain(questID)
     if not charId or type(questID) ~= "number" then return end
     turnedIn[questID] = true
+    if ns.questMoney then ns.questMoney() end
     addEvent("QUEST_COMPLETED", here({
         quest_id = questID, quest_name = questTitle(questID),
         xp_reward = plain(xpReward), money_reward = plain(moneyReward),
@@ -884,6 +996,42 @@ local function savedGroup()
     return db.groups[charId]
 end
 
+-- Group loot rolls, once each roll is over: who chose need or greed and what each rolled, and who
+-- won. The game keeps these in its loot history; the history is asked again after a /reload, so
+-- the rolls already written are remembered in the saved file for two days.
+local ROLL_CHOICE = { [0] = "need", [1] = "need_offspec", [2] = "transmog", [3] = "greed", [4] = "none", [5] = "pass" }
+function handlers.LOOT_HISTORY_UPDATE_DROP(encounterID, listKey)
+    if not charId or not db or type(C_LootHistory) ~= "table" then return end
+    encounterID, listKey = plain(encounterID), plain(listKey)
+    local drop = safe(C_LootHistory.GetSortedInfoForDrop, encounterID, listKey)
+    if type(drop) ~= "table" then return end
+    local winner = type(drop.winner) == "table" and drop.winner or nil
+    local passed = plain(drop.allPassed) and true or nil
+    if not winner and not passed then return end     -- still being rolled for
+    local link = plain(drop.itemHyperlink)
+    local key = table.concat({ tostring(encounterID), tostring(listKey), tostring(plain(drop.startTime)), tostring(link) }, ":")
+    if type(db.rollsSeen) ~= "table" then db.rollsSeen = {} end
+    if db.rollsSeen[key] then return end
+    local t = now()
+    for k, at in pairs(db.rollsSeen) do
+        if t - at > 2 * 86400 then db.rollsSeen[k] = nil end
+    end
+    db.rollsSeen[key] = t
+    local rolls = {}
+    for _, r in ipairs(type(drop.rollInfos) == "table" and drop.rollInfos or {}) do
+        if type(r) == "table" and plain(r.playerName) then
+            rolls[#rolls + 1] = { name = plain(r.playerName), class = plain(r.playerClass),
+                                  choice = ROLL_CHOICE[plain(r.state)], roll = plain(r.roll),
+                                  won = plain(r.isWinner) and true or nil, me = plain(r.isSelf) and true or nil }
+        end
+    end
+    addEvent("LOOT_ROLL", here({
+        item_id = link and tonumber(link:match("item:(%d+)")), item_name = link and link:match("%[(.-)%]"),
+        winner = winner and plain(winner.playerName), winner_roll = winner and plain(winner.roll),
+        all_passed = passed, rolls = rolls, encounter_id = encounterID, group_id = (savedGroup() or {}).id,
+    }))
+end
+
 -- Current members other than the player, and whether every name is known yet.
 local function roster()
     if not plain(safe(IsInGroup)) then return nil end
@@ -900,7 +1048,9 @@ local function roster()
         if type(name) == "string" and name ~= "" and name ~= me and name ~= UNKNOWNOBJECT then
             local _, class = safe(UnitClass, unit)
             local guid = plain(safe(UnitGUID, unit))
-            out[#out + 1] = { name = name, class = plain(class), level = plain(safe(UnitLevel, unit)) }
+            local race, sex = looks(unit)
+            out[#out + 1] = { name = name, class = plain(class), level = plain(safe(UnitLevel, unit)),
+                              race = race, sex = sex, pet = petOf((raid and "raidpet" or "partypet") .. i) }
             if type(guid) == "string" then groupGuids[guid] = name end
             groupUnits[name] = unit
             local pet = plain(safe(UnitGUID, (raid and "raidpet" or "partypet") .. i))
@@ -930,12 +1080,13 @@ local function syncGroup()
             local known = (tonumber(m.level) or 0) > 0
             if not g.members[m.name] then
                 g.members[m.name] = known and m.level or true
-                addEvent("GROUP_MEMBER_JOINED", { group_id = g.id, name = m.name, class = m.class, level = m.level })
+                addEvent("GROUP_MEMBER_JOINED", { group_id = g.id, name = m.name, class = m.class, level = m.level,
+                                                  race = m.race, sex = m.sex })
             elseif g.members[m.name] == true and known then
                 -- A member too far away reports level 0; fill it in once they come into range.
                 g.members[m.name] = m.level
-                addEvent("GROUP_MEMBER_JOINED",
-                    { group_id = g.id, name = m.name, class = m.class, level = m.level, update = true })
+                addEvent("GROUP_MEMBER_JOINED", { group_id = g.id, name = m.name, class = m.class, level = m.level,
+                                                  race = m.race, sex = m.sex, update = true })
             elseif type(g.members[m.name]) == "number" and known and m.level > g.members[m.name] then
                 g.members[m.name] = m.level
                 addEvent("GROUP_MEMBER_LEVEL_UP", { group_id = g.id, name = m.name, level = m.level })
@@ -965,7 +1116,35 @@ local function isGroupUnit(unit)
 end
 
 function handlers.UNIT_LEVEL(unit) if isGroupUnit(unit) then syncGroup() end end
-function handlers.UNIT_PET() syncGroup() end          -- a pet was called or dismissed
+
+-- Pets, one's own and the members': written when one is called (or comes back under another
+-- name or kind), so a replay can draw a wolf as a wolf and a story can call it by its name.
+local lastPets = {}
+local function checkPets()
+    if not charId or not db then return end
+    local me = plain(safe(UnitName, "player"))
+    local function look(owner, unit)
+        local pet = petOf(unit)
+        local key = pet and (pet.name .. "|" .. tostring(pet.family)) or nil
+        if key == lastPets[owner] then return end
+        lastPets[owner] = key
+        if pet then
+            addEvent("PET_SUMMONED", here({ owner = owner, pet_name = pet.name, family = pet.family,
+                                           mine = owner == me or nil, group_id = (savedGroup() or {}).id }))
+        end
+    end
+    if type(me) == "string" then look(me, "pet") end
+    for name, unit in pairs(groupUnits) do
+        local i = unit:match("(%d+)$")
+        if i then look(name, (unit:find("^raid") and "raidpet" or "partypet") .. i) end
+    end
+end
+ns.checkPets = checkPets
+
+function handlers.UNIT_PET()                           -- a pet was called or dismissed
+    syncGroup()
+    checkPets()
+end
 
 -- A member dying: seen as their unit turning dead, since the combat log may be restricted.
 -- Likewise their spirit let go, and their living again. The place written with these is the
@@ -1127,11 +1306,56 @@ function ns.initCounters()
     lastXP = plain(safe(UnitXP, "player"))
 end
 
+-- Why the money changed, told by the window open at the time (or closed a moment ago: the
+-- game may close the window before it says the money changed): a merchant (buy, sell, repair),
+-- the mailbox, the auction house, a trainer, a flight master, the bank, a trade, a corpse's loot,
+-- a quest's reward. nil when nothing says.
+local WINDOWS = {
+    MERCHANT_SHOW = "merchant", MERCHANT_CLOSED = false, MAIL_SHOW = "mail", MAIL_CLOSED = false,
+    AUCTION_HOUSE_SHOW = "auction", AUCTION_HOUSE_CLOSED = false, TRAINER_SHOW = "trainer", TRAINER_CLOSED = false,
+    TAXIMAP_OPENED = "flight", TAXIMAP_CLOSED = false, BANKFRAME_OPENED = "bank", BANKFRAME_CLOSED = false,
+    TRADE_SHOW = "trade", TRADE_CLOSED = false, LOOT_OPENED = "loot", LOOT_CLOSED = false,
+    QUEST_COMPLETE = "quest", QUEST_FINISHED = false,
+}
+ns.WINDOWS = WINDOWS
+local window, lastWindow, closedAt, repairCost = nil, nil, -100, 0
+local function clockNow() return plain(safe(GetTime)) or now() end
+function ns.noteWindow(event)
+    local kind = WINDOWS[event]
+    if kind then
+        window = kind
+        if kind == "merchant" then repairCost = plain(safe(GetRepairAllCost)) or 0 end
+    elseif window then
+        lastWindow, closedAt, window = window, clockNow(), nil
+    end
+end
+local lootMoneyAt, questMoneyAt = -100, -100
+function ns.questMoney() questMoneyAt = clockNow() end
+function handlers.CHAT_MSG_MONEY() lootMoneyAt = clockNow() end   -- "you loot 3 silver" (or a share of it)
+
+local function moneyReason(delta)
+    local t = clockNow()
+    local open = window or (t - closedAt <= 2 and lastWindow) or nil
+    if t - questMoneyAt <= 2 and delta > 0 then return "quest" end
+    if open == "merchant" then
+        local cost = plain(safe(GetRepairAllCost)) or 0
+        if delta < 0 and repairCost > 0 and cost < repairCost then
+            repairCost = cost
+            return "repair"
+        end
+        return delta < 0 and "buy" or "sell"
+    end
+    if open then return open end
+    if t - lootMoneyAt <= 2 and delta > 0 then return "loot" end
+    return nil
+end
+
 function handlers.PLAYER_MONEY()
     local money = plain(safe(GetMoney))
     if not charId or type(money) ~= "number" then return end
     if type(lastMoney) == "number" and money ~= lastMoney then
-        addEvent("MONEY_CHANGED", here({ delta = money - lastMoney, total = money }))
+        local delta = money - lastMoney
+        addEvent("MONEY_CHANGED", here({ delta = delta, total = money, reason = moneyReason(delta) }))
     end
     lastMoney = money
 end
@@ -1436,6 +1660,7 @@ local onTaxi
 
 function ns.onTick()
     if ns.groupTick then ns.groupTick() end
+    if ns.checkPets then ns.checkPets() end
     local flying = plain(safe(UnitOnTaxi, "player")) and true or false
     if onTaxi ~= nil and flying ~= onTaxi and charId then
         addEvent(flying and "FLIGHT_STARTED" or "FLIGHT_ENDED", here({}))
@@ -1483,6 +1708,40 @@ for event, kind in pairs(CHAT_EVENTS) do
             message = text, outgoing = event == "CHAT_MSG_WHISPER_INFORM" or nil,
             map_id = (getPosition()),
         })
+    end
+end
+
+-- What bosses and other NPCs say, yell and do (台詞), with who said it: inside an instance or
+-- while in a group, where the story is. Not players' chat, so it is on unless switched off
+-- (/adventure npc off). A line the game sends twice in a row is written once.
+local SPEECH = {
+    CHAT_MSG_MONSTER_YELL = "yell", CHAT_MSG_MONSTER_SAY = "say", CHAT_MSG_MONSTER_EMOTE = "emote",
+    CHAT_MSG_MONSTER_WHISPER = "whisper", CHAT_MSG_MONSTER_PARTY = "party",
+    RAID_BOSS_EMOTE = "boss_emote", RAID_BOSS_WHISPER = "boss_whisper",
+}
+local lastSpeech = {}
+local function cleanText(text)
+    return (text:gsub("|T.-|t", ""):gsub("|A.-|a", ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+        :gsub("|H.-|h(.-)|h", "%1"):gsub("^%s+", ""):gsub("%s+$", ""))
+end
+for event, kind in pairs(SPEECH) do
+    handlers[event] = function(text, speaker, _, _, target, ...)
+        if not charId or not db or db.settings.npcSpeech == false then return end
+        if not (plain(safe(IsInInstance)) or plain(safe(IsInGroup))) then return end
+        text, speaker, target = plain(text), plain(speaker), plain(target)
+        if type(text) ~= "string" then return end
+        if type(speaker) == "string" then
+            text = text:gsub("%%s", function() return speaker end)   -- emotes are written "%s roars"
+        end
+        text = cleanText(text)
+        if text == "" then return end
+        local key, t = tostring(speaker) .. "|" .. text, now()
+        if lastSpeech[key] and t - lastSpeech[key] < 10 then return end
+        lastSpeech[key] = t
+        local guid = plain((select(7, ...)))
+        local npcId = type(guid) == "string" and tonumber(guid:match("^%a+%-%d+%-%d+%-%d+%-%d+%-(%d+)%-%x+$"))
+        addEvent("NPC_SPEECH", here({ kind = kind, speaker = speaker, npc_id = npcId or nil, text = text,
+                                     target = target ~= "" and target or nil, group_id = (savedGroup() or {}).id }))
     end
 end
 
@@ -2452,6 +2711,9 @@ if frame then
     -- These two first, so a refusal while registering the rest is still seen.
     pcall(frame.RegisterEvent, frame, "ADDON_ACTION_FORBIDDEN")
     pcall(frame.RegisterEvent, frame, "ADDON_ACTION_BLOCKED")
+    for event in pairs(WINDOWS) do
+        if not handlers[event] then handlers[event] = function() end end
+    end
     for event in pairs(handlers) do
         -- Registering an unknown event throws; never let that abort the file. Remember which
         -- ones the client refused, so missing data can be told apart from "nothing happened".
@@ -2461,6 +2723,7 @@ if frame then
     end
     table.sort(ns.unregistered)
     frame:SetScript("OnEvent", function(_, event, ...)
+        if WINDOWS[event] ~= nil then pcall(ns.noteWindow, event) end
         local h = handlers[event]
         if h then
             local ok, err = pcall(h, ...)
@@ -2530,6 +2793,7 @@ local function status()
     local weather, kind, strength = currentWeather()
     say("天氣: " .. (weather and ((WEATHER_TEXT[weather] or weather) .. "  type " .. tostring(kind)
         .. "  強度 " .. tostring(strength)) or "這個版本讀不到"))
+    say("NPC 台詞: " .. (db.settings.npcSpeech == false and "關閉" or "開啟") .. "  遊戲時間: " .. tostring(gameTime()))
     say("events this session: " .. sessionEvents .. "  stored: " .. #db.events
         .. "  next seq: " .. db.nextSequence)
     say("character id: " .. tostring(charId))
@@ -2544,6 +2808,11 @@ SlashCmdList.ADVENTURECOLLECTOR = function(msg)
     msg = string.lower(tostring(msg or "")):match("^%s*(.-)%s*$")
     if msg:match("^chat") then
         ns.chatCommand(msg)
+    elseif msg == "npc on" or msg == "npc off" or msg == "npc" then
+        if db then
+            if msg ~= "npc" then db.settings.npcSpeech = msg == "npc on" end
+            say("NPC 與首領台詞紀錄：" .. (db.settings.npcSpeech == false and "關閉" or "開啟（副本裡或組隊時）"))
+        end
     elseif msg == "names" then
         nameProbe()
     elseif msg == "threat" then

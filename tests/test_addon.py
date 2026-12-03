@@ -1009,3 +1009,148 @@ def test_the_spirit_let_go_and_living_again_are_written_down():
     g.lua.execute("MOCK.party[1].dead = false")
     g.fire("UNIT_HEALTH", "party1")                      # raised on the spot
     assert mates()[3:] == [("DIED", "鈴", None), ("REVIVED", "鈴", False)]
+
+
+def test_members_carry_race_sex_and_pet_and_pets_are_written_when_called():
+    g = Game()
+    g.lua.execute('function UnitSex(unit) return unit == "party2" and 3 or 2 end'
+                  ' function UnitRace(unit) if unit == "party1" then return "牛頭人", "Tauren", 6 end'
+                  ' return "夜精靈", "NightElf", 4 end'
+                  ' local un = UnitName function UnitName(unit)'
+                  '   if unit == "partypet1" then return "灰牙" end if unit == "pet" then return MOCK.petName end'
+                  '   return un(unit) end'
+                  ' function UnitCreatureFamily(unit) if unit == "partypet1" then return "狼" end'
+                  '   if unit == "pet" and MOCK.petName then return "豹" end end')
+    in_group(g)
+    members = {m.name: dict(m) for m in of(g, "GROUP_JOINED")[0].members.values()}
+    assert members["鈴"]["race"] == "Tauren" and members["鈴"]["sex"] == "male"
+    assert dict(members["鈴"]["pet"]) == {"name": "灰牙", "family": "狼"}
+    assert members["波波"]["sex"] == "female" and members["波波"].get("pet") is None
+    assert g.db.characters["Player-1234-00ABCDEF"].data.sex == "male"
+    g.tick()
+    pets = [dict(p) for p in of(g, "PET_SUMMONED")]
+    assert [(p["owner"], p["pet_name"], p["family"]) for p in pets] == [("鈴", "灰牙", "狼")]
+    g.mock.petName = "小黑"
+    g.fire("UNIT_PET", "player")
+    g.tick()                                                   # seen once, not again every tick
+    mine = [dict(p) for p in of(g, "PET_SUMMONED")][1:]
+    assert len(mine) == 1 and mine[0]["owner"] == "測試德魯伊" and mine[0]["family"] == "豹" and mine[0]["mine"]
+
+
+def test_samples_say_how_the_player_gets_about_and_events_the_game_time():
+    g = Game()
+    g.lua.execute('function GetGameTime() return 21, 5 end MOCK.swim = false'
+                  ' function IsSwimming() return MOCK.swim end function IsFlying() return false end')
+    g.login()
+    first = [dict(e["payload"]) for e in g.events() if e["event_type"] == "LOCATION_SAMPLE"][0]
+    assert "swimming" not in first and "mounted" not in first           # on foot: nothing more
+    g.mock.swim = True
+    g.tick()                                                   # standing still, but now in the water
+    samples = [dict(e["payload"]) for e in g.events() if e["event_type"] == "LOCATION_SAMPLE"]
+    assert len(samples) == 2 and samples[1]["swimming"] is True
+    g.fire("PLAYER_LEVEL_UP", 25)
+    g.fire("QUEST_ACCEPTED", 12)
+    assert dict(of(g, "QUEST_ACCEPTED")[0])["game_time"] == "21:05"
+    assert g.db.characters["Player-1234-00ABCDEF"].data.game_time == "21:05"
+
+
+def test_boss_lines_are_kept_in_instances_and_groups_only():
+    g = Game()
+    g.login()
+    guid = "Creature-0-1-2-3-639-0000AB"
+    g.fire("CHAT_MSG_MONSTER_YELL", "你們會死在這裡！", "范克里夫", "", "", "", "", 0, 0, "", 0, 1, guid)
+    assert "NPC_SPEECH" not in types(g)                        # out in the world, alone: not kept
+    g.mock.instance = "死亡礦坑"
+    g.fire("CHAT_MSG_MONSTER_YELL", "你們會死在這裡！", "范克里夫", "", "", "", "", 0, 0, "", 0, 1, guid)
+    g.fire("CHAT_MSG_MONSTER_YELL", "你們會死在這裡！", "范克里夫", "", "", "", "", 0, 0, "", 0, 2, guid)
+    g.fire("CHAT_MSG_MONSTER_EMOTE", "%s變得狂暴了！", "范克里夫", "", "", "", "", 0, 0, "", 0, 3, guid)
+    g.fire("RAID_BOSS_EMOTE", "|TInterface\\Icons\\x:20|t |cffff0000小心|r火焰！", "范克里夫")
+    lines = [dict(p) for p in of(g, "NPC_SPEECH")]
+    assert [(p["kind"], p["text"]) for p in lines] == [("yell", "你們會死在這裡！"), ("emote", "范克里夫變得狂暴了！"),
+                                                       ("boss_emote", "小心火焰！")]
+    assert lines[0]["speaker"] == "范克里夫" and lines[0]["npc_id"] == 639
+    g.slash("npc off")
+    g.mock.time += 60
+    g.fire("CHAT_MSG_MONSTER_SAY", "別的話", "范克里夫")
+    assert len(of(g, "NPC_SPEECH")) == 3
+
+
+def test_loot_rolls_are_written_once_when_over():
+    g = Game()
+    in_group(g)
+    g.lua.execute('''MOCK.drop = { lootListKey = 4, itemHyperlink = "|cff1eff00|Hitem:2169::::|h[蜘蛛之劍]|h|r", startTime = 77,
+        rollInfos = { { playerName = "波波", playerClass = "MAGE", state = 0, roll = 98, isWinner = true },
+                      { playerName = "測試德魯伊", playerClass = "DRUID", state = 3, roll = 41, isSelf = true },
+                      { playerName = "鈴", playerClass = "HUNTER", state = 5 } } }
+        C_LootHistory = { GetSortedInfoForDrop = function() return MOCK.drop end }''')
+    g.fire("LOOT_HISTORY_UPDATE_DROP", 1, 4)                   # nobody has won yet: not written
+    assert "LOOT_ROLL" not in types(g)
+    g.lua.execute('MOCK.drop.winner = MOCK.drop.rollInfos[1]')
+    g.fire("LOOT_HISTORY_UPDATE_DROP", 1, 4)
+    g.load_addon()                                             # a /reload asks the history again
+    g.fire("PLAYER_LOGIN")
+    g.fire("LOOT_HISTORY_UPDATE_DROP", 1, 4)
+    rolls = of(g, "LOOT_ROLL")
+    assert len(rolls) == 1
+    r = dict(rolls[0])
+    assert r["item_id"] == 2169 and r["item_name"] == "蜘蛛之劍" and r["winner"] == "波波" and r["winner_roll"] == 98
+    each = [dict(x) for x in r["rolls"].values()]
+    assert [(x["name"], x["choice"], x.get("roll")) for x in each] == [("波波", "need", 98), ("測試德魯伊", "greed", 41),
+                                                                       ("鈴", "pass", None)]
+
+
+def test_money_changes_say_why():
+    g = Game()
+    g.lua.execute('MOCK.money = 10000 function GetMoney() return MOCK.money end MOCK.repair = 0'
+                  ' function GetRepairAllCost() return MOCK.repair, MOCK.repair > 0 end'
+                  ' local t = 0 function GetTime() return MOCK.time end')
+    g.login()
+
+    def spend(delta):
+        g.mock.money += delta
+        g.fire("PLAYER_MONEY")
+        return dict(of(g, "MONEY_CHANGED")[-1]).get("reason")
+
+    g.mock.repair = 400
+    g.fire("MERCHANT_SHOW")
+    g.mock.repair = 0
+    assert spend(-400) == "repair"
+    assert spend(-50) == "buy" and spend(30) == "sell"
+    g.fire("MERCHANT_CLOSED")
+    g.mock.time += 10
+    g.fire("TAXIMAP_OPENED")
+    g.fire("TAXIMAP_CLOSED")
+    assert spend(-120) == "flight"                             # told just after the window closed
+    g.mock.time += 10
+    g.fire("CHAT_MSG_MONEY", "你拾取了 3 銀")
+    assert spend(300) == "loot"
+    g.mock.time += 10
+    g.fire("QUEST_TURNED_IN", 12, 100, 500)
+    assert spend(500) == "quest"
+    g.mock.time += 10
+    assert spend(-7) is None                                   # nothing says why
+
+
+def test_quests_keep_their_text_and_their_goals_moving_on():
+    g = Game()
+    g.lua.execute('''MOCK.have = 3
+        C_QuestLog.GetLogIndexForQuestID = function() return 2 end
+        C_QuestLog.GetSelectedQuest = function() return MOCK.sel end
+        C_QuestLog.SetSelectedQuest = function(id) MOCK.sel = id end
+        function GetQuestLogQuestText() if MOCK.sel == 12 then return "迪菲亞兄弟會在搗亂。", "殺死 15 個迪菲亞盜賊。" end end
+        C_QuestLog.GetQuestObjectives = function() return { { text = "迪菲亞盜賊：" .. MOCK.have .. "/15",
+            numFulfilled = MOCK.have, numRequired = 15, finished = false } } end''')
+    g.login()
+    g.mock.sel = 99
+    g.fire("QUEST_ACCEPTED", 12)
+    q = dict(of(g, "QUEST_ACCEPTED")[0])
+    assert q["description"] == "迪菲亞兄弟會在搗亂。" and q["objectives_text"] == "殺死 15 個迪菲亞盜賊。"
+    assert dict(q["objectives"][1])["need"] == 15
+    assert g.mock.sel == 99                                    # the player's own choice is put back
+    g.fire("QUEST_LOG_UPDATE")                                 # first look: remembered, not written
+    assert "QUEST_PROGRESS" not in types(g)
+    g.mock.have = 4
+    g.fire("QUEST_LOG_UPDATE")
+    g.fire("QUEST_LOG_UPDATE")
+    p = [dict(x) for x in of(g, "QUEST_PROGRESS")]
+    assert len(p) == 1 and p[0]["have"] == 4 and p[0]["need"] == 15 and p[0]["quest_name"] == "人民軍"
