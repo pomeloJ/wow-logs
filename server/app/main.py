@@ -541,6 +541,14 @@ def create_app(
             raise HTTPException(403, "this link only covers one character")
 
     app = FastAPI(title="WoW Adventure Hub", version=VERSION, description=API_INTRO)
+    # Answers go out compressed. Through the public address the stretch from this machine to the
+    # proxy in front is the narrow one: a page of positions is 280 kB of JSON and 14 kB gzipped,
+    # and was most of a second on the way. Pictures, sound, downloads and server-sent events
+    # (which must not be held back to fill a buffer) are sent as they are.
+    from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES, GZipMiddleware
+    app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=6, exclude_content_types=(
+        *DEFAULT_EXCLUDED_CONTENT_TYPES, "application/octet-stream", "application/x-msdownload", "model/*",
+        "application/x-7z-compressed"))
 
     def described() -> Dict[str, Any]:
         """The API description, with every endpoint filed under what it is for."""

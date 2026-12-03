@@ -36,6 +36,14 @@ def test_upload_dedup_and_query(client):
     assert items[0]["payload"]["x"] == 53.8
 
 
+def test_answers_are_compressed(client):
+    client.post("/api/v1/events/batch", json=batch([ev(i) for i in range(1, 60)]), headers=AUTH)
+    r = client.get("/api/v1/events?limit=100", headers={**AUTH, "Accept-Encoding": "gzip"})
+    assert r.headers.get("content-encoding") == "gzip" and len(r.json()["items"]) == 59
+    # small answers and pictures are left as they are
+    assert "content-encoding" not in client.get("/api/v1/health", headers={"Accept-Encoding": "gzip"}).headers
+
+
 def test_invalid_event_rejects_whole_batch(client):
     bad = ev(2)
     bad["timestamp"] = "2026-11-21T10:00:00"                 # no timezone

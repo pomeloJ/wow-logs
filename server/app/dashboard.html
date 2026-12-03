@@ -2273,8 +2273,9 @@ async function load(quiet) {
       : state.range === "week" ? new Date(Date.now() - 7 * 86400000) : null;
     // Older positions too, so a time range can reach back (five pages at most). Each page
     // names the next, so these follow one another, alongside everything else.
+    const firstPage = !has("location") ? Promise.resolve({ items: [], next_cursor: null }) : get(`/locations?character_id=${cid}&limit=1000`);
     const positions = !has("location") ? Promise.resolve([]) : (async () => {
-      const first = await get(`/locations?character_id=${cid}&limit=1000`);
+      const first = await firstPage;
       let all = first.items;
       for (let cursor = first.next_cursor, page = 1; cursor && page < 5; page++) {
         const more = await get(`/locations?character_id=${cid}&limit=1000&cursor=${encodeURIComponent(cursor)}`);
@@ -2298,22 +2299,31 @@ async function load(quiet) {
           ? optional(get(`/world/nearby?map_id=${d.map_id}&x=${d.x}&y=${d.y}&radius=10&quest_only=true&limit=12`).then(r => r.items), []) : [],
       ]);
     });
-    const [snap, locs, events, act, ws, shots, groups, solos, pins, zones, [nm, near], trades] = await Promise.all([
-      snapshot, positions,
+    // The slow parts (group and solo lists, quest pins and zones, older positions: each up to a second
+    // or two through the public address) do not hold the page back. It is drawn as soon as the rest is
+    // here, with what the last load of this character had for them (or "loading" on a first load),
+    // and drawn again when they arrive, the way the half-minute refresh draws it again.
+    const late = Promise.all([
+      optional(positions, null),
+      want("groups", () => optional(get(`/groups?character_id=${cid}`).then(r => r.items), []), []),
+      want("groups", () => optional(get(`/characters/${encodeURIComponent(cid)}/solo?limit=30`).then(r => r.items), []), []),
+      world.then(w => w.available && has("quests") ? optional(get(`/world/quest-pins?character_id=${cid}`).then(r => r.items), []) : []),
+      world.then(w => w.available && has("quests") ? optional(get(`/world/quest-zones?character_id=${cid}`), null) : null),
+    ]);
+    const kept = state.late && state.late.cid === state.charId && state.late.who === asWho.Authorization ? state.late : null;
+    const [snap, first, events, act, ws, shots, [nm, near], trades] = await Promise.all([
+      snapshot, kept ? null : optional(firstPage, { items: [] }),
       want("activity", () => get(`/events?character_id=${cid}&limit=100` + (state.filter === "activity" ? "&exclude_type=LOCATION_SAMPLE,PARTY_POSITIONS,GROUP_METER,GROUP_ENCOUNTER,THREAT"
         : state.filter === "all" ? "" : "&event_type=" + encodeURIComponent(state.filter))), { items: [], next_cursor: null }),
       want("activity", () => get(`/stats/activity?character_id=${cid}` + (since ? "&start_time=" + encodeURIComponent(since.toISOString()) : "")), NO_ACTIVITY),
       world,
       // screenshots are only fetched while the album has a tab: hidden means not loaded either
       TABS.some(t => t[0] === "album") && has("screenshots") ? optional(get(`/screenshots?character_id=${cid}&limit=120`), { total: 0, items: [] }) : { total: 0, items: [] },
-      want("groups", () => optional(get(`/groups?character_id=${cid}`).then(r => r.items), []), []),
-      want("groups", () => optional(get(`/characters/${encodeURIComponent(cid)}/solo?limit=30`).then(r => r.items), []), []),
-      world.then(w => w.available && has("quests") ? optional(get(`/world/quest-pins?character_id=${cid}`).then(r => r.items), []) : []),
-      world.then(w => w.available && has("quests") ? optional(get(`/world/quest-zones?character_id=${cid}`), null) : null),
       fromSnapshot,
       want("trades", () => optional(get(`/characters/${encodeURIComponent(cid)}/trades?limit=100`).then(r => r.trades), []), []),
     ]);
     if (mine !== loads) return;                    // another character was picked meanwhile
+    const draw = (locs, groups, solos, pins, zones, waiting, again) => {
     state.locs = locs;
     W.ok = !!ws.available; W.src = ws.items[0] || null;
     const d = snap.data;
@@ -2635,7 +2645,7 @@ async function load(quiet) {
         el("span", { class: "obj", text: `${new Date(g.started_at).toLocaleString("zh-TW", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false })}`
           + `　${duration(g.duration).replace(/ \d+ 秒$/, "")}　擊殺 ${g.kills}　經驗 ${g.xp.toLocaleString()}` + (g.zone_name ? `　${g.zone_name}` : "") })),
         copy);
-    }), "還沒有組隊紀錄。組隊後存檔並同步，這裡就會出現，每一場都有可以分享給隊友的網址。");
+    }), waiting ? "載入中…" : "還沒有組隊紀錄。組隊後存檔並同步，這裡就會出現，每一場都有可以分享給隊友的網址。");
 
     // ---- fighting alone: the same page as a group session, with only this character in it
     const soloCard = section("c-half", "單人練功", solos.length ? `最近 ${solos.length} 段 · 點進去看技能與傷害分析` : "", solos.map(g => {
@@ -2644,7 +2654,7 @@ async function load(quiet) {
         el("a", { href: url, target: "_blank", rel: "noopener", class: "wname", style: "color:inherit", text: (g.zone_name || "練功") + (g.ongoing ? "（進行中）" : "") }),
         el("span", { class: "obj", text: `${new Date(g.started_at).toLocaleString("zh-TW", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false })}`
           + `　${duration(g.duration).replace(/ \d+ 秒$/, "")}　擊殺 ${g.kills}　經驗 ${g.xp.toLocaleString()}` + (g.damage ? `　傷害 ${g.damage.toLocaleString()}` : "") })));
-    }), "還沒有單人的戰鬥紀錄。要開著遊戲的戰鬥紀錄（/combatlog）練功，存檔並同步後這裡就會出現。");
+    }), waiting ? "載入中…" : "還沒有單人的戰鬥紀錄。要開著遊戲的戰鬥紀錄（/combatlog）練功，存檔並同步後這裡就會出現。");
 
     // ---- quests by zone: what is done, what is left, and what is worth doing now
     let zonesCard = null, zoneCard = null;
@@ -2770,7 +2780,17 @@ async function load(quiet) {
     app.replaceChildren(...[note, picker, hero, bar, el("div", { class: "grid" }, ...cards)].filter(Boolean));
     showTab(state.tab);
     window.scrollTo(0, y);                           // a refresh must not move the page
-    if (session && !quiet) askAboutInvite();
+    if (session && !quiet && !again) askAboutInvite();
+    };
+    if (kept) draw(kept.locs, kept.groups, kept.solos, kept.pins, kept.zones, false, false);
+    else draw(first.items, [], [], [], null, true, false);
+    late.then(([locs, groups, solos, pins, zones]) => {
+      if (mine !== loads) return;                    // a newer load is on its way and will bring its own
+      locs = locs || (kept ? kept.locs : first.items);
+      state.late = { cid: state.charId, who: asWho.Authorization, locs, groups, solos, pins, zones };
+      if (R.playing) return;                         // never under a route being played: the next refresh uses these
+      try { draw(locs, groups, solos, pins, zones, false, true); } catch (e) { console.error(e); }
+    });
   } catch (err) {
     if (mine !== loads) return;                      // overtaken by a newer load: its failure says nothing now
     if (err.message === "auth" && visiting) {          // the visited token stopped working: back to the account
