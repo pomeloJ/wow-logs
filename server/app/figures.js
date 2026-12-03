@@ -337,32 +337,59 @@ export function formRig(form) {
   return beast({ color: look[0], shape: look[1], scale: look[2] });
 }
 
-// What a polymorphed enemy turns into.
+// What a polymorphed enemy turns into: a fleece of tufts on thin dark legs, a dark face with the ears hanging out.
 export function sheep() {
-  const g = new THREE.Group(), wool = new THREE.MeshStandardMaterial({ color: 0xf2efe6, roughness: 1, flatShading: true }), dark = new THREE.MeshStandardMaterial({ color: 0x2a2420, roughness: 0.9 });
-  const mk = (geo, m, x, y, z) => { const n = new THREE.Mesh(geo, m); n.position.set(x, y, z); n.castShadow = true; g.add(n); return n; };
-  mk(new THREE.IcosahedronGeometry(0.42, 1), wool, 0, 0.55, 0).scale.set(1, 0.85, 1.25);
-  mk(new THREE.SphereGeometry(0.17, 10, 8), dark, 0, 0.66, 0.5).scale.set(1, 1.1, 1.2);
-  for (const [x, z] of [[-0.2, 0.3], [0.2, 0.3], [-0.2, -0.3], [0.2, -0.3]]) mk(new THREE.CylinderGeometry(0.05, 0.05, 0.3, 5), dark, x, 0.15, z);
+  const g = new THREE.Group(), P = geos(), wool = new THREE.MeshStandardMaterial({ color: 0xf2efe6, roughness: 1, flatShading: true }), dark = new THREE.MeshStandardMaterial({ color: 0x2a2420, roughness: 0.9 });
+  const mk = (geo, m, x, y, z, parent = g) => { const n = new THREE.Mesh(geo, m); n.position.set(x, y, z); n.castShadow = true; parent.add(n); return n; };
+  mk(P.beastTrunk, wool, 0, 0.56, 0).scale.set(0.62, 0.5, 0.88);
+  for (const [x, y, z, r] of [[0, 0.83, 0.04, 0.2], [-0.21, 0.72, 0.2, 0.17], [0.21, 0.72, 0.2, 0.17], [-0.21, 0.72, -0.22, 0.18], [0.21, 0.72, -0.22, 0.18], [0, 0.79, -0.3, 0.17], [0, 0.66, 0.36, 0.17], [0, 0.6, -0.48, 0.1]])
+    mk(new THREE.IcosahedronGeometry(r, 0), wool, x, y, z).rotation.set(x * 7, z * 5, y * 3);      // tufts, each turned its own way
+  const head = new THREE.Group(); head.position.set(0, 0.74, 0.5); head.rotation.x = 0.35; g.add(head);
+  mk(P.beastHead, dark, 0, 0, 0.04, head).scale.set(0.2, 0.2, 0.25); mk(P.beastSnout, dark, 0, -0.04, 0.2, head).scale.set(0.13, 0.12, 0.12);
+  mk(new THREE.IcosahedronGeometry(0.12, 0), wool, 0, 0.11, -0.02, head);
+  for (const s of [-1, 1]) { const e = mk(P.beastEar, dark, 0.13 * s, 0.03, 0, head); e.rotation.z = -1.4 * s; e.scale.set(1.2, 1.3, 1.6); }
+  for (const [x, z] of [[-0.2, 0.3], [0.2, 0.3], [-0.2, -0.3], [0.2, -0.3]]) mk(P.beastLeg, dark, x, 0.36, z).scale.set(0.045, 0.36, 0.045);
   return g;
 }
 
 // A winged mount for a flight path: flap() beats the wings.
 export function bird(color) {
-  const root = new THREE.Group();
+  const root = new THREE.Group(), P = geos();
   const fur = new THREE.MeshStandardMaterial({ color, roughness: 0.8, flatShading: true, transparent: true });
   const pale = new THREE.MeshStandardMaterial({ color: 0xe8e0d0, roughness: 0.8, flatShading: true, transparent: true });
-  const beak = new THREE.MeshStandardMaterial({ color: 0xe0a030, roughness: 0.6, transparent: true });
+  const beak = new THREE.MeshStandardMaterial({ color: 0xe0a030, roughness: 0.6, flatShading: true, transparent: true });
+  const eye = new THREE.MeshBasicMaterial({ color: 0x14100c, transparent: true });
   const mk = (geo, m, x, y, z, parent = root) => { const n = new THREE.Mesh(geo, m); n.position.set(x, y, z); n.castShadow = true; parent.add(n); return n; };
-  mk(new THREE.CapsuleGeometry(0.42, 1.3, 4, 10).rotateX(Math.PI / 2), fur, 0, 0, 0);
-  mk(new THREE.SphereGeometry(0.34, 12, 10), pale, 0, 0.42, 1.1);
-  mk(new THREE.ConeGeometry(0.13, 0.45, 6).rotateX(Math.PI / 2), beak, 0, 0.36, 1.5);
-  mk(new THREE.ConeGeometry(0.3, 1.0, 4).rotateX(-Math.PI / 2).scale(1, 0.3, 1), fur, 0, 0.05, -1.3);
-  const wingGeo = new THREE.BufferGeometry();
-  wingGeo.setAttribute("position", new THREE.Float32BufferAttribute([0, 0, 0.6, 0, 0, -0.5, 1.5, 0, 0.1, 1.5, 0, 0.1, 0, 0, -0.5, 1.7, 0, -0.9, 1.5, 0, 0.1, 1.7, 0, -0.9, 3.0, 0, -0.4], 3));
-  wingGeo.computeVertexNormals();
-  const wm = fur.clone(); wm.side = THREE.DoubleSide;
-  const wings = [-1, 1].map(s => { const w = new THREE.Group(); w.position.set(0.3 * s, 0.15, 0.1); const m = new THREE.Mesh(wingGeo, wm); m.scale.x = s; m.castShadow = true; w.add(m); root.add(w); return w; });
-  const mats = [fur, pale, beak, wm];
+  mk(P.beastTrunk, fur, 0, 0, -0.05).scale.set(0.84, 0.78, 2.2);
+  mk(new THREE.IcosahedronGeometry(0.36, 1), pale, 0, 0.12, 0.72).scale.set(1, 1, 1.25);                      // the pale breast
+  mk(new THREE.IcosahedronGeometry(0.33, 1), pale, 0, 0.42, 1.12);
+  const bk = mk(P.beak, beak, 0, 0.36, 1.5); bk.rotation.x = Math.PI / 2 + 0.25; bk.scale.set(2.2, 2.9, 2.2);
+  for (const s of [-1, 1]) mk(new THREE.IcosahedronGeometry(0.045, 0), eye, 0.2 * s, 0.5, 1.3);
+  // a thin plate (a face above, one below) from an outline fanned about its first point, which turns so its face is up
+  const fan = pts => { const v = [], d = 0.012; for (let k = 1; k < pts.length - 1; k++) { const [a, b, c] = [pts[0], pts[k], pts[k + 1]];
+      v.push(a[0], a[1] + d, a[2], b[0], b[1] + d, b[2], c[0], c[1] + d, c[2], a[0], a[1] - d, a[2], c[0], c[1] - d, c[2], b[0], b[1] - d, b[2]); }
+    const geo = new THREE.BufferGeometry(); geo.setAttribute("position", new THREE.Float32BufferAttribute(v, 3)); geo.computeVertexNormals(); return geo; };
+  // the tail, spread in feathers; the wings, long feathers at the trailing edge and the tip
+  const tl = new THREE.Mesh(fan([[0, 0.05, -0.9], [-0.18, 0.05, -1.0], [-0.42, 0.05, -1.75], [-0.22, 0.05, -1.62], [-0.1, 0.05, -1.85], [0, 0.05, -1.7], [0.1, 0.05, -1.85], [0.22, 0.05, -1.62], [0.42, 0.05, -1.75], [0.18, 0.05, -1.0]]), fur);
+  tl.castShadow = true; root.add(tl);
+  const wing = [[0.7, 0.02, -0.15], [0, 0, 0.55], [0.8, 0.04, 0.42], [1.6, 0.08, 0.2], [2.4, 0.13, -0.05], [3.1, 0.18, -0.35], [2.75, 0.16, -0.62], [2.55, 0.14, -0.5], [2.25, 0.12, -0.92], [2.0, 0.1, -0.68], [1.65, 0.08, -1.02],
+    [1.38, 0.07, -0.7], [1.05, 0.05, -0.95], [0.78, 0.04, -0.62], [0.42, 0.02, -0.82], [0.22, 0.01, -0.52], [0, 0, -0.5], [0, 0, 0.55]];
+  // each wing made as it lies (the left one mirrored point by point, its turn reversed) so both are lit from above alike
+  const wings = [-1, 1].map(s => { const w = new THREE.Group(); w.position.set(0.3 * s, 0.15, 0.1);
+    const pts = s > 0 ? wing : [wing[0], ...wing.slice(1).reverse()].map(([x, y, z]) => [-x, y, z]), m = new THREE.Mesh(fan(pts), fur);
+    m.castShadow = true; w.add(m); root.add(w); return w; });
+  const mats = [fur, pale, beak, eye];
   return { root, mats, base: mats.map(m => m.color.clone()), flap(t) { const a = Math.sin(t * 7) * 0.55; wings[0].rotation.z = -a; wings[1].rotation.z = a; root.position.y = Math.sin(t * 7 + 1) * 0.12; } };
+}
+
+// A player's pet, from its family (as the game names it) or else the class: a small beast for a hunter, a demon for
+// a warlock. Has pose() as the other figures.
+export function pet(family, cls) {
+  const f = family || (cls === "WARLOCK" ? "小鬼" : "狼");
+  if (/小鬼/.test(f)) return humanoid({ armor: 0x8a2a18, trim: 0x4a1a10, skin: 0xd8582c, hair: 0x2a1008, eyes: 0xffd040, gear: "none", head: "horns", scale: 0.5 });
+  if (/魅魔/.test(f)) return humanoid({ armor: 0x3a1a3a, trim: 0x1a0a1a, skin: 0xb06aa0, hair: 0x1a0a1a, gear: "leather", head: "horns", weapon: "dagger", scale: 0.9 });
+  if (/虛空|虛無/.test(f)) return blob({ color: 0x5a4aa8, scale: 0.75 });
+  if (/地獄獵犬/.test(f)) return beast({ color: 0x5a4a6a, shape: "wolf", scale: 0.75 });
+  const shape = beastShape(f), color = { bear: 0x5a3a24, cat: 0x8a6a3a, spider: 0x3a3046, seal: 0x5a6a50, stag: 0x8a6a44 }[shape] || 0x7a6040;
+  return beast({ color, shape, scale: shape === "bear" ? 0.65 : 0.75 });
 }

@@ -159,7 +159,8 @@ function model(d, ctx, hitsJson) {
     seen.add(m.name);
     const spans = m.owner || !Array.isArray(m.spans) || !m.spans.length ? [[-Infinity, Infinity]]
       : m.spans.map(([a, b]) => [a ? T(a) : -Infinity, b ? T(b) : Infinity]);
-    roster.push({ name: m.name, cls: m.class, owner: !!m.owner, color: ctx.color[m.class] || "#cfc6b8", spans });
+    const pt = m.owner ? d.owner_looks && d.owner_looks.pet : m.pet;                 // the pet they had, when the addon said (0.4.3 on)
+    roster.push({ name: m.name, cls: m.class, owner: !!m.owner, color: ctx.color[m.class] || "#cfc6b8", spans, petKind: pt && pt.family || null });
   }
   roster.sort((a, b) => (MELEE.has(b.cls) - MELEE.has(a.cls)) || (b.owner - a.owner));
   const inParty = new Set(roster.map(p => p.name));
@@ -792,8 +793,8 @@ export async function openReplay(d, ctx) {
   // shared parts
   const G = { ring: new THREE.RingGeometry(0.55, 0.72, 40), disc: new THREE.CircleGeometry(0.7, 24), bolt: new THREE.SphereGeometry(0.13, 10, 8),
     beam: new THREE.CylinderGeometry(0.9, 0.9, 14, 24, 1, true), arrow: new THREE.CylinderGeometry(0.025, 0.025, 0.8, 5).rotateX(Math.PI / 2),
-    slash: new THREE.TorusGeometry(0.8, 0.045, 4, 24, Math.PI * 0.85), pet: new THREE.CapsuleGeometry(0.2, 0.45, 3, 8).rotateX(Math.PI / 2),
-    petHead: new THREE.SphereGeometry(0.16, 12, 10), crown: new THREE.ConeGeometry(0.07, 0.28, 5), ice: new THREE.BoxGeometry(1, 1, 1), log: new THREE.CylinderGeometry(0.07, 0.07, 0.9, 5).rotateX(Math.PI / 2) };
+    slash: new THREE.TorusGeometry(0.8, 0.045, 4, 24, Math.PI * 0.85),
+    crown: new THREE.ConeGeometry(0.07, 0.28, 5), ice: new THREE.BoxGeometry(1, 1, 1), log: new THREE.CylinderGeometry(0.07, 0.07, 0.9, 5).rotateX(Math.PI / 2) };
   const shared = new Set(Object.values(G));
   const shadowMat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.32, depthWrite: false });
   const GREY = new THREE.Color(0x555555);
@@ -816,10 +817,9 @@ export async function openReplay(d, ctx) {
     let pet = null;
     if (p.pet) {
       pet = new THREE.Group();
-      const pm = new THREE.Mesh(G.pet, new THREE.MeshStandardMaterial({ color: col.clone().multiplyScalar(0.6), roughness: 0.7, transparent: true }));
-      pm.position.y = 0.35; pm.castShadow = true; const ph = new THREE.Mesh(G.petHead, pm.material); ph.position.set(0, 0.55, 0.32);
+      const pr = F.pet(p.petKind, p.cls); pr.pose({ t: 0 });                        // a small beast, or a demon, by its family
       const ps = new THREE.Mesh(G.disc, shadowMat); ps.scale.setScalar(0.6); ps.rotation.x = -Math.PI / 2; ps.position.y = 0.03;
-      pet.add(ps, pm, ph); scene.add(pet);
+      pet.add(ps, pr.root); pet.userData.rig = pr; pet.userData.phase = 0; scene.add(pet);
     }
     scene.add(g);
     return { ...p, i, g, rig, cur: rig, rigs: { human: rig }, formKey: "human", base: col.clone(), ring, shadow, label, pet, alt: 0, mount: null, last: new THREE.Vector3(), charge: Math.random(), act: null,
@@ -1832,7 +1832,10 @@ export async function openReplay(d, ctx) {
       if (hr.pet) {
         const pp = PL && here ? stood(PL.pets.get(hr.name), 5000) : null;
         const pa = pp ? pp : fight && !out ? [fight.p[0] + Math.sin(hr.face + 2.2) * 1.4, fight.p[1] + Math.cos(hr.face + 2.2) * 1.4] : [hr.g.position.x + right.x * 1.1 - dir.x * 0.4, hr.g.position.z + right.z * 1.1 - dir.z * 0.4];
+        const px = hr.pet.position.x, pz = hr.pet.position.z;
         hr.pet.position.set(lerp(hr.pet.position.x, pa[0], first ? 1 : Math.min(1, dt * 6)), 0, lerp(hr.pet.position.z, pa[1], first ? 1 : Math.min(1, dt * 6)));
+        const pv = first || !dt ? 0 : Math.hypot(hr.pet.position.x - px, hr.pet.position.z - pz) / dt, pu = hr.pet.userData;   // how fast it goes: its legs go with it
+        pu.phase += dt * pv * 3; pu.rig.pose({ walk: Math.min(1, pv / 2.5), phase: pu.phase, t: now / 1000 });
         hr.pet.position.y = ground(hr.pet.position.x, hr.pet.position.z); if (aloft) hr.pet.visible = false;
         hr.pet.rotation.y = pp ? pp[2] : fight ? Math.atan2(fight.p[0] - hr.pet.position.x, fight.p[1] - hr.pet.position.z) : hr.face;
       }

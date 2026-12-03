@@ -39,7 +39,13 @@ const stand = (rig, k, n, pose, gap = 1.9) => { rig.pose({ t: 1, ...pose }); rig
 if (view === "beasts") [["wolf", 0x6b5034], ["cat", 0x3a3046], ["bear", 0x5a3a24], ["stag", 0x8a6a44], ["seal", 0x6a7a8a], ["spider", 0x4a3a5a]].forEach(([shape, color], k) => stand(F.beast({ color, shape }), k, 6, k % 2 ? { walk: 1, phase: 1 } : {}));
 if (view === "foes") ["豺狼人", "魚人", "骷髏戰士", "迪菲亞盜賊", "暗影法師", "暴風城衛兵"].forEach((name, k) => stand(F.humanoid({ armor: 0x6a2a24, trim: 0x3a1a14, skin: 0xc79a74, hair: 0x1a1410, ...F.foeLook(name, k) }), k, 7, k % 2 ? { act: "swing", f: 0.3 } : {}, 1.5));
 if (view === "foes") stand(F.formRig("moonkin"), 6, 7, {}, 1.5);
-if (view !== "beasts" && view !== "foes") pick.forEach((cls, k) => {
+if (view === "zoo") {                                          // a polymorphed sheep, a flight-path bird, and pets of each kind
+  const put = (o, x, z = 0, ry = 0.6) => { o.position.set(x, 0, z); o.rotation.y = ry; scene.add(o); };   // as the replay has them: casting shadows, not taking them
+  put(F.sheep(), -3.7);
+  const b = F.bird(0x6a4a30); b.flap(0.3); b.root.scale.setScalar(0.8); put(b.root, -1.4, -2.5, 0.9); b.root.position.y = 1.3;
+  if (F.pet) ["小鬼", "虛無行者", "魅魔", "地獄獵犬", "豹", "熊"].forEach((f, k) => { const r = F.pet(f, "HUNTER"); r.pose({ t: 1, ...(k % 2 ? { walk: 1, phase: 1 } : {}) }); put(r.root, 0.3 + k * 0.85, 1.2); });
+}
+if (view !== "beasts" && view !== "foes" && view !== "zoo") pick.forEach((cls, k) => {
   const col = new THREE.Color(CLS[cls]);
   const rig = F.humanoid({ ...F.heroLook(cls), armor: col.clone(), trim: col.clone().multiplyScalar(0.5), skin: SKIN[k % 4], hair: HAIR[k % 4], cape: view === "row" && k % 3 === 0 ? 0x802020 : null });
   rig.pose({ t: 1, ...(view === "row" ? POSE[k] : {}) });
@@ -50,6 +56,7 @@ if (view !== "beasts" && view !== "foes") pick.forEach((cls, k) => {
 const camera = new THREE.PerspectiveCamera(view === "row" ? 30 : 26, W / H, 0.1, 200);
 if (view === "row") { camera.position.set(0, 3.4, 15); camera.lookAt(0, 1.0, 0); }
 else if (view === "beasts") { camera.position.set(0, 2.6, 14); camera.lookAt(0, 0.6, 0); }
+else if (view === "zoo") { camera.position.set(0.4, 3.0, 13); camera.lookAt(0, 0.7, 0); }
 else if (view === "foes") { camera.position.set(0, 3.2, 17); camera.lookAt(0, 0.9, 0); }
 else if (view === "far") { camera.fov = 48; camera.updateProjectionMatrix(); camera.position.set(0, 9, 13); camera.lookAt(0, 0.8, 0); }
 else { camera.position.set(0.6, 1.9, 6.2); camera.lookAt(0, 1.12, 0); }
@@ -59,7 +66,7 @@ renderer.render(scene, camera); document.title = "done";
 
 
 # what is photographed: a view of bench's own, or one of them seen from closer (x, y, z, looking at x, y, z, field of view)
-VIEWS = [("row", None), ("near", None), ("far", None), ("beasts", None), ("foes", None),
+VIEWS = [("row", None), ("near", None), ("far", None), ("beasts", None), ("foes", None), ("zoo", None), ("zoo-bird", "-1.4,6,1.5,-1.4,1.3,-2.5,40"),
          ("beasts-wolf", "-3.2,1.5,4.2,-4.6,0.55,0,32"), ("beasts-bear", "0.6,1.8,4.8,-0.95,0.7,0,32"), ("beasts-seal", "4.2,1.2,3.8,2.85,0.35,0,32"),
          ("foes-murloc", "-2.0,1.9,2.6,-3,1.7,0,30"), ("foes-owl", "5.5,2.2,3.0,4.5,1.8,0,30"),
          ("near-faces", "who=MAGE,DRUID,HUNTER,PRIEST&cam=0.2,1.95,3.2,0,1.82,0,30")]
