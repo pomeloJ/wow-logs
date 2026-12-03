@@ -73,8 +73,9 @@ LOOKS = {            # key: (name, what the painter is told before the scene)
 }
 NO_TEXT = " The picture fills the whole square: no border, no frame, no panel edges. No text, no letters, no speech bubbles, no UI, no watermark."
 DEFAULTS = {"feed_characters": "[]", "feed_auto": "1", "feed_image_model": "nano-banana-2", "feed_tone": "funny", "feed_look": "comic",
-            "feed_image_style": "", "feed_manual": "[]"}
-# feed_image_style: the owner's own words for the painter, instead of a look; feed_manual: the characters whose posts
+            "feed_image_style": "", "feed_manual": "[]", "feed_image_model_lite": "Nano-Banana-2-Lite"}
+# feed_image_style: the owner's own words for the painter, instead of a look; feed_image_model_lite: the cheaper painter, for a
+# simple scene (empty: every picture from feed_image_model); feed_manual: the characters whose posts
 # are made only when their owner says so (text first as a draft, the picture when asked), not by the server's looks
 CLASSES = {"DRUID": "德魯伊", "HUNTER": "獵人", "PALADIN": "聖騎士", "PRIEST": "牧師", "WARRIOR": "戰士", "MAGE": "法師",
            "ROGUE": "盜賊", "WARLOCK": "術士", "SHAMAN": "薩滿"}
@@ -82,7 +83,7 @@ FILE = re.compile(r"^[0-9a-f]{32}\.jpg$")
 SYSTEM = "你替一個《魔獸世界》角色經營他自己的社群動態。照使用者給的資料寫。只回傳一個 JSON 物件，不要任何其他文字，也不要用程式碼框。"
 RULES = """## 要做的事
 上面是這個角色一段遊戲時間裡實際發生的事。替他寫一則貼文，回傳：
-{{"caption": "貼文的文字", "tags": ["標籤", "標籤"], "image": "an English description of the picture", "hook": "給下一次的一句話"}}
+{{"caption": "貼文的文字", "tags": ["標籤", "標籤"], "image": "an English description of the picture", "complex": false, "hook": "給下一次的一句話"}}
 - `caption`：用這個角色自己的口吻（第一人稱「我」），像玩家發在 IG、Threads 的近況，繁體中文、臺灣用語、口語。
   60 到 150 個字，可以分兩段（用 \\n\\n）。不要用表情符號，不要用「——」。
 - 語氣：{tone}
@@ -102,6 +103,8 @@ RULES = """## 要做的事
   （誇張的表情、懸殊的體型、倒楣的瞬間、荒謬的對比），不要畫成正經的宣傳圖或全員合照。寫清楚：在哪裡、主角在做什麼、
   笑點是什麼、身邊有誰（最多兩三個）。主角的種族和職業照資料；德魯伊戰鬥時是熊或豹的形態。
   不要寫畫風，不要要求任何文字或對話框出現在圖裡，不要寫角色或玩家的名字。
+- `complex`：這張圖難不難畫。三個以上要看得清楚的角色、混亂的群戰、細節很多的場景、或笑點要靠細微的動作和表情才看得懂：true；
+  一兩個角色、一個簡單的動作或對比：false。
 """
 
 
@@ -109,6 +112,7 @@ class SettingsIn(BaseModel):
     characters: Optional[List[str]] = Field(None, max_length=50, description="the characters told, by id")
     auto: Optional[bool] = None
     image_model: Optional[str] = Field(None, min_length=1, max_length=120)
+    image_model_lite: Optional[str] = Field(None, max_length=120, description="the cheaper painter, for a simple scene; empty: none")
     tone: Optional[str] = Field(None, description="how the words are written: a key of TONES")
     look: Optional[str] = Field(None, description="how the pictures look: a key of LOOKS")
     image_style: Optional[str] = Field(None, max_length=600, description="the owner's own words for the painter; empty: the look's")
@@ -571,7 +575,7 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                      "created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE (character_id, kind, started_at))")
         conn.execute("CREATE INDEX IF NOT EXISTS ix_feed_char_time ON feed_posts(character_id, ended_at)")
         have = {r[1] for r in conn.execute("PRAGMA table_info(feed_posts)")}
-        for col, kind in (("note", "TEXT"), ("hook", "TEXT"), ("threads", "TEXT"), ("redo", "INTEGER NOT NULL DEFAULT 0")):
+        for col, kind in (("note", "TEXT"), ("hook", "TEXT"), ("threads", "TEXT"), ("redo", "INTEGER NOT NULL DEFAULT 0"), ("complex", "INTEGER")):
             if col not in have:                      # added after the first servers had the table
                 conn.execute(f"ALTER TABLE feed_posts ADD COLUMN {col} {kind}")
         conn.execute("UPDATE feed_posts SET redo=0 WHERE redo!=0")       # a rewrite the server stopped in the middle of
@@ -617,14 +621,20 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                                                           json.dumps(p["facts"], ensure_ascii=False), state, _z(now), _z(now))).rowcount
         return post_id if n else None
 
-    def look(conn, cid: str, now: datetime, days: float) -> int:
+    def look(conn, cid: str, now: datetime, days: float, state: str = "pending") -> int:
         """Note the posts of the character's stretches that ended and are not noted yet. How many."""
-        return sum(1 for p in untold(conn, cid, now, days) if note_down(conn, cid, p, now))
+        return sum(1 for p in untold(conn, cid, now, days) if note_down(conn, cid, p, now, state))
 
-    def save_picture(cfg: Dict[str, str], scene: str) -> str:
+    def painter_for(cfg: Dict[str, str], hard: Optional[int]) -> str:
+        """The cheaper painter for a scene the writer called simple; the better one otherwise (and when it said nothing)."""
+        lite = cfg["feed_image_model_lite"].strip()
+        lite = "" if lite == "none" else lite        # an empty setting reads as the default, so "none" is kept for none
+        return lite if lite and hard == 0 else cfg["feed_image_model"]
+
+    def save_picture(cfg: Dict[str, str], scene: str, hard: Optional[int] = None) -> str:
         name = uuid.uuid4().hex + ".jpg"
         look = cfg["feed_image_style"].strip() or LOOKS.get(cfg["feed_look"], LOOKS["comic"])[1]
-        data = as_jpeg(painter(cfg, look + NO_TEXT + " " + scene))
+        data = as_jpeg(painter({**cfg, "feed_image_model": painter_for(cfg, hard)}, look + NO_TEXT + " " + scene))
         os.makedirs(folder, exist_ok=True)
         with open(os.path.join(folder, name), "wb") as fh:
             fh.write(data)
@@ -669,13 +679,14 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                 raise RuntimeError("模型的回答裡沒有 caption 或 image")
             tags = [str(t).lstrip("#＃").strip()[:16] for t in (got.get("tags") or []) if str(t).strip()][:5]
             hook = str(got.get("hook") or "").strip()[:60] or None
-            name = save_picture(cfg, scene) if picture else None
+            hard = None if not isinstance(got.get("complex"), bool) else int(got["complex"])
+            name = save_picture(cfg, scene, hard) if picture else None
             with db() as conn:
                 old = conn.execute("SELECT image FROM feed_posts WHERE id=?", (post_id,)).fetchone()
                 conn.execute("UPDATE feed_posts SET caption=?, tags=?, image_prompt=?, image=?, hook=?, threads=?, state=?, redo=0, error=NULL, "
-                             "updated_at=? WHERE id=?", (caption, json.dumps(tags, ensure_ascii=False), scene, name, hook,
+                             "complex=?, updated_at=? WHERE id=?", (caption, json.dumps(tags, ensure_ascii=False), scene, name, hook,
                                                          json.dumps(post["threads"], ensure_ascii=False), "ready" if picture else "draft",
-                                                         _z(datetime.now(timezone.utc)), post_id))
+                                                         hard, _z(datetime.now(timezone.utc)), post_id))
             if old and old["image"] != name:
                 drop_picture(old["image"])
         except Exception as e:                       # kept with the post: the next look tries it again
@@ -686,12 +697,12 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
     def paint_draft(post_id: str) -> None:
         """A draft's picture, painted from the scene written with it; then it is up."""
         with db() as conn:
-            row = conn.execute("SELECT image_prompt FROM feed_posts WHERE id=? AND state='draft'", (post_id,)).fetchone()
+            row = conn.execute("SELECT image_prompt, complex FROM feed_posts WHERE id=? AND state='draft'", (post_id,)).fetchone()
             cfg = config(conn)
         try:
             if row is None or not row["image_prompt"]:
                 raise RuntimeError("這則草稿沒有畫面的描述")
-            name = save_picture(cfg, row["image_prompt"])
+            name = save_picture(cfg, row["image_prompt"], row["complex"])
             with db() as conn:
                 if not conn.execute("UPDATE feed_posts SET image=?, state='ready', redo=0, error=NULL, updated_at=? WHERE id=? AND state='draft'",
                                     (name, _z(datetime.now(timezone.utc)), post_id)).rowcount:
@@ -700,21 +711,28 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
             with db() as conn:
                 conn.execute("UPDATE feed_posts SET redo=0, error=?, updated_at=? WHERE id=?", (f"{type(e).__name__}: {e}"[:600], _z(datetime.now(timezone.utc)), post_id))
 
-    def tick(now: Optional[datetime] = None, days: float = DAYS) -> Dict[str, int]:
-        """One look: note the posts of every told character's finished stretches, then make what is noted."""
+    def tick(now: Optional[datetime] = None, days: float = DAYS, pictures: bool = True) -> Dict[str, int]:
+        """One look: note the posts of every told character's finished stretches, then make what is noted.
+        Without `pictures` (the server's own looks) what is noted is written only, as drafts whose picture the
+        owner asks for; with them (the back office's 檢查 / 重寫) written, painted and put up."""
         if not busy.acquire(blocking=False):
             return {"noted": 0, "made": 0, "busy": 1}
         try:
             now = now or datetime.now(timezone.utc)
             with db() as conn:                       # a character made by hand is not looked at here: its owner says when
                 cfg = config(conn)
-                noted = sum(look(conn, cid, now, days) for cid in told(cfg) if cid not in by_hand(cfg))
-                todo = [r["id"] for r in conn.execute("SELECT id FROM feed_posts WHERE state='pending' OR (state='failed' AND tries<?) "
-                                                      "ORDER BY started_at", (TRIES,))]
-            for post_id in todo:
-                make(post_id)
+                auto = [cid for cid in told(cfg) if cid not in by_hand(cfg)]
+                noted = sum(look(conn, cid, now, days, "pending" if pictures else "writing") for cid in auto)
+                todo = [(r["id"], r["state"] != "writing") for r in conn.execute(
+                    "SELECT id, state FROM feed_posts WHERE state='pending' OR (state='failed' AND tries<?) "
+                    f"OR (state='writing' AND tries<? AND character_id IN ({','.join('?' * len(auto)) or 'NULL'})) ORDER BY started_at",
+                    (TRIES, TRIES, *auto))]
+            for post_id, paint_too in todo:
+                make(post_id, paint_too)
+            ids = [i for i, _ in todo]
             with db() as conn:
-                made = conn.execute(f"SELECT COUNT(*) FROM feed_posts WHERE state='ready' AND id IN ({','.join('?' * len(todo))})", todo).fetchone()[0] if todo else 0
+                made = conn.execute(f"SELECT COUNT(*) FROM feed_posts WHERE state IN ('ready','draft') AND id IN ({','.join('?' * len(ids))})",
+                                    ids).fetchone()[0] if ids else 0
             state.update(last=_z(datetime.now(timezone.utc)), error=None)
             return {"noted": noted, "made": made}
         except Exception as e:
@@ -732,7 +750,7 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                     with db() as conn:
                         cfg = config(conn)
                     if cfg["feed_auto"] == "1" and set(told(cfg)) - set(by_hand(cfg)):
-                        tick()
+                        tick(pictures=False)         # text first; the picture when the owner asks for it
                 except Exception:                    # the next look tries again; what went wrong is in the back office's answer
                     pass
         threading.Thread(target=loop, daemon=True).start()
@@ -844,8 +862,9 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
             hit = counted[cid] = (time.monotonic(), len(untold(conn, cid, datetime.now(timezone.utc), BACK)))
         return hit[1]
 
-    def drafted(r) -> Dict[str, Any]:
-        return {"id": r["id"], "kind": r["kind"], "kind_name": KINDS.get(r["kind"], r["kind"]), "title": r["title"], "started_at": r["started_at"],
+    def drafted(r, cfg: Dict[str, str]) -> Dict[str, Any]:
+        lite = painter_for(cfg, r["complex"]) != cfg["feed_image_model"]
+        return {"painter": painter_for(cfg, r["complex"]), "cheap": lite, "id": r["id"], "kind": r["kind"], "kind_name": KINDS.get(r["kind"], r["kind"]), "title": r["title"], "started_at": r["started_at"],
                 "ended_at": r["ended_at"], "caption": r["caption"], "tags": json.loads(r["tags"] or "[]"), "state": r["state"],
                 "note": r["note"], "working": bool(r["redo"]) or (r["state"] == "writing" and busy.locked() and not r["error"]), "error": r["error"]}
 
@@ -861,7 +880,7 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                 if mine is not None and cid not in mine:
                     continue
                 w = who_is(conn, cid)
-                drafts = [drafted(r) for r in conn.execute("SELECT * FROM feed_posts WHERE character_id=? AND state IN ('writing','draft') "
+                drafts = [drafted(r, cfg) for r in conn.execute("SELECT * FROM feed_posts WHERE character_id=? AND state IN ('writing','draft') "
                                                            "ORDER BY started_at DESC", (cid,))]
                 out.append({"id": cid, "name": w.get("full_name") or w.get("name"), "mode": "manual" if cid in hand else "auto",
                             "waiting": waiting(conn, cid), "drafts": drafts})
@@ -972,7 +991,7 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
             posts = [{**{k: r[k] for k in ("id", "character_id", "kind", "title", "started_at", "ended_at", "state", "tries", "error", "caption")},
                       "image": f"/api/v1/admin/feed/images/{r['image']}" if r["image"] else None}
                      for r in conn.execute("SELECT * FROM feed_posts ORDER BY ended_at DESC LIMIT 100")]
-        return {"auto": cfg["feed_auto"] == "1", "image_model": cfg["feed_image_model"], "image_style": cfg["feed_image_style"],
+        return {"auto": cfg["feed_auto"] == "1", "image_model": cfg["feed_image_model"], "image_model_lite": "" if cfg["feed_image_model_lite"] == "none" else cfg["feed_image_model_lite"], "image_style": cfg["feed_image_style"],
                 "tone": cfg["feed_tone"] if cfg["feed_tone"] in TONES else "funny", "look": cfg["feed_look"] if cfg["feed_look"] in LOOKS else "comic",
                 "tones": [{"id": k, "name": v[0], "how": v[1]} for k, v in TONES.items()],
                 "looks": [{"id": k, "name": v[0], "how": v[1]} for k, v in LOOKS.items()],
@@ -993,6 +1012,8 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                 keep("feed_auto", "1" if body.auto else "0")
             if body.image_model is not None:
                 keep("feed_image_model", body.image_model.strip())
+            if body.image_model_lite is not None:
+                keep("feed_image_model_lite", body.image_model_lite.strip() or "none")
             if body.tone is not None:
                 if body.tone not in TONES:
                     raise HTTPException(422, "no such tone")

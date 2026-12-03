@@ -213,10 +213,11 @@ def test_the_owner_makes_posts_by_hand_text_first_and_the_picture_when_asked(tmp
 
     def llm(cfg, system, user):
         asked.append(user)
-        return json.dumps({"caption": "手動寫的。" if "玩家自己補充（" not in user else "照補充寫的。", "tags": ["濕地"], "image": "a bear", "hook": ""})
+        return json.dumps({"caption": "手動寫的。" if "玩家自己補充（" not in user else "照補充寫的。", "tags": ["濕地"], "image": "a bear", "hook": "",
+                           "complex": "副本戰報" in user.split("## 要做的事")[0][:40]})
 
     def painter(cfg, prompt):
-        painted.append(prompt)
+        painted.append((cfg["feed_image_model"], prompt))
         out = io.BytesIO()
         Image.new("RGB", (64, 64), "red").save(out, "PNG")
         return out.getvalue()
@@ -256,10 +257,29 @@ def test_the_owner_makes_posts_by_hand_text_first_and_the_picture_when_asked(tmp
     web.post(f"{S}/posts/{one}/write", headers=AUTH, json={"text": "其實是我拉錯怪"})
     assert web.get(S, headers=AUTH).json()["characters"][0]["drafts"][0]["caption"] == "照補充寫的。" and not painted
     assert web.post(f"{S}/posts/{one}/paint", headers=READ).status_code == 403
-    assert web.post(f"{S}/posts/{one}/paint", headers=AUTH).json() == {"working": True} and len(painted) == 1
+    # a scene the writer called simple is painted by the cheaper painter, a busy one by the better (the draft says which)
+    d = web.get(S, headers=AUTH).json()["characters"][0]["drafts"]
+    assert [(x["cheap"], x["painter"]) for x in d][0] == (True, "Nano-Banana-2-Lite") and "產生圖片並發佈" in web.get("/feed").text
+    assert web.post(f"{S}/posts/{one}/paint", headers=AUTH).json() == {"working": True} and painted == [("Nano-Banana-2-Lite", painted[0][1])]
+    assert web.get("/api/v1/admin/feed").status_code == 404
+    TestClient(app, client=("192.168.1.5", 1)).put("/api/v1/admin/feed", json={"image_model_lite": ""})
+    assert web.get(S, headers=AUTH).json()["characters"][0]["drafts"][0]["painter"] == "nano-banana-2"
     assert web.post(f"{S}/posts/{two}/publish", headers=AUTH).json() == {"state": "ready"}
     assert web.delete(f"{S}/posts/{three}", headers=AUTH).json() == {"state": "hidden"}
     up = web.get("/api/v1/feed", headers=AUTH).json()["posts"]
     assert {p["id"]: bool(p["image"]) for p in up} == {one: True, two: False} and up[0]["caption"] == "照補充寫的。"
     assert web.post(f"{S}/posts/{one}/paint", headers=AUTH).status_code == 404       # up already: not a draft
     assert len(web.get(S, headers=AUTH).json()["characters"][0]["drafts"]) == 1
+
+    # left to the server, a character's stretches are written by its own look as drafts too: the picture waits for the owner
+    keep, T0 = T0, now - timedelta(days=1)
+    try:
+        seed(lan, a_night(), "c3")
+    finally:
+        T0 = keep
+    lan.put("/api/v1/admin/feed", json={"characters": ["c1", "c3"]})
+    del asked[:]
+    assert app.state.feed_tick(pictures=False) == {"noted": 4, "made": 4} and len(asked) == 4 and len(painted) == 1
+    mine = {c["id"]: c for c in web.get(S, headers=AUTH).json()["characters"]}
+    assert mine["c3"]["mode"] == "auto" and [d["state"] for d in mine["c3"]["drafts"]] == ["draft"] * 4 and len(mine["c1"]["drafts"]) == 1
+    assert app.state.feed_tick(pictures=False) == {"noted": 0, "made": 0} and len(web.get("/api/v1/feed", headers=AUTH).json()["posts"]) == 2

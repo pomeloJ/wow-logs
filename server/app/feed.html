@@ -297,7 +297,7 @@ function studioOf(c, d) {
     sec.append(el("div", { class: "go" }, go, say));
   } else {
     sec.append(el("p", { class: "how", text: d.server_looks
-      ? `伺服器每 ${d.every_minutes} 分鐘看一次；你玩完一段、停下來 ${d.gap_minutes} 分鐘之後，會自己寫文字、畫圖、直接發出來（一段玩很久會多一兩則副本或升級的）。`
+      ? `伺服器每 ${d.every_minutes} 分鐘看一次；你玩完一段、停下來 ${d.gap_minutes} 分鐘之後，會自己寫好文字放進下面的草稿（一段玩很久會多一兩則副本或升級的）。圖片等你按「產生圖片並發佈」才畫，也可以只發文字。`
       : "伺服器的自動發文在後台被關掉了，現在不會自己寫。要用就切回手動。" }), say);
   }
   if (c.drafts.length) sec.append(el("h3", { text: `草稿（${c.drafts.length}）・還沒發，只有你看得到` }));
@@ -322,7 +322,7 @@ function draftOf(x, run) {
     b(ready ? "重寫文字" : "再寫一次", "soft", () => { typing.delete(x.id); run(() => ask("POST", P + "/write", { text: input.value }), "重寫中…"); }));
   wrap.append(row);
   const acts = el("div", { class: "row" });
-  if (ready) acts.append(b("產生圖片並發佈", "act", () => run(() => ask("POST", P + "/paint"), "畫圖中，大概十幾秒…")),
+  if (ready) acts.append(b(x.cheap ? "產生圖片並發佈（簡單畫面・約 0.03 美元）" : "產生圖片並發佈（複雜畫面・約 0.06 美元）", "act", () => run(() => ask("POST", P + "/paint"), "畫圖中，大概十幾秒…")),
                          b("只發文字", "soft", () => run(() => ask("POST", P + "/publish").then(() => load(true)), "發出去了")));
   let sure = false;
   const drop = b("不要了", "soft bad", () => {

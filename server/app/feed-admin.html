@@ -69,7 +69,9 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
       <label for="style">自訂畫風</label>
       <div><textarea id="style" placeholder="留空就用上面選的圖片風格。要自己寫的話用英文描述畫風（不用寫場景）。"></textarea></div>
       <label for="model">出圖模型</label>
-      <div><input type="text" id="model"><div class="hint">文字用旁白後台設定的語言模型（<span id="writer"></span>）。</div></div>
+      <div><input type="text" id="model"><div class="hint">畫面複雜的用這個。文字用旁白後台設定的語言模型（<span id="writer"></span>）。</div></div>
+      <label for="lite">簡單畫面用</label>
+      <div><input type="text" id="lite"><div class="hint">寫文字的模型判斷畫面簡單（一兩個角色、一個動作）時改用這個比較便宜的；留空就全部用上面那個。</div></div>
       <label for="auto">自動發文</label>
       <div><label><input type="checkbox" id="auto"> 玩完一段就自己寫</label></div>
     </div>
@@ -128,7 +130,7 @@ function draw(d, form) {
       el("input", { type: "checkbox", value: c.id, checked: c.on, id: "c-" + c.id }), ` ${c.name || c.id}（${c.level ?? "?"} 級）`)));
     options($("tone"), d.tones, d.tone, $("tone-how"));
     options($("look"), d.looks, d.look, $("look-how"));
-    $("style").value = d.image_style || ""; $("model").value = d.image_model; $("auto").checked = d.auto;
+    $("style").value = d.image_style || ""; $("model").value = d.image_model; $("lite").value = d.image_model_lite || ""; $("auto").checked = d.auto;
     $("writer").textContent = d.writer.key ? d.writer.model || "還沒選模型" : "還沒設定金鑰";
   }
   const names = new Map(d.characters.map(c => [c.id, c.name]));
@@ -152,7 +154,7 @@ async function act(work, done) {
 }
 $("save").onclick = () => act(() => call("PUT", "", {
   characters: [...$("chars").querySelectorAll("input:checked")].map(i => i.value), tone: $("tone").value, look: $("look").value,
-  image_style: $("style").value.trim(), image_model: $("model").value.trim() || now.image_model, auto: $("auto").checked }), "存好了");
+  image_style: $("style").value.trim(), image_model: $("model").value.trim() || now.image_model, image_model_lite: $("lite").value.trim(), auto: $("auto").checked }), "存好了");
 $("run").onclick = () => act(() => call("POST", "/run"), "正在檢查…");
 $("again").onclick = () => { $("confirm").hidden = false; };
 $("no").onclick = () => { $("confirm").hidden = true; };
