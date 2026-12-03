@@ -625,16 +625,17 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
         """Note the posts of the character's stretches that ended and are not noted yet. How many."""
         return sum(1 for p in untold(conn, cid, now, days) if note_down(conn, cid, p, now, state))
 
-    def painter_for(cfg: Dict[str, str], hard: Optional[int]) -> str:
-        """The cheaper painter for a scene the writer called simple; the better one otherwise (and when it said nothing)."""
+    def painter_for(cfg: Dict[str, str], hard: Optional[int], kind: str = "diary") -> str:
+        """The cheaper painter for a scene the writer called simple; the better one otherwise (and when it said nothing,
+        and for a dungeon's post, always a party in a fight)."""
         lite = cfg["feed_image_model_lite"].strip()
         lite = "" if lite == "none" else lite        # an empty setting reads as the default, so "none" is kept for none
-        return lite if lite and hard == 0 else cfg["feed_image_model"]
+        return lite if lite and hard == 0 and kind != "dungeon" else cfg["feed_image_model"]
 
-    def save_picture(cfg: Dict[str, str], scene: str, hard: Optional[int] = None) -> str:
+    def save_picture(cfg: Dict[str, str], scene: str, hard: Optional[int] = None, kind: str = "diary") -> str:
         name = uuid.uuid4().hex + ".jpg"
         look = cfg["feed_image_style"].strip() or LOOKS.get(cfg["feed_look"], LOOKS["comic"])[1]
-        data = as_jpeg(painter({**cfg, "feed_image_model": painter_for(cfg, hard)}, look + NO_TEXT + " " + scene))
+        data = as_jpeg(painter({**cfg, "feed_image_model": painter_for(cfg, hard, kind)}, look + NO_TEXT + " " + scene))
         os.makedirs(folder, exist_ok=True)
         with open(os.path.join(folder, name), "wb") as fh:
             fh.write(data)
@@ -680,7 +681,7 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
             tags = [str(t).lstrip("#＃").strip()[:16] for t in (got.get("tags") or []) if str(t).strip()][:5]
             hook = str(got.get("hook") or "").strip()[:60] or None
             hard = None if not isinstance(got.get("complex"), bool) else int(got["complex"])
-            name = save_picture(cfg, scene, hard) if picture else None
+            name = save_picture(cfg, scene, hard, row["kind"]) if picture else None
             with db() as conn:
                 old = conn.execute("SELECT image FROM feed_posts WHERE id=?", (post_id,)).fetchone()
                 conn.execute("UPDATE feed_posts SET caption=?, tags=?, image_prompt=?, image=?, hook=?, threads=?, state=?, redo=0, error=NULL, "
@@ -697,12 +698,12 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
     def paint_draft(post_id: str) -> None:
         """A draft's picture, painted from the scene written with it; then it is up."""
         with db() as conn:
-            row = conn.execute("SELECT image_prompt, complex FROM feed_posts WHERE id=? AND state='draft'", (post_id,)).fetchone()
+            row = conn.execute("SELECT image_prompt, complex, kind FROM feed_posts WHERE id=? AND state='draft'", (post_id,)).fetchone()
             cfg = config(conn)
         try:
             if row is None or not row["image_prompt"]:
                 raise RuntimeError("這則草稿沒有畫面的描述")
-            name = save_picture(cfg, row["image_prompt"], row["complex"])
+            name = save_picture(cfg, row["image_prompt"], row["complex"], row["kind"])
             with db() as conn:
                 if not conn.execute("UPDATE feed_posts SET image=?, state='ready', redo=0, error=NULL, updated_at=? WHERE id=? AND state='draft'",
                                     (name, _z(datetime.now(timezone.utc)), post_id)).rowcount:
@@ -863,8 +864,8 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
         return hit[1]
 
     def drafted(r, cfg: Dict[str, str]) -> Dict[str, Any]:
-        lite = painter_for(cfg, r["complex"]) != cfg["feed_image_model"]
-        return {"painter": painter_for(cfg, r["complex"]), "cheap": lite, "id": r["id"], "kind": r["kind"], "kind_name": KINDS.get(r["kind"], r["kind"]), "title": r["title"], "started_at": r["started_at"],
+        who = painter_for(cfg, r["complex"], r["kind"])
+        return {"painter": who, "cheap": who != cfg["feed_image_model"], "id": r["id"], "kind": r["kind"], "kind_name": KINDS.get(r["kind"], r["kind"]), "title": r["title"], "started_at": r["started_at"],
                 "ended_at": r["ended_at"], "caption": r["caption"], "tags": json.loads(r["tags"] or "[]"), "state": r["state"],
                 "note": r["note"], "working": bool(r["redo"]) or (r["state"] == "writing" and busy.locked() and not r["error"]), "error": r["error"]}
 

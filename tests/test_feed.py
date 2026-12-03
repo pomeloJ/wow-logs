@@ -214,7 +214,7 @@ def test_the_owner_makes_posts_by_hand_text_first_and_the_picture_when_asked(tmp
     def llm(cfg, system, user):
         asked.append(user)
         return json.dumps({"caption": "手動寫的。" if "玩家自己補充（" not in user else "照補充寫的。", "tags": ["濕地"], "image": "a bear", "hook": "",
-                           "complex": "副本戰報" in user.split("## 要做的事")[0][:40]})
+                           "complex": False})          # simple, every one: a dungeon's is painted by the better all the same
 
     def painter(cfg, prompt):
         painted.append((cfg["feed_image_model"], prompt))
@@ -260,6 +260,7 @@ def test_the_owner_makes_posts_by_hand_text_first_and_the_picture_when_asked(tmp
     # a scene the writer called simple is painted by the cheaper painter, a busy one by the better (the draft says which)
     d = web.get(S, headers=AUTH).json()["characters"][0]["drafts"]
     assert [(x["cheap"], x["painter"]) for x in d][0] == (True, "Nano-Banana-2-Lite") and "產生圖片並發佈" in web.get("/feed").text
+    assert all(x["painter"] == "nano-banana-2" for x in d if x["kind"] == "dungeon") and any(x["kind"] == "dungeon" for x in d)   # a dungeon: always the better
     assert web.post(f"{S}/posts/{one}/paint", headers=AUTH).json() == {"working": True} and painted == [("Nano-Banana-2-Lite", painted[0][1])]
     assert web.get("/api/v1/admin/feed").status_code == 404
     TestClient(app, client=("192.168.1.5", 1)).put("/api/v1/admin/feed", json={"image_model_lite": ""})
