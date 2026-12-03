@@ -777,7 +777,7 @@ def test_a_voice_that_takes_direction_is_told_how_each_style_is_spoken(tmp_path)
     A = "/api/v1/admin/narration"
     ways = {x["style"]: x for x in lan.get(A + "/styles").json()["styles"]}
     assert (ways["story"]["label"], ways["story"]["delivery"], ways["story"]["stability"]) == ("我的旁白", "[Calm, measured documentary narration]", 0.6)
-    assert ways["hype"]["stability"] == 0.3 and lan.get(A + "/styles").json()["defaults"]["cast"]["delivery"] == "[Fast, crisp sports commentary]"
+    assert ways["hype"]["stability"] == 0.3 and lan.get(A + "/styles").json()["defaults"]["cast"]["delivery"] == "[Relaxed, steady sports commentary, conversational]"
     tok = lan.get(A + "/sessions").json()["items"][0]["token"]
 
     def voice(style="story"):
@@ -799,7 +799,7 @@ def test_a_voice_that_takes_direction_is_told_how_each_style_is_spoken(tmp_path)
     assert "## 語氣標記" not in lan.get(f"{A}/sessions/{tok}/brief").text
     saved = lan.put(A + "/settings", json={"tts_provider": "elevenlabs", "eleven_key": "sk_0123456789abcdef", "eleven_voice": "V1", "voice_tags": True})
     assert saved.json()["settings"]["voice_tags"] == "1" and lan.get(A + "/settings").json()["tagged"]
-    assert "## 語氣標記" in lan.get(f"{A}/sessions/{tok}/brief").text and '"say": "[excited] …"' in lan.get(f"{A}/sessions/{tok}/brief").text
+    assert "## 語氣標記" in lan.get(f"{A}/sessions/{tok}/brief").text and '"say": "[calm] …"' in lan.get(f"{A}/sessions/{tok}/brief").text
 
     # spoken with the style's direction and steadiness; the marked version where a line has one
     assert voice()["message"] == "語音好了，新唸了 2 句，共 2 句"

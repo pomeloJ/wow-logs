@@ -53,12 +53,16 @@ def feigned(deaths: List[tuple], casts: List[tuple], raises: List[int]) -> List[
 
 
 STYLES = {             # in the order they are offered: the first is the one a replay starts with
-    "cast": ("播報", "賽事播報，一個人同時當主播和球評，麥克風不會空著。場上有事就報賽況：誰開場、誰領先、差多少、誰收尾、"
+    "cast": ("播報", "賽事播報，一個人同時當主播和球評，像坐在轉播台上陪大家看重播：口氣穩、有條理、熟門熟路，不是在現場吼，"
+                     "麥克風不會空著。場上有事就報賽況：誰開場、誰領先、差多少、誰收尾、"
                      "這場打多快、跟上一場比如何。場上沒事就聊，而且不只聊場上：這個副本和首領的來歷、任務在追什麼、"
                      "隊伍的職業怎麼搭配、這個職業有什麼看頭、《永恆》這個版本的有趣知識和它跟經典版、正式服不一樣的地方、"
                      "目前的排行、接下來要打誰。語氣輕鬆，幽默感要夠：每三四句就有一句讓人會心一笑的，可以吐槽、裝正經、"
                      "拿數字開玩笑（十二秒就倒下的首領、補師打出全場最痛的一下），把首領和怪當成對手調侃；玩笑只開在資料裡"
-                     "有的事上，不挖苦隊友，也不要每句都在搞笑。偶爾對觀眾說話（「各位觀眾」「我們看到」），不要每句都用。"
+                     "有的事上，不挖苦隊友，也不要每句都在搞笑。節奏要有高有低：大部分的句子平平地講，只有首領倒下、"
+                     "全場最痛的一下、驚險救場、翻車這種時刻才拉高；交任務、升級、換人、趕路這種平常事照實講就好，"
+                     "不要每件事都說成「立刻」「直接」「正式開演」「效率爆表」，也不要每句都配一個誇張的比喻。驚嘆號少用。"
+                     "偶爾對觀眾說話（「各位觀眾」「我們看到」），不要每句都用。"
                      "數字挑有意思的報。閒聊句要多，比事件句還多。"),
     "story": ("旁白", "紀錄片的旁白：沉穩、有畫面，像在說一個故事。句子可以長一點，重點放在發生了什麼、為什麼驚險；"
                       "空檔多講背景（這個地方是什麼來歷、這個首領是誰、任務在追什麼）。數字少用。"),
@@ -74,7 +78,8 @@ BEFORE = {"cast": [(1, "賽事播報：節奏快、資訊密，像體育主播�
                        "這場打多快、跟上一場比如何。場上沒事就聊，而且不只聊場上：這個副本和首領的來歷、任務在追什麼、"
                        "隊伍的職業怎麼搭配、這個職業有什麼看頭、《永恆》這個版本的有趣知識和它跟經典版、正式服不一樣的地方、"
                        "目前的排行、接下來要打誰。語氣輕鬆、帶一點幽默，偶爾對觀眾說話（「各位觀眾」「我們看到」），不要每句都用。"
-                       "數字挑有意思的報。閒聊句要多，比事件句還多。")],
+                       "數字挑有意思的報。閒聊句要多，比事件句還多。"),
+                   (0, "賽事播報，一個人同時當主播和球評，麥克風不會空著。場上有事就報賽況：誰開場、誰領先、差多少、誰收尾、這場打多快、跟上一場比如何。場上沒事就聊，而且不只聊場上：這個副本和首領的來歷、任務在追什麼、隊伍的職業怎麼搭配、這個職業有什麼看頭、《永恆》這個版本的有趣知識和它跟經典版、正式服不一樣的地方、目前的排行、接下來要打誰。語氣輕鬆，幽默感要夠：每三四句就有一句讓人會心一笑的，可以吐槽、裝正經、拿數字開玩笑（十二秒就倒下的首領、補師打出全場最痛的一下），把首領和怪當成對手調侃；玩笑只開在資料裡有的事上，不挖苦隊友，也不要每句都在搞笑。偶爾對觀眾說話（「各位觀眾」「我們看到」），不要每句都用。數字挑有意思的報。閒聊句要多，比事件句還多。")],
           "story": [(0, STYLES["story"][1])]}
 
 RULES = """## 怎麼寫
@@ -207,7 +212,7 @@ CREATE TABLE IF NOT EXISTS narration_work (character_id TEXT NOT NULL, group_id 
 
 # How each style the server starts with is spoken by a voice that takes direction (ElevenLabs v3 and v4):
 # a direction put before every line, and how steady the voice stays (lower: more feeling, less even).
-DELIVERY = {"story": ("[Calm, measured documentary narration]", 0.6), "cast": ("[Fast, crisp sports commentary]", 0.5),
+DELIVERY = {"story": ("[Calm, measured documentary narration]", 0.6), "cast": ("[Relaxed, steady sports commentary, conversational]", 0.55),
             "hype": ("[Shouting with excitement, high energy]", 0.3)}
 
 TAG_RULES = """## 語氣標記（給語音用）
@@ -216,13 +221,18 @@ TAG_RULES = """## 語氣標記（給語音用）
 [curious]、[sarcastic]、[mischievously]、[deadpan]、[impressed]、[sighs]、[laughs]、[slowly]、[rushed]、[pause]；
 也可以自己組合，例如 [whispering, conspiratorial]、[warm, relaxed]、[building excitement]、[dry amusement]。
 - 標記寫英文，放在它要影響的那段話前面（[laughs]、[sighs] 這種聲音可以放在句尾或兩段話之間）；一句最多兩個。
-- 整份稿聽起來要有起伏：一半以上的句子給 `say`，相鄰兩句不要用同一個標記。激動的句子（[excited]、[shouts]）後面
-  接一句放鬆的（[calm]、[warm, relaxed]、[quietly]），平緩了兩三句就拉起來一次。
-- 標記跟著內容走：首領倒下、爆擊、救場用激動的；來歷和傳說用平緩或 [curious]；躲起來的首領、祕密、懸疑用 [whispers]；
+- 底子是平穩、自然的講話口氣，像在旁邊陪大家看重播的人。大約一半的句子給 `say`；不需要特別語氣的句子不要硬加，
+  相鄰兩句不要用同一個標記。
+- 激動的標記（[excited]、[building excitement]、[shouts]）留給真正的高點：首領倒下、全場最痛的一下、驚險救場、
+  翻車那一刻。激動的句子不超過整份的六分之一，也不要連著兩句；[shouts] 整份最多一次，給這趟最大的那個時刻。
+  風格本身就要熱血、要喊的，不受這一條限制。
+- 平常的進度（交任務、升級、進出副本、換人、趕路）用平穩的：[calm]、[warm, relaxed]、[matter-of-fact]，或不加標記；
+  有趣的地方用 [amused]、[dry amusement]、[deadpan]，不要用激動的。
+- 標記跟著內容走：來歷和傳說用平緩或 [curious]；躲起來的首領、祕密、懸疑用 [whispers]；
   玩笑和吐槽用 [mischievously]、[deadpan]、[sarcastic]，真的好笑才在句尾加 [laughs]；有人倒下用 [sighs] 或壓低的語氣。
-- 節奏用標點帶：要停頓用「……」或破折號，要急促就用短句和驚嘆號。
+- 節奏用標點帶：要停頓用「……」或破折號。驚嘆號少用，一般的句子用句號。
 - `say` 的字句要和 `text` 一樣，只多了標記和標點，不能多講或少講內容。
-- 交回的格式變成：{"overview": "…", "lines": [{"t": "…", "by": "…", "text": "…", "say": "[excited] …"}]}
+- 交回的格式變成：{"overview": "…", "lines": [{"t": "…", "by": "…", "text": "…", "say": "[calm] …"}]}
 """
 
 
