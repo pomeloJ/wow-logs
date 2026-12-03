@@ -191,17 +191,47 @@ PARTS["boss"] = ico(0.08)
 PARTS["strap"] = loft([(-0.24, 0.05, 0.046), (0.24, 0.05, 0.046)], n=4, bevel=0.004)
 PARTS["snoutHead"] = loft([(-0.14, 0.12, 0.13), (-0.04, 0.155, 0.165), (0.08, 0.155, 0.165), (0.14, 0.1, 0.11)], n=8, bevel=0.008)
 PARTS["snout"] = side([(-0.1, -0.065), (0.1, -0.05), (0.1, 0.02), (0.06, 0.055), (-0.1, 0.065)], [0.085, 0.06, 0.06, 0.066, 0.085], bevel=0.006)
-PARTS["fishHead"] = ico(0.24)
+# a fish's head: a wide jaw thrust forward under eyes set high, narrowing to a crest
+PARTS["fishHead"] = loft([(-0.21, 0.1, 0.12, 0.04), (-0.15, 0.21, 0.25, 0.07), (-0.07, 0.255, 0.28, 0.07), (-0.03, 0.25, 0.25, 0.04), (0.04, 0.23, 0.2, 0.0),
+                          (0.13, 0.2, 0.17, -0.02), (0.21, 0.14, 0.13, -0.03), (0.27, 0.05, 0.06, -0.04)], n=10, bevel=0.006)
 PARTS["fin"] = side([(-0.06, -0.12), (0.06, -0.12), (0, 0.12)], [0.012, 0.012, 0.002], bevel=0)
+
+
+def mouth():
+    """A thin dark band laid across the front of the fish's jaw (where it is widest), following its facets."""
+    n, ph = 10, math.pi / 10
+    rx, rz, cz, y = 0.2519, 0.2613, 0.05125, -0.045            # the jaw's ring at that height, between those it is lofted from
+    at = lambda a: (rx * math.sin(a), cz + rz * math.cos(a))
+    edge = lambda k: at(ph + math.tau * k / n)
+    mid = lambda k: tuple((u + v) / 2 for u, v in zip(edge(k), edge(k + 1)))
+    line = [mid(-3)] + [edge(k) for k in (-2, -1, 0, 1)] + [mid(1)]
+    pts, faces = [], []
+    for x, z in line:
+        for out, h in ((1.0, -0.016), (1.035, -0.016), (1.035, 0.012), (1.0, 0.012)):
+            pts.append((x * out, y + h, cz + (z - cz) * out))
+    for k in range(len(line) - 1):
+        for j in range(4):
+            a, b = k * 4 + j, k * 4 + (j + 1) % 4
+            faces.append((a, b, b + 4, a + 4))
+    faces += [(0, 1, 2, 3), tuple(range(len(line) * 4 - 1, len(line) * 4 - 5, -1))]
+    return pts, faces, 0
+
+
+PARTS["fishMouth"] = mouth()
 PARTS["beak"] = loft([(-0.08, 0.06, 0.045), (0.08, 0.004, 0.004)], n=4, bevel=0)
 # ------------------------------------------------------------------ beasts: made one unit big, and sized by figures.js for each kind
 PARTS["beastTrunk"] = lying(loft([(-0.5, 0.2, 0.22), (-0.42, 0.4, 0.42), (-0.15, 0.46, 0.47), (0.2, 0.5, 0.53, 0.03), (0.42, 0.42, 0.45), (0.5, 0.22, 0.26)], n=8, bevel=0))
-PARTS["beastHump"] = ico(1)
-PARTS["beastHead"] = side([(-0.5, -0.4), (0.5, -0.35), (0.5, 0.15), (0.2, 0.5), (-0.5, 0.5)], [0.5, 0.36, 0.36, 0.46, 0.5], bevel=0)
-PARTS["beastSnout"] = side([(-0.5, -0.5), (0.5, -0.4), (0.5, 0.1), (0.3, 0.4), (-0.5, 0.5)], [0.5, 0.38, 0.38, 0.42, 0.5], bevel=0)
+PARTS["beastHump"] = ico(1, sub=2, sy=0.8)
+# a head narrowing to the front, with the brow high and the cheeks out; a muzzle narrowing and dropping to the nose
+PARTS["beastHead"] = lying(loft([(-0.5, 0.34, 0.36, 0.02), (-0.34, 0.5, 0.48, -0.02), (-0.05, 0.52, 0.5, -0.04), (0.25, 0.46, 0.42, 0.0), (0.5, 0.36, 0.3, 0.06)], n=8, bevel=0))
+PARTS["beastSnout"] = lying(loft([(-0.5, 0.5, 0.5), (-0.1, 0.48, 0.46, 0.02), (0.3, 0.4, 0.36, 0.08), (0.5, 0.3, 0.24, 0.14)], n=8, bevel=0))
 PARTS["beastEar"] = loft([(-0.08, 0.06, 0.03), (0.08, 0.004, 0.004)], n=4, flat=False, bevel=0)
 PARTS["beastEarRound"] = ico(0.07)
-PARTS["beastLeg"] = loft([(-1, 0.95, 1.15, 0.3), (-0.93, 0.8, 0.85, 0.1), (-0.7, 0.7, 0.75), (-0.35, 1.1, 1.3, -0.12), (0, 0.9, 1.0)], n=6, bevel=0)
+# a leg thick with muscle at the top, thin below the hock, on a paw that reaches forward
+PARTS["beastLeg"] = loft([(-1.0, 0.82, 1.0, 0.38), (-0.92, 0.86, 1.06, 0.3), (-0.84, 0.52, 0.58, 0.04), (-0.6, 0.6, 0.66, -0.06), (-0.36, 0.86, 1.0, -0.02),
+                          (-0.14, 1.22, 1.5, 0.06), (0.06, 1.05, 1.25, 0.06)], n=6, bevel=0)
+# a short leg set out to the side (+x; figures.js turns it about for the left), on a wide flat foot: a seal's, a turtle's, a lizard's
+PARTS["beastStub"] = loft([(-1.0, 1.3, 1.6, 0.5, 0.9), (-0.88, 1.3, 1.6, 0.5, 0.9), (-0.78, 0.8, 0.9, 0.2, 0.7), (-0.4, 0.9, 1.0, 0.0, 0.35), (0.05, 1.1, 1.2, 0, 0)], n=6, bevel=0)
 PARTS["beastTail"] = loft([(-0.5, 0.05, 0.05), (-0.1, 0.075, 0.075), (0.3, 0.06, 0.06), (0.5, 0.015, 0.015)], n=5, bevel=0)
 PARTS["spiderBody"] = ico(0.42)
 PARTS["spiderHead"] = ico(0.24)

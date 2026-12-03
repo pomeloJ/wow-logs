@@ -152,11 +152,15 @@ function headgear(kind, head, m, mk, g) {
     mk(g.fishHead, m.skin, 0, 0.02, 0.02, head).scale.set(1, 1.1, 1.05);
     for (const s of [-1, 1]) { mk(g.eye, m.eyeM, 0.12 * s, 0.07, 0.17, head).scale.setScalar(1.8); const f = mk(g.fin, m.dark, 0.2 * s, 0.05, -0.05, head); f.rotation.z = -1.2 * s; }
     mk(g.fin, m.dark, 0, 0.28, -0.04, head).scale.set(1, 1.3, 2.4);
+    const mo = new THREE.MeshBasicMaterial({ color: 0x0a0806, transparent: true }); m.mats.push(mo);    // the wide mouth under the eyes
+    mk(g.fishMouth || g.slit, mo, 0, 0.02, 0.02, head).scale.set(1, 1.1, 1.05);
     return;
   }
   if (kind === "owl") {
     mk(g.head, m.skin, 0, 0, 0, head).scale.set(1.25, 1.1, 1.15);
-    for (const s of [-1, 1]) { const e = mk(g.eye, m.eyeM, 0.08 * s, 0.03, 0.19, head); e.scale.setScalar(2.4); const t = mk(g.ear, m.dark, 0.13 * s, 0.24, 0, head); t.scale.set(1.2, 2, 1); }
+    const pu = new THREE.MeshBasicMaterial({ color: 0x0a0806, transparent: true }); m.mats.push(pu);
+    for (const s of [-1, 1]) { const e = mk(g.eye, m.eyeM, 0.08 * s, 0.03, 0.19, head); e.scale.setScalar(2.4); mk(g.eye, pu, 0.08 * s, 0.03, 0.245, head).scale.set(1, 1, 0.5);   // and a pupil in each
+      const t = mk(g.ear, m.dark, 0.13 * s, 0.24, 0, head); t.scale.set(1.2, 2, 1); }
     const b = mk(g.beak, m.gold, 0, -0.05, 0.23, head); b.rotation.x = Math.PI / 2 + 0.3;
     return;
   }
@@ -232,7 +236,7 @@ const SHAPES = {
   cat: { body: [0.4, 0.36, 1.08], leg: 0.34, legR: 0.068, head: [0.3, 0.26, 0.3], snout: [0.14, 0.1, 0.1], ears: "point", tail: 0.8, neckY: 0.78 },
   bear: { body: [0.82, 0.72, 1.25], leg: 0.36, legR: 0.13, head: [0.46, 0.4, 0.42], snout: [0.22, 0.17, 0.18], ears: "round", tail: 0.1, neckY: 1.0, hump: true },
   stag: { body: [0.44, 0.44, 1.0], leg: 0.62, legR: 0.055, head: [0.22, 0.24, 0.36], snout: [0.12, 0.12, 0.14], ears: "point", tail: 0.15, neckY: 1.28, antlers: true },
-  seal: { body: [0.55, 0.36, 1.3], leg: 0.1, legR: 0.09, head: [0.34, 0.3, 0.34], snout: [0.16, 0.12, 0.12], ears: null, tail: 0.3, neckY: 0.5 },
+  seal: { body: [0.55, 0.36, 1.3], leg: 0.1, legR: 0.09, head: [0.34, 0.3, 0.34], snout: [0.16, 0.12, 0.12], ears: null, tail: 0.3, neckY: 0.5, stub: true },
 };
 export function beast(o) {
   if (o.shape === "spider") return spider(o);
@@ -257,7 +261,7 @@ export function beast(o) {
     else if (P.ears === "round") mk(g.beastEarRound, dark, hw * 0.38 * s, hh / 2 + 0.02, hl * 0.2, neck);
     if (P.antlers) for (let k = 0; k < 3; k++) { const t = mk(g.tine, horn, (0.08 + k * 0.06) * s, hh / 2 + 0.12 + k * 0.1, hl * 0.2 - k * 0.04, neck); t.rotation.z = (-0.5 - k * 0.3) * s; t.rotation.x = -0.3; t.scale.setScalar(1.4); }
   }
-  const legs = [[-1, 1], [1, 1], [-1, -1], [1, -1]].map(([sx, sz]) => { const l = new THREE.Group(); l.position.set(bw * 0.36 * sx, lh, bl * 0.36 * sz); body.add(l); mk(g.beastLeg, dark, 0, 0, 0, l).scale.set(P.legR, P.leg + P.legR * 2, P.legR); return l; });
+  const legs = [[-1, 1], [1, 1], [-1, -1], [1, -1]].map(([sx, sz]) => { const l = new THREE.Group(); l.position.set(bw * 0.36 * sx, lh, bl * 0.36 * sz); body.add(l); mk(P.stub ? g.beastStub : g.beastLeg, dark, 0, 0, 0, l).scale.set(P.stub ? P.legR * sx : P.legR, P.leg + P.legR * 2, P.legR); return l; });
   const tail = new THREE.Group(); tail.position.set(0, lh + bh * 0.5, -bl / 2); body.add(tail);
   if (P.tail > 0.12) { const tl = mk(g.beastTail, dark, 0, P.tail * 0.2, -P.tail * 0.45, tail); tl.scale.y = P.tail; tl.rotation.x = -1.1; }
   else mk(g.beastEarRound, dark, 0, 0, 0, tail);

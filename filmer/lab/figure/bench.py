@@ -49,11 +49,19 @@ if (view !== "beasts" && view !== "foes") pick.forEach((cls, k) => {
 });
 const camera = new THREE.PerspectiveCamera(view === "row" ? 30 : 26, W / H, 0.1, 200);
 if (view === "row") { camera.position.set(0, 3.4, 15); camera.lookAt(0, 1.0, 0); }
-else if (view === "beasts" || view === "foes") { camera.position.set(0, 3.2, 17); camera.lookAt(0, 0.9, 0); }
+else if (view === "beasts") { camera.position.set(0, 2.6, 14); camera.lookAt(0, 0.6, 0); }
+else if (view === "foes") { camera.position.set(0, 3.2, 17); camera.lookAt(0, 0.9, 0); }
 else if (view === "far") { camera.fov = 48; camera.updateProjectionMatrix(); camera.position.set(0, 9, 13); camera.lookAt(0, 0.8, 0); }
 else { camera.position.set(0.6, 1.9, 6.2); camera.lookAt(0, 1.12, 0); }
+if (q.get("cam")) { const [x, y, z, lx, ly, lz, fov] = q.get("cam").split(",").map(Number); camera.fov = fov; camera.updateProjectionMatrix(); camera.position.set(x, y, z); camera.lookAt(lx, ly, lz); }   // a closer look
 renderer.render(scene, camera); document.title = "done";
 </script>"""
+
+
+# what is photographed: a view of bench's own, or one of them seen from closer (x, y, z, looking at x, y, z, field of view)
+VIEWS = [("row", None), ("near", None), ("far", None), ("beasts", None), ("foes", None),
+         ("beasts-wolf", "-3.2,1.5,4.2,-4.6,0.55,0,32"), ("beasts-bear", "0.6,1.8,4.8,-0.95,0.7,0,32"), ("beasts-seal", "4.2,1.2,3.8,2.85,0.35,0,32"),
+         ("foes-murloc", "-2.0,1.9,2.6,-3,1.7,0,30"), ("foes-owl", "5.5,2.2,3.0,4.5,1.8,0,30")]
 
 
 def main(out, parts):
@@ -76,12 +84,12 @@ def main(out, parts):
     handler.log_message = lambda *a: None
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    for view in ("row", "near", "far", "beasts", "foes"):
+    for view, cam in VIEWS:
         for p in (0, 1):
             shot = os.path.join(out, f"{view}-{'new' if p else 'old'}.png")
             subprocess.run([core.browser(), "--headless=new", "--use-angle=d3d11", "--enable-gpu", "--ignore-gpu-blocklist", "--hide-scrollbars", "--no-first-run",
                             "--force-device-scale-factor=1", "--window-size=1920,1080", f"--user-data-dir={os.path.join(web, 'profile')}", "--virtual-time-budget=8000",
-                            f"--screenshot={shot}", f"http://127.0.0.1:{srv.server_port}/index.html?parts={p}&view={view}"],
+                            f"--screenshot={shot}", f"http://127.0.0.1:{srv.server_port}/index.html?parts={p}&view={view.split('-')[0]}" + (f"&cam={cam}" if cam else "")],
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
             print(shot, os.path.exists(shot))
 
