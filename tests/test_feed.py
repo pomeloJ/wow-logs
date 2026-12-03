@@ -202,3 +202,64 @@ def test_the_server_tells_what_ended_once_and_only_to_the_person(tmp_path):
     lan.post(f"{A}/posts/{lan.get(A).json()['posts'][0]['id']}/redo")
     lan.post(f"{A}/run?wait=true")
     assert painted[-1][1].startswith("Square pixel art. The picture fills the whole square")
+
+
+def test_the_owner_makes_posts_by_hand_text_first_and_the_picture_when_asked(tmp_path):
+    from fastapi.testclient import TestClient
+    from PIL import Image
+    from app import feed
+    from app.main import create_app
+    asked, painted = [], []
+
+    def llm(cfg, system, user):
+        asked.append(user)
+        return json.dumps({"caption": "手動寫的。" if "玩家自己補充（" not in user else "照補充寫的。", "tags": ["濕地"], "image": "a bear", "hook": ""})
+
+    def painter(cfg, prompt):
+        painted.append(prompt)
+        out = io.BytesIO()
+        Image.new("RGB", (64, 64), "red").save(out, "PNG")
+        return out.getvalue()
+    app = create_app(str(tmp_path / "feed.db"), TOKEN, READ_TOKEN, narration_llm=llm, feed_painter=painter)
+    lan, web = TestClient(app, client=("192.168.1.5", 1)), TestClient(app, client=("203.0.113.9", 1))
+    # the stretches are of the last days: what is untold is looked for that far back from now
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    global T0
+    keep, T0 = T0, now - timedelta(days=2)
+    try:
+        seed(lan, a_night())
+    finally:
+        T0 = keep
+    lan.put("/api/v1/admin/narration/settings", json={"llm_key": "sk-secret-0123456789", "llm_model": "M"})
+    lan.put("/api/v1/admin/feed", json={"characters": ["c1"]})
+    S = "/api/v1/feed/studio"
+
+    # only the owner sees the panel: not the read-only token, not a stranger
+    assert web.get(S, headers=READ).status_code == 403 and web.get(S).status_code == 401
+    got = web.get(S, headers=AUTH).json()
+    assert [(c["id"], c["mode"], c["waiting"], c["drafts"]) for c in got["characters"]] == [("c1", "auto", 4, [])]
+    assert (got["every_minutes"], got["gap_minutes"], got["batch"]) == (feed.EVERY // 60, feed.GAP // 60, 5)
+
+    # by hand, the server's own looks leave the character be
+    assert web.put(S + "/mode", headers=AUTH, json={"character_id": "c1", "mode": "manual"}).json()["characters"][0]["mode"] == "manual"
+    assert web.put(S + "/mode", headers=AUTH, json={"character_id": "c2", "mode": "manual"}).status_code == 404
+    assert app.state.feed_tick() == {"noted": 0, "made": 0} and not asked
+
+    # 開始製作: the newest (up to five) are written, oldest first, with no picture, and are not up yet
+    assert web.post(S + "/make", headers=AUTH, json={"character_id": "c1"}).json() == {"writing": 4}
+    got = web.get(S, headers=AUTH).json()["characters"][0]
+    assert got["waiting"] == 0 and [d["state"] for d in got["drafts"]] == ["draft"] * 4 and got["drafts"][0]["caption"] == "手動寫的。"
+    assert len(asked) == 4 and not painted and web.get("/api/v1/feed", headers=AUTH).json()["posts"] == []
+    one, two, three = (d["id"] for d in got["drafts"][:3])
+
+    # a word from the owner rewrites the text only; the picture is painted when asked, and then it is up
+    web.post(f"{S}/posts/{one}/write", headers=AUTH, json={"text": "其實是我拉錯怪"})
+    assert web.get(S, headers=AUTH).json()["characters"][0]["drafts"][0]["caption"] == "照補充寫的。" and not painted
+    assert web.post(f"{S}/posts/{one}/paint", headers=READ).status_code == 403
+    assert web.post(f"{S}/posts/{one}/paint", headers=AUTH).json() == {"working": True} and len(painted) == 1
+    assert web.post(f"{S}/posts/{two}/publish", headers=AUTH).json() == {"state": "ready"}
+    assert web.delete(f"{S}/posts/{three}", headers=AUTH).json() == {"state": "hidden"}
+    up = web.get("/api/v1/feed", headers=AUTH).json()["posts"]
+    assert {p["id"]: bool(p["image"]) for p in up} == {one: True, two: False} and up[0]["caption"] == "照補充寫的。"
+    assert web.post(f"{S}/posts/{one}/paint", headers=AUTH).status_code == 404       # up already: not a draft
+    assert len(web.get(S, headers=AUTH).json()["characters"][0]["drafts"]) == 1

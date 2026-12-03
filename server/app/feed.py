@@ -53,6 +53,8 @@ LONG = 2 * 3600               # a stretch this long is also looked into for post
 DAYS = 3                      # how far back stretches are told by themselves
 TRIES = 3
 EVERY = 300                   # seconds between two looks for stretches that ended
+BACK = 14                     # days a character made by hand is looked back over for what is still untold
+BATCH = 5                     # posts one 開始製作 writes (the newest untold)
 IDLE = ("WEATHER_CHANGED", "CHAT_MESSAGE", "SESSION_START", "MAP_RECT", "MAP_SCREENSHOT", "AI_SCREENSHOT")   # not play
 KINDS = {"diary": "日記", "dungeon": "副本戰報", "level": "里程碑"}
 TONES = {            # key: (name, how the words are written)
@@ -71,7 +73,9 @@ LOOKS = {            # key: (name, what the painter is told before the scene)
 }
 NO_TEXT = " The picture fills the whole square: no border, no frame, no panel edges. No text, no letters, no speech bubbles, no UI, no watermark."
 DEFAULTS = {"feed_characters": "[]", "feed_auto": "1", "feed_image_model": "nano-banana-2", "feed_tone": "funny", "feed_look": "comic",
-            "feed_image_style": ""}           # feed_image_style: the owner's own words for the painter, instead of a look
+            "feed_image_style": "", "feed_manual": "[]"}
+# feed_image_style: the owner's own words for the painter, instead of a look; feed_manual: the characters whose posts
+# are made only when their owner says so (text first as a draft, the picture when asked), not by the server's looks
 CLASSES = {"DRUID": "德魯伊", "HUNTER": "獵人", "PALADIN": "聖騎士", "PRIEST": "牧師", "WARRIOR": "戰士", "MAGE": "法師",
            "ROGUE": "盜賊", "WARLOCK": "術士", "SHAMAN": "薩滿"}
 FILE = re.compile(r"^[0-9a-f]{32}\.jpg$")
@@ -112,6 +116,15 @@ class SettingsIn(BaseModel):
 
 class NoteIn(BaseModel):
     text: str = Field(max_length=300)
+
+
+class ModeIn(BaseModel):
+    character_id: str
+    mode: str = Field(pattern="^(auto|manual)$")
+
+
+class MakeIn(BaseModel):
+    character_id: str
 
 
 def _at(ts: str) -> datetime:
@@ -567,37 +580,66 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
         keys = ("llm_base", "llm_key", "llm_model", *DEFAULTS)
         return {k: narration.setting(conn, k, DEFAULTS.get(k, "https://api.poe.com/v1" if k == "llm_base" else "")) or "" for k in keys}
 
-    def told(cfg: Dict[str, str]) -> List[str]:
+    def told(cfg: Dict[str, str], key: str = "feed_characters") -> List[str]:
         try:
-            return [c for c in json.loads(cfg["feed_characters"]) if isinstance(c, str)]
+            return [c for c in json.loads(cfg[key]) if isinstance(c, str)]
         except ValueError:
             return []
+
+    def by_hand(cfg: Dict[str, str]) -> List[str]:
+        return told(cfg, "feed_manual")
 
     def who_is(conn, cid: str) -> Dict[str, Any]:
         r = conn.execute("SELECT name, full_name, race, class, level FROM characters WHERE id=?", (cid,)).fetchone()
         return dict(r) if r else {"name": None}
 
-    def look(conn, cid: str, now: datetime, days: float) -> int:
-        """Note the posts of the character's stretches that ended and are not noted yet. How many."""
+    def untold(conn, cid: str, now: datetime, days: float) -> List[Dict[str, Any]]:
+        """The posts of the character's stretches that ended and are not noted yet, oldest first."""
         since = now - timedelta(days=days)
         rows = conn.execute("SELECT timestamp, event_type, payload_json FROM events WHERE character_id=? AND timestamp>=? AND timestamp<=? "
                             "ORDER BY timestamp, event_id", (cid, _z(since - timedelta(days=1)), _z(now))).fetchall()
         events = [(_at(r["timestamp"]), r["event_type"], json.loads(r["payload_json"])) for r in rows]
-        who, made = who_is(conn, cid), 0
+        who, out = who_is(conn, cid), []
         for part in stretches(events):
             if part[0][0] < since or (now - max(e[0] for e in part if e[1] not in IDLE)).total_seconds() <= GAP:
                 continue                             # began before what is looked at (maybe cut), or still being played
             a, b = _z(part[0][0]), _z(part[-1][0])
             if conn.execute("SELECT 1 FROM feed_posts WHERE character_id=? AND kind='diary' AND started_at<=? AND ended_at>=?", (cid, b, a)).fetchone():
                 continue                             # told already (also when late events moved its ends a little)
-            for p in planned(part, who):
-                made += conn.execute("INSERT OR IGNORE INTO feed_posts (id, character_id, kind, started_at, ended_at, title, facts, state, created_at, updated_at) "
-                                     "VALUES (?,?,?,?,?,?,?,'pending',?,?)", (uuid.uuid4().hex, cid, p["kind"], p["started_at"], p["ended_at"], p["title"],
-                                                                              json.dumps(p["facts"], ensure_ascii=False), _z(now), _z(now))).rowcount
-        return made
+            out += [p for p in planned(part, who) if not conn.execute(
+                "SELECT 1 FROM feed_posts WHERE character_id=? AND kind=? AND started_at=?", (cid, p["kind"], p["started_at"])).fetchone()]
+        return sorted(out, key=lambda p: (p["started_at"], p["kind"] != "diary"))
 
-    def make(post_id: str) -> None:
-        """Write and paint one noted post."""
+    def note_down(conn, cid: str, p: Dict[str, Any], now: datetime, state: str = "pending") -> Optional[str]:
+        post_id = uuid.uuid4().hex
+        n = conn.execute("INSERT OR IGNORE INTO feed_posts (id, character_id, kind, started_at, ended_at, title, facts, state, created_at, updated_at) "
+                         "VALUES (?,?,?,?,?,?,?,?,?,?)", (post_id, cid, p["kind"], p["started_at"], p["ended_at"], p["title"],
+                                                          json.dumps(p["facts"], ensure_ascii=False), state, _z(now), _z(now))).rowcount
+        return post_id if n else None
+
+    def look(conn, cid: str, now: datetime, days: float) -> int:
+        """Note the posts of the character's stretches that ended and are not noted yet. How many."""
+        return sum(1 for p in untold(conn, cid, now, days) if note_down(conn, cid, p, now))
+
+    def save_picture(cfg: Dict[str, str], scene: str) -> str:
+        name = uuid.uuid4().hex + ".jpg"
+        look = cfg["feed_image_style"].strip() or LOOKS.get(cfg["feed_look"], LOOKS["comic"])[1]
+        data = as_jpeg(painter(cfg, look + NO_TEXT + " " + scene))
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, name), "wb") as fh:
+            fh.write(data)
+        return name
+
+    def drop_picture(name: Optional[str]) -> None:
+        if name:
+            try:
+                os.remove(os.path.join(folder, name))
+            except OSError:
+                pass
+
+    def make(post_id: str, picture: bool = True) -> None:
+        """Write and paint one noted post. Without `picture`: written only, a draft its owner looks at first
+        (state `draft`; one being written for the first time is `writing`)."""
         with db() as conn:
             row = conn.execute("SELECT * FROM feed_posts WHERE id=?", (post_id,)).fetchone()
             if row is None:
@@ -627,26 +669,36 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                 raise RuntimeError("模型的回答裡沒有 caption 或 image")
             tags = [str(t).lstrip("#＃").strip()[:16] for t in (got.get("tags") or []) if str(t).strip()][:5]
             hook = str(got.get("hook") or "").strip()[:60] or None
-            name = uuid.uuid4().hex + ".jpg"
-            look = cfg["feed_image_style"].strip() or LOOKS.get(cfg["feed_look"], LOOKS["comic"])[1]
-            data = as_jpeg(painter(cfg, look + NO_TEXT + " " + scene))
-            os.makedirs(folder, exist_ok=True)
-            with open(os.path.join(folder, name), "wb") as fh:
-                fh.write(data)
+            name = save_picture(cfg, scene) if picture else None
             with db() as conn:
                 old = conn.execute("SELECT image FROM feed_posts WHERE id=?", (post_id,)).fetchone()
-                conn.execute("UPDATE feed_posts SET caption=?, tags=?, image_prompt=?, image=?, hook=?, threads=?, state='ready', redo=0, error=NULL, "
+                conn.execute("UPDATE feed_posts SET caption=?, tags=?, image_prompt=?, image=?, hook=?, threads=?, state=?, redo=0, error=NULL, "
                              "updated_at=? WHERE id=?", (caption, json.dumps(tags, ensure_ascii=False), scene, name, hook,
-                                                         json.dumps(post["threads"], ensure_ascii=False), _z(datetime.now(timezone.utc)), post_id))
-            if old and old["image"] and old["image"] != name:
-                try:
-                    os.remove(os.path.join(folder, old["image"]))
-                except OSError:
-                    pass
+                                                         json.dumps(post["threads"], ensure_ascii=False), "ready" if picture else "draft",
+                                                         _z(datetime.now(timezone.utc)), post_id))
+            if old and old["image"] != name:
+                drop_picture(old["image"])
         except Exception as e:                       # kept with the post: the next look tries it again
-            with db() as conn:                       # a post that was up stays up as it was when its rewrite fails
-                conn.execute("UPDATE feed_posts SET state=CASE WHEN redo=1 THEN 'ready' ELSE 'failed' END, redo=0, error=?, updated_at=? WHERE id=?",
-                             (f"{type(e).__name__}: {e}"[:600], _z(datetime.now(timezone.utc)), post_id))
+            with db() as conn:                       # a post that was up stays up as it was when its rewrite fails; a draft stays a draft
+                conn.execute("UPDATE feed_posts SET state=CASE WHEN state IN ('writing','draft') THEN state WHEN redo=1 THEN 'ready' ELSE 'failed' END, "
+                             "redo=0, error=?, updated_at=? WHERE id=?", (f"{type(e).__name__}: {e}"[:600], _z(datetime.now(timezone.utc)), post_id))
+
+    def paint_draft(post_id: str) -> None:
+        """A draft's picture, painted from the scene written with it; then it is up."""
+        with db() as conn:
+            row = conn.execute("SELECT image_prompt FROM feed_posts WHERE id=? AND state='draft'", (post_id,)).fetchone()
+            cfg = config(conn)
+        try:
+            if row is None or not row["image_prompt"]:
+                raise RuntimeError("這則草稿沒有畫面的描述")
+            name = save_picture(cfg, row["image_prompt"])
+            with db() as conn:
+                if not conn.execute("UPDATE feed_posts SET image=?, state='ready', redo=0, error=NULL, updated_at=? WHERE id=? AND state='draft'",
+                                    (name, _z(datetime.now(timezone.utc)), post_id)).rowcount:
+                    drop_picture(name)               # dropped while it was being painted
+        except Exception as e:
+            with db() as conn:
+                conn.execute("UPDATE feed_posts SET redo=0, error=?, updated_at=? WHERE id=?", (f"{type(e).__name__}: {e}"[:600], _z(datetime.now(timezone.utc)), post_id))
 
     def tick(now: Optional[datetime] = None, days: float = DAYS) -> Dict[str, int]:
         """One look: note the posts of every told character's finished stretches, then make what is noted."""
@@ -654,8 +706,9 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
             return {"noted": 0, "made": 0, "busy": 1}
         try:
             now = now or datetime.now(timezone.utc)
-            with db() as conn:
-                noted = sum(look(conn, cid, now, days) for cid in told(config(conn)))
+            with db() as conn:                       # a character made by hand is not looked at here: its owner says when
+                cfg = config(conn)
+                noted = sum(look(conn, cid, now, days) for cid in told(cfg) if cid not in by_hand(cfg))
                 todo = [r["id"] for r in conn.execute("SELECT id FROM feed_posts WHERE state='pending' OR (state='failed' AND tries<?) "
                                                       "ORDER BY started_at", (TRIES,))]
             for post_id in todo:
@@ -678,7 +731,7 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                 try:
                     with db() as conn:
                         cfg = config(conn)
-                    if cfg["feed_auto"] == "1" and told(cfg):
+                    if cfg["feed_auto"] == "1" and set(told(cfg)) - set(by_hand(cfg)):
                         tick()
                 except Exception:                    # the next look tries again; what went wrong is in the back office's answer
                     pass
@@ -761,6 +814,137 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
         if row is None or (mine is not None and row["character_id"] not in mine) or not os.path.isfile(path):
             raise HTTPException(404, "no such picture")
         return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=31536000, immutable"})
+
+    # ------------------------------------------------------------------ 製作貼文: the owner makes their own, by hand or let be
+    counted: Dict[str, Tuple[float, int]] = {}       # character: (when, how many posts are still untold), for a minute
+
+    def later(fn: Callable, *args) -> None:
+        if wait_for_rewrites:
+            fn(*args)
+        else:
+            threading.Thread(target=fn, args=args, daemon=True).start()
+
+    def owned(conn, cid: str, mine: Optional[List[str]]) -> Dict[str, str]:
+        cfg = config(conn)
+        if cid not in told(cfg) or (mine is not None and cid not in mine):
+            raise HTTPException(404, "動態沒有替這個角色寫")
+        return cfg
+
+    def draft_of(conn, post_id: str, mine: Optional[List[str]]):
+        r = conn.execute("SELECT * FROM feed_posts WHERE id=? AND state IN ('writing','draft')", (post_id,)).fetchone()
+        if r is None:
+            raise HTTPException(404, "no such draft")
+        owned(conn, r["character_id"], mine)
+        return r
+
+    def waiting(conn, cid: str) -> int:
+        import time
+        hit = counted.get(cid)
+        if not hit or time.monotonic() - hit[0] > 60:
+            hit = counted[cid] = (time.monotonic(), len(untold(conn, cid, datetime.now(timezone.utc), BACK)))
+        return hit[1]
+
+    def drafted(r) -> Dict[str, Any]:
+        return {"id": r["id"], "kind": r["kind"], "kind_name": KINDS.get(r["kind"], r["kind"]), "title": r["title"], "started_at": r["started_at"],
+                "ended_at": r["ended_at"], "caption": r["caption"], "tags": json.loads(r["tags"] or "[]"), "state": r["state"],
+                "note": r["note"], "working": bool(r["redo"]) or (r["state"] == "writing" and busy.locked() and not r["error"]), "error": r["error"]}
+
+    @app.get("/api/v1/feed/studio")
+    def studio(mine: Optional[List[str]] = Depends(writer)):
+        """製作貼文: for each of the owner's characters the feed is told of, whether its posts are made by the
+        server (`auto`) or by hand (`manual`), how many could be made now (`waiting`, of the last BACK days) and
+        the drafts: written, not up yet, the picture painted only when asked."""
+        with db() as conn:
+            cfg = config(conn)
+            hand, out = set(by_hand(cfg)), []
+            for cid in told(cfg):
+                if mine is not None and cid not in mine:
+                    continue
+                w = who_is(conn, cid)
+                drafts = [drafted(r) for r in conn.execute("SELECT * FROM feed_posts WHERE character_id=? AND state IN ('writing','draft') "
+                                                           "ORDER BY started_at DESC", (cid,))]
+                out.append({"id": cid, "name": w.get("full_name") or w.get("name"), "mode": "manual" if cid in hand else "auto",
+                            "waiting": waiting(conn, cid), "drafts": drafts})
+        return {"characters": out, "making": busy.locked(), "server_looks": cfg["feed_auto"] == "1",
+                "every_minutes": EVERY // 60, "gap_minutes": GAP // 60, "batch": BATCH, "back_days": BACK}
+
+    @app.put("/api/v1/feed/studio/mode")
+    def studio_mode(body: ModeIn, mine: Optional[List[str]] = Depends(writer)):
+        """自動: the server writes and paints a stretch once it has ended; 手動: only 開始製作 does, text first."""
+        with db() as conn:
+            cfg = owned(conn, body.character_id, mine)
+            hand = set(by_hand(cfg)) - {body.character_id} | ({body.character_id} if body.mode == "manual" else set())
+            conn.execute("INSERT INTO narration_settings (key, value) VALUES ('feed_manual', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                         (json.dumps(sorted(hand)),))
+        return studio(mine)
+
+    @app.post("/api/v1/feed/studio/make")
+    def studio_make(body: MakeIn, mine: Optional[List[str]] = Depends(writer)):
+        """開始製作: the newest BATCH posts not yet made are gathered and written (no pictures): drafts."""
+        with db() as conn:
+            owned(conn, body.character_id, mine)
+        if not busy.acquire(blocking=False):
+            raise HTTPException(409, "還在產生上一批貼文")
+        try:
+            now = datetime.now(timezone.utc)
+            with db() as conn:
+                ids = [i for i in (note_down(conn, body.character_id, p, now, "writing")
+                                   for p in untold(conn, body.character_id, now, BACK)[-BATCH:]) if i]
+            counted.pop(body.character_id, None)
+        except Exception:
+            busy.release()
+            raise
+
+        def write_all() -> None:
+            try:
+                for post_id in ids:                  # oldest first, so each knows the ones before it
+                    make(post_id, picture=False)
+            finally:
+                counted.pop(body.character_id, None)
+                busy.release()
+        later(write_all)
+        return {"writing": len(ids)}
+
+    @app.post("/api/v1/feed/studio/posts/{post_id}/write")
+    def studio_write(post_id: str, body: NoteIn, mine: Optional[List[str]] = Depends(writer)):
+        """A draft written again, with what the owner says really happened (empty: none)."""
+        text = " ".join(body.text.split())
+        with db() as conn:
+            r = draft_of(conn, post_id, mine)
+            if r["redo"]:
+                raise HTTPException(409, "這一則還在處理")
+            conn.execute("UPDATE feed_posts SET note=?, redo=1, error=NULL WHERE id=?", (text or None, post_id))
+        later(make, post_id, False)
+        return {"working": True}
+
+    @app.post("/api/v1/feed/studio/posts/{post_id}/paint")
+    def studio_paint(post_id: str, mine: Optional[List[str]] = Depends(writer)):
+        """A draft's picture painted (it costs); when it is done the post is up."""
+        with db() as conn:
+            r = draft_of(conn, post_id, mine)
+            if r["state"] != "draft" or r["redo"]:
+                raise HTTPException(409, "這一則還沒寫好或還在處理")
+            conn.execute("UPDATE feed_posts SET redo=1, error=NULL WHERE id=?", (post_id,))
+        later(paint_draft, post_id)
+        return {"working": True}
+
+    @app.post("/api/v1/feed/studio/posts/{post_id}/publish")
+    def studio_publish(post_id: str, mine: Optional[List[str]] = Depends(writer)):
+        """A draft put up as it is, with no picture."""
+        with db() as conn:
+            r = draft_of(conn, post_id, mine)
+            if r["state"] != "draft" or r["redo"]:
+                raise HTTPException(409, "這一則還沒寫好或還在處理")
+            conn.execute("UPDATE feed_posts SET state='ready', error=NULL, updated_at=? WHERE id=?", (_z(datetime.now(timezone.utc)), post_id))
+        return {"state": "ready"}
+
+    @app.delete("/api/v1/feed/studio/posts/{post_id}")
+    def studio_drop(post_id: str, mine: Optional[List[str]] = Depends(writer)):
+        """A draft not wanted: it is not put up, and its stretch is not made again."""
+        with db() as conn:
+            draft_of(conn, post_id, mine)
+            conn.execute("UPDATE feed_posts SET state='hidden', image=NULL WHERE id=?", (post_id,))
+        return {"state": "hidden"}
 
     @app.get("/feed", include_in_schema=False)
     def page():

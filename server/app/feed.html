@@ -73,7 +73,25 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .mode button { font: inherit; font-size: 13px; padding: 3px 14px; border: 0; background: var(--panel); color: var(--muted); cursor: pointer; }
 .mode button[aria-pressed="true"] { background: var(--accent); color: var(--panel); }
 .as-guest { font-size: 13px; color: var(--muted); border: 1px dashed var(--line); border-radius: 8px; padding: 8px 12px; }
-body.guest .add { display: none; }
+[hidden] { display: none !important; }
+body.guest .add, body.guest .studio { display: none !important; }
+.studio { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+.studio h2 { margin: 0; font-size: 15px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.studio h2 small { font-weight: 400; color: var(--muted); font-size: 12px; }
+.studio .how { font-size: 13px; color: var(--muted); margin: 0; }
+.studio .go { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.studio button.act { font: inherit; font-size: 13px; padding: 5px 14px; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: var(--panel); cursor: pointer; }
+.studio button.soft { font: inherit; font-size: 13px; padding: 4px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); cursor: pointer; }
+.studio button.bad { color: var(--warn); border-color: var(--warn); }
+.studio button:disabled { opacity: .5; cursor: default; }
+.draft { border-top: 1px dashed var(--line); padding-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.draft .t { font-size: 12px; color: var(--muted); }
+.draft .t b { color: var(--accent); font-weight: 600; margin-right: 6px; }
+.draft p { margin: 0; font-size: 14px; white-space: pre-line; }
+.draft .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.draft input { flex: 1 1 12em; min-width: 0; font: inherit; font-size: 13px; padding: 4px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); }
+.draft small, .studio .say { font-size: 12px; color: var(--muted); }
+.draft small.bad, .studio .say.bad { color: var(--warn); }
 </style>
 </head>
 <body>
@@ -84,6 +102,7 @@ body.guest .add { display: none; }
     <button type="button" id="as-guest" aria-pressed="false">別人看到的</button>
   </div>
   <div class="as-guest" id="guest-say" hidden>這是別人看你的動態時的樣子：看得到文字、圖和「本人補充」，看不到補充的輸入框和重寫狀態。</div>
+  <div id="studio" style="display:flex;flex-direction:column;gap:12px" hidden></div>
   <div class="who-pick" id="pick" hidden></div>
   <div id="list"></div>
   <button type="button" id="more" hidden>看更早的</button>
@@ -205,7 +224,7 @@ async function load(reset) {
   }
   const got = await r.json();
   for (const p of got.posts) list.append(card(p));
-  if (!list.childNodes.length) list.append(el("div", { class: "empty", text: "還沒有貼文。角色玩完一段、停下來 45 分鐘之後，伺服器會自己寫一則。" }));
+  if (!list.childNodes.length) list.append(el("div", { class: "empty", text: "還沒有發出去的貼文。" }));
   next = got.next;
   $("more").hidden = !next;
   if (reset && !only) {
@@ -229,7 +248,95 @@ function viewAs(guest) {
 }
 $("as-me").addEventListener("click", () => viewAs(false));
 $("as-guest").addEventListener("click", () => viewAs(true));
+
+// 製作貼文: by hand, the newest untold stretches are written first as drafts; a picture is painted only when asked
+const S = "/api/v1/feed/studio";
+let studioTimer = null, wasBusy = false;
+const typing = new Map();                    // what was typed into a draft's box, kept while the panel is drawn again
+async function ask(method, path, body) {
+  const r = await fetch(S + path, { method, headers: { ...auth, ...(body ? { "content-type": "application/json" } : {}) },
+    body: body ? JSON.stringify(body) : undefined }).catch(() => null);
+  if (!r) throw new Error("連不上伺服器。");
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || `伺服器回了 ${r.status}`);
+  return r.json();
+}
+async function studio() {
+  clearTimeout(studioTimer);
+  let d;
+  try { d = await ask("GET", ""); } catch (e) { $("studio").hidden = true; return; }    // not the owner: no panel
+  const box = $("studio");
+  box.hidden = !d.characters.length;
+  box.replaceChildren(...d.characters.map(c => studioOf(c, d)));
+  const busy = d.making || d.characters.some(c => c.drafts.some(x => x.working));
+  if (wasBusy && !busy) load(true);          // something may have gone up
+  wasBusy = busy;
+  if (busy) studioTimer = setTimeout(studio, 4000);
+}
+function studioOf(c, d) {
+  const sec = el("section", { class: "studio", "aria-label": "製作貼文" });
+  const say = el("div", { class: "say", role: "status" });
+  const tell = (t, bad) => { say.textContent = t; say.className = "say" + (bad ? " bad" : ""); };
+  const run = async (work, text) => { try { tell(text); await work(); await studio(); } catch (e) { tell(e.message, true); } };
+  const mode = el("div", { class: "mode", role: "group", "aria-label": "產生方式" });
+  for (const [m, n] of [["manual", "手動產生"], ["auto", "自動產生"]]) {
+    const b = el("button", { type: "button", text: n, "aria-pressed": String(c.mode === m) });
+    b.addEventListener("click", () => c.mode !== m && run(() => ask("PUT", "/mode", { character_id: c.id, mode: m }), "切換中…"));
+    mode.append(b);
+  }
+  sec.append(el("h2", null, "製作貼文", el("small", { text: c.name || "" })), mode);
+  if (c.mode === "manual") {
+    sec.append(el("p", { class: "how", text: c.waiting
+      ? `最近 ${d.back_days} 天還有 ${c.waiting} 則可以產生。按「開始製作」會蒐集最近 ${Math.min(c.waiting, d.batch)} 則的資料、先寫文字；圖片要你按了才畫。`
+      : `最近 ${d.back_days} 天玩過的都寫過了，目前沒有可以產生的。玩完一段、停 ${d.gap_minutes} 分鐘之後就會多出來。` }));
+    const go = el("button", { type: "button", class: "act", text: d.making ? "製作中…" : "開始製作" });
+    go.disabled = d.making || !c.waiting;
+    go.addEventListener("click", () => run(async () => {
+      const r = await ask("POST", "/make", { character_id: c.id });
+      tell(r.writing ? `正在寫 ${r.writing} 則的文字…` : "沒有新的可以做。");
+    }, "蒐集資料中…"));
+    sec.append(el("div", { class: "go" }, go, say));
+  } else {
+    sec.append(el("p", { class: "how", text: d.server_looks
+      ? `伺服器每 ${d.every_minutes} 分鐘看一次；你玩完一段、停下來 ${d.gap_minutes} 分鐘之後，會自己寫文字、畫圖、直接發出來（一段玩很久會多一兩則副本或升級的）。`
+      : "伺服器的自動發文在後台被關掉了，現在不會自己寫。要用就切回手動。" }), say);
+  }
+  if (c.drafts.length) sec.append(el("h3", { text: `草稿（${c.drafts.length}）・還沒發，只有你看得到` }));
+  for (const x of c.drafts) sec.append(draftOf(x, run));
+  return sec;
+}
+function draftOf(x, run) {
+  const t = when(x.started_at);
+  const wrap = el("div", { class: "draft" }, el("div", { class: "t" }, el("b", { text: x.kind_name }), `${t.getMonth() + 1} 月 ${t.getDate()} 日 ${part(t)} · ${x.title || ""}`));
+  const ready = x.state === "draft";
+  if (ready) {
+    wrap.append(el("p", { text: x.caption || "" }));
+    if (x.tags.length) wrap.append(el("div", { class: "tags", text: x.tags.map(g => "#" + g).join(" ") }));
+  } else wrap.append(el("p", { class: "how", text: x.working ? "寫文字中…" : "還沒寫好。" }));
+  const input = el("input", { type: "text", maxlength: "300", "aria-label": "補一句當時真正的狀況",
+    placeholder: "補一句當時真正的狀況，按「重寫文字」照這個寫" });
+  input.value = typing.has(x.id) ? typing.get(x.id) : (x.note || "");
+  input.addEventListener("input", () => typing.set(x.id, input.value));
+  const b = (text, cls, fn) => { const k = el("button", { type: "button", class: cls, text }); k.disabled = x.working; k.addEventListener("click", fn); return k; };
+  const P = `/posts/${x.id}`;
+  const row = el("div", { class: "row" }, input,
+    b(ready ? "重寫文字" : "再寫一次", "soft", () => { typing.delete(x.id); run(() => ask("POST", P + "/write", { text: input.value }), "重寫中…"); }));
+  wrap.append(row);
+  const acts = el("div", { class: "row" });
+  if (ready) acts.append(b("產生圖片並發佈", "act", () => run(() => ask("POST", P + "/paint"), "畫圖中，大概十幾秒…")),
+                         b("只發文字", "soft", () => run(() => ask("POST", P + "/publish").then(() => load(true)), "發出去了")));
+  let sure = false;
+  const drop = b("不要了", "soft bad", () => {
+    if (!sure) { sure = true; drop.textContent = "確定不要（這段不會再寫）"; return; }
+    run(() => ask("DELETE", P), "拿掉了");
+  });
+  acts.append(drop);
+  wrap.append(acts);
+  if (x.working && ready) wrap.append(el("small", { text: "處理中…" }));
+  if (x.error && !x.working) wrap.append(el("small", { class: "bad", text: "上次沒成功：" + x.error }));
+  return wrap;
+}
 load(true);
+studio();
 </script>
 </body>
 </html>
