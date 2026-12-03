@@ -398,12 +398,24 @@ function model(d, ctx, hitsJson) {
     const field = s.kind === "field";
     for (const p of roster) {
       if (p.owner) continue;
-      if (s.theme === "flight") {                                  // fought beside the recorder a minute before is not on the same bird:
-        const by = (walks[p.name] || []).filter(q => {             // only those the game placed close to the recorder on the way
-          if (q.t < s.t0 || q.t > s.t1) return false;
-          const j = lowerBound(own, q.t, o => o.t), o = [own[j - 1], own[j]].filter(o => o && Math.abs(o.t - q.t) <= 20000).sort((a, b) => Math.abs(a.t - q.t) - Math.abs(b.t - q.t))[0];
-          return !!o && apartOf(o, q) < 10; });
-        s.near[p.name] = by.length >= (s.t1 - s.t0 < 45000 ? 1 : 2) ? [[s.t0, s.t1]] : [];
+      if (s.theme === "flight") {                                  // fought beside the recorder a minute before is not on the same bird.
+        // Everyone rides a bird of their own, along the same line as anyone else taking that route: being on the line is
+        // not being alongside. Alongside is where the recorder was at the same moment, give or take a few seconds; one
+        // who set off a few seconds sooner or later is out of sight all the way and flies alone.
+        const level = q => {                                       // when the recorder passed nearest the place q, and how near
+          let best = null;
+          for (let j = lowerBound(own, q.t - 60000, o => o.t); j < own.length && own[j].t <= q.t + 60000; j++) {
+            const a = own[j], b = own[j + 1] && own[j + 1].map === a.map && own[j + 1].t - a.t <= 30000 ? own[j + 1] : a;
+            if (a.map !== q.map) continue;
+            const dx = b.x - a.x, dy = (b.y - a.y) * 0.667, l2 = dx * dx + dy * dy;
+            const f = l2 > 0 ? clamp(((q.x - a.x) * dx + (q.y - a.y) * 0.667 * dy) / l2, 0, 1) : 0;
+            const far = Math.hypot(a.x + dx * f - q.x, (a.y - q.y) * 0.667 + dy * f), t = a.t + (b.t - a.t) * f;
+            if (!best || far < best.far) best = { far, lag: Math.abs(t - q.t) };
+          }
+          return best; };
+        // the middle of how far behind or ahead they were: at the two ends anyone on the route is level with a recorder standing there
+        const on = (walks[p.name] || []).filter(q => q.t >= s.t0 && q.t <= s.t1).map(level), gap = on.filter(n => n && n.far < 2).map(n => n.lag).sort((a, b) => a - b);
+        s.near[p.name] = gap.length >= Math.max(1, on.length / 2) && gap[gap.length >> 1] <= 3000 ? [[s.t0, s.t1]] : [];
         continue;
       }
       if (field ? !hasPos && !hasLog : !hasLog) { s.near[p.name] = null; continue; }
