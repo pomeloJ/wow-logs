@@ -17,7 +17,12 @@ EnvironmentFile=/opt/adventure-hub/.env
 # Google sign-in settings, including its secret. Outside /opt/adventure-hub so that deploying
 # never overwrites or deletes it; the "-" means the service starts without it too.
 EnvironmentFile=-/etc/adventure-hub/google.env
-ExecStart=/opt/adventure-hub/.venv/bin/uvicorn --factory app.main:create_app --host 0.0.0.0 --port ${AH_PORT}
+# On stopping, uvicorn waits for every open connection to end, and a whiteboard page's live stream
+# (server-sent events) never does: a restart hung until systemd killed it 90 seconds later, the site
+# down all that time. So it waits 3 seconds and then closes them (the page reconnects by itself);
+# systemd's own limit is only a backstop.
+ExecStart=/opt/adventure-hub/.venv/bin/uvicorn --factory app.main:create_app --host 0.0.0.0 --port ${AH_PORT} --timeout-graceful-shutdown 3
+TimeoutStopSec=15
 Restart=on-failure
 RestartSec=3
 
