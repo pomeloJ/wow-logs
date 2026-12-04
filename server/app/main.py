@@ -147,8 +147,10 @@ limited token ever shows chat messages. `GET /api/v1/token` says what a token is
 * the game world (quests, monsters, items): everything under `/world`
 * maps and finding the way: `/world/map` (a map's picture, its size and how percent positions map to its
   pixels and to yards), `/world/route` (a suggested way from the character to a point, an NPC, an object
-  or a quest, with distance and time) and `/world/route/image` (the same drawn on the map). There is no
-  terrain data: a route is never verified passable, and legs nobody has walked are straight guesses
+  or a quest, with distance and time) and `/world/route/image` (the same drawn on the map). Routes keep to
+  players' trails and the roads NPCs patrol and go round water and mountains as the zone maps paint them;
+  each leg says its `ground` (trail, road, open, water, mountain). There is no terrain data: small cliffs
+  are on no map, a route is never verified passable, and open legs are straight guesses
 * marking places on a map without planning a way: `/world/map/marked?map_id=1437&marker=56.3,40.5,arrow,入口`
   draws dots, circles, arrows, facing arrows, NPC names and text on the map's own picture at the exact percent
   positions (`npc_id` marks where an NPC stands); the pixel of each mark comes back in `X-Marker-Pixels`

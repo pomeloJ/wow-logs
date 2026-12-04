@@ -41,6 +41,19 @@
 4. 人工路點：橋、山口、洞穴入口等，做成一張小表，可在 Dashboard 修正。
 5. 長期：評估移植 CASC 地形擷取器、產生 Forever 的 mmaps，再換成 Detour 尋路。
 
+## 四之一、更新（2026-12-04）：不用客戶端的地形層
+
+條件放寬為「可用經典版公開資料」後重新研究，結論與做法：
+
+- **現成的 maps／vmaps／mmaps 沒有公開下載**，各模擬器社群只公開擷取工具（版權）。要真正的地形導航，仍需一份 1.12.1 或 3.3.5a 客戶端的 `Data/` 資料夾，用 cMaNGOS 或 AzerothCore 的工具產生；Python 端可用 [wow-navmesh](https://pypi.org/project/wow-navmesh/)（MIT，讀 TrinityCore/AzerothCore 3.3.5a 的 mmaps，官方只出 Windows 安裝包，Linux 要從原始碼編）。
+- **公開資料能拼出的三層（已上線）**：
+  1. **大路**：cMaNGOS classic-db 與 AzerothCore 世界資料庫裡 NPC 的移動路線（巡邏、信差、護送），只留長且延伸出去的路線，去掉飛行生物與跳躍。兩家覆蓋幾乎相同（濕地 15.5 / 15.2 km、梣谷 21.1 / 20.9 km），合併後兩塊大陸共 627 條、777 km。艾爾文、西部荒野的大路幾乎完整；濕地主要道路兩家都沒有，由玩家軌跡補。指令：`python -m world_importer npcpaths --cmangos <ClassicDB_*.sql.gz> --azerothcore <db_world 資料夾>`。
+  2. **水域**：從區域地圖底圖（1411–1461）抓灰藍色，河、湖、沼澤、海岸都抓得準。
+  3. **大型山脈**：從底圖抓「棕色上的密集筆觸」，再去掉細線（畫出來的道路）。梣谷四周山壁準；暴風城建築群、農場圖示會誤判，濕地的淡色山抓得零碎。
+- **抓不到的**：小懸崖、斷層（底圖不畫）；底圖上畫的道路（試過顏色與細線偵測，1002 px JPEG 太淡，失敗）。
+- **試過但不採用**：WowClassicGrindBot 的 553 份錄製路線（自動練功外掛、無授權條款）；FarstriderLib（GPLv3，支援 Forever）是飛行點、傳送門、船的區域交通網，沒有地形，之後做跨區域時可參考。
+- **成本**：玩家軌跡與 NPC 路線 1.0、旁邊 1.6、野地 3.0、水域 8（游泳）、山區 40（只在沒有別的路時穿過）。每段回傳 `ground`（trail / road / open / water / mountain），另有 `ground_yards`。底圖遮罩約一秒一張，啟動時在背景算好並存在 `maps/.terrain/`。
+
 ## 五、新增的 API
 
 - `GET /api/v1/world/map?map_id=` 或 `?q=名稱`：地圖的 UiMapID、中英文名稱、上層與大陸、底圖網址與像素大小、百分比↔像素↔碼的換算規則、資料來源。

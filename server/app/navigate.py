@@ -8,11 +8,14 @@ to the north and Y to the west. Positions everywhere else in the API are a UiMap
 in percent of that map's picture (0,0 top-left), which is what the game itself shows.
 
 Routes. There is no terrain, collision or navigation mesh for this game version, so a route
-cannot be proved walkable. It is computed on a grid over the continent in which cells where
-characters have actually walked (their position samples, flights left out) are cheap and the
-rest dear: the way follows known ground where it can and cuts across where nothing is known.
-Each leg says which it is (`walked` or not); `verified_passable` is always false, and the
-answer says so in words, so an assistant never presents a guessed line as a sure way.
+cannot be proved walkable. It is computed on a grid over the continent. Cheap: cells where
+characters have actually walked (their position samples, flights left out) and cells an NPC
+path runs through (the roads guards and couriers keep to, see terrain.py). Dear: everything
+else, dearer still what the zone picture paints as water (a swim), and dearest what it paints
+as mountains. The way follows roads where it can and cuts across where nothing is known.
+Each leg says which ground it is on (`ground`, and `walked` for trail or road);
+`verified_passable` is always false, and the answer says so in words, so an assistant never
+presents a guessed line as a sure way.
 """
 import heapq
 import io
@@ -20,20 +23,27 @@ import json
 import math
 import os
 import sqlite3
+import threading
 import time
 from datetime import datetime
-from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
 from fastapi import Depends, HTTPException, Query
 from fastapi.responses import Response
+
+from .terrain import Terrain
 
 RES = 15.0                  # yards: the size of a cell of walked ground
 MAX_CELLS = 160_000         # a larger search area is searched on coarser cells
 WALK, MOUNT60, MOUNT100 = 7.0, 11.2, 14.0       # yards per second
 COST_WALKED, COST_NEAR, COST_UNKNOWN = 1.0, 1.6, 3.0
+COST_WATER, COST_MOUNTAIN = 8.0, 40.0           # a swim; a mountain only when nothing else gets there
 TYPES = {0: "cosmic", 1: "world", 2: "continent", 3: "zone", 4: "dungeon", 5: "micro", 6: "battleground"}
-NOTE = ("推測路線：沒有這個遊戲版本的地形與導航資料，綠色（walked）是玩家實際走過的路段，"
-        "橘色（walked=false）是直線推測，可能被山壁、水域或建築擋住，不保證能到達。")
+GROUND = {"trail": "玩家走過", "road": "NPC 巡邏的路", "open": "野地（沒人走過）", "water": "水域（要游泳）",
+          "mountain": "地圖上畫的山區"}
+NOTE = ("推測路線：沒有這個遊戲版本的地形與導航資料。路線優先走玩家走過的路與 NPC 巡邏的大路（walked），"
+        "並避開區域地圖上畫的水域與山區；但地圖上看不出小懸崖與斷層，野地路段是直線推測，"
+        "可能被山壁、水域或建築擋住，不保證能到達。")
 
 
 def _ts(s: str) -> float:
@@ -154,8 +164,11 @@ def _simplify(points: List[Tuple[float, float]], tol: float) -> List[Tuple[float
     return _simplify(points[:idx + 1], tol)[:-1] + _simplify(points[idx:], tol)
 
 
-def plan(walked: Set[Tuple[int, int]], a: Tuple[float, float], b: Tuple[float, float]) -> List[Tuple[float, float, bool]]:
-    """World points from a to b, each with whether the leg that ends there is on walked ground."""
+def plan(walked: Set[Tuple[int, int]], a: Tuple[float, float], b: Tuple[float, float],
+         roads: Optional[Set[Tuple[int, int]]] = None,
+         ground: Optional[Callable[[float, float], int]] = None) -> List[Tuple[float, float, str]]:
+    """World points from a to b, each with the ground of the leg that ends there: `trail` (players
+    walked it), `road` (an NPC path), `water`, `mountain` (as the zone picture shows them) or `open`."""
     dist = math.hypot(b[0] - a[0], b[1] - a[1])
     pad = max(300.0, dist * 0.3)
     x0, x1 = min(a[0], b[0]) - pad, max(a[0], b[0]) + pad
@@ -164,18 +177,41 @@ def plan(walked: Set[Tuple[int, int]], a: Tuple[float, float], b: Tuple[float, f
     while ((x1 - x0) / (RES * k)) * ((y1 - y0) / (RES * k)) > MAX_CELLS:
         k *= 2
     size = RES * k
-    known = walked if k == 1 else {(i // k, j // k) for i, j in walked}
+    roads = roads or set()
+    trail = walked if k == 1 else {(i // k, j // k) for i, j in walked}
+    road = roads if k == 1 else {(i // k, j // k) for i, j in roads}
+    known = trail | road
     gx0, gy0 = int(x0 // size), int(y0 // size)
     gx1, gy1 = int(x1 // size), int(y1 // size)
     start, goal = (int(a[0] // size), int(a[1] // size)), (int(b[0] // size), int(b[1] // size))
+
+    kinds: Dict[Tuple[int, int], str] = {}
+
+    def kind(c: Tuple[int, int]) -> str:
+        v = kinds.get(c)
+        if v is None:
+            if c in trail:
+                v = "trail"
+            elif c in road:
+                v = "road"
+            else:
+                g = ground((c[0] + 0.5) * size, (c[1] + 0.5) * size) if ground else 0
+                v = "water" if g == 1 else "mountain" if g == 2 else "open"
+            kinds[c] = v
+        return v
 
     near_cache: Dict[Tuple[int, int], float] = {}
 
     def cost(c: Tuple[int, int]) -> float:
         v = near_cache.get(c)
         if v is None:
-            if c in known:
+            g = kind(c)
+            if g in ("trail", "road"):
                 v = COST_WALKED
+            elif g == "mountain":
+                v = COST_MOUNTAIN
+            elif g == "water":
+                v = COST_WATER
             elif any((c[0] + di, c[1] + dj) in known for di in (-1, 0, 1) for dj in (-1, 0, 1)):
                 v = COST_NEAR
             else:
@@ -205,27 +241,29 @@ def plan(walked: Set[Tuple[int, int]], a: Tuple[float, float], b: Tuple[float, f
     while path[-1] != start and path[-1] in came:
         path.append(came[path[-1]])
     path.reverse()
-    # runs of walked and not-walked cells, each simplified on its own
-    out: List[Tuple[float, float, bool]] = [(a[0], a[1], True)]
+    # runs of cells on the same ground, each simplified on its own
+    out: List[Tuple[float, float, str]] = [(a[0], a[1], kind(start))]
     run: List[Tuple[float, float]] = []
-    run_walked = None
+    run_kind = None
     for c in path[1:-1]:
-        w = c in known
+        g = kind(c)
         p = ((c[0] + 0.5) * size, (c[1] + 0.5) * size)
-        if run_walked is None or w == run_walked:
+        if run_kind is None or g == run_kind:
             run.append(p)
-            run_walked = w
+            run_kind = g
             continue
-        out += [(x, y, run_walked) for x, y in _simplify(run, size * 1.5)]
-        run, run_walked = [p], w
+        out += [(x, y, run_kind) for x, y in _simplify(run, size * 1.5)]
+        run, run_kind = [p], g
     if run:
-        out += [(x, y, bool(run_walked)) for x, y in _simplify(run, size * 1.5)]
-    out.append((b[0], b[1], goal in known))
+        out += [(x, y, run_kind) for x, y in _simplify(run, size * 1.5)]
+    out.append((b[0], b[1], kind(goal)))
     return out
 
 
 def register(app, db, world, can_read, maps_dir: str) -> Geometry:
     geo = Geometry(world, db)
+    terrain = Terrain(world, maps_dir, RES)
+    threading.Thread(target=terrain.warm, name="terrain-warm", daemon=True).start()
 
     def map_name(mid: Optional[int]) -> Optional[str]:
         """The Chinese name where the world database has one, else the client's English one."""
@@ -599,29 +637,48 @@ def register(app, db, world, can_read, maps_dir: str) -> Geometry:
             out["warnings"] = warnings
             return out
         b = geo.to_world(mg, goal["x"], goal["y"])
-        pts = plan(geo.walked(ms["instance_id"]), a, b)
-        legs, total, on_walked, maps_seen = [], 0.0, 0.0, []
-        for i, (wx, wy, w) in enumerate(pts):
-            m = geo.where(ms["instance_id"], wx, wy, prefer=(start["map_id"], goal["map_id"])) or ms
+        inst = ms["instance_id"]
+        pad = max(300.0, math.hypot(b[0] - a[0], b[1] - a[1]) * 0.3)        # the area plan() searches
+        zones = [m for m in geo.maps().values() if m.get("x_min") is not None and m.get("instance_id") == inst
+                 and m.get("type") in (3, 6) and m["x_min"] < max(a[0], b[0]) + pad and m["x_max"] > min(a[0], b[0]) - pad
+                 and m["y_min"] < max(a[1], b[1]) + pad and m["y_max"] > min(a[1], b[1]) - pad]
+        pts = plan(geo.walked(inst), a, b, terrain.roads(inst), terrain.ground(zones))
+        legs, total, maps_seen = [], 0.0, []
+        yards = {k: 0.0 for k in GROUND}
+        for i, (wx, wy, g) in enumerate(pts):
+            m = geo.where(inst, wx, wy, prefer=(start["map_id"], goal["map_id"])) or ms
             x, y = geo.to_map(m, wx, wy)
             if i:
                 seg = math.hypot(wx - pts[i - 1][0], wy - pts[i - 1][1])
                 total += seg
-                on_walked += seg if w else 0
+                yards[g] += seg
             if m["ui_map_id"] not in maps_seen:
                 maps_seen.append(m["ui_map_id"])
-            legs.append({"map_id": m["ui_map_id"], "x": round(x, 2), "y": round(y, 2), "walked": bool(w) if i else None})
-        share = on_walked / total if total else 1.0
+            leg = {"map_id": m["ui_map_id"], "x": round(x, 2), "y": round(y, 2), "walked": g in ("trail", "road") if i else None}
+            if i:
+                leg["ground"] = g
+            legs.append(leg)
+        share = (yards["trail"] + yards["road"]) / total if total else 1.0
         if len(maps_seen) > 1:
             warnings.append("路線經過 " + " → ".join(f"{map_name(m) or m}（{m}）" for m in maps_seen)
                             + "，每個路點都標了所在地圖。")
         if share < 0.5:
-            warnings.append("大部分路段沒有人走過，請以遊戲內地形為準。")
+            warnings.append("大部分路段不在已知的路上，請以遊戲內地形為準。")
+        if yards["water"] >= 30:
+            warnings.append(f"約 {round(yards['water'])} 碼要游泳（地圖上畫的水域）。")
+        if yards["mountain"] >= 30:
+            warnings.append(f"約 {round(yards['mountain'])} 碼穿過地圖上畫的山區，可能過不去，找不到別的路才這樣走。")
+        confidence = "high" if share > 0.8 else "medium" if share > 0.4 else "low"
+        if yards["mountain"] >= 30 and confidence == "high":
+            confidence = "medium"
         out.update(
-            method="grid search over the continent: walked ground (players' position history) cheap, the rest dear",
+            method="grid search over the continent: players' trails and NPC roads cheap, open ground dear, "
+                   "water (a swim) and mountains as the zone pictures paint them dearer still",
             waypoints=legs, maps=[{"map_id": m, "name": map_name(m)} for m in maps_seen],
             distance_yards=round(total), straight_yards=round(math.hypot(b[0] - a[0], b[1] - a[1])),
-            walked_share=round(share, 2), confidence="high" if share > 0.8 else "medium" if share > 0.4 else "low",
+            walked_share=round(share, 2), confidence=confidence,
+            ground_yards={k: round(v) for k, v in yards.items() if v >= 1},
+            ground_legend=GROUND,
             minutes={"walking": round(total / WALK / 60, 1), "mount_60": round(total / MOUNT60 / 60, 1),
                      "mount_100": round(total / MOUNT100 / 60, 1)},
             warnings=warnings)
@@ -643,9 +700,12 @@ def register(app, db, world, can_read, maps_dir: str) -> Geometry:
         read off an AI screenshot) to a destination: a point (`to_map`/`to_x`/`to_y`), an NPC (`npc_id`), an object
         (`object_id`) or a quest (`quest_id`; `role` auto picks where the character needs to go: the quest giver,
         the objectives, or where to hand it in). The nearest of the destination's locations is chosen; the others
-        are listed. Waypoints are in walking order, each on the map it lies on, and say whether that leg follows
-        ground characters have walked. There is no terrain data: a route is never verified passable
-        (`verified_passable` is false), and legs with `walked: false` are straight guesses.
+        are listed. Waypoints are in walking order, each on the map it lies on, and say the ground of the leg
+        that ends there (`ground`): `trail` (players walked it), `road` (a path NPCs patrol, mostly the roads),
+        `open` (nothing known: a straight guess), `water` (painted as water on the zone map: a swim) or
+        `mountain` (painted as mountains: a way only when nothing else gets there); `walked` is true for
+        trail and road. `ground_yards` adds the legs up by ground. There is no terrain data: small cliffs are
+        not on any map and a route is never verified passable (`verified_passable` is false).
         `/world/route/image` draws the same route on the map."""
         out = solve(scope=scope, **p)
         q = "&".join(f"{k}={v}" for k, v in p.items() if v is not None and k != "role") + f"&role={p['role']}"
@@ -657,7 +717,8 @@ def register(app, db, world, can_read, maps_dir: str) -> Geometry:
                     scope: Optional[str] = Depends(can_read)):
         """The route drawn on the map background, as JPEG: blue the start (with an arrow for `facing`, degrees
         clockwise from north as the AI screenshot shows it), red the destination and small red dots its other
-        locations, green legs over walked ground, dashed orange guessed legs. Cropped to the route."""
+        locations, green legs on players' trails and NPC roads, dashed orange guessed legs over open ground,
+        dashed blue swims, dashed red legs over painted mountains. Cropped to the route."""
         try:
             from PIL import Image  # noqa: F401
         except ImportError:
@@ -733,8 +794,8 @@ def register(app, db, world, can_read, maps_dir: str) -> Geometry:
     def draw(r: Dict[str, Any], facing: Optional[float]) -> bytes:
         from PIL import Image, ImageDraw
         start, goal = r["from"], r["to"]
-        pts = [(w["map_id"], w["x"], w["y"], w["walked"]) for w in r.get("waypoints") or []] or \
-              [(start["map_id"], start["x"], start["y"], None), (goal["map_id"], goal["x"], goal["y"], False)]
+        pts = [(w["map_id"], w["x"], w["y"], w.get("ground")) for w in r.get("waypoints") or []] or \
+              [(start["map_id"], start["x"], start["y"], None), (goal["map_id"], goal["x"], goal["y"], "open")]
         others = [(o["map_id"], o["x"], o["y"]) for o in r.get("other_locations") or []]
         ms = geo.rect(start["map_id"])
         if ms:
@@ -745,19 +806,20 @@ def register(app, db, world, can_read, maps_dir: str) -> Geometry:
         for p in dots:
             x, y = to(p)
             d.ellipse((x - 4, y - 4, x + 4, y + 4), fill=(220, 40, 40), outline=(0, 0, 0))
+        dashed = {"water": (70, 150, 255), "mountain": (240, 60, 60)}
         for i in range(1, len(line)):
-            (a, _), (b, walked) = line[i - 1], line[i]
+            (a, _), (b, ground) = line[i - 1], line[i]
             a, b = to(a), to(b)
-            if walked:
+            if ground in ("trail", "road"):
                 d.line((a, b), fill=(0, 0, 0), width=9)
                 d.line((a, b), fill=(60, 220, 100), width=5)
-            else:                                   # dashed: a guess
+            else:                                   # dashed: a guess, a swim or a mountain
                 n = max(1, int(math.hypot(b[0] - a[0], b[1] - a[1]) / 14))
                 for k in range(0, n, 2):
                     p0 = (a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n)
                     p1 = (a[0] + (b[0] - a[0]) * min(n, k + 1) / n, a[1] + (b[1] - a[1]) * min(n, k + 1) / n)
                     d.line((p0, p1), fill=(0, 0, 0), width=8)
-                    d.line((p0, p1), fill=(255, 170, 30), width=4)
+                    d.line((p0, p1), fill=dashed.get(ground, (255, 170, 30)), width=4)
         if line:
             x, y = to(line[0][0])
             if facing is not None:                  # bearing clockwise from north; the picture's north is up
@@ -769,7 +831,8 @@ def register(app, db, world, can_read, maps_dir: str) -> Geometry:
             gx, gy = to(line[-1][0])
             d.ellipse((gx - 10, gy - 10, gx + 10, gy + 10), fill=(230, 40, 40), outline=(255, 255, 255), width=3)
         legend = ["start (blue)  destination (red)  other spots (red dots)",
-                  "green: walked by players   orange dashed: guessed, not verified"]
+                  "green: players' trails and NPC roads   orange dashed: open ground, a guess",
+                  "blue dashed: swim (painted water)   red dashed: over painted mountains"]
         if r.get("distance_yards"):
             legend.append(f"about {r['distance_yards']} yards, {r['minutes']['walking']} min on foot"
                           f" / {r['minutes']['mount_60']} min mounted")
