@@ -80,7 +80,7 @@ WRITE = """## 這一步要做的事：只寫這一段
 
 REVIEW = """## 這一步要做的事：校稿
 對照上面的資料讀「旁白稿」的每一句，回傳：
-{"fix": [{"n": 句子的編號, "text": "改好的整句", "why": "哪裡不對"}],
+{"fix": [{"n": 句子的編號, "text": "改好的整句", "say": "稿子用了語氣標記時：改好的整句加上標記", "why": "哪裡不對"}],
  "drop": [要刪掉的句子的編號],
  "add": [{"t": "…Z", "aside": true, "text": "要補的句子"}],
  "notes": "一兩句：這份稿整體怎麼樣"}
@@ -99,6 +99,7 @@ REVIEW = """## 這一步要做的事：校稿
 """
 
 NUMBER = re.compile(r"\d[\d,]{2,}")
+LEAD = re.compile(r"^(?:\[[^\]]{1,40}\]\s*)+")      # the tone a spoken line starts with
 
 
 def _when(v: Any) -> Optional[datetime]:
@@ -283,9 +284,9 @@ def reviewed(lines: List[Dict[str, Any]], got: Dict[str, Any], f: Dict[str, Any]
         n, text = (x.get("n"), _text(x.get("text"), narration.MAX_TEXT + 1)) if isinstance(x, dict) else (None, "")
         if isinstance(n, int) and 1 <= n <= len(out) and text and len(text) <= narration.MAX_TEXT and text != out[n - 1]["text"]:
             out[n - 1]["text"] = text
-            out[n - 1].pop("say", None)              # the line as it was to be spoken is no longer this line
-            say = _text(x.get("say"), narration.MAX_TEXT + 200)
-            if say and say != text:
+            was = LEAD.match(out[n - 1].pop("say", None) or "")   # the line as it was to be spoken is no longer this line
+            say = _text(x.get("say"), narration.MAX_TEXT + 200) or (was.group(0) + text if was else "")
+            if say and say != text:                  # without one of its own it keeps the tone it was to be said in
                 out[n - 1]["say"] = say
             fixed += 1
     drop = {n for n in got.get("drop") or [] if isinstance(n, int) and 1 <= n <= len(out)}
