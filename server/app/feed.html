@@ -77,7 +77,17 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .mode button[aria-pressed="true"] { background: var(--accent); color: var(--panel); }
 .as-guest { font-size: 13px; color: var(--muted); border: 1px dashed var(--line); border-radius: 8px; padding: 8px 12px; }
 [hidden] { display: none !important; }
-body.guest .add, body.guest .studio { display: none !important; }
+body.guest .add, body.guest .opener { display: none !important; }
+.bar { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.opener { font: inherit; font-size: 13px; padding: 4px 14px; border-radius: 99px; border: 1px solid var(--accent); background: var(--accent); color: var(--panel); cursor: pointer; }
+dialog#studio-box { width: min(560px, calc(100vw - 24px)); max-height: min(86vh, 900px); padding: 0; border: 1px solid var(--line); border-radius: 14px;
+  background: var(--bg); color: var(--ink); overflow: hidden; }
+dialog#studio-box[open] { display: flex; flex-direction: column; }
+dialog#studio-box::backdrop { background: rgba(20, 16, 10, .55); }
+.dlg-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px 10px 16px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.dlg-head h2 { margin: 0; font-size: 16px; }
+.dlg-head button { font: inherit; font-size: 15px; width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--line); background: var(--bg); color: var(--ink); cursor: pointer; }
+#studio { overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 12px; }
 .studio { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
 .studio h2 { margin: 0; font-size: 15px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .studio h2 small { font-weight: 400; color: var(--muted); font-size: 12px; }
@@ -101,12 +111,18 @@ body.guest .add, body.guest .studio { display: none !important; }
 <body>
 <main>
   <header><h1>冒險動態</h1><span style="color:var(--muted);font-size:13px">角色自己寫的近況，圖是 AI 畫的</span><a id="home" href="/">← 總覽</a></header>
-  <div class="mode" role="group" aria-label="檢視方式">
-    <button type="button" id="as-me" aria-pressed="true">我的（可補充）</button>
-    <button type="button" id="as-guest" aria-pressed="false">別人看到的</button>
+  <div class="bar">
+    <div class="mode" role="group" aria-label="檢視方式">
+      <button type="button" id="as-me" aria-pressed="true">我的（可補充）</button>
+      <button type="button" id="as-guest" aria-pressed="false">別人看到的</button>
+    </div>
+    <button type="button" class="opener" id="open-studio" aria-haspopup="dialog" hidden>製作貼文</button>
   </div>
   <div class="as-guest" id="guest-say" hidden>這是別人看你的動態時的樣子：看得到文字、圖和「本人補充」，看不到補充的輸入框和重寫狀態。</div>
-  <div id="studio" style="display:flex;flex-direction:column;gap:12px" hidden></div>
+  <dialog id="studio-box" aria-labelledby="studio-title">
+    <div class="dlg-head"><h2 id="studio-title">製作貼文</h2><button type="button" id="close-studio" aria-label="關閉">✕</button></div>
+    <div id="studio"></div>
+  </dialog>
   <div class="who-pick" id="pick" hidden></div>
   <div id="list"></div>
   <button type="button" id="more" hidden>看更早的</button>
@@ -268,10 +284,11 @@ async function ask(method, path, body) {
 async function studio() {
   clearTimeout(studioTimer);
   let d;
-  try { d = await ask("GET", ""); } catch (e) { $("studio").hidden = true; return; }    // not the owner: no panel
-  const box = $("studio");
-  box.hidden = !d.characters.length;
-  box.replaceChildren(...d.characters.map(c => studioOf(c, d)));
+  try { d = await ask("GET", ""); } catch (e) { $("open-studio").hidden = true; return; }    // not the owner: no button
+  const n = d.characters.reduce((s, c) => s + c.drafts.length, 0);
+  $("open-studio").hidden = !d.characters.length;
+  $("open-studio").textContent = n ? `製作貼文（草稿 ${n}）` : "製作貼文";
+  $("studio").replaceChildren(...d.characters.map(c => studioOf(c, d)));
   const busy = d.making || d.characters.some(c => c.drafts.some(x => x.working));
   if (wasBusy && !busy) load(true);          // something may have gone up
   wasBusy = busy;
@@ -288,7 +305,7 @@ function studioOf(c, d) {
     b.addEventListener("click", () => c.mode !== m && run(() => ask("PUT", "/mode", { character_id: c.id, mode: m }), "切換中…"));
     mode.append(b);
   }
-  sec.append(el("h2", null, "製作貼文", el("small", { text: c.name || "" })), mode);
+  sec.append(el("h2", { text: c.name || "" }), mode);
   if (c.mode === "manual") {
     const go = el("button", { type: "button", class: "act", text: d.making ? "製作中…" : "開始製作" });
     go.disabled = d.making || !c.waiting;
@@ -347,6 +364,11 @@ function draftOf(x, run, count) {
   if (x.error && !x.working) wrap.append(el("small", { class: "bad", text: "沒成功：" + x.error }));
   return wrap;
 }
+// the panel opens over the feed, so it does not mix with one's own posts
+const dlg = $("studio-box");
+$("open-studio").addEventListener("click", () => { dlg.showModal(); studio(); });
+$("close-studio").addEventListener("click", () => dlg.close());
+dlg.addEventListener("click", e => { if (e.target === dlg) dlg.close(); });    // a click on the dim backdrop
 load(true);
 studio();
 </script>
