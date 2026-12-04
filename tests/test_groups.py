@@ -1227,6 +1227,8 @@ def test_a_party_is_cut_into_dungeon_runs_and_the_fighting_outside(client):
     rows = [(0, "GROUP_JOINED", {**pos, "group_id": gid, "members": [{"name": "艾莉", "class": "PRIEST", "level": 30}]}),
             (1, "LOCATION_SAMPLE", pos)]
     rows += [(m, "MOB_KILLED", {**pos, "monster_name": "鱷魚"}) for m in (2, 8, 14, 20)]       # on the road
+    # 艾莉 off on her own quest on the road, far across the map (her positions keep coming, and are far)
+    rows += [(m, "PARTY_POSITIONS", {"group_id": gid, "map_id": 1437, "members": {"艾莉": {"x": 90.0, "y": 10.0 + m}}}) for m in range(3, 28, 3)]
     for enter, leave in ((30, 55), (56, 64), (66, 85)):
         rows += [(enter, "INSTANCE_ENTERED", {"instance_id": 2998, "name": "挖掘場"}),
                  (leave, "INSTANCE_LEFT", {"instance_id": 2998, "name": "挖掘場"})]
@@ -1268,3 +1270,15 @@ def test_a_party_is_cut_into_dungeon_runs_and_the_fighting_outside(client):
     assert client.get(f"/api/v1/shared/party/{tok}~nonsense").status_code == 404
     assert client.get(f"/api/v1/shared/party/{tok}~1-2").status_code == 404                     # outside the session
     assert client.get(f"/api/v1/shared/party/{tok}~auto/research").status_code == 200
+    # who was near: 艾莉 away on the road, with the group in the dungeon (fighting there needs no positions)
+    assert [p["away"] for p in d["parts"]] == [["艾莉"], [], [], [], []]
+    assert road["members"][0]["away"] is True and "away" not in auto["members"][0]
+    # several parts at once: the road and after the dungeon, without what lay between
+    both = client.get(f"/api/v1/shared/party/{tok}~{d['parts'][4]['id']},{d['parts'][0]['id']}").json()
+    assert both["part"] == f"{d['parts'][0]['id']},{d['parts'][4]['id']}" and both["windows"] == [[int(x) for x in p["id"].split("-")] for p in (d["parts"][0], d["parts"][4])]
+    assert both["stats"]["kills"] == 8 and both["duration"] == d["parts"][0]["duration"] + d["parts"][4]["duration"]
+    assert not [h for h in both["highlights"] if h["type"] in ("ENCOUNTER_END", "INSTANCE_ENTERED", "PLAYER_DIED")]
+    assert not [e for e in both["timeline"] if e["type"] in ("INSTANCE_ENTERED", "ENCOUNTER_END")]
+    assert client.get(f"/api/v1/shared/party/{tok}~{d['parts'][0]['id']},{d['parts'][4]['id']}/skills").json()["skills"] == []
+    assert client.get(f"/api/v1/shared/party/{tok}~{d['parts'][2]['id']},{d['parts'][3]['id']}/skills").json()["skills"][0]["hits"] == 7
+    assert client.get(f"/api/v1/shared/party/{tok}").json()["stats"]["kills"] == 8          # the same connection pool, whole again

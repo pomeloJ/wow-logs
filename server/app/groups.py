@@ -200,7 +200,8 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
     def detail(conn, s: Dict[str, Any]) -> Dict[str, Any]:
         """Everything that happened between the session's start and end."""
         cid = s["character_id"]
-        act = activity(cid, _dt(s["started_at"]), _dt(s["ended_at"]))
+        act = activity(cid, _dt(s["started_at"]), _dt(s["ended_at"])) if len(s.get("windows") or []) < 2 else \
+            joined([activity(cid, _dt(iso_s(a)), _dt(iso_s(b))) for a, b in s["windows"]])
         rows = conn.execute(
             "SELECT event_type, timestamp, payload_json FROM events WHERE character_id=? AND "
             "timestamp>=? AND timestamp<=? ORDER BY timestamp, event_id",
@@ -424,6 +425,25 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
         return out
 
     LOOT_SHOWN = 40                                   # items listed per person on the page
+
+    def joined(acts: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """The totals of several stretches (each as `activity` gives them) as one."""
+        out: Dict[str, Any] = {k: sum(x[k] for x in acts) for k in ("kills", "fights", "combat_seconds", "active_seconds", "xp",
+                                                                    "items_looted", "loot_value", "money_in", "money_out")}
+        out["counts"] = dict(sum((Counter(x["counts"]) for x in acts), Counter()))
+        out["xp_points"] = [p for x in acts for p in x["xp_points"]]
+        out["first_event_at"] = next((x["first_event_at"] for x in acts if x["first_event_at"]), None)
+        out["last_event_at"] = next((x["last_event_at"] for x in reversed(acts) if x["last_event_at"]), None)
+        for key in ("top_monsters", "top_items"):
+            both: Dict[Any, Dict[str, Any]] = {}
+            for x in acts:
+                for row in x[key]:
+                    have = both.setdefault((row.get("id"), row.get("name")), {**row, "count": 0, **({"value": 0} if "value" in row else {})})
+                    have["count"] += row["count"]
+                    if "value" in row:
+                        have["value"] += row["value"]
+            out[key] = sorted(both.values(), key=lambda v: (-v["count"], str(v["name"])))[:15]
+        return out
 
     def kinds(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """Each item marked `kind` from the world database's item class: gear (weapons and armour),
@@ -830,6 +850,109 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
             PART_CACHE[key] = cut(conn, s)
         return PART_CACHE[key]
 
+    NEAR = 10.0                       # on the map (percent of its width): this close to the recorder is near
+    STALE = 15 * 60 * 1000            # a member's last position older than this tells nothing
+    APART = 10                        # minutes: a group split up for less than this is not cut apart
+
+    def presence(conn, s: Dict[str, Any], a: int, b: int):
+        """Minute by minute from a to b (ms), whether each member was near the recorder: True near, False
+        away, None not known (or not in the group then). Near: fighting in the recorder's combat log, which
+        only reaches that far, or a position on the recorder's map within NEAR. Away: a position on that
+        map further off, or none on it while the others' positions keep coming (the game gives positions
+        only for members on the same map). Also how often each member fought, and how much was fought."""
+        cid, names = s["character_id"], [m["name"] for m in s["members"]]
+        n = max(1, -(-(b - a) // 60000))
+        if not names:
+            return {}, Counter(), 0
+        fought: Dict[str, set] = {}
+        hits: Counter = Counter()
+        for r in conn.execute("SELECT who, (ts-?)/60000 m, COUNT(*) c FROM combat_hits WHERE character_id=? AND ts>=? AND ts<=? "
+                              "GROUP BY who, m", (a, cid, a, b)):
+            fought.setdefault(r["who"], set()).add(r["m"])
+            hits[r["who"]] += r["c"]
+        rows = conn.execute("SELECT event_type, timestamp, payload_json FROM events WHERE character_id=? AND timestamp>=? "
+                            "AND timestamp<=? AND event_type IN ('LOCATION_SAMPLE','PARTY_POSITIONS') ORDER BY timestamp, event_id",
+                            (cid, iso_s((a - STALE) // 1000), iso_s(b // 1000 + 1))).fetchall()
+        spans = {m["name"]: [(_ms(j), _ms(l) if l else 2 ** 62) for j, l in m.get("spans") or []] for m in s["members"]}
+        out: Dict[str, List[Optional[bool]]] = {x: [None] * n for x in names}
+        me, last, busy, k = None, {}, {}, 0
+        for i in range(n):
+            t = min(b, a + (i + 1) * 60000)
+            while k < len(rows) and _ms(rows[k]["timestamp"]) <= t:
+                r, k = rows[k], k + 1
+                p = json.loads(r["payload_json"])
+                if not isinstance(p.get("map_id"), int):
+                    continue
+                if r["event_type"] == "LOCATION_SAMPLE":
+                    if isinstance(p.get("x"), (int, float)) and isinstance(p.get("y"), (int, float)):
+                        me = (p["map_id"], p["x"], p["y"])
+                elif isinstance(p.get("members"), dict):
+                    tt = _ms(r["timestamp"])
+                    busy[p["map_id"]] = tt
+                    for name, xy in p["members"].items():
+                        if isinstance(xy, dict) and isinstance(xy.get("x"), (int, float)) and isinstance(xy.get("y"), (int, float)):
+                            last[name] = (p["map_id"], xy["x"], xy["y"], tt)
+            for x in names:
+                if not any(j <= t and l >= t - 60000 for j, l in spans.get(x) or [(0, 2 ** 62)]):
+                    continue                          # not in the group then
+                if i in fought.get(x, ()):
+                    out[x][i] = True
+                elif me is not None:
+                    l = last.get(x)
+                    if l and l[0] == me[0] and t - l[3] <= STALE:
+                        out[x][i] = ((l[1] - me[1]) ** 2 + (l[2] - me[2]) ** 2) ** 0.5 <= NEAR
+                    elif busy.get(me[0], -STALE) > t - 5 * 60000:
+                        out[x][i] = False
+        return out, hits, sum(hits.values())
+
+    def away_in(conn, s: Dict[str, Any], windows: List[Any]) -> List[str]:
+        """The members who were away from the recorder for most of these stretches (ms): mostly seen far
+        off, or never once in a combat log full of fighting."""
+        near: Counter = Counter()
+        far: Counter = Counter()
+        known: Counter = Counter()
+        hits: Counter = Counter()
+        total = 0
+        for a, b in windows:
+            st, h, tot = presence(conn, s, a, b)
+            hits.update(h)
+            total += tot
+            for x, v in st.items():
+                near[x] += v.count(True)
+                far[x] += v.count(False)
+                known[x] += 1
+        return [x for x in known if (far[x] >= 3 and near[x] < 0.25 * (near[x] + far[x]))
+                or (total >= 100 and not hits[x] and not near[x])]
+
+    def by_company(conn, s: Dict[str, Any], x: int, y: int) -> List[List[int]]:
+        """A stretch (ms) cut where the group split up, or came together again, for APART minutes or more."""
+        st = presence(conn, s, x, y)[0]
+        if not st:
+            return [[x, y]]
+        n = len(next(iter(st.values())))
+        now: Dict[str, bool] = {}
+        runs: List[List[Any]] = []                    # [first minute, last minute, who was away]
+        for i in range(n):
+            for name, v in st.items():
+                if v[i] is not None:
+                    now[name] = v[i]
+            apart = frozenset(nm for nm, v in now.items() if v is False)
+            if runs and runs[-1][2] == apart:
+                runs[-1][1] = i
+            else:
+                runs.append([i, i, apart])
+        kept: List[List[Any]] = []
+        for r in runs:                                # a short while apart (or together) belongs to the stretch before
+            if kept and (r[1] - r[0] + 1 < APART or kept[-1][2] == r[2]):
+                kept[-1][1] = r[1]
+            else:
+                kept.append(r)
+        if len(kept) > 1 and kept[0][1] - kept[0][0] + 1 < APART:
+            kept[1][0] = kept[0][0]
+            kept.pop(0)
+        return [[x + r[0] * 60000 if j else x, x + (r[1] + 1) * 60000 - 1000 if j < len(kept) - 1 else y]
+                for j, r in enumerate(kept)]
+
     def cut(conn, s: Dict[str, Any]) -> Dict[str, Any]:
         cid = s["character_id"]
         S, E = _ms(s["started_at"]), _ms(s["ended_at"]) + 999
@@ -841,6 +964,7 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
         here = None                                   # the stay in a dungeon going on
         bosses: List[Any] = []                        # (ms, name, success)
         acts: List[int] = []                          # kills and quests: fighting even without a combat log
+        kills: List[int] = []
         changes: List[int] = []                       # members joining or leaving
         for r in rows:
             p = json.loads(r["payload_json"])
@@ -858,6 +982,8 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
                 bosses.append((t, p["name"], bool(p.get("success"))))
             elif kind in ("MOB_KILLED", "QUEST_COMPLETED"):
                 acts.append(t)
+                if kind == "MOB_KILLED":
+                    kills.append(t)
             elif not p.get("update"):
                 changes.append(t)
         runs: List[Dict[str, Any]] = []
@@ -916,6 +1042,7 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
                         outside.append([x, c])
                         x = c
                 outside.append([x, y])
+        outside = [q for x, y in outside for q in (by_company(conn, s, x, y) if y - x >= 2 * APART * 60000 else [[x, y]])]
         field = [p for p in outside if p[1] - p[0] >= SOLO_SHORTEST or any(p[0] <= t <= p[1] for t in acts)]
 
         def zones_in(a: int, b: int) -> List[str]:
@@ -928,18 +1055,20 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
             return [z for z, _ in seen.most_common(2)]
 
         def who(a: int, b: int) -> List[str]:
+            """The members in the group for a good part of a stretch (not one who left a moment after it began)."""
             out = []
             for m in s["members"]:
-                for j, l in m.get("spans") or []:
-                    if _ms(j) <= b and (l is None or _ms(l) >= a):
-                        out.append(m["name"])
-                        break
+                stayed = sum(max(0, min(b, _ms(l) if l else b) - max(a, _ms(j))) for j, l in m.get("spans") or [])
+                if stayed >= min(120000, (b - a) / 2) or not m.get("spans"):
+                    out.append(m["name"])
             return out
 
         def part(kind: str, a: int, b: int, **more) -> Dict[str, Any]:
             a, b = a // 1000, -(-b // 1000)
+            members = who(a * 1000, b * 1000 + 999)
+            away = [x for x in away_in(conn, s, [(a * 1000, b * 1000 + 999)]) if x in members] if kind != "dungeons" else []
             return {"id": f"{a}-{b}", "kind": kind, "started_at": iso_s(a), "ended_at": iso_s(b), "duration": b - a,
-                    "kills": sum(1 for t in acts if a * 1000 <= t <= b * 1000 + 999), "members": who(a * 1000, b * 1000 + 999), **more}
+                    "kills": sum(1 for t in kills if a * 1000 <= t <= b * 1000 + 999), "members": members, "away": away, **more}
 
         found: List[Dict[str, Any]] = []
         count: Counter = Counter()
@@ -967,6 +1096,7 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
                           bosses=[x for q in row for x in q["bosses"]])
                 for q in row:
                     q["within"] = ch["id"]
+                ch["away"] = [x for x in ch["members"] if all(x in q["away"] for q in row)]
                 chapters.append(ch)
             row = [p] if p is not None and p["kind"] == "dungeon" else []
         for ch in chapters:
@@ -975,45 +1105,79 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
         best = max(tops, key=lambda p: (sum(1 for x in p["bosses"] if x["success"]), p["duration"]), default=None)
         return {"items": found, "default": best["id"] if best else None}
 
+    def narrow(conn, windows: List[List[int]]) -> None:
+        """For the rest of this connection, the session's records outside these stretches (epoch seconds)
+        are not there: temporary views of the same names stand in front of the tables (SQLite looks in
+        the temporary schema first), so every question asked on it sees the chosen parts alone."""
+        ms = " OR ".join(f"(ts>={a * 1000} AND ts<={b * 1000 + 999})" for a, b in windows)
+        at = lambda col: " OR ".join(f"({col}>='{iso_s(a)}' AND {col}<='{iso_s(b)}')" for a, b in windows)   # noqa: E731
+        conn.execute(f"CREATE TEMP VIEW combat_hits AS SELECT * FROM main.combat_hits WHERE {ms}")
+        conn.execute(f"CREATE TEMP VIEW events AS SELECT * FROM main.events WHERE {at('timestamp')}")
+        conn.execute(f"CREATE TEMP VIEW screenshots AS SELECT * FROM main.screenshots WHERE {at('taken_at')}")
+
     def shared(conn, token: str) -> Dict[str, Any]:
-        """The session behind a link, or one part of it (see above): then only as long as that part,
-        with the members who were in the group during it, and the whole session under "whole"."""
+        """The session behind a link, or parts of it (see above): "~<start>-<end>", several joined by
+        commas. Then it runs from the first part's start to the last one's end, as long as the parts
+        together, with the members who were in the group during them (`away` when they were far from
+        the recorder most of the time), and the whole session under "whole"; what lies between the
+        parts is left out of every answer on this connection."""
         base, _, want = token.partition("~")
         s = by_token(conn, base)
+        info = parts_of(conn, s)
         if want in ("", "all"):
-            return s
+            return {**s, "parts_info": info}
         if want == "auto":
-            want = parts_of(conn, s)["default"]
+            want = info["default"]
             if not want:
-                return s
-        try:
-            a, b = (int(x) for x in want.split("-"))
-        except ValueError:
-            raise HTTPException(404, "no such part of the session")
+                return {**s, "parts_info": info}
         S, E = _ms(s["started_at"]) // 1000, _ms(s["ended_at"]) // 1000
-        a, b = max(a, S), min(b, E)
-        if b <= a:
+        wins: List[List[int]] = []
+        for piece in want.split(",")[:60]:
+            try:
+                a, b = (int(x) for x in piece.split("-"))
+            except ValueError:
+                raise HTTPException(404, "no such part of the session")
+            a, b = max(a, S), min(b, E)
+            if b > a:
+                wins.append([a, b])
+        wins.sort()
+        merged: List[List[int]] = []
+        for a, b in wins:
+            if merged and a <= merged[-1][1] + 1:
+                merged[-1][1] = max(merged[-1][1], b)
+            else:
+                merged.append([a, b])
+        if not merged:
             raise HTTPException(404, "no such part of the session")
+        a, b = merged[0][0], merged[-1][1]
+        inside = lambda j, l: any(j <= y and (l is None or l >= x) for x, y in merged)   # noqa: E731
+        away = set(away_in(conn, s, [(x * 1000, y * 1000 + 999) for x, y in merged]))
         members = []
         for m in s["members"]:
-            stays = [sp for sp in m.get("spans") or [] if _ms(sp[0]) // 1000 <= b and (sp[1] is None or _ms(sp[1]) // 1000 >= a)]
-            if stays or not m.get("spans"):
-                members.append({**m, "left": bool(stays) and stays[-1][1] is not None and _ms(stays[-1][1]) // 1000 < b})
-        return {**s, "started_at": iso_s(a), "ended_at": iso_s(b), "duration": b - a, "ongoing": s["ongoing"] and b >= E,
-                "members": members, "part": f"{a}-{b}", "whole": s}
+            stays = [sp for sp in m.get("spans") or [] if inside(_ms(sp[0]) // 1000, sp[1] and _ms(sp[1]) // 1000)]
+            stayed = sum(max(0, min(y, _ms(sp[1]) // 1000 if sp[1] else y) - max(x, _ms(sp[0]) // 1000))
+                         for sp in stays for x, y in merged)
+            if (stays and stayed >= min(120, sum(y - x for x, y in merged) / 2)) or not m.get("spans"):
+                members.append({**m, "left": bool(stays) and stays[-1][1] is not None and _ms(stays[-1][1]) // 1000 < b,
+                                **({"away": True} if m["name"] in away else {})})
+        if len(merged) > 1:
+            narrow(conn, merged)
+        return {**s, "started_at": iso_s(a), "ended_at": iso_s(b), "duration": sum(y - x for x, y in merged),
+                "ongoing": s["ongoing"] and b >= E, "members": members, "whole": s, "parts_info": info,
+                "part": ",".join(f"{x}-{y}" for x, y in merged), "windows": merged}
 
     @app.get("/api/v1/shared/party/{token}")
     def shared_party(token: str):
         """One group session, readable by anyone who has its link; with "~<part>" after the token,
-        one part of it. `parts` lists the session's parts (dungeon runs, the same dungeon run in a row
+        one part of it, or several joined by commas (`windows`: the stretches, epoch seconds). `parts` lists the session's parts (dungeon runs, the same dungeon run in a row
         taken together, the fighting outside), `part` is the one shown ("all" for the whole session)
         and `default_part` the one a page opens on."""
         with db() as conn:
             s = shared(conn, token)
             whole = s.get("whole", s)
             out = detail(conn, s)
-            p = parts_of(conn, whole)
-            out.update(parts=p["items"], default_part=p["default"] or "all", part=s.get("part") or "all",
+            p = s["parts_info"]
+            out.update(parts=p["items"], default_part=p["default"] or "all", part=s.get("part") or "all", windows=s.get("windows"),
                        whole={k: whole[k] for k in ("started_at", "ended_at", "duration", "ongoing")})
             return out
 

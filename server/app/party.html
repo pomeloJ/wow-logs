@@ -212,14 +212,33 @@ details.boss[open] .name::after { content: "▾"; }
   .events li { grid-template-columns: 42px 1fr; }
   .skill { grid-template-columns: 1fr; } .donut svg { width: 140px; height: 140px; } .who-btn { padding: 7px 12px; }
 }
-.parts { display: flex; gap: 8px; overflow-x: auto; margin: 0 0 12px; padding: 2px 0 6px; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
-.parts a { flex: none; display: block; min-width: 92px; padding: 7px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--ink); text-decoration: none; font-size: 13px; line-height: 1.35; }
-.parts a small { display: block; color: var(--muted); font-size: 11px; }
-.parts a.in { border-style: dashed; }
-.parts a[aria-current="true"] { background: var(--accent-soft); border-color: var(--accent); font-weight: 700; }
-.parts a[aria-current="true"] small { font-weight: 400; }
-.parts a:hover { border-color: var(--accent); }
-.parts b.tag { margin-left: 4px; font-size: 10px; color: var(--accent); }
+.parts { margin: 0 0 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+.parts .phead { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; }
+.parts .phead b { font-size: 14px; } .parts .phead small { color: var(--muted); font-size: 12px; }
+.strip { position: relative; height: 26px; border-radius: 6px; background: var(--bg); overflow: hidden; }
+.strip button { position: absolute; top: 0; bottom: 0; min-width: 4px; padding: 0; border: 0; border-right: 2px solid var(--panel); cursor: pointer; background: var(--muted); opacity: .28; }
+.strip button.dungeon { background: var(--accent); }
+.strip button.on { opacity: 1; }
+.strip button:hover { opacity: .75; } .strip button.on:hover { opacity: .9; }
+.strip-axis { display: flex; justify-content: space-between; color: var(--muted); font-size: 11px; margin: 3px 0 8px; font-variant-numeric: tabular-nums; }
+.prow { display: flex; gap: 8px; align-items: flex-start; margin-top: 6px; }
+.prow > span { flex: none; width: 34px; padding-top: 8px; font-size: 12px; color: var(--muted); }
+.prow > div { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; min-width: 0; }
+.pchip { font: inherit; text-align: left; padding: 6px 10px 6px 28px; position: relative; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); color: var(--ink); cursor: pointer; font-size: 13px; line-height: 1.3; }
+.pchip small { display: block; color: var(--muted); font-size: 11px; }
+.pchip::before { content: ""; position: absolute; left: 9px; top: 9px; width: 12px; height: 12px; border-radius: 3px; border: 1.5px solid var(--muted); box-sizing: border-box; }
+.pchip.on { border-color: var(--accent); background: var(--accent-soft); }
+.pchip.on::before { background: var(--accent); border-color: var(--accent); }
+.pchip.on::after { content: ""; position: absolute; left: 13px; top: 10px; width: 3px; height: 7px; border: solid var(--panel); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.pchip.some::before { background: linear-gradient(var(--accent), var(--accent)) center / 6px 2px no-repeat; border-color: var(--accent); }
+.pchip .dflt { margin-left: 5px; font-size: 10px; color: var(--accent); }
+.pchip.group { font-weight: 700; } .pchip.group small { font-weight: 400; }
+.pfoot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.pfoot .grow { flex: 1; min-width: 140px; font-size: 12px; color: var(--muted); }
+.pfoot button, .pfoot a { font: inherit; font-size: 13px; padding: 6px 14px; border-radius: 99px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); cursor: pointer; text-decoration: none; }
+.pfoot button.go { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 700; }
+.pfoot button:disabled { opacity: .45; cursor: default; }
+.chip.away { opacity: .6; border-style: dashed; }
 .beta { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 99px; font-size: 10px; font-weight: 700; letter-spacing: .06em; line-height: 16px; vertical-align: 1px; color: #fff; background: var(--accent); }
 </style>
 </head>
@@ -1596,25 +1615,80 @@ function xpCard(d) {
       + (p.avg_fight_seconds ? `；平均一場戰鬥 ${Math.round(p.avg_fight_seconds)} 秒，戰鬥佔 ${Math.round(p.combat_share * 100)}% 的時間` : "") + "。平的地方是在趕路或休息。" }));
 }
 
-// The parts of the session, as links: the whole, each dungeon (the same one run in a row together, then
-// each run), the fighting outside. Only when there is more than one part to choose from.
+// The parts of the session, to choose from: a strip of the whole evening in proportion (dungeon runs in
+// the accent colour) and the same parts below as boxes to tick, the dungeon runs on one row and the
+// fighting outside on another; several can be ticked and looked at together. Ticking a dungeon taken
+// together ticks each of its runs. Only when there is more than one part to choose from.
 function partsBar(d) {
   const parts = d.parts || [];
-  if (!parts.length || (parts.length < 2 && parts[0].kind === "field")) return null;
+  const leaves = parts.filter(p => p.kind !== "dungeons");
+  if (!parts.length || (leaves.length < 2 && parts.every(p => p.kind === "field"))) return null;
+  const span = p => p.id.split("-").map(Number);
+  const shown = d.part === "all" ? null : d.part.split(",").map(w => w.split("-").map(Number));
+  const inShown = p => { const [a, b] = span(p); return !shown || shown.some(([x, y]) => a >= x - 1 && b <= y + 1); };
+  const picked = new Set(leaves.filter(inShown).map(p => p.id));
+  const start = new Date(d.whole.started_at).getTime() / 1000, length = Math.max(1, d.whole.duration);
   const beaten = p => (p.bosses || []).filter(b => b.success).length;
+  const company = p => p.away && p.away.length ? `${1 + p.members.length - p.away.length} 人同行` : null;
   const label = p => p.kind === "dungeons" ? [`${p.name} ×${p.runs}`, `${dur(p.duration)} · 首領 ${beaten(p)}`]
     : p.kind === "dungeon" ? [p.within ? `第 ${p.run} 趟` : p.name + (p.run ? ` 第 ${p.run} 趟` : ""),
-      [dur(p.duration), (p.bosses || []).length ? `首領 ${beaten(p)}` : null, p.entries > 1 ? `重進 ${p.entries - 1} 次` : null].filter(Boolean).join(" · ")]
-    : [`野外${p.name ? "：" + p.name : ""}`, [dur(p.duration), p.kills ? `擊殺 ${p.kills}` : null].filter(Boolean).join(" · ")];
-  const view = ["#a", "#r"].includes(location.hash) ? location.hash : "";
-  const link = (id, [name, sub], cls) => {
-    const a = el("a", { href: `${location.pathname}?part=${encodeURIComponent(id)}${view}`, class: cls || "" },
-      name, id === d.default_part ? el("b", { class: "tag", text: "預設" }) : null, el("small", { text: sub }));
-    if (id === d.part) a.setAttribute("aria-current", "true");
-    return a;
+      [dur(p.duration), (p.bosses || []).length ? `首領 ${beaten(p)}` : null, p.entries > 1 ? `重進 ${p.entries - 1} 次` : null, company(p)].filter(Boolean).join(" · ")]
+    : [p.name || "野外", [hm(p.started_at), dur(p.duration), p.kills ? `擊殺 ${p.kills}` : null, company(p)].filter(Boolean).join(" · ")];
+  const tip = p => [`${hm(p.started_at)} – ${hm(p.ended_at)}`, p.away && p.away.length ? "不在附近：" + p.away.map(N).join("、") : null].filter(Boolean).join("\n");
+  const runsOf = ch => leaves.filter(p => p.within === ch.id);
+  const strip = el("div", { class: "strip", role: "group", "aria-label": "時間軸" });
+  const chips = [], bars = [];
+  for (const p of leaves) {
+    const [a, b] = span(p), bar = el("button", { type: "button", class: p.kind, title: `${label(p)[0]}\n${tip(p)}`, "aria-label": label(p)[0] });
+    bar.style.left = ((a - start) / length * 100).toFixed(3) + "%";
+    bar.style.width = ((b - a) / length * 100).toFixed(3) + "%";
+    bar.addEventListener("click", () => { toggle([p]); });
+    bars.push([p, bar]); strip.append(bar);
+  }
+  const chip = p => {
+    const [name, sub] = label(p), c = el("button", { type: "button", class: "pchip" + (p.kind === "dungeons" ? " group" : ""), title: tip(p) },
+      name, p.id === d.default_part ? el("b", { class: "dflt", text: "預設" }) : null, el("small", { text: sub }));
+    c.addEventListener("click", () => toggle(p.kind === "dungeons" ? runsOf(p) : [p]));
+    chips.push([p, c]);
+    return c;
   };
-  return el("nav", { class: "parts", "aria-label": "這場的段落" },
-    link("all", ["整場", dur(d.whole.duration)]), ...parts.map(p => link(p.id, label(p), p.within ? "in" : "")));
+  const row = (title, list) => list.length ? el("div", { class: "prow" }, el("span", { text: title }), el("div", null, ...list.map(chip))) : null;
+  const sum = el("span", { class: "grow" });
+  const go = el("button", { type: "button", class: "go", text: "查看所選" });
+  const reset = el("button", { type: "button", text: "清除" });
+  const whole = el("a", { href: `${location.pathname}?part=all${["#a", "#r"].includes(location.hash) ? location.hash : ""}`, text: "看整場" });
+  const same = () => picked.size === leaves.filter(inShown).length && leaves.every(p => picked.has(p.id) === inShown(p));
+  function paint() {
+    for (const [p, bar] of bars) bar.classList.toggle("on", picked.has(p.id));
+    for (const [p, c] of chips) {
+      const mine = p.kind === "dungeons" ? runsOf(p) : [p], on = mine.filter(q => picked.has(q.id)).length;
+      c.classList.toggle("on", on === mine.length); c.classList.toggle("some", on > 0 && on < mine.length);
+      c.setAttribute("aria-pressed", String(on === mine.length));
+    }
+    const secs = leaves.filter(p => picked.has(p.id)).reduce((n, p) => n + p.duration, 0);
+    sum.textContent = picked.size ? `已選 ${picked.size} 段，共 ${dur(secs)}` + (same() ? (d.part === "all" ? "（整場）" : "（正在看）") : "") : "點上面的段落來選，可以複選";
+    go.disabled = !picked.size || same();
+    reset.hidden = !picked.size;
+  }
+  function toggle(list) {
+    const all = list.every(p => picked.has(p.id));
+    for (const p of list) all ? picked.delete(p.id) : picked.add(p.id);
+    paint();
+  }
+  reset.addEventListener("click", () => { picked.clear(); paint(); });
+  go.addEventListener("click", () => {
+    const ids = leaves.filter(p => picked.has(p.id)).map(p => p.id);
+    const one = parts.find(p => p.kind === "dungeons" && runsOf(p).length === ids.length && runsOf(p).every(q => picked.has(q.id)));
+    const view = ["#a", "#r"].includes(location.hash) ? location.hash : "";
+    location.href = `${location.pathname}?part=${encodeURIComponent(one ? one.id : ids.join(","))}${view}`;
+  });
+  const box = el("nav", { class: "parts", "aria-label": "這場的段落" },
+    el("div", { class: "phead" }, el("b", { text: "段落" }), el("small", { text: "可以複選，選好按「查看所選」" })),
+    strip, el("div", { class: "strip-axis" }, el("span", { text: hm(d.whole.started_at) }), el("span", { text: d.whole.ongoing ? "現在" : hm(d.whole.ended_at) })),
+    row("副本", parts.filter(p => p.kind !== "field")), row("野外", parts.filter(p => p.kind === "field")),
+    el("div", { class: "pfoot" }, sum, reset, whole, go));
+  paint();
+  return box;
 }
 
 function render(d) {
@@ -1622,15 +1696,15 @@ function render(d) {
   const names = [d.owner.name, ...d.members.map(m => m.name)].map(N);
   document.title = d.solo ? `${N(d.owner.name)} 的練功紀錄` : `${names.join("、")} 的組隊紀錄`;
   const where = [...d.instances, ...d.zones.filter(z => !d.instances.includes(z))].slice(0, 3).join("、") || "冒險";
-  const member = (m, me) => el("span", { class: "chip" + (m.left ? " left" : "") }, (() => { const i = el("i"); if (COLOR[m.class]) i.style.background = COLOR[m.class]; return i; })(),
-    N(m.name), el("small", { text: [m.level ? m.level + " 級" : null, CLASS[m.class] || m.class, me ? "紀錄者" : null].filter(Boolean).join(" ") }));
+  const member = (m, me) => el("span", { class: "chip" + (m.left ? " left" : "") + (m.away ? " away" : "") }, (() => { const i = el("i"); if (COLOR[m.class]) i.style.background = COLOR[m.class]; return i; })(),
+    N(m.name), el("small", { text: [m.level ? m.level + " 級" : null, CLASS[m.class] || m.class, me ? "紀錄者" : null, m.away ? "不在附近" : null].filter(Boolean).join(" ") }));
   const hero = el("section", { class: "card hero" },
     el("h1", null, where + "　" + (d.solo ? "單人練功" : d.raid ? "團隊" : `${names.length} 人小隊`), d.ongoing ? el("span", { class: "live", text: "進行中" }) : null),
     el("div", { class: "sub", text: `${day(d.started_at)}　${hm(d.started_at)} – ${d.ongoing ? "現在" : hm(d.ended_at)}　共 ${dur(d.duration)}` }),
     el("div", { class: "chips" }, member(d.owner, true), ...d.members.map(m => member(m, false))));
   const partBar = partsBar(d);
   if (partBar && d.part !== "all") hero.querySelector(".sub").append(
-    `（整場 ${hm(d.whole.started_at)} – ${d.whole.ongoing ? "現在" : hm(d.whole.ended_at)}，這裡只看這一段）`);
+    `（整場 ${hm(d.whole.started_at)} – ${d.whole.ongoing ? "現在" : hm(d.whole.ended_at)}，這裡只看${d.part.includes(",") ? "所選的 " + d.part.split(",").length + " 段，中間不算" : "這一段"}）`);
   const s = d.stats, tile = (n, label) => el("div", { class: "tile" }, el("b", { text: n }), el("span", { text: label }));
   const hours = d.duration / 3600;
   const tiles = el("section", { class: "card c-full" }, el("h2", { text: "這次的成果" }), el("div", { class: "tiles" },
@@ -1725,8 +1799,6 @@ function render(d) {
   app.replaceChildren(hero, partBar || "", tabs, nav, grid,
     el("div", { class: "small c-full", text: `這是 ${N(d.owner.name)} 的插件記錄的內容：擊殺是補最後一擊的次數；經驗、金錢與任務只有 ${N(d.owner.name)} 自己的；傷害、治療與首領戰來自 ${N(d.owner.name)} 電腦上的戰鬥紀錄檔，隊友要在 ${N(d.owner.name)} 附近才記得到。不包含任何聊天內容。`
       + (d.ongoing ? (d.solo ? "這段練功還在進行" : "組隊還在進行") + "，資料會在遊戲存檔後更新。" : "") }));
-  const current = partBar && partBar.querySelector('[aria-current="true"]');
-  if (current) partBar.scrollLeft = current.offsetLeft - partBar.offsetLeft - partBar.clientWidth / 2 + current.clientWidth / 2;
   if (["a", "r"].includes(location.hash.slice(1)) && parts.some(p => p[2] === location.hash.slice(1))) view = location.hash.slice(1);
   place();
   // The research cards need their own, heavier, numbers: fetched once the page is up.
