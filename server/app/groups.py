@@ -1122,6 +1122,8 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
         the recorder most of the time), and the whole session under "whole"; what lies between the
         parts is left out of every answer on this connection."""
         base, _, want = token.partition("~")
+        for name in ("combat_hits", "events", "screenshots"):    # asked again on the same connection: start whole
+            conn.execute(f"DROP VIEW IF EXISTS temp.{name}")
         s = by_token(conn, base)
         info = parts_of(conn, s)
         if want in ("", "all"):

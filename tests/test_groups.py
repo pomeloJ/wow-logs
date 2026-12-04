@@ -1282,3 +1282,5 @@ def test_a_party_is_cut_into_dungeon_runs_and_the_fighting_outside(client):
     assert client.get(f"/api/v1/shared/party/{tok}~{d['parts'][0]['id']},{d['parts'][4]['id']}/skills").json()["skills"] == []
     assert client.get(f"/api/v1/shared/party/{tok}~{d['parts'][2]['id']},{d['parts'][3]['id']}/skills").json()["skills"][0]["hits"] == 7
     assert client.get(f"/api/v1/shared/party/{tok}").json()["stats"]["kills"] == 8          # the same connection pool, whole again
+    for part in ("research", "aggro", "auras", "heal-times", "hits.json"):                  # each asks for the session twice
+        assert client.get(f"/api/v1/shared/party/{tok}~{d['parts'][0]['id']},{d['parts'][4]['id']}/{part}").status_code == 200, part
