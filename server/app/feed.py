@@ -55,6 +55,8 @@ TRIES = 3
 EVERY = 300                   # seconds between two looks for stretches that ended
 BACK = 14                     # days a character made by hand is looked back over for what is still untold
 BATCH = 5                     # posts one 開始製作 writes (the newest untold)
+QUIET = 20                    # minutes a stretch with little in it must last to be told after a long silence
+SILENCE = 18 * 3600           # seconds since the last post after which such a stretch is told all the same
 IDLE = ("WEATHER_CHANGED", "CHAT_MESSAGE", "SESSION_START", "MAP_RECT", "MAP_SCREENSHOT", "AI_SCREENSHOT")   # not play
 KINDS = {"diary": "日記", "dungeon": "副本戰報", "level": "里程碑"}
 TONES = {            # key: (name, how the words are written)
@@ -421,12 +423,15 @@ def worth(f: Dict[str, Any]) -> bool:
     return bool(f["levels"] or f["fights"] or f["achievements"] or len(f["quests"]) >= 2 or f["kills"] >= 10)
 
 
-def planned(part: List[Tuple[datetime, str, Dict[str, Any]]], who: Dict[str, Any]) -> List[Dict[str, Any]]:
+def planned(part: List[Tuple[datetime, str, Dict[str, Any]]], who: Dict[str, Any], quiet_ok: bool = False) -> List[Dict[str, Any]]:
     """The posts a finished stretch gives: [{kind, started_at, ended_at, title, facts}], its diary first; none
-    for a stretch with nothing to tell."""
+    for a stretch with nothing to tell, unless `quiet_ok` (nothing was posted for long) and it lasted QUIET
+    minutes: then its diary, told as a quiet one."""
     f = facts(part, who)
     if not worth(f):
-        return []
+        if not quiet_ok or (part[-1][0] - part[0][0]).total_seconds() < QUIET * 60:
+            return []
+        f["quiet"] = True
     visits = runs(part)
     for d, r in zip(f["dungeons"], visits):            # who of the stretch's company was inside
         d["with"] = sorted(company(part, r["start"], r["end"]))
@@ -470,6 +475,8 @@ def brief(post: Dict[str, Any], who: Dict[str, Any], tone: str = "funny", tz: fl
                 "level": f"主題是升級：從 {f['level_from']} 級到 {f['level_to']} 級。只寫升級前後那一下：在哪裡、做了什麼就升了、當下的感覺。"
                          "這一晚其他的事另有日記，不要重講。"}[post["kind"]],
              f"## 發生的事（{time_of_day}，{'整段玩了' if post['kind'] != 'level' else '這一晚玩了'}{lasted(f['minutes'])}）"]
+    if f.get("quiet"):
+        lines.append("這一段沒什麼大事，只是上線小玩一下：就寫這種平淡的小事（晃了哪裡、做了什麼小事），不要硬講成大事件。")
     if f.get("also"):
         lines.append("這一段另有一則貼文專門講：" + "、".join(f["also"]) + "。這裡一句帶過就好。")
     if f["zones"]:
@@ -610,7 +617,10 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
             a, b = _z(part[0][0]), _z(part[-1][0])
             if conn.execute("SELECT 1 FROM feed_posts WHERE character_id=? AND kind='diary' AND started_at<=? AND ended_at>=?", (cid, b, a)).fetchone():
                 continue                             # told already (also when late events moved its ends a little)
-            out += [p for p in planned(part, who) if not conn.execute(
+            last = conn.execute("SELECT MAX(ended_at) FROM feed_posts WHERE character_id=? AND ended_at<?", (cid, a)).fetchone()[0]
+            last = max([x for x in (last, *(p["ended_at"] for p in out)) if x and x < a], default=None)
+            quiet_ok = last is None or (part[0][0] - _at(last)).total_seconds() > SILENCE
+            out += [p for p in planned(part, who, quiet_ok) if not conn.execute(
                 "SELECT 1 FROM feed_posts WHERE character_id=? AND kind=? AND started_at=?", (cid, p["kind"], p["started_at"])).fetchone()]
         return sorted(out, key=lambda p: (p["started_at"], p["kind"] != "diary"))
 

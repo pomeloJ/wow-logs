@@ -68,6 +68,12 @@ def test_play_is_cut_where_it_stops_and_a_long_stretch_gives_posts_of_its_own():
     assert [m["name"] for m in d["party"]] == ["戴恩"] and len(d["fights"]) == 2 and (d["level_from"], d["level_to"]) == (29, 29)
     # a short stretch is its diary only, whatever is in it; one with nothing to tell gives nothing
     assert [p["kind"] for p in short] == ["diary"] and empty == []
+    # a little play is told only after a long silence (planned(..., quiet_ok)), and only when it lasted a while
+    assert feed.planned(parts[2], who, True) == []                   # five minutes: never
+    quiet = [(at(m), "LOCATION_SAMPLE", POS) for m in range(0, 31, 3)] + [(at(10), "MOB_KILLED", {**POS, "monster_name": "骷髏"})]
+    quiet.sort(key=lambda e: e[0])
+    assert feed.planned(quiet, who) == [] and [p["kind"] for p in feed.planned(quiet, who, True)] == ["diary"]
+    assert "只是上線小玩一下" in feed.brief(feed.planned(quiet, who, True)[0], who) and "小玩一下" not in feed.brief(short[0], who)
     assert f["dungeons"][0]["with"] == ["戴恩"] and f["also"] == ["副本戰報（暴風城監獄）", "里程碑（升到 31 級）"]
     # the levels' own post is about the moments they came at, not the night again
     up = long[2]["facts"]
@@ -284,3 +290,14 @@ def test_the_owner_makes_posts_by_hand_text_first_and_the_picture_when_asked(tmp
     mine = {c["id"]: c for c in web.get(S, headers=AUTH).json()["characters"]}
     assert mine["c3"]["mode"] == "auto" and [d["state"] for d in mine["c3"]["drafts"]] == ["draft"] * 4 and len(mine["c1"]["drafts"]) == 1
     assert app.state.feed_tick(pictures=False) == {"noted": 0, "made": 0} and len(web.get("/api/v1/feed", headers=AUTH).json()["posts"]) == 2
+
+    # a little play after long without a post is told; the same an hour or two after one is not
+    keep, T0 = T0, now - timedelta(days=1)
+    try:
+        seed(lan, [(m, "LOCATION_SAMPLE", POS) for m in range(0, 31, 3)] + [(150 + m, "LOCATION_SAMPLE", POS) for m in range(0, 31, 3)], "c4")
+    finally:
+        T0 = keep
+    lan.put("/api/v1/admin/feed", json={"characters": ["c1", "c3", "c4"]})
+    assert app.state.feed_tick(pictures=False) == {"noted": 1, "made": 1}
+    assert [d["title"] for c in web.get(S, headers=AUTH).json()["characters"] if c["id"] == "c4" for d in c["drafts"]] == ["濕地"]
+    assert "只是上線小玩一下" in asked[-1]
