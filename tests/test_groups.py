@@ -1131,16 +1131,23 @@ def test_a_wipe_is_told_with_how_it_came_about():
     T0 = 1_800_000_000_000
     rows, at = [], lambda s: T0 + int(s * 1000)
 
-    def row(s, way, who, guid, enemy, amount=50):
-        rows.append({"ts": at(s), "way": way, "who": who, "pet": 0, "guid": guid, "enemy": enemy, "amount": amount})
+    def row(s, way, who, guid, enemy, amount=50, overkill=None, spell=None):
+        rows.append({"ts": at(s), "way": way, "who": who, "pet": 0, "guid": guid, "enemy": enemy, "amount": amount,
+                     "overkill": overkill, "spell": spell})
     for k in range(40):                                               # the usual: one or two at a time
         row(k * 20, "out", "戰士", f"Creature-0-1-2-3-9-{k:010X}", "狼")
         row(k * 20 + 4, "in", "戰士", f"Creature-0-1-2-3-9-{k:010X}", "狼")
+    row(999, "out", "戰士", "Creature-0-1-2-3-8-0000000001", "鱷魚")    # the warrior opens on one crocodile
     for k in range(6):                                                # then six at once
         g = f"Creature-0-1-2-3-8-{k:010X}"
         row(1000 + k, "in", "戰士", g, "鱷魚" if k else "鱷魚王")
+        for s in range(1001 + k, 1040, 3):                            # the party's damage, mostly on the king
+            row(s, "out", "獵人", g, "鱷魚" if k else "鱷魚王", 300 if k == 0 else 20)
         for s in range(1006, 1040, 2):
             row(s, "in", "牧師" if k % 2 else "戰士", g, "鱷魚" if k else "鱷魚王")
+    row(1025, "out", "獵人", "Creature-0-1-2-3-8-0000000002", "鱷魚", 20, overkill=5)   # one crocodile falls
+    row(1039, "out", "獵人", "Creature-0-1-2-3-8-0000000000", "鱷魚王", 300, overkill=10)
+    row(1022, "cast", "獵人", None, None, 0, spell="冰凍陷阱")
     row(1020, "in", "牧師", "Creature-0-1-2-3-7-0000000001", "巡邏兵")   # and one more, at the healer
     for s in range(1000, 1060, 2):
         row(s, "heal", "牧師", None, None, 300 if s < 1030 else 20)
@@ -1148,6 +1155,9 @@ def test_a_wipe_is_told_with_how_it_came_about():
     fight = [(datetime.fromtimestamp(at(1000) / 1000, timezone.utc), datetime.fromtimestamp(at(1040) / 1000, timezone.utc), "鱷魚王")]
     (t, text), = narration.trouble(rows, fell, "牧師", "戰士", 8, fight)
     assert t == fell[0][0] and "進來 6 隻（鱷魚 5 隻、鱷魚王）" in text and "開打首領鱷魚王" in text and "平常同時 1 隻" in text
+    assert "先動手的是戰士，打的是鱷魚" in text and "鱷魚 4 隻、鱷魚王沒人去打就自己衝上來" in text
+    assert "傷害打在王身上，一起進來的 5 隻小怪倒了 1 隻，王倒下時還有 4 隻活著" in text
+    assert "戰士拉住了鱷魚 2 隻，鱷魚 3 隻沒被拉住，主要去打牧師" in text and "控場：冰凍陷阱，第一次在開打後 23 秒" in text
     assert "又來 1 隻（巡邏兵），先打牧師" in text and "補最多的牧師" in text and "之後 15 秒的治療只剩" in text and "牧師、戰士" in text
     assert narration.trouble(rows, fell[:1], "牧師", "戰士", 8, fight) == []          # one fell: not a wipe
 
