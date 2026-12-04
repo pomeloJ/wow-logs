@@ -4,7 +4,7 @@ local ADDON_NAME, ns = ...
 ADDON_NAME = ADDON_NAME or "AdventureCollector"
 ns = ns or {}
 
-local VERSION = "0.4.4"
+local VERSION = "0.4.5"
 local DEFAULTS = {
     enabled = true,
     locationEnabled = true,
@@ -755,7 +755,10 @@ local function groundTick()
     end
     local t = clock()
     -- falls
-    local falling = plain(safe(IsFalling)) and true or false
+    -- in water the game may say falling while sinking or bobbing (11 s, "585 yards", off a shore):
+    -- a fall ends where the water begins, and none starts in it
+    local swimming = plain(safe(IsSwimming)) and true or false
+    local falling = plain(safe(IsFalling)) and not swimming and true or false
     if falling and not ground.falling then
         ground.falling = { t = t, map = mapID, x = x, y = y, hp = plain(safe(UnitHealth, "player")) }
     elseif not falling and ground.falling then
@@ -767,7 +770,7 @@ local function groundTick()
             terrainNote("fall", { map_id = mapID, x = f.x, y = f.y, to_x = x, to_y = y, seconds = round(s, 2),
                 drop_yards = round(dropYards(s)),
                 hurt = type(hp) == "number" and type(f.hp) == "number" and f.hp > hp and f.hp - hp or nil,
-                water = plain(safe(IsSwimming)) and true or nil })
+                water = swimming or nil })
         end
     end
     -- running into something

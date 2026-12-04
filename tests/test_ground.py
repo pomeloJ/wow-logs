@@ -177,3 +177,15 @@ def test_an_error_while_looking_is_kept_not_lost():
     g.lua.execute("math.abs = MOCK.abs")
     d = g.db.debug.ground
     assert d.errors == 1 and "nil" in d.error
+
+
+def test_a_fall_ends_in_the_water_and_sinking_in_it_is_no_fall():
+    g = game()
+    g.mock.falling = True                     # off a rock into the sea
+    look(g, 6)
+    g.mock.swim = True                        # in the water, the game still says falling
+    look(g, 40)
+    g.mock.falling = False
+    look(g)
+    [f] = notes(g, "fall")
+    assert f["seconds"] == 1.5 and f["water"] is True
