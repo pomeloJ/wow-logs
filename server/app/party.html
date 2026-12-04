@@ -977,19 +977,52 @@ function skillCard(d, P) {
   return card;
 }
 
-// Every ability two or more members used, side by side, measured against one of them.
+// A boss fight (or the whole session) and then a target fought in it, for the cards about
+// abilities: the two choices, and the abilities for them handed to `got` whenever either changes.
+// A target not fought in the chosen fight falls back to all.
+function scopePick(d, got) {
+  const span = el("select", { "aria-label": "範圍" }, el("option", { value: "", text: "範圍：整場" }), ...d.encounters.map((e, i) => el("option", { value: i, text: `首領戰：${e.name}（${hm(e.timestamp)}）` })));
+  const target = el("select", { "aria-label": "目標" }, el("option", { value: "", text: "目標：全部" }));
+  const scope = () => { const q = []; if (target.value) q.push("enemy=" + encodeURIComponent(target.value));
+    if (span.value !== "") { const e = d.encounters[span.value], end = new Date(e.timestamp).getTime() + 2000; q.push(`start=${end - (e.duration || 30) * 1000 - 6000}`, `end=${end}`); }
+    return q.join("&"); };
+  const targets = enemies => { const was = target.value;
+    target.replaceChildren(el("option", { value: "", text: "目標：全部" }), ...enemies.map(e => el("option", { value: e.name, text: `${e.name}　${short(e.damage)}` })));
+    target.value = enemies.some(e => e.name === was) ? was : ""; return target.value === was; };
+  let asked = 0;
+  const refetch = () => { const mine = ++asked; return fetch(`${API}/skills` + (scope() ? "?" + scope() : "")).then(r => r.json()).then(r => {
+    if (mine !== asked) return;                      // a newer choice was made meanwhile
+    if (!targets(r.enemies || [])) return refetch();
+    got(r.skills || []); }).catch(() => {}); };
+  target.addEventListener("change", refetch); span.addEventListener("change", refetch);
+  early.skills.then(r => { if (span.value === "") targets(r.enemies || []); }).catch(() => {});
+  return [d.encounters.length ? span : null, target];
+}
+
+// Every ability two or more members used, side by side, measured against one of them; for the
+// whole session, one boss fight, or one target.
 function matrixCard(d, P) {
-  const all = d.skills || [], key = k => k.spell + "|" + (k.pet ? 1 : 0), by = {};
-  for (const k of all) (by[key(k)] = by[key(k)] || []).push(k);
-  const keys = Object.keys(by).filter(k => by[k].length > 1).sort((a, b) => by[b].reduce((s, k) => s + k.total, 0) - by[a].reduce((s, k) => s + k.total, 0));
+  const key = k => k.spell + "|" + (k.pet ? 1 : 0);
+  let by = {}, keys = [], names = [];
+  const take = all => {
+    by = {};
+    for (const k of all) (by[key(k)] = by[key(k)] || []).push(k);
+    keys = Object.keys(by).filter(k => by[k].length > 1).sort((a, b) => by[b].reduce((s, k) => s + k.total, 0) - by[a].reduce((s, k) => s + k.total, 0));
+    names = d.meter.members.map(r => r.name).filter(n => keys.some(k => by[k].some(x => x.who === n)));
+  };
+  take(d.skills || []);
   if (!keys.length) return null;
-  const names = d.meter.members.map(r => r.name).filter(n => keys.some(k => by[k].some(x => x.who === n)));
   const METRICS = [["平均傷害", k => k.avg, false], ["總傷害", k => k.total, false], ["最大傷害", k => k.max, false], ["每次出手期望傷害", k => k.attempts ? Math.round(k.total / k.attempts * 10) / 10 : null, false],
     ["命中率", k => k.attempts ? k.hits / k.attempts * 100 : null, true], ["致命一擊率", k => k.can_crit && k.hits ? k.crit.n / k.hits * 100 : null, true], ["攻擊次數", k => k.attempts, false]];
   const metric = el("select", { "aria-label": "比較指標" }, ...METRICS.map(([n], i) => el("option", { value: i, text: n })));
-  const base = el("select", { "aria-label": "基準隊員" }, ...names.map(n => el("option", { value: n, text: "基準：" + n })));
+  const base = el("select", { "aria-label": "基準隊員" });
+  const bases = () => { const was = base.value;           // the members on offer follow what is shown
+    base.replaceChildren(...names.map(n => el("option", { value: n, text: "基準：" + n })));
+    if (names.includes(was)) base.value = was; };
+  bases();
   const holder = el("div", { class: "scroll-x" });
   const draw = () => {
+    if (!keys.length) { holder.replaceChildren(el("div", { class: "small", text: "這個範圍裡沒有兩人以上都對這個目標用過的技能。" })); return; }
     const [, get, isPct] = METRICS[metric.value], show = v => v == null ? "—" : isPct ? v.toFixed(1) + "%" : v.toLocaleString();
     holder.replaceChildren(el("table", { class: "cmp" },
       el("thead", null, el("tr", null, el("th", { text: "技能" }), ...names.map(n => el("th", null, el("span", { class: "who" }, dot(P(n)), n))))),
@@ -1005,9 +1038,10 @@ function matrixCard(d, P) {
           return td; })); }))));
   };
   metric.addEventListener("change", draw); base.addEventListener("change", draw);
+  const pick = scopePick(d, all => { take(all); bases(); draw(); });
   draw();
-  return el("section", { class: "card c-full" }, el("h2", { text: "全技能比較" }), el("div", { class: "pick" }, metric, base), holder,
-    el("div", { class: "small", text: "只列出兩人以上都用過的技能。小字是和基準隊員的差距，寫明正負；底色只是讓差距大的格子顯眼（藍高、紅低）。「—」代表那個人沒用過，不當成 0。" }));
+  return el("section", { class: "card c-full" }, el("h2", { text: "全技能比較" }), el("div", { class: "pick" }, ...pick, metric, base), holder,
+    el("div", { class: "small", text: "可以只看一場首領戰或一種怪（同名的怪合在一起算）。只列出兩人以上都用過的技能。小字是和基準隊員的差距，寫明正負；底色只是讓差距大的格子顯眼（藍高、紅低）。「—」代表那個人沒用過，不當成 0。" }));
 }
 
 // Two members or more side by side on one target (a boss, one kind of enemy): each one's own list
@@ -1015,16 +1049,7 @@ function matrixCard(d, P) {
 function versusCard(d, P) {
   let all = d.skills || [];
   if (!all.length) return null;
-  const span = el("select", { "aria-label": "範圍" }, el("option", { value: "", text: "範圍：整場" }), ...d.encounters.map((e, i) => el("option", { value: i, text: `首領戰：${e.name}（${hm(e.timestamp)}）` })));
-  const target = el("select", { "aria-label": "目標" }, el("option", { value: "", text: "目標：全部" }));
-  const scope = () => { const q = []; if (target.value) q.push("enemy=" + encodeURIComponent(target.value));
-    if (span.value !== "") { const e = d.encounters[span.value], end = new Date(e.timestamp).getTime() + 2000; q.push(`start=${end - (e.duration || 30) * 1000 - 6000}`, `end=${end}`); }
-    return q.join("&"); };
-  const targets = enemies => { const was = target.value;
-    target.replaceChildren(el("option", { value: "", text: "目標：全部" }), ...enemies.map(e => el("option", { value: e.name, text: `${e.name}　${short(e.damage)}` })));
-    target.value = enemies.some(e => e.name === was) ? was : ""; return target.value === was; };
   const people = el("div", { class: "pick", role: "group", "aria-label": "比較的隊員" }), holder = el("div"), chosen = new Set();
-  let asked = 0;
   const draw = () => {
     const sums = {};
     for (const k of all) sums[k.who] = (sums[k.who] || 0) + k.total;
@@ -1048,14 +1073,9 @@ function versusCard(d, P) {
             el("span", { class: "track" }, fill), el("span", { class: "num", text: `${short(k.total)}　${pct(k.total, sums[n], 0)}` })); })));
     })));
   };
-  const refetch = () => { const mine = ++asked; return fetch(`${API}/skills` + (scope() ? "?" + scope() : "")).then(r => r.json()).then(r => {
-    if (mine !== asked) return;
-    if (!targets(r.enemies || [])) return refetch();
-    all = r.skills; draw(); }); };
-  target.addEventListener("change", refetch); span.addEventListener("change", refetch);
-  early.skills.then(r => { if (span.value === "") targets(r.enemies || []); }).catch(() => {});
+  const pick = scopePick(d, got => { all = got; draw(); });
   draw();
-  return el("section", { class: "card c-full" }, el("h2", { text: "技能列表比較" }), el("div", { class: "pick" }, d.encounters.length ? span : null, target), people, holder,
+  return el("section", { class: "card c-full" }, el("h2", { text: "技能列表比較" }), el("div", { class: "pick" }, ...pick), people, holder,
     el("div", { class: "small", text: "選一場首領戰或一種怪，再點隊員（可選兩個以上），並排看各自對它用了哪些技能。百分比是佔那個人對這個目標總傷害的比例；「共同」是選到的人裡有兩人以上用過的技能。目標是同名的怪合在一起算。" }));
 }
 
