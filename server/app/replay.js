@@ -454,8 +454,10 @@ function model(d, ctx, hitsJson) {
   const fights = monsters.filter(m => !m.boss).map(m => [m.spawn, m.end]);
   const bosses = monsters.filter(m => m.boss).map(m => [m.enc ? m.enc.start : m.spawn, m.end]);
   // after a wipe (two or more of the party down within a minute) the dead lie, release and run back (what is left of
-  // the fight goes on round them): not hurried by, but given AFTER seconds of film at least, to see who fell and to have room to say how it came about
-  const AFTER = 36, downs = events.filter(e => e.kind === "death").sort((a, b) => a.t - b.t), wipes = [];
+  // the fight goes on round them): not hurried by. The falling itself, from a little before the first to just after the
+  // last, is played at FALL (so a boss's end and the first death are not a second apart, and a line can be said at
+  // each), the lying, releasing and running back in AFTER seconds of film at least, to say how it came about
+  const AFTER = 30, FALL = 0.4, downs = events.filter(e => e.kind === "death").sort((a, b) => a.t - b.t), wipes = [];
   for (let i = 0; i < downs.length;) {
     let j = i + 1; while (j < downs.length && downs[j].t - downs[j - 1].t <= 60000) j++;
     const g = downs.slice(i, j); i = j;
@@ -463,7 +465,7 @@ function model(d, ctx, hitsJson) {
     const a = g[0].t, last = g[g.length - 1].t;
     const back = Math.max(last + 30000, ...fates.filter(f => g.some(e => e.who === f.who && e.t === f.t)).map(f => f.ghost ? f.ghost[1] : f.up));
     const b = Math.min(back, last + 5 * 60000);
-    wipes.push([a, b, AFTER / ((b - a) / 1000)]);                // replay s per real s
+    wipes.push([a - 12000, last + 3000, FALL], [last + 3000, b, AFTER / Math.max(1, (b - last - 3000) / 1000)]);   // replay s per real s
   }
   for (const s of scenes) {
     s.quiet = !monsters.some(m => m.end > s.t0 && m.spawn < s.t1);  // nothing fought here: only passed through
