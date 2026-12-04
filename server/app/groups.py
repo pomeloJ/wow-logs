@@ -796,15 +796,230 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
                     return s
         raise HTTPException(404, "no such group session")
 
+    # ------------------------------------------------ a session in parts
+    # A party is kept whole, from joining to leaving, but what people look for in it is usually one
+    # dungeon run, and a long evening holds runs, quests along the road and members coming and going.
+    # So it is cut into parts: each run of a dungeon, the same dungeon run again in a row taken
+    # together, and the fighting outside, cut where the members change or the fighting stops a while.
+    # A part is addressed by appending "~<start>-<end>" (epoch seconds) to the link's token, "~auto"
+    # for the part shown first (the dungeon) and "~all" for the whole; every shared answer below then
+    # covers that stretch alone.
+    RUN_GAP = 30 * 60 * 1000          # out of the dungeon longer than this: the next time in is another run
+    PART_CACHE: Dict[Any, Dict[str, Any]] = {}
+
+    def iso_s(sec: int) -> str:
+        return datetime.fromtimestamp(sec, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def copy_of(conn, cid: str, a: int, b: int) -> Optional[str]:
+        """Which copy of a dungeon a stretch (ms) was fought in, from the combat log: a creature's id is
+        Creature-0-<server>-<map>-<copy>-<npc>-<spawn>, and a dungeon reset (another run) is another copy,
+        while going out after a wipe and back in is the same one."""
+        found: Counter = Counter()
+        for r in conn.execute("SELECT guid FROM combat_hits WHERE character_id=? AND ts>=? AND ts<=? "
+                              "AND guid LIKE 'Creature-%' LIMIT 500", (cid, a, b)):
+            p = r["guid"].split("-")
+            if len(p) >= 7:
+                found["-".join((p[2], p[3], p[4]))] += 1
+        return found.most_common(1)[0][0] if found else None
+
+    def parts_of(conn, s: Dict[str, Any]) -> Dict[str, Any]:
+        key = (s["character_id"], s["group_id"], s["started_at"], s["ended_at"])
+        if key not in PART_CACHE:
+            if len(PART_CACHE) > 300:
+                PART_CACHE.clear()
+            PART_CACHE[key] = cut(conn, s)
+        return PART_CACHE[key]
+
+    def cut(conn, s: Dict[str, Any]) -> Dict[str, Any]:
+        cid = s["character_id"]
+        S, E = _ms(s["started_at"]), _ms(s["ended_at"]) + 999
+        rows = conn.execute(
+            "SELECT event_type, timestamp, payload_json FROM events WHERE character_id=? AND timestamp>=? AND timestamp<=? "
+            "AND event_type IN ('INSTANCE_ENTERED','INSTANCE_LEFT','ENCOUNTER_END','GROUP_MEMBER_JOINED','GROUP_MEMBER_LEFT',"
+            "'MOB_KILLED','QUEST_COMPLETED') ORDER BY timestamp, event_id", (cid, s["started_at"], s["ended_at"])).fetchall()
+        stays: List[Dict[str, Any]] = []
+        here = None                                   # the stay in a dungeon going on
+        bosses: List[Any] = []                        # (ms, name, success)
+        acts: List[int] = []                          # kills and quests: fighting even without a combat log
+        changes: List[int] = []                       # members joining or leaving
+        for r in rows:
+            p = json.loads(r["payload_json"])
+            t, kind = _ms(r["timestamp"]), r["event_type"]
+            if kind == "INSTANCE_ENTERED":
+                here = {"a": t, "b": E, "id": p.get("instance_id") or p.get("name"), "name": p.get("name")}
+                stays.append(here)
+            elif kind == "INSTANCE_LEFT":
+                if here is None and not stays:        # the session began inside it
+                    stays.append({"a": S, "b": t, "id": p.get("instance_id") or p.get("name"), "name": p.get("name")})
+                elif here is not None:
+                    here["b"] = t
+                here = None
+            elif kind == "ENCOUNTER_END" and p.get("name"):
+                bosses.append((t, p["name"], bool(p.get("success"))))
+            elif kind in ("MOB_KILLED", "QUEST_COMPLETED"):
+                acts.append(t)
+            elif not p.get("update"):
+                changes.append(t)
+        runs: List[Dict[str, Any]] = []
+        for st in stays:
+            st["copy"] = copy_of(conn, cid, st["a"], st["b"])
+            st["bosses"] = [x for x in bosses if st["a"] <= x[0] <= st["b"]]
+            last = runs[-1] if runs else None
+            same = last is not None and last["id"] == st["id"] and st["a"] - last["b"] <= RUN_GAP
+            if same and last["copy"] and st["copy"]:
+                same = last["copy"] == st["copy"]
+            elif same:                                # no combat log: a boss beaten again means a reset
+                beaten = {n for _, n, ok in last["bosses"] if ok}
+                same = not any(n in beaten for _, n, ok in st["bosses"] if ok)
+            if same:
+                last.update(b=st["b"], copy=last["copy"] or st["copy"], bosses=last["bosses"] + st["bosses"], entries=last["entries"] + 1)
+            else:
+                runs.append({**st, "entries": 1})
+        # the fighting outside the runs: stretches of hits (and kills) with no long pause, cut where the members change
+        spans = []
+        edges = conn.execute(
+            "SELECT ts, prev, nxt FROM (SELECT ts, LAG(ts) OVER (ORDER BY ts) prev, LEAD(ts) OVER (ORDER BY ts) nxt "
+            "FROM combat_hits WHERE character_id=? AND ts>=? AND ts<=? AND way IN ('out','in')) "
+            "WHERE prev IS NULL OR nxt IS NULL OR ts-prev>? OR nxt-ts>?", (cid, S, E, SOLO_GAP, SOLO_GAP)).fetchall()
+        start = None
+        for e in edges:
+            if e["prev"] is None or e["ts"] - e["prev"] > SOLO_GAP:
+                start = e["ts"]
+            if e["nxt"] is None or e["nxt"] - e["ts"] > SOLO_GAP:
+                spans.append([e["ts"] if start is None else start, e["ts"]])
+                start = None
+        spans += [[t, t] for t in acts]
+        spans.sort()
+        merged: List[List[int]] = []
+        for a, b in spans:
+            if merged and a - merged[-1][1] <= SOLO_GAP:
+                merged[-1][1] = max(merged[-1][1], b)
+            else:
+                merged.append([a, b])
+        outside: List[List[int]] = []
+        for a, b in merged:                           # what of it lies outside every run
+            pieces = [[a, b]]
+            for r in runs:
+                nxt = []
+                for x, y in pieces:
+                    if y < r["a"] or x > r["b"]:
+                        nxt.append([x, y])
+                        continue
+                    if x < r["a"]:
+                        nxt.append([x, r["a"] - 1000])
+                    if y > r["b"]:
+                        nxt.append([r["b"] + 1000, y])
+                pieces = nxt
+            for x, y in pieces:                       # cut where members change, but not into scraps of minutes
+                for c in changes:
+                    if x + 5 * 60000 < c < y - 5 * 60000:
+                        outside.append([x, c])
+                        x = c
+                outside.append([x, y])
+        field = [p for p in outside if p[1] - p[0] >= SOLO_SHORTEST or any(p[0] <= t <= p[1] for t in acts)]
+
+        def zones_in(a: int, b: int) -> List[str]:
+            seen: Counter = Counter()
+            for r in conn.execute("SELECT payload_json FROM events WHERE character_id=? AND event_type='LOCATION_SAMPLE' "
+                                  "AND timestamp>=? AND timestamp<=?", (cid, iso_s(a // 1000), iso_s(-(-b // 1000)))):
+                z = json.loads(r["payload_json"]).get("zone_name")
+                if z:
+                    seen[z] += 1
+            return [z for z, _ in seen.most_common(2)]
+
+        def who(a: int, b: int) -> List[str]:
+            out = []
+            for m in s["members"]:
+                for j, l in m.get("spans") or []:
+                    if _ms(j) <= b and (l is None or _ms(l) >= a):
+                        out.append(m["name"])
+                        break
+            return out
+
+        def part(kind: str, a: int, b: int, **more) -> Dict[str, Any]:
+            a, b = a // 1000, -(-b // 1000)
+            return {"id": f"{a}-{b}", "kind": kind, "started_at": iso_s(a), "ended_at": iso_s(b), "duration": b - a,
+                    "kills": sum(1 for t in acts if a * 1000 <= t <= b * 1000 + 999), "members": who(a * 1000, b * 1000 + 999), **more}
+
+        found: List[Dict[str, Any]] = []
+        count: Counter = Counter()
+        for r in runs:
+            count[r["name"]] += 1
+            found.append(part("dungeon", r["a"], r["b"], name=r["name"], run=count[r["name"]], entries=r["entries"],
+                              bosses=[{"name": n, "success": ok} for _, n, ok in r["bosses"]]))
+        for a, b in field:
+            found.append(part("field", a, b, name="、".join(zones_in(a, b)) or None))
+        found.sort(key=lambda p: p["started_at"])
+        # the same dungeon again and again in a row, with nothing much in between: also taken together
+        for p in found:
+            if p["kind"] == "dungeon" and count[p["name"]] < 2:
+                p.pop("run")
+        chapters: List[Dict[str, Any]] = []
+        row: List[Dict[str, Any]] = []
+        for p in found + [None]:
+            if p is not None and p["kind"] == "dungeon" and (not row or row[0]["name"] == p["name"]):
+                row.append(p)
+                continue
+            if p is not None and p["kind"] == "field" and row and p["duration"] < 10 * 60:
+                continue                              # a short stop outside between runs
+            if len(row) >= 2:
+                ch = part("dungeons", _ms(row[0]["started_at"]), _ms(row[-1]["ended_at"]), name=row[0]["name"], runs=len(row),
+                          bosses=[x for q in row for x in q["bosses"]])
+                for q in row:
+                    q["within"] = ch["id"]
+                chapters.append(ch)
+            row = [p] if p is not None and p["kind"] == "dungeon" else []
+        for ch in chapters:
+            found.insert(next(i for i, p in enumerate(found) if p.get("within") == ch["id"]), ch)
+        tops = [p for p in found if p["kind"] in ("dungeons", "dungeon") and not p.get("within")]
+        best = max(tops, key=lambda p: (sum(1 for x in p["bosses"] if x["success"]), p["duration"]), default=None)
+        return {"items": found, "default": best["id"] if best else None}
+
+    def shared(conn, token: str) -> Dict[str, Any]:
+        """The session behind a link, or one part of it (see above): then only as long as that part,
+        with the members who were in the group during it, and the whole session under "whole"."""
+        base, _, want = token.partition("~")
+        s = by_token(conn, base)
+        if want in ("", "all"):
+            return s
+        if want == "auto":
+            want = parts_of(conn, s)["default"]
+            if not want:
+                return s
+        try:
+            a, b = (int(x) for x in want.split("-"))
+        except ValueError:
+            raise HTTPException(404, "no such part of the session")
+        S, E = _ms(s["started_at"]) // 1000, _ms(s["ended_at"]) // 1000
+        a, b = max(a, S), min(b, E)
+        if b <= a:
+            raise HTTPException(404, "no such part of the session")
+        members = []
+        for m in s["members"]:
+            stays = [sp for sp in m.get("spans") or [] if _ms(sp[0]) // 1000 <= b and (sp[1] is None or _ms(sp[1]) // 1000 >= a)]
+            if stays or not m.get("spans"):
+                members.append({**m, "left": bool(stays) and stays[-1][1] is not None and _ms(stays[-1][1]) // 1000 < b})
+        return {**s, "started_at": iso_s(a), "ended_at": iso_s(b), "duration": b - a, "ongoing": s["ongoing"] and b >= E,
+                "members": members, "part": f"{a}-{b}", "whole": s}
+
     @app.get("/api/v1/shared/party/{token}")
     def shared_party(token: str):
-        """One group session, readable by anyone who has its link."""
+        """One group session, readable by anyone who has its link; with "~<part>" after the token,
+        one part of it. `parts` lists the session's parts (dungeon runs, the same dungeon run in a row
+        taken together, the fighting outside), `part` is the one shown ("all" for the whole session)
+        and `default_part` the one a page opens on."""
         with db() as conn:
-            return detail(conn, by_token(conn, token))
+            s = shared(conn, token)
+            whole = s.get("whole", s)
+            out = detail(conn, s)
+            p = parts_of(conn, whole)
+            out.update(parts=p["items"], default_part=p["default"] or "all", part=s.get("part") or "all",
+                       whole={k: whole[k] for k in ("started_at", "ended_at", "duration", "ongoing")})
+            return out
 
     def window(conn, token: str, start: Optional[int], end: Optional[int]):
         """The session behind a link, and a stretch of time (in ms) that never leaves it."""
-        s = by_token(conn, token)
+        s = shared(conn, token)
         a, b = _ms(s["started_at"]), _ms(s["ended_at"]) + 999
         who = conn.execute("SELECT name FROM characters WHERE id=?", (s["character_id"],)).fetchone()
         return s["character_id"], max(a, start or a), min(b, end or b), (who["name"] if who else None) or "我"
@@ -820,7 +1035,7 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
     def shared_research(token: str):
         """The deeper questions: how each enemy defended, level gaps, pets, shot rhythm, costs."""
         with db() as conn:
-            s = by_token(conn, token)
+            s = shared(conn, token)
             cid, a, b, me = window(conn, token, None, None)
             who = conn.execute("SELECT level FROM characters WHERE id=?", (cid,)).fetchone()
             levels = {m["name"]: m["level"] for m in s["members"] if m.get("level")}
@@ -931,7 +1146,7 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
     def shared_map(token: str, map_id: int):
         """For the session's page: the background image of a map the session visited."""
         with db() as conn:
-            s = by_token(conn, token)
+            s = shared(conn, token)
             seen = conn.execute("SELECT 1 FROM events WHERE character_id=? AND map_id=? AND timestamp>=? "
                                 "AND timestamp<=? LIMIT 1",
                                 (s["character_id"], map_id, s["started_at"], s["ended_at"])).fetchone()
@@ -946,7 +1161,7 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
         went on one of its maps (monsters, people, ore, herbs, fires, crates), in map percent.
         Nothing when no world data is installed."""
         with db() as conn:
-            maps = [m for m in detail(conn, by_token(conn, token))["maps"] if m["map_id"] == map_id]
+            maps = [m for m in detail(conn, shared(conn, token))["maps"] if m["map_id"] == map_id]
         if not maps:
             raise HTTPException(404, "the session was not on this map")
         out: Dict[str, Any] = {"map_id": map_id, "reach": reach, "npcs": {}, "objects": {}, "spawns": []}
@@ -1014,7 +1229,7 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
         begins as a share of that, clouds]. `size` is the map across and down in yards.
         Nothing when the world database has no lights or does not know where the map lies."""
         with db() as conn:
-            if not any(m["map_id"] == map_id for m in detail(conn, by_token(conn, token))["maps"]):
+            if not any(m["map_id"] == map_id for m in detail(conn, shared(conn, token))["maps"]):
                 raise HTTPException(404, "the session was not on this map")
         out: Dict[str, Any] = {"map_id": map_id, "size": None, "lights": [], "sets": {}}
         if world is None or not world.available():
@@ -1050,7 +1265,7 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
     def shared_shot(token: str, shot_id: str, thumb: bool = False):
         """A screenshot taken during that session, for anyone with the session's link."""
         with db() as conn:
-            s = by_token(conn, token)
+            s = shared(conn, token)
             ok = shots is not None and conn.execute(
                 "SELECT 1 FROM screenshots WHERE id=? AND character_id=? AND taken_at>=? AND taken_at<=?",
                 (shot_id, s["character_id"], s["started_at"], s["ended_at"])).fetchone()

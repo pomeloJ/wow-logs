@@ -1215,3 +1215,56 @@ def test_new_records_are_said_in_words():
     assert voice.describe("NPC_SPEECH", {"kind": "yell", "speaker": "范克里夫", "text": "你們會死在這裡！"}) \
         == "范克里夫大喊：「你們會死在這裡！」"
     assert voice.describe("LOOT_ROLL", {"item_name": "蜘蛛之劍", "winner": "波波", "winner_roll": 98}) == "波波 以 98 點骰到 蜘蛛之劍"
+
+
+def test_a_party_is_cut_into_dungeon_runs_and_the_fighting_outside(client):
+    """Two runs of one dungeon (the second with a wipe and a walk back in), quests on the road before and
+    after: the page opens on the dungeon runs taken together, and every part has its own numbers."""
+    cid, gid = "c9", "inst:g9"
+    at = lambda m: (T0 + timedelta(minutes=m)).strftime("%Y-%m-%dT%H:%M:%SZ")            # noqa: E731
+    ms = lambda m: int((T0 + timedelta(minutes=m)).timestamp() * 1000)                    # noqa: E731
+    pos = {"map_id": 1437, "x": 40.0, "y": 50.0, "zone_name": "濕地"}
+    rows = [(0, "GROUP_JOINED", {**pos, "group_id": gid, "members": [{"name": "艾莉", "class": "PRIEST", "level": 30}]}),
+            (1, "LOCATION_SAMPLE", pos)]
+    rows += [(m, "MOB_KILLED", {**pos, "monster_name": "鱷魚"}) for m in (2, 8, 14, 20)]       # on the road
+    for enter, leave in ((30, 55), (56, 64), (66, 85)):
+        rows += [(enter, "INSTANCE_ENTERED", {"instance_id": 2998, "name": "挖掘場"}),
+                 (leave, "INSTANCE_LEFT", {"instance_id": 2998, "name": "挖掘場"})]
+    rows += [(35, "ENCOUNTER_END", {"name": "鹽脊", "success": True}), (50, "ENCOUNTER_END", {"name": "聖物守護者", "success": True}),
+             (60, "ENCOUNTER_END", {"name": "鹽脊", "success": True}), (80, "ENCOUNTER_END", {"name": "聖物守護者", "success": True}),
+             (63, "PLAYER_DIED", {})]
+    rows += [(m, "MOB_KILLED", {**pos, "monster_name": "沼澤怪"}) for m in (90, 96, 102, 108)]  # after it
+    rows += [(110, "GROUP_LEFT", {"group_id": gid})]
+    events = [{"event_id": f"{cid}:{i:04d}", "character_id": cid, "event_type": t, "timestamp": at(m), "payload": p}
+              for i, (m, t, p) in enumerate(rows)]
+    assert client.post("/api/v1/events/batch", headers=AUTH, json={"schema_version": 1, "device_id": "mac", "events": events}).json()["accepted"] == len(rows)
+    # the combat log: the first run in one copy of the dungeon, the second (in again after the wipe) in another
+    hit = lambda n, m, copy: [n, ms(m), "out", "小德", 0, "x", "盜礦者", 1, 1, "月火術", 1, "range", 100, None, -1, 0, 0, 0, 0, 0, 0, None,  # noqa: E731
+                              None, None, None, None, None, f"Creature-0-6874-2998-{copy}-260810-0000{n:06d}"]
+    hits = [hit(i, m, "5558") for i, m in enumerate((31, 40, 50))] + [hit(10 + i, m, "7561") for i, m in enumerate((57, 62, 67, 80))]
+    assert client.post("/api/v1/combat/hits", headers=AUTH, json={"character_id": cid, "source": "l", "rows": hits}).status_code == 200
+    tok = client.get(f"/api/v1/groups?character_id={cid}", headers=READ).json()["items"][0]["token"]
+    d = client.get(f"/api/v1/shared/party/{tok}").json()
+    assert d["part"] == "all" and d["duration"] == 110 * 60 and d["stats"]["kills"] == 8      # the link alone: the whole, as before
+    parts = [(p["kind"], p["started_at"][11:16], p["ended_at"][11:16], p.get("run"), p.get("entries"), len(p.get("bosses", [])))
+             for p in d["parts"]]
+    assert parts == [("field", "12:02", "12:29", None, None, 0),        # the road up to the door
+                     ("dungeons", "12:30", "13:25", None, None, 4),
+                     ("dungeon", "12:30", "12:55", 1, 1, 2),
+                     ("dungeon", "12:56", "13:25", 2, 2, 2),            # in again after the wipe: the same run
+                     ("field", "13:25", "13:48", None, None, 0)]
+    together = d["parts"][1]
+    assert d["default_part"] == together["id"] and d["parts"][2]["within"] == together["id"]
+    # the page's default: the dungeon runs; its numbers are theirs alone
+    auto = client.get(f"/api/v1/shared/party/{tok}~auto").json()
+    assert auto["part"] == together["id"] and auto["stats"]["kills"] == 0 and len(auto["encounters"]) == 0
+    assert [h["name"] for h in auto["highlights"] if h["type"] == "ENCOUNTER_END"] == ["鹽脊", "聖物守護者"] * 2
+    assert auto["whole"]["duration"] == 110 * 60 and auto["parts"] == d["parts"]
+    road = client.get(f"/api/v1/shared/party/{tok}~{d['parts'][0]['id']}").json()
+    assert road["stats"]["kills"] == 4 and [m["name"] for m in road["members"]] == ["艾莉"]
+    second = d["parts"][3]["id"]
+    assert sum(s["hits"] for s in client.get(f"/api/v1/shared/party/{tok}~{second}/skills").json()["skills"]) == 4
+    assert client.get(f"/api/v1/shared/party/{tok}~all").json()["part"] == "all"
+    assert client.get(f"/api/v1/shared/party/{tok}~nonsense").status_code == 404
+    assert client.get(f"/api/v1/shared/party/{tok}~1-2").status_code == 404                     # outside the session
+    assert client.get(f"/api/v1/shared/party/{tok}~auto/research").status_code == 200
