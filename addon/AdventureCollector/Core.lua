@@ -699,18 +699,54 @@ local function quiet(kind, seconds)
     return true
 end
 
+-- A named place counts once the player has been in it a while (ground.HOLD), so walking along the
+-- edge of a village does not note it again and again.
+ground.HOLD = 3                         -- seconds (main chunk is at Lua's 200-local limit)
 local function checkSubzone()
     if not charId then return end
     local sub = plain(safe(GetSubZoneText))
     if type(sub) ~= "string" then return end
+    if ground.subzone == nil then ground.subzone = sub return end     -- the first look tells nothing
+    if sub == ground.subzone then ground.nextSub = nil return end
+    local t = clock()
+    if not ground.nextSub or ground.nextSub.name ~= sub then
+        ground.nextSub = { name = sub, t = t }
+        return
+    end
+    if t - ground.nextSub.t < ground.HOLD then return end
     local before = ground.subzone
-    ground.subzone = sub
-    if before == nil or before == sub or not db.settings.locationEnabled then return end   -- the first look tells nothing
+    ground.subzone, ground.nextSub = sub, nil
+    if not db.settings.locationEnabled then return end
     terrainNote("subzone", { from = before ~= "" and before or nil, to = sub ~= "" and sub or nil })
+end
+
+-- What the last test could not tell: whether the game answers the questions asked of it. Kept in
+-- db.debug.ground: what kind of answer each gave (number, true/false, secret, nothing), the
+-- longest stand-still while moving, whether a roof was ever seen, and the last error.
+function ground.seen(name, v)
+    local d = db.debug and db.debug.ground
+    if type(d) ~= "table" then return end
+    local k = v == nil and "nil" or isSecret(v) and "secret" or type(v)
+    d[name] = d[name] or {}
+    d[name][k] = (d[name][k] or 0) + 1
+end
+
+function ground.moving()
+    -- moving is asked two ways: the speed (secret when the game restricts unit stats) and
+    -- IsPlayerMoving (which stays true while running into a wall)
+    local rawSpeed = safe(GetUnitSpeed, "player")
+    local rawMoving = safe(IsPlayerMoving)
+    ground.seen("speed", rawSpeed)
+    ground.seen("moving", rawMoving)
+    local speed, moving = plain(rawSpeed), plain(rawMoving)
+    if moving == true then return true end
+    if type(speed) == "number" then return speed > 0 end
+    return false
 end
 
 local function groundTick()
     if not db or not charId or not db.settings.locationEnabled then return end
+    checkSubzone()
     local mapID, x, y = getPosition()
     if not mapID or not x or plain(safe(UnitOnTaxi, "player")) or plain(safe(IsFlying))
         or plain(safe(UnitIsDeadOrGhost, "player")) then
@@ -735,20 +771,23 @@ local function groundTick()
         end
     end
     -- running into something
-    local speed = plain(safe(GetUnitSpeed, "player"))
-    if type(speed) == "number" and speed > 0 and not falling and not plain(safe(UnitAffectingCombat, "player")) then
+    if ground.moving() and not falling and not plain(safe(UnitAffectingCombat, "player")) then
         local st = ground.still
         if not st or st.map ~= mapID or math.abs(x - st.x) > STILL or math.abs(y - st.y) > STILL then
             ground.still = { map = mapID, x = x, y = y, t = t }
-        elseif t - st.t >= BLOCKED_AFTER and not st.done then
+        else
+            local d = db.debug and db.debug.ground
+            if type(d) == "table" and t - st.t > (d.longest_still or 0) then d.longest_still = round(t - st.t, 2) end
+        end
+        if st and ground.still == st and t - st.t >= BLOCKED_AFTER and not st.done then
             st.done = true
-            local seen = false
+            local known = false
             for _, b in ipairs(ground.blocked) do
                 if b.map == mapID and math.abs(b.x - x) < 0.5 and math.abs(b.y - y) < 0.5 and now() - b.t < 600 then
-                    seen = true
+                    known = true
                 end
             end
-            if not seen and quiet("blocked", 10) then
+            if not known and quiet("blocked", 10) then
                 local facing = plain(safe(GetPlayerFacing))
                 terrainNote("blocked", { map_id = mapID, x = x, y = y,
                     facing = type(facing) == "number" and round(facing, 2) or nil })
@@ -761,7 +800,9 @@ local function groundTick()
     end
     -- under a roof or not: the same answer twice running, so a doorway does not flicker
     if type(IsIndoors) == "function" then
-        local inside = plain(safe(IsIndoors)) and true or false
+        local raw = safe(IsIndoors)
+        ground.seen("indoors", raw)
+        local inside = plain(raw) and true or false
         if ground.indoors == nil then
             ground.indoors = inside
         elseif inside ~= ground.indoors then
@@ -792,9 +833,11 @@ local function mirrorTimer(name, started)
         end
     elseif name == "EXHAUSTION" then
         if started then
+            ground.tired = true
             if quiet("fatigue", 30) then terrainNote("fatigue") end
-        elseif quiet("fatigue_end", 30) then
-            terrainNote("fatigue_end")
+        elseif ground.tired then                  -- the game also stops bars that never started
+            ground.tired = nil
+            if quiet("fatigue_end", 30) then terrainNote("fatigue_end") end
         end
     end
 end
@@ -805,7 +848,13 @@ local function startTicker()
         samplePosition(false)
         if ns.onTick then ns.onTick() end
     end)
-    fastTicker = fastTicker or C_Timer.NewTicker(FAST, function() pcall(groundTick) end)
+    fastTicker = fastTicker or C_Timer.NewTicker(FAST, function()
+        local ok, err = pcall(groundTick)
+        if not ok and db and type(db.debug) == "table" and type(db.debug.ground) == "table" then
+            local d = db.debug.ground
+            d.errors, d.error = (d.errors or 0) + 1, tostring(err):sub(1, 200)
+        end
+    end)
     checkSubzone()
 end
 
@@ -823,6 +872,7 @@ function handlers.PLAYER_LOGIN()
     if type(db.debug) ~= "table" then db.debug = {} end
     db.debug.unregistered_events = ns.unregistered or {}      -- saved for diagnosis
     db.debug.version_loaded = now()                           -- when this copy of the addon started
+    db.debug.ground = { at = now() }                          -- what the ground questions were answered (see seen)
     if next(ns.blocked or {}) then                            -- calls refused before the saved table existed
         if type(db.debug.blocked) ~= "table" then db.debug.blocked = {} end
         for key, n in pairs(ns.blocked) do db.debug.blocked[key] = (db.debug.blocked[key] or 0) + n end

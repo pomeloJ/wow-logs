@@ -90,6 +90,8 @@ def test_running_into_a_wall_is_noted_once_a_spot():
 
 def test_deep_water_and_the_open_sea():
     g = game()
+    g.fire("MIRROR_TIMER_STOP", "EXHAUSTION")                               # on dry land: a stop with no start
+    g.fire("MIRROR_TIMER_STOP", "BREATH")
     g.mock.swim = True
     g.fire("MIRROR_TIMER_START", "BREATH", 60000, 60000, -1, False, "呼吸")
     g.mock.time += 12
@@ -109,6 +111,7 @@ def test_named_places_and_roofs():
     look(g)                                   # outdoors to begin with: the first look tells nothing
     g.mock.sub = "閃金鎮旅店"
     g.fire("ZONE_CHANGED")
+    look(g, 13)                               # in it for three seconds: now it counts
     g.mock.indoors = True
     look(g)                                   # a doorway: once is not enough
     g.mock.indoors = False
@@ -118,6 +121,7 @@ def test_named_places_and_roofs():
     g.mock.sub = ""
     g.fire("ZONE_CHANGED")
     g.fire("ZONE_CHANGED")                    # said twice: once noted
+    look(g, 13)
     assert [(n["kind"], n.get("from"), n.get("to")) for n in notes(g)] == [
         ("subzone", "金色鎮", "閃金鎮旅店"), ("indoors", None, None), ("subzone", "閃金鎮旅店", None)]
 
@@ -134,3 +138,42 @@ def test_nothing_without_a_position_or_with_location_off():
     g.fire("ZONE_CHANGED")
     g.fire("MIRROR_TIMER_START", "BREATH", 1, 1, -1, False, "")
     assert notes(g) == []
+
+
+def test_walking_along_the_edge_of_a_place_is_not_noted_each_step():
+    g = game()
+    look(g)
+    for _ in range(4):                        # in and out every second
+        g.mock.sub = "閃金鎮旅店"
+        look(g, 4)
+        g.mock.sub = "金色鎮"
+        look(g, 4)
+    assert notes(g, "subzone") == []
+    g.mock.sub = "閃金鎮旅店"
+    look(g, 13)
+    assert [(n["from"], n["to"]) for n in notes(g, "subzone")] == [("金色鎮", "閃金鎮旅店")]
+
+
+def test_a_wall_is_found_when_the_speed_is_secret_and_the_answers_are_kept():
+    g = game()
+    g.lua.execute("""
+        function GetUnitSpeed() return MOCK.secret end
+        function IsPlayerMoving() return MOCK.moving or false end
+    """)
+    g.mock.moving = True
+    look(g, 10)
+    assert len(notes(g, "blocked")) == 1
+    d = g.db.debug.ground
+    assert d.moving["boolean"] >= 10 and d.longest_still >= 2
+    assert d.indoors["boolean"] >= 10 and d.errors is None
+
+
+def test_an_error_while_looking_is_kept_not_lost():
+    g = game()
+    g.mock.speed = 7
+    look(g)
+    g.lua.execute("MOCK.abs, math.abs = math.abs, nil")    # something the game API wrapper does not catch
+    look(g)
+    g.lua.execute("math.abs = MOCK.abs")
+    d = g.db.debug.ground
+    assert d.errors == 1 and "nil" in d.error
