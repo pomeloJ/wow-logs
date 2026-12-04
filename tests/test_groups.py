@@ -1115,10 +1115,41 @@ def test_a_feign_death_is_not_kept_as_a_death():
     put(16, 112_000, "cast", "獵人", "0", "猛禽一擊")
     put(17, 200_000, "death", "戰士")                                 # back only after 20 seconds
     put(18, 221_000, "out", "戰士", "swing", "近戰")
-    assert combat.mark_feigned(conn) == 2
+    put(19, 300_000, "death", "坦克")                                 # Thorns on them hits back as they fall: a death
+    put(20, 300_000, "out", "坦克", "spell", "尖刺")
+    put(21, 400_000, "feign", "坦克")                                 # kept as feigned by an earlier rule: a death again
+    put(22, 400_000, "out", "坦克", "spell", "尖刺")
+    assert combat.mark_feigned(conn) == 3
     ways = {r["pos"]: r["way"] for r in conn.execute("SELECT pos, way FROM combat_hits WHERE way IN ('death','feign')")}
-    assert ways == {1: "feign", 4: "death", 6: "death", 9: "death", 11: "death", 13: "death", 15: "feign", 17: "death"}
-    assert combat.mark_feigned(conn, "c1", 0, 300_000) == 0     # nothing more on a second pass
+    assert ways == {1: "feign", 4: "death", 6: "death", 9: "death", 11: "death", 13: "death", 15: "feign", 17: "death", 19: "death", 21: "death"}
+    assert combat.mark_feigned(conn, "c1", 0, 500_000) == 0     # nothing more on a second pass
+
+
+def test_a_wipe_is_told_with_how_it_came_about():
+    from datetime import datetime, timezone
+    from app import narration
+    T0 = 1_800_000_000_000
+    rows, at = [], lambda s: T0 + int(s * 1000)
+
+    def row(s, way, who, guid, enemy, amount=50):
+        rows.append({"ts": at(s), "way": way, "who": who, "pet": 0, "guid": guid, "enemy": enemy, "amount": amount})
+    for k in range(40):                                               # the usual: one or two at a time
+        row(k * 20, "out", "戰士", f"Creature-0-1-2-3-9-{k:010X}", "狼")
+        row(k * 20 + 4, "in", "戰士", f"Creature-0-1-2-3-9-{k:010X}", "狼")
+    for k in range(6):                                                # then six at once
+        g = f"Creature-0-1-2-3-8-{k:010X}"
+        row(1000 + k, "in", "戰士", g, "鱷魚" if k else "鱷魚王")
+        for s in range(1006, 1040, 2):
+            row(s, "in", "牧師" if k % 2 else "戰士", g, "鱷魚" if k else "鱷魚王")
+    row(1020, "in", "牧師", "Creature-0-1-2-3-7-0000000001", "巡邏兵")   # and one more, at the healer
+    for s in range(1000, 1060, 2):
+        row(s, "heal", "牧師", None, None, 300 if s < 1030 else 20)
+    fell = [(datetime.fromtimestamp(at(1030) / 1000, timezone.utc), "牧師"), (datetime.fromtimestamp(at(1045) / 1000, timezone.utc), "戰士")]
+    fight = [(datetime.fromtimestamp(at(1000) / 1000, timezone.utc), datetime.fromtimestamp(at(1040) / 1000, timezone.utc), "鱷魚王")]
+    (t, text), = narration.trouble(rows, fell, "牧師", "戰士", 8, fight)
+    assert t == fell[0][0] and "進來 6 隻（鱷魚 5 隻、鱷魚王）" in text and "開打首領鱷魚王" in text and "平常同時 1 隻" in text
+    assert "又來 1 隻（巡邏兵），先打牧師" in text and "補最多的牧師" in text and "之後 15 秒的治療只剩" in text and "牧師、戰士" in text
+    assert narration.trouble(rows, fell[:1], "牧師", "戰士", 8, fight) == []          # one fell: not a wipe
 
 
 def test_the_background_a_session_lacks_is_found_on_the_wiki_and_written_as_drafts(tmp_path):
