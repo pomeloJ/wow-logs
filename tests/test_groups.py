@@ -704,6 +704,20 @@ def test_the_owner_writes_and_speaks_narrations_from_the_back_office(tmp_path):
     assert (tale["style"], tale["author"], tale["overview"], [x["text"] for x in tale["lines"]]) == \
         ("story", "Other", "兩個人的礦坑。", ["波波一發火球。", "小德倒下。"])
     assert len(web.get(f"/api/v1/shared/party/{tok}/narration").json()["styles"][0]["lines"]) == 2       # the replay gets it
+    # a part of the session is written apart: its own lines, under "<token>~<part>"; the whole keeps its own
+    whole_ = lan.get(f"{A}/sessions/{tok}").json()
+    assert whole_["part"] is None and whole_["base"] == tok and isinstance(whole_["parts"], list)
+    a0 = int(datetime.fromisoformat(whole_["started_at"].replace("Z", "+00:00")).timestamp())
+    part = f"{a0}-{a0 + 600}"
+    one = lan.get(f"{A}/sessions/{tok}~{part}").json()
+    assert (one["token"], one["part"], one["narrations"]) == (f"{tok}~{part}", part, [])
+    assert lan.put(f"{A}/sessions/{tok}~{part}/lines", json={"lines": [{"t": whole_["started_at"], "text": "開場。"}]}).json() == {"lines": 1}
+    assert [x["text"] for x in lan.get(f"{A}/sessions/{tok}~{part}").json()["narrations"][0]["lines"]] == ["開場。"]
+    assert len(lan.get(f"{A}/sessions/{tok}").json()["narrations"][0]["lines"]) == 2
+    assert lan.get(A + "/sessions").json()["items"][0]["parts_told"] == 1
+    assert [p["told"] for p in lan.get(f"{A}/sessions/{tok}").json()["parts"] if p["id"] == part] == [1]
+    assert web.get(f"/api/v1/shared/party/{tok}~{part}/narration").json()["styles"][0]["lines"][0]["text"] == "開場。"
+    assert lan.delete(f"{A}/sessions/{tok}~{part}/lines").json() == {"removed": True}
     for bad, said in ((None, "401"), ("沒有 JSON", "沒有回傳 JSON"), ('{"lines": [{"t": "2027-01-01T00:00:00Z", "text": "x"}]}', "outside the session")):
         answer["text"] = bad
         lan.post(f"{A}/sessions/{tok}/generate", params={"style": "hype"})
@@ -1284,3 +1298,19 @@ def test_a_party_is_cut_into_dungeon_runs_and_the_fighting_outside(client):
     assert client.get(f"/api/v1/shared/party/{tok}").json()["stats"]["kills"] == 8          # the same connection pool, whole again
     for part in ("research", "aggro", "auras", "heal-times", "hits.json"):                  # each asks for the session twice
         assert client.get(f"/api/v1/shared/party/{tok}~{d['parts'][0]['id']},{d['parts'][4]['id']}/{part}").status_code == 200, part
+    # a part told on its own: written from that stretch alone, kept apart from the whole; a part without its
+    # own lines in a style plays the whole session's
+    whole_n, run_n = f"/api/v1/shared/party/{tok}/narration", f"/api/v1/shared/party/{tok}~{second}/narration"
+    assert client.put(whole_n, json={"lines": [{"t": at(5), "text": "路上打鱷魚。"}]}, headers=AUTH).json()["lines"] == 1
+    got, = client.get(run_n).json()["styles"]
+    assert got["whole"] is True and got["lines"][0]["text"] == "路上打鱷魚。"
+    assert client.put(run_n, json={"lines": [{"t": at(5), "text": "x"}]}, headers=AUTH).status_code == 422     # not in that part
+    assert client.put(run_n, json={"lines": [{"t": at(60), "text": "第二趟打倒鹽脊。"}]}, headers=AUTH).json()["lines"] == 1
+    got, = client.get(run_n).json()["styles"]
+    assert "whole" not in got and got["lines"][0]["text"] == "第二趟打倒鹽脊。"
+    assert client.get(whole_n).json()["styles"][0]["lines"][0]["text"] == "路上打鱷魚。"                       # the whole untouched
+    assert client.get(f"/api/v1/shared/party/{tok}~{d['parts'][0]['id']}/narration").json()["styles"][0]["whole"] is True
+    brief = client.get(run_n + "/brief").text
+    assert "（20:56:00） 到 2026-11-22T13:25:00Z（21:25:00），共 29 分鐘" in brief and "鱷魚" not in brief      # that stretch alone
+    assert client.delete(run_n, headers=AUTH).json() == {"removed": True}
+    assert client.get(run_n).json()["styles"][0]["whole"] is True

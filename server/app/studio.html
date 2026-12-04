@@ -46,6 +46,9 @@ td { padding: 9px 8px; border-bottom: 1px solid var(--line); vertical-align: top
 tr.pick { cursor: pointer; } tr.pick:hover td { background: var(--warn-soft); } tr.sel td { background: var(--accent-soft); }
 td.n { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .chips { display: flex; gap: 5px; flex-wrap: wrap; }
+.parts { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+.parts > button { font-size: 13px; padding: 4px 10px; border-radius: 999px; } .parts > button.cur { background: var(--accent); border-color: var(--accent); color: #fff; }
+.parts > button small { opacity: 0.75; margin-left: 4px; }
 .style { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin-top: 12px; }
 .style > .top { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .lines { margin-top: 10px; display: grid; gap: 6px; }
@@ -156,6 +159,10 @@ async function api(path, opts = {}) {
 }
 const say = (node, text, kind) => { node.textContent = text || ""; node.className = "msg" + (kind ? " " + kind : ""); };
 const local = (iso, withDate) => { const d = new Date(iso); return d.toLocaleString("zh-TW", withDate ? { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false } : { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }); };
+const hm = iso => new Date(iso).toLocaleTimeString("zh-TW", { hour: "2-digit", minute: "2-digit", hour12: false });
+// a session's link token, or "<token>~<part>" for a part of it (its narration, music and film kept apart)
+const baseOf = token => String(token).split("~")[0];
+const pageOf = (token, replay) => `/party/${baseOf(token)}?part=${encodeURIComponent(String(token).split("~")[1] || "all")}${replay ? "#replay" : ""}`;
 const span = sec => { const m = Math.round((sec || 0) / 60); return m >= 60 ? `${Math.floor(m / 60)} 小時 ${m % 60} 分` : `${m} 分`; };
 
 // ---- tabs
@@ -176,8 +183,9 @@ function drawRows() {
   const hit = s => !q || [s.character, s.zone_name, ...s.members.map(m => m.name)].some(x => String(x || "").toLowerCase().includes(q));
   const shown = SESSIONS.filter(hit); $("empty").hidden = SESSIONS.length > 0;
   for (const s of shown) {
-    const chips = el("div", { class: "chips" }, ...(s.told.length ? s.told.map(t => el("span", { class: "badge on", text: `${t.label} ${t.lines} 句` + (t.spoken ? (t.spoken === t.lines ? " 🔊" : ` 🔊${t.spoken}`) : "") })) : [el("span", { class: "badge", text: "還沒有" })]));
-    body.append(el("tr", { class: "pick" + (open === s.token ? " sel" : ""), onclick: () => openSession(s.token) },
+    const chips = el("div", { class: "chips" }, ...(s.told.length ? s.told.map(t => el("span", { class: "badge on", text: `${t.label} ${t.lines} 句` + (t.spoken ? (t.spoken === t.lines ? " 🔊" : ` 🔊${t.spoken}`) : "") })) : [el("span", { class: "badge", text: s.parts_told ? "整場還沒有" : "還沒有" })]),
+      s.parts_told ? el("span", { class: "badge on", text: `${s.parts_told} 個區段版本` }) : null);
+    body.append(el("tr", { class: "pick" + (open && baseOf(open) === s.token ? " sel" : ""), onclick: () => openSession(s.token) },
       el("td", { class: "n", text: local(s.started_at, true) + (s.ongoing ? "（進行中）" : "") }), el("td", { text: s.character }), el("td", { text: s.zone_name || "" }),
       el("td", { text: s.members.map(m => m.name).join("、") }), el("td", { class: "n", text: span(s.duration) }), el("td", {}, chips)));
   }
@@ -194,12 +202,20 @@ async function openSession(token, keepScroll) {
   if (open !== token) return;
   const head = el("div", { class: "tools", style: "margin:0" },
     el("h2", { style: "margin:0", text: `${(d.instances[0] || d.zones[0] || "冒險")}・${local(d.started_at, true)}` }), el("span", { class: "grow" }),
-    el("a", { href: `/party/${token}#replay`, target: "_blank", class: "small", text: "開回放 ↗" }), el("a", { href: `/party/${token}`, target: "_blank", class: "small", text: "場次頁 ↗" }),
+    el("a", { href: pageOf(token, true), target: "_blank", class: "small", text: "開回放 ↗" }), el("a", { href: pageOf(token), target: "_blank", class: "small", text: "場次頁 ↗" }),
     scoreButton(token, d),
     el("button", { class: "mini", title: d.music_all ? "設定裡已經勾了每一場都播" : "這一場的回放要不要播背景音樂（曲子在「寫稿與語音服務」上傳）", disabled: d.music_all, text: d.music_all ? "🎵 音樂：每場都播" : d.music ? "🎵 音樂：開" : "🎵 音樂：關",
       onclick: async () => { try { await api(`/sessions/${token}/music?on=${!d.music}`, { method: "PUT" }); openSession(token, true); } catch (e) { alert(e.message); } } }),
     el("button", { class: "mini", text: "收起", onclick: () => { open = null; box.hidden = true; clearTimeout(timer); drawRows(); } }));
   const info = el("p", { class: "note", text: `${d.owner.name}（紀錄的人）、${d.members.map(m => m.name).join("、")}・${span(d.duration)}・首領戰 ${d.encounters.length} 場・` + (d.has_log ? "有戰鬥紀錄" : "沒有戰鬥紀錄（旁白只能講路線和事件，內容會很少）") });
+  // 區段: the whole session or one part of it, each with its own narration (a part without one plays the whole session's)
+  const partName = p => p.kind === "picked" ? "多段合併" : p.kind === "field" ? (p.name || "野外") : `${p.name || "副本"}${p.run > 1 ? ` 第 ${p.run} 次` : ""}${p.kind === "dungeons" ? "（連續）" : ""}`;
+  const partBtn = (id, label, sub, told) => el("button", { class: id === (d.part || "") ? "cur" : "", title: id ? `這一段自己的旁白、配樂和影片時間；網址 ${location.origin}${pageOf(d.base + "~" + id)}` : "整場",
+    onclick: () => openSession(id ? `${d.base}~${id}` : d.base) }, label, sub ? el("small", { text: sub }) : null, told ? el("small", { text: `・${told} 種稿` }) : null);
+  const partsRow = el("div", { class: "parts" }, el("span", { class: "small muted", text: "寫哪一段：" }),
+    partBtn("", "整場", null, 0),
+    ...d.parts.filter(p => p.kind !== "dungeons" || p.told).map(p => partBtn(p.id, partName(p), p.started_at ? `${hm(p.started_at)}–${hm(p.ended_at)}` : null, p.told)));
+  const partNote = d.part ? el("p", { class: "note", text: `正在寫「區段」版本：只用這段時間的資料寫稿、配音、配樂，存成這段自己的稿，不會蓋掉整場的。這段的網址（影片程式可以直接貼）：${location.origin}${pageOf(token)}` }) : null;
   const jl = d.jobs["lore|all"], loreMsg = el("span", { class: "msg", style: "margin:0" });
   if (jl) say(loreMsg, `${jl.state === "running" ? "進行中，" : ""}${jl.message}`, jl.state === "error" ? "err" : jl.state === "done" ? "ok" : "");
   const fillLore = again => async () => { try { await api(`/sessions/${token}/lore?again=${again}`, { method: "POST" }); openSession(token, true); } catch (e) { say(loreMsg, e.message, "err"); } };
@@ -208,7 +224,7 @@ async function openSession(token, keepScroll) {
     d.lacking.length ? el("button", { class: "mini", disabled: jl && jl.state === "running", title: "請模型找出維基條目、抓下來、寫成草稿筆記。分步寫稿從頭開始時也會自動做", text: "補背景知識", onclick: fillLore(false) })
       : el("button", { class: "mini", disabled: jl && jl.state === "running", title: "之前找不到的名字也再試一次", text: "再找一次", onclick: fillLore(true) }), loreMsg);
   const blocks = STYLES.map(st => styleBlock(token, d, st));
-  box.replaceChildren(head, info, lore, ...blocks);
+  box.replaceChildren(head, partsRow, ...(partNote ? [partNote] : []), info, lore, ...blocks);
   if (!keepScroll) box.scrollIntoView({ block: "start", behavior: "smooth" });
   if (Object.values(d.jobs).some(j => j.state === "running")) timer = setTimeout(() => openSession(token, true), 2000);
   else if (Object.keys(d.jobs).length) refreshRow(token);

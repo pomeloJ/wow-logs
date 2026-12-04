@@ -572,7 +572,13 @@ def register(app, db, by_token: Callable, detail: Callable, can_write, claim: Ca
         `{t, by, text}`, `aside` when it is about no moment in particular and, once it has been spoken, `audio`. `available` names every style that can be written."""
         with db() as conn:
             s = by_token(conn, token)
-            return {"styles": told(conn, s), "available": [{"style": x["style"], "label": x["label"]} for x in styles(conn)]}
+            mine = told(conn, s)
+            if s["group_id"] != s["whole_group_id"]:             # a part: in a style it has no lines of its own, the whole session's
+                have = {t["style"] for t in mine}
+                whole = [{**t, "whole": True} for t in told(conn, {**s, "group_id": s["whole_group_id"]}) if t["style"] not in have]
+                order = [x["style"] for x in styles(conn)]
+                mine = sorted(mine + whole, key=lambda t: order.index(t["style"]) if t["style"] in order else len(order))
+            return {"styles": mine, "available": [{"style": x["style"], "label": x["label"]} for x in styles(conn)]}
 
     @app.get("/api/v1/shared/party/{token}/narration/brief", response_class=PlainTextResponse)
     def narration_brief(token: str, style: str = "story", tz: float = Query(8, ge=-12, le=14)):

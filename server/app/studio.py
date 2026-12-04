@@ -161,7 +161,7 @@ class FilmIn(BaseModel):
 
 
 class TemplateIn(BaseModel):
-    token: str = Field(min_length=1, max_length=40, description="the session whose narration in this style is the one to write after")
+    token: str = Field(min_length=1, max_length=1500, description="the session (or a part of it, token~part) whose narration in this style is the one to write after")
 
 
 class Unreadable(RuntimeError):
@@ -339,7 +339,7 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
             line.pop("audio", None)
             name = name_of(tuned(cfg, style), said(cfg, style, line))
             if name and os.path.isfile(os.path.join(place(s), name)):
-                line["audio"] = f"/api/v1/shared/party/{token}/narration/audio/{name}"
+                line["audio"] = f"/api/v1/shared/party/{s.get('token') or token}/narration/audio/{name}"
         return lines
 
     def film_of(conn, s: Dict[str, Any]) -> Optional[film.Film]:
@@ -493,7 +493,9 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
 
     def summary(conn, cfg: Dict[str, str], s: Dict[str, Any], row: Dict[str, Any]) -> Dict[str, Any]:
         tales, ways = narration.told(conn, s, True), {x["style"]: x for x in narration.styles(conn, True)}
-        return {**row, "character_id": s["character_id"],
+        parts = conn.execute("SELECT COUNT(DISTINCT group_id) FROM group_narrations WHERE character_id=? AND group_id LIKE ?",
+                             (s["character_id"], s["group_id"].replace("%", "") + "~%")).fetchone()[0]
+        return {**row, "character_id": s["character_id"], "parts_told": parts,
                 "told": [{"style": t["style"], "label": t["label"], "lines": len(t["lines"]), "author": t["author"], "updated_at": t["updated_at"],
                           "spoken": sum(1 for x in voiced(cfg, s, row["token"], t["lines"], ways.get(t["style"])) if x.get("audio"))} for t in tales]}
 
@@ -523,13 +525,25 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
                 voiced(cfg, s, token, t["lines"], ways.get(t["style"]))
                 t["template"] = model.get(t["style"]) == (s["character_id"], s["group_id"])
             lacks = [x["name"] for x in lacking(conn, d)]
+            base, whole = s["token"].partition("~")[0], s["whole_group_id"]
+            told_parts: Dict[str, int] = {}
+            for r in conn.execute("SELECT group_id, COUNT(*) AS n FROM group_narrations WHERE character_id=? AND group_id LIKE ? GROUP BY group_id",
+                                  (s["character_id"], whole.replace("%", "") + "~%")):
+                told_parts[r["group_id"].split("~", 1)[1]] = r["n"]
+            info = groups["parts"](conn, s["whole"] if "whole" in s else s)
+            parts = [{"id": p["id"], "kind": p["kind"], "name": p.get("name"), "run": p.get("run"), "within": p.get("within"),
+                      "started_at": p["started_at"], "ended_at": p["ended_at"], "duration": p["duration"], "told": told_parts.pop(p["id"], 0)}
+                     for p in info["items"]]
+            parts += [{"id": k, "kind": "picked", "name": None, "started_at": None, "ended_at": None, "duration": None, "told": n}
+                      for k, n in told_parts.items()]          # several parts taken together, told as one
             music = bool(conn.execute("SELECT 1 FROM narration_music_on WHERE character_id=? AND group_id=?", (s["character_id"], s["group_id"])).fetchone())
             music_all = narration.setting(conn, "music_all") == "1"
             movie = film_of(conn, s)
             for t in tales:                          # what its replay has no room to tell, and what it would wait for
                 fitted = film.fit(t["lines"], movie) if movie else None
                 t["film"] = {"cut": fitted["cut"], "tight": len(fitted["tight"])} if fitted else None
-        return {"token": token, "film": round(movie.total, 1) if movie else None, "worked": sorted(steps - {""}), "music": music, "music_all": music_all, "lacking": lacks,
+        return {"token": s["token"], "base": base, "part": s.get("part"), "parts": parts, "default_part": info["default"],
+                "film": round(movie.total, 1) if movie else None, "worked": sorted(steps - {""}), "music": music, "music_all": music_all, "lacking": lacks,
                 "started_at": s["started_at"], "ended_at": s["ended_at"],
                 "owner": d["owner"], "members": d["members"], "zones": d["zones"], "instances": d["instances"],
                 "encounters": [{"name": e.get("name"), "success": e.get("success"), "timestamp": e.get("timestamp")} for e in d.get("encounters") or []],
@@ -662,13 +676,15 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
         row = conn.execute("SELECT * FROM narration_templates WHERE style=?", (style,)).fetchone()
         if not row:
             return None
-        s = next((x for x in groups["sessions"](conn, row["character_id"]) if x["group_id"] == row["group_id"]), None)
+        gid, _, part = row["group_id"].partition("~")
+        s = next((x for x in groups["sessions"](conn, row["character_id"]) if x["group_id"] == gid), None)
         kept_ = conn.execute("SELECT lines_json FROM group_narrations WHERE character_id=? AND group_id=? AND style=?",
                              (row["character_id"], row["group_id"], style)).fetchone()
         if not s or not kept_:
             return {"gone": True, "updated_at": row["updated_at"]}
         about = groups["brief"](conn, s)
-        return {"token": about["token"], "zone_name": about.get("zone_name"), "started_at": s["started_at"],
+        start = datetime.fromtimestamp(int(part.split("-")[0]), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if part else s["started_at"]
+        return {"token": about["token"] + (f"~{part}" if part else ""), "part": part or None, "zone_name": about.get("zone_name"), "started_at": start,
                 "lines": len(json.loads(kept_["lines_json"])), "updated_at": row["updated_at"]}
 
     @app.put("/api/v1/admin/narration/styles/{style}/template", include_in_schema=False, dependencies=only)
@@ -777,12 +793,14 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
         `[{t, track}]`, from the moment `t` the track of that id. Only `tracks`, empty, when the session has none."""
         with db() as conn:
             s = by_token(conn, token)
-            on = narration.setting(conn, "music_all") == "1" or conn.execute(
-                "SELECT 1 FROM narration_music_on WHERE character_id=? AND group_id=?", (s["character_id"], s["group_id"])).fetchone()
+            whole = {**s, "group_id": s["whole_group_id"]}
+            on = narration.setting(conn, "music_all") == "1" or any(conn.execute(
+                "SELECT 1 FROM narration_music_on WHERE character_id=? AND group_id=?", (x["character_id"], x["group_id"])).fetchone() for x in (s, whole))
             if not on:
                 return {"tracks": []}
-            return {"tracks": [{k: t[k] for k in ("id", "name", "url", "moods", "volume")} for t in tracks(conn, token)],
-                    "cues": [{"t": c["t"], "track": c["track"]} for c in cued(conn, s)["cues"]]}
+            cues = cued(conn, s)["cues"] or (cued(conn, whole)["cues"] if whole["group_id"] != s["group_id"] else [])
+            return {"tracks": [{k: t[k] for k in ("id", "name", "url", "moods", "volume")} for t in tracks(conn, s["token"])],
+                    "cues": [{"t": c["t"], "track": c["track"]} for c in cues]}
 
     # ------------------------------------------------------------------ 配樂: which track from which moment of a session
     def cues_of(given: List[Any], have: Dict[int, Dict[str, Any]], lo: datetime, hi: datetime) -> List[Dict[str, Any]]:

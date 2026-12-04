@@ -249,8 +249,10 @@ details.boss[open] .name::after { content: "▾"; }
 const token = location.pathname.split("/").filter(Boolean).pop();
 // A session is cut into parts (dungeon runs, the fighting outside); `?part=` picks one, and the page
 // opens on the dungeon when none is picked ("auto"; "all" is the whole session). Every answer for the
-// page is asked for that part alone, by "~<part>" after the token. What is kept for the whole session
-// (the narration, the music) is asked for under the token alone.
+// page is asked for that part alone, by "~<part>" after the token, the narration and the music too: a part
+// may have its own, and the server gives the whole session's where it has none. Once the session is read
+// the address names the part shown (?part=<start>-<end>), so it can be copied and pasted elsewhere (the film
+// program) and shows the same stretch later, whatever the default becomes.
 const PART = new URLSearchParams(location.search).get("part") || "auto";
 const BASE = "/api/v1/shared/party/" + encodeURIComponent(token);
 const API = BASE + "~" + encodeURIComponent(PART);
@@ -445,11 +447,11 @@ function openReplayHere(d, b) {
   if (replayShut || replayOpening) return;
   replayOpening = true; showPrep();
   if (b) { b.disabled = true; b.textContent = "載入中…"; }
-  const link = location.origin + location.pathname + "#replay";
+  const link = location.origin + location.pathname + location.search + "#replay";
   // 旁白: the lines someone wrote for this session, if any (the replay plays the same without them)
-  const told = fetch(BASE + "/narration").then(r => r.ok ? r.json() : null).then(j => (j && j.styles) || []).catch(() => []);
+  const told = fetch(API + "/narration").then(r => r.ok ? r.json() : null).then(j => (j && j.styles) || []).catch(() => []);
   const sfx = fetch("/api/v1/replay/sounds").then(r => r.ok ? r.json() : null).then(j => (j && j.sounds) || {}).catch(() => ({}));
-  const tunes = fetch(BASE + "/music").then(r => r.ok ? r.json() : null).then(j => ({ tracks: (j && j.tracks) || [], cues: (j && j.cues) || [] })).catch(() => ({ tracks: [], cues: [] }));
+  const tunes = fetch(API + "/music").then(r => r.ok ? r.json() : null).then(j => ({ tracks: (j && j.tracks) || [], cues: (j && j.cues) || [] })).catch(() => ({ tracks: [], cues: [] }));
   return Promise.all([import("/assets/replay.js"), told, sfx, tunes])
     .then(([m, narration, sounds, music]) => m.openReplay(d, { api: API, name: N, color: COLOR, link, narration, sounds, music,
       onOpen: shut => {
@@ -1656,6 +1658,12 @@ function partsBar(d) {
   const sum = el("span", { class: "grow" });
   const go = el("button", { type: "button", class: "go", text: "查看所選" });
   const reset = el("button", { type: "button", text: "清除" });
+  const copy = el("button", { type: "button", text: "複製這段網址", title: "正在看的這一段自己的網址（回放、影片程式都能直接貼）" });
+  copy.addEventListener("click", () => {
+    const url = location.origin + location.pathname + `?part=${encodeURIComponent(d.part)}`;
+    const done = ok => { copy.textContent = ok ? "已複製" : url; setTimeout(() => { copy.textContent = "複製這段網址"; }, ok ? 1500 : 8000); };
+    (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject()).then(() => done(true), () => done(false));
+  });
   const whole = el("a", { href: `${location.pathname}?part=all${["#a", "#r"].includes(location.hash) ? location.hash : ""}`, text: "看整場" });
   const same = () => picked.size === leaves.filter(inShown).length && leaves.every(p => picked.has(p.id) === inShown(p));
   function paint() {
@@ -1686,13 +1694,17 @@ function partsBar(d) {
     el("div", { class: "phead" }, el("b", { text: "段落" }), el("small", { text: "可以複選，選好按「查看所選」" })),
     strip, el("div", { class: "strip-axis" }, el("span", { text: hm(d.whole.started_at) }), el("span", { text: d.whole.ongoing ? "現在" : hm(d.whole.ended_at) })),
     row("副本", parts.filter(p => p.kind !== "field")), row("野外", parts.filter(p => p.kind === "field")),
-    el("div", { class: "pfoot" }, sum, reset, whole, go));
+    el("div", { class: "pfoot" }, sum, reset, copy, whole, go));
   paint();
   return box;
 }
 
 function render(d) {
   FULL = d.full_names || {};
+  if (d.part && new URLSearchParams(location.search).get("part") !== d.part) {   // the address names the part shown
+    const q = new URLSearchParams(location.search); q.set("part", d.part);
+    try { history.replaceState(history.state, "", location.pathname + "?" + q.toString().replace(/%2C/g, ",") + location.hash); } catch (e) { /* fine */ }
+  }
   const names = [d.owner.name, ...d.members.map(m => m.name)].map(N);
   document.title = d.solo ? `${N(d.owner.name)} 的練功紀錄` : `${names.join("、")} 的組隊紀錄`;
   const where = [...d.instances, ...d.zones.filter(z => !d.instances.includes(z))].slice(0, 3).join("、") || "冒險";

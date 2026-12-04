@@ -1168,6 +1168,25 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
                 "ongoing": s["ongoing"] and b >= E, "members": members, "whole": s, "parts_info": info,
                 "part": ",".join(f"{x}-{y}" for x, y in merged), "windows": merged}
 
+    def told_by(conn, token: str) -> Dict[str, Any]:
+        """The session behind a link as its narration, music and film are kept: the plain token is the whole
+        session, "~<part>" (as above; "~auto" the part a page opens on) that part, kept apart from the whole
+        and from other parts under a group id of its own, "<group id>~<part>". `token` is the link's token,
+        `whole_group_id` the session's own group id."""
+        base = token.partition("~")[0]
+        s = shared(conn, token)
+        if not s.get("part"):
+            return {**s, "token": base, "whole_group_id": s["group_id"]}
+        return {**s, "group_id": f"{s['group_id']}~{s['part']}", "token": f"{base}~{s['part']}", "whole_group_id": s["group_id"]}
+
+    def told_detail(conn, s: Dict[str, Any]) -> Dict[str, Any]:
+        """detail() of what told_by() gave, on a connection of its own: several parts leave out what lies between."""
+        for name in ("combat_hits", "events", "screenshots"):
+            conn.execute(f"DROP VIEW IF EXISTS temp.{name}")
+        if len(s.get("windows") or []) > 1:
+            narrow(conn, s["windows"])
+        return detail(conn, s)
+
     @app.get("/api/v1/shared/party/{token}")
     def shared_party(token: str):
         """One group session, readable by anyone who has its link; with "~<part>" after the token,
@@ -1442,7 +1461,7 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
 
     if can_write is not None and claim is not None:               # 旁白: the session told in lines, over its replay
         from . import narration
-        narration.register(app, db, by_token, detail, can_write, claim, world)
+        narration.register(app, db, told_by, told_detail, can_write, claim, world)
 
     # The 3D replay on the party page: its own script and three.js, served from here rather than a
     # CDN so the page keeps working without other sites. Loaded only when the replay is opened.
@@ -1463,4 +1482,5 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
         return FileResponse(os.path.join(os.path.dirname(__file__), "party.html"), media_type="text/html",
                             headers={"Cache-Control": "no-cache", "X-Robots-Tag": "noindex"})
 
-    return {"sessions": sessions, "brief": brief, "by_token": by_token, "detail": detail}      # for the narration back office
+    # for the narration back office: a session or a part of it, by its link's token (see told_by)
+    return {"sessions": sessions, "brief": brief, "by_token": told_by, "detail": told_detail, "parts": parts_of}
