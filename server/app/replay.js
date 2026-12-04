@@ -453,6 +453,20 @@ function model(d, ctx, hitsJson) {
   const target = clamp(real / 60000 * 4, 60, 280);
   const fights = monsters.filter(m => !m.boss).map(m => [m.spawn, m.end]);
   const bosses = monsters.filter(m => m.boss).map(m => [m.enc ? m.enc.start : m.spawn, m.end]);
+  // after a wipe (two or more of the party down within a minute) the dead lie, release and run back (what is left of
+  // the fight goes on round them): not hurried by. The falling itself, from a little before the first to just after the
+  // last, is played at FALL (so a boss's end and the first death are not a second apart, and a line can be said at
+  // each), the lying, releasing and running back in AFTER seconds of film at least, to say how it came about
+  const AFTER = 30, FALL = 0.4, downs = events.filter(e => e.kind === "death").sort((a, b) => a.t - b.t), wipes = [];
+  for (let i = 0; i < downs.length;) {
+    let j = i + 1; while (j < downs.length && downs[j].t - downs[j - 1].t <= 60000) j++;
+    const g = downs.slice(i, j); i = j;
+    if (new Set(g.map(e => e.who)).size < 2) continue;
+    const a = g[0].t, last = g[g.length - 1].t;
+    const back = Math.max(last + 30000, ...fates.filter(f => g.some(e => e.who === f.who && e.t === f.t)).map(f => f.ghost ? f.ghost[1] : f.up));
+    const b = Math.min(back, last + 5 * 60000);
+    wipes.push([a - 12000, last + 3000, FALL], [last + 3000, b, AFTER / Math.max(1, (b - last - 3000) / 1000)]);   // replay s per real s
+  }
   for (const s of scenes) {
     s.quiet = !monsters.some(m => m.end > s.t0 && m.spawn < s.t1);  // nothing fought here: only passed through
     s.base = (s.theme === "flight" ? clamp((s.t1 - s.t0) / 60000 * 2.5, 6, 9) : Math.max(s.quiet ? 5 : 10, target * (s.t1 - s.t0) / real * (s.quiet ? 0.6 : 1))) / ((s.t1 - s.t0) / 1000);     // replay s per real s
@@ -461,11 +475,13 @@ function model(d, ctx, hitsJson) {
     const mark = ([a, b], c) => { for (let i = Math.max(0, Math.floor((a - s.t0) / s.step)); i < Math.min(s.n, Math.ceil((b - s.t0) / s.step)); i++) s.cat[i] = Math.max(s.cat[i], c); };
     for (const w of fights) mark(w, 1);
     for (const w of bosses) mark(w, 2);
+    s.wipe = new Float32Array(s.n);
+    for (const [a, b, r] of wipes) for (let i = Math.max(0, Math.floor((a - s.t0) / s.step)); i < Math.min(s.n, Math.ceil((b - s.t0) / s.step)); i++) s.wipe[i] = r;
   }
   let fightRate = 1 / 6;                                           // six real seconds a replay second
   const bossRate = ([a, b]) => clamp(15 / ((b - a) / 1000), 1 / 4, 1);
   const tally = () => { let walk = 0, fightReal = 0, boss = 0;
-    for (const s of scenes) for (let i = 0; i < s.n; i++) { const sec = s.step / 1000; if (s.cat[i] === 0) walk += sec * s.base; else if (s.cat[i] === 1) fightReal += sec; }
+    for (const s of scenes) for (let i = 0; i < s.n; i++) { const sec = s.step / 1000; if (s.cat[i] !== 2 && s.wipe[i] > s.base) walk += sec * s.wipe[i]; else if (s.cat[i] === 0) walk += sec * s.base; else if (s.cat[i] === 1) fightReal += sec; }
     for (const w of bosses) boss += (w[1] - w[0]) / 1000 * bossRate(w);
     return { walk, fightReal, boss }; };
   const tl = tally();
@@ -476,7 +492,7 @@ function model(d, ctx, hitsJson) {
     for (let i = 0; i < s.n; i++) {
       const t = s.t0 + (i + 0.5) * s.step;
       const bw = s.cat[i] === 2 ? bosses.find(w => t >= w[0] && t <= w[1]) : null;
-      s.rate[i] = s.cat[i] === 2 && bw ? bossRate(bw) : s.cat[i] === 1 ? Math.max(s.base, fightRate) : s.base;
+      s.rate[i] = s.cat[i] === 2 && bw ? bossRate(bw) : Math.max(s.cat[i] === 1 ? Math.max(s.base, fightRate) : s.base, s.wipe[i]);   // a wipe's aftermath: its room, fought in or not
       s.cum[i + 1] = s.cum[i] + s.rate[i] * s.step / 1000;
     }
     const least = s.quiet ? 5 : 8;
