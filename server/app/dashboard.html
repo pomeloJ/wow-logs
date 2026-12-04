@@ -205,6 +205,8 @@ details.grow[open] > summary .wname { font-weight: 600; }
 .cbar.unk { background: repeating-linear-gradient(135deg, var(--line) 0 4px, transparent 4px 8px); }
 .btn.sm { padding: 2px 10px; font-size: 12px; border-radius: 99px; }
 .btn.sm[aria-expanded="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.rows li[hidden], .events li[hidden] { display: none; }
+.btn.sm.fold { display: block; margin: 8px auto 0; } .btn.sm.fold[aria-expanded="true"] { background: none; border-color: var(--line); color: var(--ink); }
 .mini { margin: 4px 0 10px; } .mini canvas { max-width: 540px; } .mini .chips { margin: 0 0 6px; }
 .mini .chip { cursor: pointer; color: var(--ink); font: inherit; font-size: 12px; }
 .mini .chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
@@ -521,6 +523,22 @@ const CLASS_COLOR = { WARRIOR: "#C69B6D", PALADIN: "#F48CBA", HUNTER: "#AAD372",
 const TABS = [["home", "總覽"], ["map", "地圖"], ["quests", "任務"], ["items", "物品"], ["char", "角色"], ["data", "資料"]];
 const TAB_KEY = "adventure-hub-tab";
 const CHAR_KEY = "adventure-hub-character";      // the character last looked at, per browser
+const FOLD_KEY = "adventure-hub-folds";          // which long lists were opened in full, per browser
+// A long list shown short: its first n rows and a button for the rest. Opening it in full (or
+// folding it again) is remembered in this browser, under the list's own key.
+function foldList(ul, key, n) {
+  const rows = [...ul.children];
+  if (rows.length <= n) return null;
+  const read = () => { try { return JSON.parse(localStorage.getItem(FOLD_KEY) || "{}") || {}; } catch (e) { return {}; } };
+  let open = read()[key] === true;
+  const b = el("button", { class: "btn sm fold", type: "button" });
+  const set = () => { rows.forEach((li, i) => { li.hidden = !open && i >= n; });
+    b.textContent = open ? "收合" : `顯示全部 ${rows.length} 筆`; b.setAttribute("aria-expanded", String(open)); };
+  b.addEventListener("click", () => { open = !open; set();
+    try { const s = read(); s[key] = open; localStorage.setItem(FOLD_KEY, JSON.stringify(s)); } catch (e) { /* this visit only */ } });
+  set();
+  return b;
+}
 
 let token = "";
 // Signed in with a Google account that is bound to a token: that is who is here, and requests
@@ -2561,7 +2579,7 @@ async function load(quiet) {
     filter.addEventListener("change", () => { state.filter = filter.value; load(); });
     if (!events.items.length) evList.append(el("li", null, el("span"), el("span", { class: "detail", text: "沒有符合的事件" })));
     const evCard = el("section", { class: "card c-half" },
-      el("div", { class: "maphead" }, el("h2", { text: "最近事件" }), filter), evList);
+      el("div", { class: "maphead" }, el("h2", { text: "最近事件" }), filter), evList, foldList(evList, "events", 10));
 
     const reps = list(d.reputations).slice().sort((a, b) => (b.standing || 0) - (a.standing || 0) || (b.value || 0) - (a.value || 0));
     const repCard = section("c-half", "聲望", "", reps.map(r =>
@@ -2658,6 +2676,11 @@ async function load(quiet) {
         el("span", { class: "obj", text: `${new Date(g.started_at).toLocaleString("zh-TW", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false })}`
           + `　${duration(g.duration).replace(/ \d+ 秒$/, "")}　擊殺 ${g.kills}　經驗 ${g.xp.toLocaleString()}` + (g.damage ? `　傷害 ${g.damage.toLocaleString()}` : "") })));
     }), waiting ? "載入中…" : "還沒有單人的戰鬥紀錄。要開著遊戲的戰鬥紀錄（/combatlog）練功，存檔並同步後這裡就會出現。");
+    // the long lists start short: a few of the latest, the rest on request
+    for (const [card, key] of [[groupCard, "groups"], [soloCard, "solos"]]) {
+      const ul = card.querySelector("ul.rows"), more = ul && foldList(ul, key, 5);
+      if (more) ul.after(more);
+    }
 
     // ---- quests by zone: what is done, what is left, and what is worth doing now
     let zonesCard = null, zoneCard = null;
