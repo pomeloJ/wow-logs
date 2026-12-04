@@ -372,7 +372,8 @@ export function sights(T, opts, biome) {
   const glass = new THREE.MeshStandardMaterial({ color: 0x2a2018, roughness: 0.4 });          // a window's dark
   const shade = new THREE.MeshStandardMaterial({ color: 0x2a2018, roughness: 1 }), char = new THREE.MeshStandardMaterial({ color: 0x3a2a1e, roughness: 1, flatShading: true });
   const bed = new THREE.MeshStandardMaterial({ color: 0x6a4a3a, roughness: 1, flatShading: true }), paint = new THREE.MeshStandardMaterial({ color: 0x2f6f74, roughness: 0.8, flatShading: true });
-  const warm = new THREE.MeshBasicMaterial({ color: 0xffd890 }), pale = new THREE.MeshBasicMaterial({ color: 0xa8dcff });                    // lit from within
+  const warm = new THREE.MeshBasicMaterial({ color: 0xffd890 }), pale = new THREE.MeshBasicMaterial({ color: 0xa8dcff }), rune = new THREE.MeshBasicMaterial({ color: 0x6ae0ff });
+  const soil = new THREE.MeshStandardMaterial({ color: 0x4a3a2a, roughness: 1, flatShading: true });                    // lit from within
   const own = g => rng((Math.round(g.position.x * 97) * 73856093 ^ Math.round(g.position.z * 89) * 19349663) >>> 0);   // a sight's own draws, so those after it stand where they stood
   // a gabled roof w long and d deep, rising h to the ridge, as two shapes: the slopes (a thin plate, a face above and below)
   // and the two triangles of wall under its ends (wall wide); both from the eaves up
@@ -450,12 +451,25 @@ export function sights(T, opts, biome) {
       mk(g, new THREE.CylinderGeometry(0.07, 0.07, 1.8, 6), wood, 0, 1.6, 0).rotation.z = Math.PI / 2; mk(g, new THREE.CylinderGeometry(0.16, 0.13, 0.26, 7), wood, 0.2, 1.05, 0);
     },
     moonwell(g) { mk(g, new THREE.TorusGeometry(1.8, 0.3, 6, 18), stone, 0, 0.2, 0).rotation.x = Math.PI / 2; const w = mk(g, new THREE.CircleGeometry(1.7, 20), new THREE.MeshBasicMaterial({ color: 0x9ad8ff, transparent: true, opacity: 0.85 }), 0, 0.3, 0); w.rotation.x = -Math.PI / 2; w.castShadow = false; flame(g, 0, 0.9, 0, 0x8ac8ff, 3, 18); },
-    bones(g) { for (let k = 0; k < 5; k++) mk(g, new THREE.TorusGeometry(1.5 - k * 0.12, 0.09, 5, 12, Math.PI), bone, 0, 0, -2 + k); mk(g, new THREE.SphereGeometry(0.55, 8, 6), bone, 0, 0.4, 3.3).scale.set(1, 0.8, 1.4); },
+    bones(g) {                                                      // the bones of something great, fallen: a spine sinking to the tail, ribs curving down (two broken), a horned skull, bones about
+      mk(g, part("ribcage"), bone, 0, 0, 0); mk(g, part("boneBits"), bone, 0, 0, 0); mk(g, part("skull"), bone, 0, 0.36, 3.3); mk(g, part("skullHollows"), shade, 0, 0.36, 3.3).castShadow = false;
+    },
     totem(g) {                                                      // a pole carved in three faces (painted brows, beaks and jaws, white eyes), a bird on top with its wings spread
       mk(g, part("totemPole"), wood, 0, 0, 0); mk(g, part("totemStones"), stone, 0, 0, 0); mk(g, part("totemPaint"), roof, 0, 0, 0); mk(g, part("totemEyes"), bone, 0, 0, 0); mk(g, part("totemWings"), paint, 0, 0, 0);
     },
-    tomb(g) { const n = 4 + Math.floor(r() * 4); for (let k = 0; k < n; k++) mk(g, new THREE.BoxGeometry(0.6, 0.9 + r() * 0.5, 0.16), stone, (k % 3 - 1) * 1.5 + (r() - 0.5) * 0.4, 0.4, Math.floor(k / 3) * 1.8 - 1).rotation.z = (r() - 0.5) * 0.3; },
-    obelisk(g) { mk(g, new THREE.CylinderGeometry(0.3, 0.7, 6, 4), stone, 0, 3, 0); mk(g, new THREE.ConeGeometry(0.42, 0.8, 4), stone, 0, 6.4, 0); flame(g, 0, 7, 0, 0x6ae0ff, 1.4, 0); },
+    tomb(g) {                                                       // headstones of three kinds (rounded, pointed, a cross), sunk a little and leaning, a mound of earth before each
+      const q = own(g), n = 4 + Math.floor(r() * 4), kinds = ["tombRound", "tombPoint", "tombCross"];
+      for (let k = 0; k < n; k++) {
+        const h = 0.9 + r() * 0.5, x = (k % 3 - 1) * 1.5 + (r() - 0.5) * 0.4, z = Math.floor(k / 3) * 1.8 - 1, kind = kinds[Math.floor(q() * 3)];
+        const t = mk(g, part(kind), stone, x, -0.05, z); t.scale.set(1, h * 0.85, 1); t.rotation.set((q() - 0.5) * 0.2, (q() - 0.5) * 0.3, (r() - 0.5) * 0.3);
+        if (kind !== "tombCross") { const m = mk(g, part("tombMark"), shade, x, -0.05, z); m.scale.copy(t.scale); m.rotation.copy(t.rotation); m.castShadow = false; }
+        mk(g, part("graveMound"), soil, x, 0, z + 0.75).rotation.y = (q() - 0.5) * 0.2;
+      }
+    },
+    obelisk(g) {                                                    // a shaft on two steps, a band below its point, a column of glowing marks on each face, a crystal floating above
+      mk(g, part("obelisk"), stone, 0, 0, 0); mk(g, part("obeliskRunes"), rune, 0, 0, 0).castShadow = false; mk(g, part("obeliskCrystal"), rune, 0, 0, 0).castShadow = false;
+      flame(g, 0, 7, 0, 0x6ae0ff, 1.4, 0);
+    },
     tower(g) {                                                      // a round stone tower on a plinth, slit windows, a corbelled rim and a tall roof
       mk(g, new THREE.CylinderGeometry(2.05, 2.25, 0.7, 8), stone, 0, 0.35, 0); mk(g, new THREE.CylinderGeometry(1.5, 1.75, 7, 8), stone, 0, 4.2, 0);
       mk(g, new THREE.CylinderGeometry(1.8, 1.55, 0.45, 8), stone, 0, 7.85, 0);
@@ -463,7 +477,9 @@ export function sights(T, opts, biome) {
       mk(g, new THREE.ConeGeometry(2.15, 3.2, 8), roof, 0, 9.65, 0); mk(g, new THREE.ConeGeometry(0.12, 0.8, 4), dark, 0, 11.6, 0);
       mk(g, new THREE.BoxGeometry(0.9, 1.6, 0.12), wood, 0, 1.5, 1.72);
     },
-    sign(g) { mk(g, new THREE.CylinderGeometry(0.06, 0.08, 2.2, 5), wood, 0, 1.1, 0); mk(g, new THREE.BoxGeometry(1.1, 0.3, 0.06), wood, 0.35, 1.9, 0).rotation.y = 0.2; mk(g, new THREE.BoxGeometry(0.9, 0.26, 0.06), wood, -0.3, 1.5, 0).rotation.y = -0.4; },
+    sign(g) {                                                       // a squared post, pointed, stones at its foot, boards cut to arrows pointing three ways with letters scored on them
+      mk(g, part("signPost"), wood, 0, 0, 0); mk(g, part("signLetters"), shade, 0, 0, 0).castShadow = false; mk(g, part("signStones"), stone, 0, 0, 0);
+    },
   };
   const every = 46 / (biome.dense || 1), n = clamp(Math.round(len / every), 3, 26);
   for (let k = 0; k < n; k++) {

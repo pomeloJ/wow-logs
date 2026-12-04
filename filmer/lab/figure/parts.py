@@ -299,10 +299,10 @@ PARTS["spiderLow"] = loft([(-0.57, 0.005, 0.005), (-0.3, 0.036, 0.036), (0, 0.03
 import random
 
 
-def lump(r, at=(0, 0, 0), sq=(1, 1, 1), seed=1, rough=0.14):
+def lump(r, at=(0, 0, 0), sq=(1, 1, 1), seed=1, rough=0.14, sub=1):
     """An icosahedron with its points pushed in and out a little: a clump of leaves, a stone."""
     rr = random.Random(seed)
-    pts, faces, _ = ico(1)
+    pts, faces, _ = ico(1, sub=sub)
     out = []
     for x, y, z in pts:
         k = r * (1 + (rr.random() - 0.5) * 2 * rough)
@@ -573,6 +573,105 @@ PARTS["totemStones"] = join(*[lump(0.22, (0.42 * math.cos(a), 0.03, 0.42 * math.
 PARTS["totemPaint"] = totem_paint()
 PARTS["totemEyes"] = totem_eyes()
 PARTS["totemWings"] = totem_wings()
+
+
+def moved(shape, by=(0, 0, 0), ry=0.0, mirror=False):
+    """A shape turned about y (ry), mirrored across x if asked (its faces turned about to stay outward), and moved."""
+    c, s_ = math.cos(ry), math.sin(ry)
+    pts = []
+    for x, y, z in shape[0]:
+        x = -x if mirror else x
+        pts.append((x * c + z * s_ + by[0], y + by[1], -x * s_ + z * c + by[2]))
+    return pts, [tuple(reversed(f)) for f in shape[1]] if mirror else shape[1], shape[2]
+
+
+# headstones a metre high (scenery.js sizes each), on a plinth, their faces to +z; a mound of earth before each
+_PLINTH = slab([(-0.36, -0.12), (0.36, -0.12), (0.36, 0.1), (-0.36, 0.1)], 0.28)
+PARTS["tombRound"] = join(slab([(-0.3, 0.0), (0.3, 0.0)] + [(0.3 * math.cos(math.pi * k / 8), 0.72 + 0.26 * math.sin(math.pi * k / 8)) for k in range(9)], 0.14), _PLINTH)
+PARTS["tombPoint"] = join(slab([(-0.28, 0), (0.28, 0), (0.28, 0.7), (0.17, 0.86), (0, 0.98), (-0.17, 0.86), (-0.28, 0.7)], 0.14), _PLINTH)
+PARTS["tombCross"] = join(slab([(-0.08, 0), (0.08, 0), (0.08, 0.6), (0.3, 0.6), (0.3, 0.76), (0.08, 0.76), (0.08, 1.0), (-0.08, 1.0), (-0.08, 0.76), (-0.3, 0.76), (-0.3, 0.6), (-0.08, 0.6)], 0.12),
+                          slab([(-0.22, -0.12), (0.22, -0.12), (0.18, 0.12), (-0.18, 0.12)], 0.26))
+PARTS["tombMark"] = join(slab([(-0.05, 0.56), (0.05, 0.56), (0.05, 0.64), (0.12, 0.64), (0.12, 0.7), (0.05, 0.7), (0.05, 0.8), (-0.05, 0.8), (-0.05, 0.7), (-0.12, 0.7), (-0.12, 0.64), (-0.05, 0.64)], 0.01, 0.072),
+                         slab([(-0.18, 0.4), (0.18, 0.4), (0.18, 0.43), (-0.18, 0.43)], 0.01, 0.072), slab([(-0.13, 0.32), (0.13, 0.32), (0.13, 0.35), (-0.13, 0.35)], 0.01, 0.072))
+PARTS["graveMound"] = lump(0.5, (0, -0.04, 0), (0.6, 0.24, 1.1), 91, 0.06, sub=2)
+
+
+# an obelisk on two steps, a band below its point, a column of glowing marks on each face, a crystal above it
+def obelisk():
+    steps = join(slab([(-0.95, 0), (0.95, 0), (0.95, 0.32), (-0.95, 0.32)], 1.9), slab([(-0.7, 0.32), (0.7, 0.32), (0.7, 0.6), (-0.7, 0.6)], 1.4))
+    shaft = loft([(0.6, 0.66, 0.66), (5.85, 0.4, 0.4), (5.85, 0.47, 0.47), (5.98, 0.47, 0.47), (5.98, 0.4, 0.4), (6.65, 0.005, 0.005)], n=4, bevel=0)
+    return join(steps, shaft)
+
+
+def obelisk_runes():
+    marks = []
+    for side in range(4):
+        for k, y in enumerate((1.2, 1.75, 2.3, 2.85, 3.4, 3.95, 4.5, 5.05)):
+            half = (0.66 + (0.4 - 0.66) * (y - 0.6) / 5.25) * math.cos(math.pi / 4) + 0.012
+            shape = [(-0.12, y), (0.12, y), (0.12, y + 0.05), (-0.12, y + 0.05)] if k % 3 == 0 else \
+                    [(-0.1, y + 0.12), (0, y), (0.1, y + 0.12), (0.06, y + 0.14), (0, y + 0.07), (-0.06, y + 0.14)] if k % 3 == 1 else \
+                    [(0, y - 0.02), (0.08, y + 0.08), (0, y + 0.18), (-0.08, y + 0.08)]
+            marks.append(moved(slab(shape, 0.02, half), ry=side * math.pi / 2))
+    return join(*marks)
+
+
+PARTS["obelisk"] = obelisk()
+PARTS["obeliskRunes"] = obelisk_runes()
+PARTS["obeliskCrystal"] = ico(0.2, y=7.0, sy=1.7, sub=1)
+
+
+# the bones of something great, fallen: a spine sinking to the tail, ribs curving down (two broken), a horned skull before it, bones about
+def ribcage():
+    shapes = []
+    for k in range(13):                                         # the spine, from the neck (z 2.6) back to the tail (z -3.8)
+        z = 2.6 - k * 0.5
+        y = 1.45 - max(0, (k - 9)) * 0.35 - max(0, 2 - k) * 0.12
+        r = 0.17 if k < 10 else 0.17 - (k - 9) * 0.03
+        shapes.append(lump(r, (0, y, z), (1.1, 0.8, 0.75), 100 + k, 0.15))
+        if k < 10:
+            shapes.append(bough((0, y + 0.1, z), (0, y + 0.42, z - 0.12), 0.05, 0.02, 4))
+    for i, (z, sz) in enumerate(((2.0, 0.78), (1.35, 0.92), (0.7, 1.0), (0.05, 1.0), (-0.6, 0.92), (-1.25, 0.8), (-1.85, 0.66))):
+        for side in (1, -1):
+            path = [(0.08, 1.45), (0.55 * sz, 1.55), (1.05 * sz, 1.32), (1.38 * sz, 0.88), (1.5 * sz, 0.38), (1.42 * sz, 0.0)]
+            if (i, side) in ((1, -1), (4, 1)):
+                path = path[:3]                                 # broken off
+            rib = sweep(path, [0.075, 0.07, 0.065, 0.06, 0.05, 0.04][:len(path)], 5)
+            shapes.append(moved(rib, (0, 0, z), mirror=side < 0))
+    return join(*shapes)
+
+
+def skull():
+    head = lying(loft([(-0.5, 0.4, 0.34), (-0.25, 0.5, 0.42, 0.04), (0.15, 0.4, 0.34, 0.02), (0.55, 0.24, 0.2, -0.04), (0.85, 0.16, 0.13, -0.08), (0.92, 0.1, 0.08, -0.08)], n=8, bevel=0))
+    jaw = lying(loft([(-0.35, 0.3, 0.06, -0.22), (0.2, 0.26, 0.06, -0.26), (0.8, 0.13, 0.05, -0.3)], n=6, bevel=0))
+    horns = [moved(sweep([(0.32, 0.18), (0.75, 0.32), (1.1, 0.62), (1.18, 1.0), (1.05, 1.3)], [0.13, 0.11, 0.085, 0.06, 0.02], 6), (0, 0, -0.25), mirror=m) for m in (False, True)]
+    teeth = [plate((x - 0.03, -0.12, 0.62 - abs(x) * 0.5), (x + 0.03, -0.12, 0.62 - abs(x) * 0.5), (x, -0.24, 0.6 - abs(x) * 0.5), 0.03) for x in (-0.12, 0.12)]
+    return join(head, jaw, *horns, *teeth)
+
+
+PARTS["ribcage"] = ribcage()
+PARTS["skull"] = skull()
+_EYE = ico(0.09, y=0.17, z=0.18, sx=1.3, sz=0.5)
+PARTS["skullHollows"] = join(moved(_EYE, (0.2, 0, 0)), moved(_EYE, (-0.2, 0, 0)), ico(0.05, y=0.03, z=0.86, sx=1.6, sz=0.5))   # the eyes, the nose
+PARTS["boneBits"] = join(*[moved(join(bough((-0.45 * L, 0.07, 0), (0.45 * L, 0.07, 0), 0.05, 0.045, 5), lump(0.09, (-0.45 * L, 0.08, 0), (1, 0.8, 1.3), 110 + k), lump(0.09, (0.45 * L, 0.08, 0), (1, 0.8, 1.3), 120 + k)),
+                                 (x, 0, z), ry=a) for k, (L, x, z, a) in enumerate(((1.6, 2.2, 1.6, 0.4), (1.1, -2.3, -0.4, 1.9), (0.8, 1.9, -2.2, 2.6)))])
+
+
+# a signpost: a squared post with a pointed top, stones at its foot, boards cut to arrows pointing three ways, letters scored on them
+def sign_board(y, length, ry, flip):
+    d = -1 if flip else 1
+    out = [(d * x, yy) for x, yy in [(-0.12, -0.12), (length, -0.12), (length + 0.16, 0), (length, 0.12), (-0.12, 0.12)]]
+    if flip:
+        out.reverse()
+    board = moved(slab([(x, yy + y) for x, yy in out], 0.05, 0.085), ry=ry)
+    lines = [moved(slab([(d * x0, y + yy), (d * x1, y + yy), (d * x1, y + yy + 0.025), (d * x0, y + yy + 0.025)][::(-1 if flip else 1)], 0.008, 0.112), ry=ry)
+             for x0, x1, yy in ((0.0, length * 0.75, 0.03), (0.0, length * 0.5, -0.05))]
+    return board, join(*lines)
+
+
+_BOARDS = [sign_board(1.95, 0.8, 0.0, False), sign_board(1.6, 0.7, 0.5, True), sign_board(1.25, 0.55, -0.35, False)]
+PARTS["signPost"] = join(loft([(0, 0.085, 0.085), (2.25, 0.07, 0.07), (2.4, 0.005, 0.005)], n=4, bevel=0), *[b for b, _ in _BOARDS])
+PARTS["signLetters"] = join(*[l for _, l in _BOARDS])
+PARTS["signStones"] = join(*[lump(0.16, (0.2 * math.cos(a), 0.03, 0.2 * math.sin(a)), (1, 0.6, 1), 130 + k, 0.2) for k, a in enumerate((0.3, 2.2, 4.1))])
 
 
 def to_blender(p):

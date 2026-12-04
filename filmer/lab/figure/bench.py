@@ -17,7 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(HERE)))
 from adventurefilm import core  # noqa: E402
 
 BEFORE = "ecc5287"                                             # figures.js as it was before it wore parts
-BEFORE_SCENE = "af25058"                                       # scenery.js as it was before its camps, stones, lamps and totems were made in Blender
+BEFORE_SCENE = "5be7491"                                       # scenery.js as it was before its tombs, obelisks, bones and signs were made in Blender
 APP = os.path.join(HERE, "..", "..", "..", "server", "app")
 PAGE = """<!doctype html><meta charset="utf-8"><style>html,body{margin:0;background:#11151c}canvas{display:block}</style><canvas id="c"></canvas>
 <script type="module">
@@ -77,7 +77,7 @@ renderer.render(scene, camera); document.title = "done";
 
 # what is photographed: a view of bench's own, or one of them seen from closer (x, y, z, looking at x, y, z, field of view)
 ONLY = os.environ.get("BENCH_ONLY")                             # e.g. BENCH_ONLY=scene: only the views whose name starts so
-VIEWS = [("row", None), ("near", None), ("far", None), ("beasts", None), ("foes", None), ("scene", None), ("scene-near", "-4,3.2,6,-4,2.4,-6,50"), ("scene-town", "town=1&cam=0,14,32,0,1,0,55"), ("scene-house", "town=1&cam=-3,4.5,-1,-6,2,6,60"), ("scene-props", "town=camp,stones,lamp,totem,lantern,camp&cam=0,11,26,0,1,0,50"), ("scene-camp", "town=camp,camp,camp&look=0&dist=3.5,3.6,6.5,0.6"), ("scene-totem", "town=totem,totem,totem&look=0&dist=1.5,2.4,5,1.9"), ("scene-lamp", "town=lamp,lamp,lamp&look=0&dist=1.5,2,3.4,2.2"), ("scene-lantern", "town=lantern,lantern,lantern&look=0&dist=2.2,2,3.6,1.7"), ("zoo", None), ("zoo-bird", "-1.4,6,1.5,-1.4,1.3,-2.5,40"),
+VIEWS = [("row", None), ("near", None), ("far", None), ("beasts", None), ("foes", None), ("scene", None), ("scene-near", "-4,3.2,6,-4,2.4,-6,50"), ("scene-town", "town=1&cam=0,14,32,0,1,0,55"), ("scene-house", "town=1&cam=-3,4.5,-1,-6,2,6,60"), ("scene-props", "town=camp,stones,lamp,totem,lantern,camp&cam=0,11,26,0,1,0,50"), ("scene-camp", "town=camp,camp,camp&look=0&dist=3.5,3.6,6.5,0.6"), ("scene-totem", "town=totem,totem,totem&look=0&dist=1.5,2.4,5,1.9"), ("scene-lamp", "town=lamp,lamp,lamp&look=0&dist=1.5,2,3.4,2.2"), ("scene-tomb", "town=tomb,tomb,tomb&look=0&dist=2.5,3,6,0.6"), ("scene-obelisk", "town=obelisk,obelisk,obelisk&look=0&dist=3,3.5,9,3.2"), ("scene-bones", "town=bones,bones,bones&look=0&dist=5,4.5,7,0.6"), ("scene-sign", "town=sign,sign,sign&look=0&dist=1,1.8,3.6,1.6"), ("scene-rest", "town=tomb,obelisk,bones,sign,tomb,bones&cam=0,11,26,0,1,0,50"), ("scene-lantern", "town=lantern,lantern,lantern&look=0&dist=2.2,2,3.6,1.7"), ("zoo", None), ("zoo-bird", "-1.4,6,1.5,-1.4,1.3,-2.5,40"),
          ("beasts-wolf", "-3.2,1.5,4.2,-4.6,0.55,0,32"), ("beasts-bear", "0.6,1.8,4.8,-0.95,0.7,0,32"), ("beasts-seal", "4.2,1.2,3.8,2.85,0.35,0,32"),
          ("foes-murloc", "-2.0,1.9,2.6,-3,1.7,0,30"), ("foes-owl", "5.5,2.2,3.0,4.5,1.8,0,30"),
          ("near-faces", "who=MAGE,DRUID,HUNTER,PRIEST&cam=0.2,1.95,3.2,0,1.82,0,30")]
