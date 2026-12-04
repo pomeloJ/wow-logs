@@ -478,7 +478,8 @@ def brief(post: Dict[str, Any], who: Dict[str, Any], tone: str = "funny", tz: fl
     if f.get("quiet"):
         lines.append("這一段沒什麼大事，只是上線小玩一下：就寫這種平淡的小事（晃了哪裡、做了什麼小事），不要硬講成大事件。")
     if f.get("also"):
-        lines.append("這一段另有一則貼文專門講：" + "、".join(f["also"]) + "。這裡一句帶過就好。")
+        lines.append("這一段另有一則貼文專門講：" + "、".join(f["also"]) + "，跟這則同時發出。這裡一句帶過結果就好"
+                     "（例如「挖掘場第二趟才打過」），不要寫「晚點、之後、另開一篇、下篇再說」這類預告。")
     if f["zones"]:
         lines.append("待過的地方（照順序）：" + " → ".join(f["zones"][:6]))
     if f["weather"]:
