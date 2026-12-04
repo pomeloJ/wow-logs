@@ -70,7 +70,8 @@ FIELDS = {
 }
 # the kinds of event that belong to a part other than "activity"
 EVENTS = {
-    "location": {"LOCATION_SAMPLE", "ZONE_CHANGED", "FLIGHT_STARTED", "FLIGHT_ENDED", "PARTY_POSITIONS", "WEATHER_CHANGED"},
+    "location": {"LOCATION_SAMPLE", "ZONE_CHANGED", "FLIGHT_STARTED", "FLIGHT_ENDED", "PARTY_POSITIONS", "WEATHER_CHANGED",
+                 "TERRAIN"},
     "items": {"ITEM_LOOTED", "MONEY_CHANGED", "PARTY_LOOT", "LOOT_ROLL"},
     "trades": {"TRADE_COMPLETED"},
     "quests": {"QUEST_ACCEPTED", "QUEST_COMPLETED", "QUEST_REMOVED", "QUEST_PROGRESS"},

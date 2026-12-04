@@ -4,7 +4,7 @@ local ADDON_NAME, ns = ...
 ADDON_NAME = ADDON_NAME or "AdventureCollector"
 ns = ns or {}
 
-local VERSION = "0.4.3"
+local VERSION = "0.4.4"
 local DEFAULTS = {
     enabled = true,
     locationEnabled = true,
@@ -639,12 +639,174 @@ local function samplePosition(force)
     end
 end
 
+-- ------------------------------------------------------------ the ground
+-- What the ground is like, for routes: what only being there tells (the game gives no heights
+-- and no walls to an addon). One kind of event, TERRAIN, its `kind` saying what was found:
+--   fall       fell for a while, not a hop: where it began (x, y) and ended (to_x, to_y), for how
+--              long (seconds), about how far down (drop_yards, reckoned as a step off an edge, so a
+--              jump or a slow fall makes it less), health lost (hurt) and landing in water (water).
+--              A cliff edge, and how high it is.
+--   blocked    running and not getting anywhere for two seconds: a wall, a fence, a slope too steep.
+--              facing (radians, 0 north, turning left) is the way that was blocked. Once a spot.
+--   breath     went under water (the breath bar): the water is deep here. surfaced: came up again,
+--              after seconds.
+--   fatigue    swam out too far (the fatigue bar): the open sea begins here. fatigue_end: back.
+--   subzone    came into a named place, or out of one (from, to): edges of villages, camps, caves.
+--   indoors, outdoors   went under a roof or out again: doors of caves and buildings.
+-- Not while flying or on a flight path, and only where the client gives a position.
+local FAST = 0.25                       -- seconds between looks at the ground
+local GRAVITY, TERMINAL = 19.29, 60.15  -- the game's fall: yards/s² and yards/s at most
+local FALL_SHORTEST = 1.25              -- a jump on flat ground is in the air about 0.8 s
+local STILL, BLOCKED_AFTER = 0.05, 2    -- map points moved at most, seconds running
+local ground = { blocked = {}, told = {} }
+local fastTicker
+
+local function clock()
+    local t = plain(safe(GetTime))
+    if type(t) == "number" then return t end
+    ground.fake = (ground.fake or 0) + FAST       -- no clock: count the looks
+    return ground.fake
+end
+
+local function dropYards(s)
+    local full = TERMINAL / GRAVITY
+    if s <= full then return 0.5 * GRAVITY * s * s end
+    return 0.5 * GRAVITY * full * full + TERMINAL * (s - full)
+end
+
+local function round(v, n)
+    local m = 10 ^ (n or 0)
+    return math.floor(v * m + 0.5) / m
+end
+
+local function terrainNote(kind, payload)
+    payload = payload or {}
+    if payload.map_id == nil then
+        local mapID, x, y = getPosition()
+        if not mapID or not x then return nil end
+        payload.map_id, payload.x, payload.y = mapID, x, y
+    end
+    payload.kind, payload.zone_name = kind, zoneName()
+    if plain(safe(IsSwimming)) then payload.swimming = true end
+    return addEvent("TERRAIN", payload)
+end
+
+-- Some notes come in bursts (diving again and again): not the same kind twice within this long.
+local function quiet(kind, seconds)
+    local t = now()
+    if ground.told[kind] and t - ground.told[kind] < seconds then return false end
+    ground.told[kind] = t
+    return true
+end
+
+local function checkSubzone()
+    if not charId then return end
+    local sub = plain(safe(GetSubZoneText))
+    if type(sub) ~= "string" then return end
+    local before = ground.subzone
+    ground.subzone = sub
+    if before == nil or before == sub or not db.settings.locationEnabled then return end   -- the first look tells nothing
+    terrainNote("subzone", { from = before ~= "" and before or nil, to = sub ~= "" and sub or nil })
+end
+
+local function groundTick()
+    if not db or not charId or not db.settings.locationEnabled then return end
+    local mapID, x, y = getPosition()
+    if not mapID or not x or plain(safe(UnitOnTaxi, "player")) or plain(safe(IsFlying))
+        or plain(safe(UnitIsDeadOrGhost, "player")) then
+        ground.falling, ground.still = nil, nil
+        return
+    end
+    local t = clock()
+    -- falls
+    local falling = plain(safe(IsFalling)) and true or false
+    if falling and not ground.falling then
+        ground.falling = { t = t, map = mapID, x = x, y = y, hp = plain(safe(UnitHealth, "player")) }
+    elseif not falling and ground.falling then
+        local f = ground.falling
+        ground.falling = nil
+        local s = t - f.t
+        if s >= FALL_SHORTEST and s <= 20 and f.map == mapID then
+            local hp = plain(safe(UnitHealth, "player"))
+            terrainNote("fall", { map_id = mapID, x = f.x, y = f.y, to_x = x, to_y = y, seconds = round(s, 2),
+                drop_yards = round(dropYards(s)),
+                hurt = type(hp) == "number" and type(f.hp) == "number" and f.hp > hp and f.hp - hp or nil,
+                water = plain(safe(IsSwimming)) and true or nil })
+        end
+    end
+    -- running into something
+    local speed = plain(safe(GetUnitSpeed, "player"))
+    if type(speed) == "number" and speed > 0 and not falling and not plain(safe(UnitAffectingCombat, "player")) then
+        local st = ground.still
+        if not st or st.map ~= mapID or math.abs(x - st.x) > STILL or math.abs(y - st.y) > STILL then
+            ground.still = { map = mapID, x = x, y = y, t = t }
+        elseif t - st.t >= BLOCKED_AFTER and not st.done then
+            st.done = true
+            local seen = false
+            for _, b in ipairs(ground.blocked) do
+                if b.map == mapID and math.abs(b.x - x) < 0.5 and math.abs(b.y - y) < 0.5 and now() - b.t < 600 then
+                    seen = true
+                end
+            end
+            if not seen and quiet("blocked", 10) then
+                local facing = plain(safe(GetPlayerFacing))
+                terrainNote("blocked", { map_id = mapID, x = x, y = y,
+                    facing = type(facing) == "number" and round(facing, 2) or nil })
+                table.insert(ground.blocked, { map = mapID, x = x, y = y, t = now() })
+                if #ground.blocked > 50 then table.remove(ground.blocked, 1) end
+            end
+        end
+    else
+        ground.still = nil
+    end
+    -- under a roof or not: the same answer twice running, so a doorway does not flicker
+    if type(IsIndoors) == "function" then
+        local inside = plain(safe(IsIndoors)) and true or false
+        if ground.indoors == nil then
+            ground.indoors = inside
+        elseif inside ~= ground.indoors then
+            if ground.turning == inside then
+                ground.indoors, ground.turning = inside, nil
+                terrainNote(inside and "indoors" or "outdoors", { map_id = mapID, x = x, y = y })
+            else
+                ground.turning = inside
+            end
+        else
+            ground.turning = nil
+        end
+    end
+end
+
+-- The breath and fatigue bars (the game's "mirror timers").
+local function mirrorTimer(name, started)
+    if not charId or not db or not db.settings.locationEnabled then return end
+    name = plain(name)
+    if name == "BREATH" then
+        if started then
+            ground.under = now()
+            if quiet("breath", 30) then terrainNote("breath") end
+        elseif ground.under then
+            local s = now() - ground.under
+            ground.under = nil
+            if quiet("surfaced", 30) then terrainNote("surfaced", { seconds = s }) end
+        end
+    elseif name == "EXHAUSTION" then
+        if started then
+            if quiet("fatigue", 30) then terrainNote("fatigue") end
+        elseif quiet("fatigue_end", 30) then
+            terrainNote("fatigue_end")
+        end
+    end
+end
+
 local function startTicker()
     if ticker or type(C_Timer) ~= "table" or type(C_Timer.NewTicker) ~= "function" then return end
     ticker = C_Timer.NewTicker(db.settings.locationInterval, function()
         samplePosition(false)
         if ns.onTick then ns.onTick() end
     end)
+    fastTicker = fastTicker or C_Timer.NewTicker(FAST, function() pcall(groundTick) end)
+    checkSubzone()
 end
 
 -- ------------------------------------------------------------ events
@@ -702,8 +864,15 @@ function handlers.ZONE_CHANGED_NEW_AREA()
     if ns.checkInstance then ns.checkInstance() end
     takeSnapshot()
     samplePosition(true)
+    checkSubzone()
     if ns.checkWeather then ns.checkWeather() end
 end
+
+-- Within a zone: into or out of a named place (ZONE_CHANGED), or a part of one under a roof.
+function handlers.ZONE_CHANGED() checkSubzone() end
+function handlers.ZONE_CHANGED_INDOORS() checkSubzone() end
+function handlers.MIRROR_TIMER_START(name) mirrorTimer(name, true) end
+function handlers.MIRROR_TIMER_STOP(name) mirrorTimer(name, false) end
 
 function handlers.PLAYER_LEVEL_UP(level)
     if not charId then return end

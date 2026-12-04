@@ -73,7 +73,7 @@ C_Map = {
         return { x = MOCK.x, y = MOCK.y, GetXY = function(s) return s.x, s.y end }
     end,
 }
-C_Timer = { NewTicker = function(_, f) MOCK.tick = f return {} end,
+C_Timer = { NewTicker = function(s, f) if s < 1 then MOCK.fast = f else MOCK.tick = f end return {} end,
             After = function(_, f) f() end }
 C_Reputation = {
     GetNumFactions = function() return 3 end,

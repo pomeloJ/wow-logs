@@ -505,7 +505,7 @@ const EVENT = { LOCATION_SAMPLE: "位置", ZONE_CHANGED: "換區", WEATHER_CHANG
   ITEM_LOOTED: "拾取", MOB_KILLED: "擊殺", MAP_SCREENSHOT: "地圖截圖", MONEY_CHANGED: "金錢", XP_GAINED: "經驗",
   SKILL_UP: "技能提升", GROUP_JOINED: "組隊", GROUP_LEFT: "隊伍解散", GROUP_MEMBER_JOINED: "隊友加入", GROUP_MEMBER_LEFT: "隊友離隊",
   PARTY_LOOT: "隊友拾取", PARTY_MEMBER_DIED: "隊友死亡", GROUP_MEMBER_LEVEL_UP: "隊友升級", PARTY_POSITIONS: "隊友位置", GROUP_METER: "傷害統計", GROUP_ENCOUNTER: "首領戰統計", THREAT: "仇恨", TRADE_COMPLETED: "交易", COMBAT: "戰鬥", INSTANCE_ENTERED: "進副本", INSTANCE_LEFT: "離開副本", ENCOUNTER_END: "首領戰",
-  NPC_INTERACTION: "互動", ACHIEVEMENT_EARNED: "成就", FLIGHT_STARTED: "起飛", FLIGHT_ENDED: "降落", CHAT_MESSAGE: "聊天" };
+  NPC_INTERACTION: "互動", ACHIEVEMENT_EARNED: "成就", FLIGHT_STARTED: "起飛", FLIGHT_ENDED: "降落", CHAT_MESSAGE: "聊天", TERRAIN: "地形" };
 const NPC_KIND = { merchant: "商人", trainer: "訓練師", mailbox: "信箱", bank: "銀行", auction: "拍賣場", flightmaster: "飛行管理員" };
 const CHANNEL = { say: "說", yell: "喊", party: "隊伍", raid: "團隊", guild: "公會", whisper: "密語", general: "綜合", trade: "交易", other_channels: "頻道" };
 const STANDING = { 1: "仇恨", 2: "敵對", 3: "冷淡", 4: "中立", 5: "友善", 6: "尊敬", 7: "崇敬", 8: "崇拜" };
@@ -1819,7 +1819,7 @@ function computeView(pts, mode) {
 function mapMarkers(id) {
   const key = state.charId + ":" + id;
   if (!R.markers.has(key)) {
-    R.markers.set(key, (has("activity") ? get(`/events?character_id=${encodeURIComponent(state.charId)}&map_id=${id}&exclude_type=LOCATION_SAMPLE,PARTY_POSITIONS,GROUP_METER,GROUP_ENCOUNTER,THREAT,PARTY_LOOT&limit=1000`)
+    R.markers.set(key, (has("activity") ? get(`/events?character_id=${encodeURIComponent(state.charId)}&map_id=${id}&exclude_type=LOCATION_SAMPLE,PARTY_POSITIONS,GROUP_METER,GROUP_ENCOUNTER,THREAT,PARTY_LOOT,TERRAIN&limit=1000`)
       : Promise.resolve({ items: [] }))
       .then(r => r.items.map(e => ({ t: new Date(e.timestamp).getTime(), x: e.payload.x, y: e.payload.y, type: e.event_type }))
         .filter(m => typeof m.x === "number" && typeof m.y === "number"
@@ -2316,7 +2316,7 @@ async function load(quiet) {
     const kept = state.late && state.late.cid === state.charId && state.late.who === asWho.Authorization ? state.late : null;
     const [snap, first, events, act, ws, shots, [nm, near], trades] = await Promise.all([
       snapshot, kept ? null : optional(firstPage, { items: [] }),
-      want("activity", () => get(`/events?character_id=${cid}&limit=100` + (state.filter === "activity" ? "&exclude_type=LOCATION_SAMPLE,PARTY_POSITIONS,GROUP_METER,GROUP_ENCOUNTER,THREAT"
+      want("activity", () => get(`/events?character_id=${cid}&limit=100` + (state.filter === "activity" ? "&exclude_type=LOCATION_SAMPLE,PARTY_POSITIONS,GROUP_METER,GROUP_ENCOUNTER,THREAT,TERRAIN"
         : state.filter === "all" ? "" : "&event_type=" + encodeURIComponent(state.filter))), { items: [], next_cursor: null }),
       want("activity", () => get(`/stats/activity?character_id=${cid}` + (since ? "&start_time=" + encodeURIComponent(since.toISOString()) : "")), NO_ACTIVITY),
       world,
