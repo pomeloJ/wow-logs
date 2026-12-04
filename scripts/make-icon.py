@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Make the icons from scripts/icon-source.jpg: the orange cat, painted as a rounded square.
+"""Make the icons from scripts/icon-source.png: the orange cat, painted as a rounded square.
 
-The picture is a JPEG with white corners, so it is cut out with a rounded mask (transparent
+The picture has white corners, so it is cut out with a rounded mask (transparent
 corners). Below 48 px the whole cat turns into an orange blur, so the small sizes show only its
 face (eyes, nose, mouth), which still reads at 16 px.
 
@@ -18,12 +18,12 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parent.parent
-SOURCE = Path(__file__).resolve().parent / "icon-source.jpg"
+SOURCE = Path(__file__).resolve().parent / "icon-source.png"
 APP = ROOT / "agent" / "adventuresync" / "assets"
 WEB = ROOT / "server" / "app" / "icons"
 N = 1024
-EDGE, RADIUS = 14, 190          # where the painted rounded square lies in the 1024 px picture
-FACE = (230, 250, 830, 850)     # the face, for the small sizes
+EDGE, RADIUS = 4, 228           # where the painted rounded square lies in the picture scaled to 1024 px
+FACE = (245, 285, 825, 865)     # the face, for the small sizes
 
 
 def rounded(img: Image.Image, inset: int, radius: int) -> Image.Image:
