@@ -777,7 +777,7 @@ def test_a_voice_that_takes_direction_is_told_how_each_style_is_spoken(tmp_path)
     A = "/api/v1/admin/narration"
     ways = {x["style"]: x for x in lan.get(A + "/styles").json()["styles"]}
     assert (ways["story"]["label"], ways["story"]["delivery"], ways["story"]["stability"]) == ("我的旁白", "[Calm, measured documentary narration]", 0.6)
-    assert ways["hype"]["stability"] == 0.3 and lan.get(A + "/styles").json()["defaults"]["cast"]["delivery"] == "[Relaxed, steady sports commentary, conversational]"
+    assert ways["hype"]["stability"] == 0.3 and lan.get(A + "/styles").json()["defaults"]["cast"]["delivery"] == "[Relaxed but engaged sports commentary, conversational and expressive]"
     tok = lan.get(A + "/sessions").json()["items"][0]["token"]
 
     def voice(style="story"):
