@@ -154,6 +154,9 @@ table.cmp th .who { display: inline-flex; align-items: center; }
 .small a { color: var(--accent); }
 .dist { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px 20px; margin-top: 6px; }
 .dist h3 { font-size: 14px; margin: 0 0 4px; display: flex; align-items: center; } .dist h3 small { color: var(--muted); font-weight: 400; margin-left: 8px; }
+.versus { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px 24px; margin-top: 8px; }
+.versus .rank li { grid-template-columns: minmax(120px, 52%) 1fr auto; } .versus .rank .name small { white-space: normal; }
+.versus h3 { font-size: 14px; margin: 0 0 4px; display: flex; align-items: center; flex-wrap: wrap; } .versus h3 small { color: var(--muted); font-weight: 400; margin-left: 8px; }
 .dist svg { display: block; width: 100%; height: auto; overflow: visible; } .dist text { font-size: 10px; fill: var(--muted); font-variant-numeric: tabular-nums; }
 table.cmp td small { display: block; font-size: 11px; color: var(--muted); font-weight: 400; }
 table.cmp td.up { background: color-mix(in srgb, #3f86c9 calc(var(--tint) * 1%), transparent); }
@@ -1007,6 +1010,55 @@ function matrixCard(d, P) {
     el("div", { class: "small", text: "只列出兩人以上都用過的技能。小字是和基準隊員的差距，寫明正負；底色只是讓差距大的格子顯眼（藍高、紅低）。「—」代表那個人沒用過，不當成 0。" }));
 }
 
+// Two members or more side by side on one target (a boss, one kind of enemy): each one's own list
+// of abilities, whatever their class, with what each did to that target.
+function versusCard(d, P) {
+  let all = d.skills || [];
+  if (!all.length) return null;
+  const span = el("select", { "aria-label": "範圍" }, el("option", { value: "", text: "範圍：整場" }), ...d.encounters.map((e, i) => el("option", { value: i, text: `首領戰：${e.name}（${hm(e.timestamp)}）` })));
+  const target = el("select", { "aria-label": "目標" }, el("option", { value: "", text: "目標：全部" }));
+  const scope = () => { const q = []; if (target.value) q.push("enemy=" + encodeURIComponent(target.value));
+    if (span.value !== "") { const e = d.encounters[span.value], end = new Date(e.timestamp).getTime() + 2000; q.push(`start=${end - (e.duration || 30) * 1000 - 6000}`, `end=${end}`); }
+    return q.join("&"); };
+  const targets = enemies => { const was = target.value;
+    target.replaceChildren(el("option", { value: "", text: "目標：全部" }), ...enemies.map(e => el("option", { value: e.name, text: `${e.name}　${short(e.damage)}` })));
+    target.value = enemies.some(e => e.name === was) ? was : ""; return target.value === was; };
+  const people = el("div", { class: "pick", role: "group", "aria-label": "比較的隊員" }), holder = el("div"), chosen = new Set();
+  let asked = 0;
+  const draw = () => {
+    const sums = {};
+    for (const k of all) sums[k.who] = (sums[k.who] || 0) + k.total;
+    const names = d.meter.members.map(r => r.name).filter(n => sums[n] > 0);
+    for (const n of [...chosen]) if (!names.includes(n)) chosen.delete(n);
+    if (!chosen.size) names.slice().sort((a, b) => sums[b] - sums[a]).slice(0, 2).forEach(n => chosen.add(n));
+    people.replaceChildren(...names.map(n => { const b = el("button", { type: "button", class: "who-btn", "aria-pressed": String(chosen.has(n)) }, dot(P(n)), N(n), el("small", { text: "　" + short(sums[n]) }));
+      b.addEventListener("click", () => { if (chosen.has(n)) chosen.delete(n); else chosen.add(n); if (!chosen.size) chosen.add(n); draw(); }); return b; }));
+    if (!names.length) { holder.replaceChildren(el("div", { class: "small", text: "這個範圍裡對這個目標沒有傷害紀錄。" })); return; }
+    const picked = names.filter(n => chosen.has(n)), party = names.reduce((s, n) => s + sums[n], 0);
+    const used = {};                                   // how many of the chosen used each ability
+    const kind = k => k.spell + "|" + (k.pet ? 1 : 0);
+    for (const k of all) if (chosen.has(k.who)) used[kind(k)] = (used[kind(k)] || 0) + 1;
+    holder.replaceChildren(el("div", { class: "versus" }, ...picked.map(n => {
+      const mine = all.filter(k => k.who === n).sort((a, b) => b.total - a.total), top = mine[0] ? mine[0].total : 1;
+      return el("div", null, el("h3", null, dot(P(n)), N(n), el("small", { text: `${sums[n].toLocaleString()}（隊伍的 ${pct(sums[n], party, 0)}）` })),
+        el("ul", { class: "rank" }, ...mine.map(k => { const fill = el("i"); fill.style.width = (k.total / top * 100).toFixed(1) + "%"; fill.style.background = P(n).color;
+          const note = [`${num(k.attempts)} 次`, k.avg != null ? `平均 ${num(k.avg)}` : null, k.can_crit && k.hits ? `致命 ${pct(k.crit.n, k.hits, 0)}` : null,
+            k.attempts > k.hits ? `命中 ${pct(k.hits, k.attempts, 0)}` : null].filter(Boolean).join("・");
+          return el("li", null, el("span", { class: "name", title: skillName(k) }, skillName(k), picked.length > 1 && used[kind(k)] > 1 ? el("span", { class: "badge", text: "共同" }) : null, el("small", { text: note })),
+            el("span", { class: "track" }, fill), el("span", { class: "num", text: `${short(k.total)}　${pct(k.total, sums[n], 0)}` })); })));
+    })));
+  };
+  const refetch = () => { const mine = ++asked; return fetch(`${API}/skills` + (scope() ? "?" + scope() : "")).then(r => r.json()).then(r => {
+    if (mine !== asked) return;
+    if (!targets(r.enemies || [])) return refetch();
+    all = r.skills; draw(); }); };
+  target.addEventListener("change", refetch); span.addEventListener("change", refetch);
+  early.skills.then(r => { if (span.value === "") targets(r.enemies || []); }).catch(() => {});
+  draw();
+  return el("section", { class: "card c-full" }, el("h2", { text: "技能列表比較" }), el("div", { class: "pick" }, d.encounters.length ? span : null, target), people, holder,
+    el("div", { class: "small", text: "選一場首領戰或一種怪，再點隊員（可選兩個以上），並排看各自對它用了哪些技能。百分比是佔那個人對這個目標總傷害的比例；「共同」是選到的人裡有兩人以上用過的技能。目標是同名的怪合在一起算。" }));
+}
+
 // A hunter and their pet: who did how much.
 function petCard(d, P) {
   const rows = d.meter.members.map(r => { const mine = (d.skills || []).filter(k => k.who === r.name), sum = f => mine.filter(f).reduce((a, k) => a + k.total, 0);
@@ -1791,7 +1843,7 @@ function render(d) {
   const parts = [["成果", tiles, "o"], ["稱號", d.solo ? null : awardsCard(d, P), "o"], ["傷害", raceCard(d, P), "o"], ["統計", meterCard(d, P), "o"], ["首領", bossCard(d, P), "o"],
     ["敵人", threatCard(d), "o"], ["節奏", paceCard(d), "o"], ["經驗", xpCard(d), "o"], ["精華", hlCard, "o"], ["補刀", killCard, "o"], ["怪物", monsterCard, "o"], ["傷害", dmgCard, "o"], ["治療", healCard, "o"],
     ["相簿", albumCard(d), "o"], ["地圖", mapCard(d), "o"], ["經過", evCard, "o"], ["戰利品", lootCard, "o"], ["任務", questCard, "o"],
-    ["技能", kitCard(d, P), "a"], ["分析", skillCard(d, P), "a"], ["比較", matrixCard(d, P), "a"], ["時間軸", dpsCard(d, P), "a"], ["寵物", petCard(d, P), "a"]].filter(([, card]) => card);
+    ["技能", kitCard(d, P), "a"], ["分析", skillCard(d, P), "a"], ["比較", matrixCard(d, P), "a"], ["對比", versusCard(d, P), "a"], ["時間軸", dpsCard(d, P), "a"], ["寵物", petCard(d, P), "a"]].filter(([, card]) => card);
   const grid = el("div", { class: "grid" }), nav = el("nav", { class: "nav", "aria-label": "跳到段落" });
   const VIEWS = [["o", "總覽", "成果、首領、地圖"], ["a", "戰鬥分析", "技能、比較、時間軸"], ["r", "目標研究", "怪物防禦、等級差"]];
   const tabs = el("div", { class: "views", role: "tablist" });
