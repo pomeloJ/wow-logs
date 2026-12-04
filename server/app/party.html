@@ -956,13 +956,21 @@ function skillCard(d, P) {
   };
   select.addEventListener("change", show);
   const legend2 = () => el("div", { class: "legend" }, el("span", null, el("i", { class: "dot seg-normal" }), "普通命中"), el("span", null, el("i", { class: "dot seg-crit" }), "致命一擊"));
-  const refetch = () => fetch(`${API}/skills` + (scope() ? "?" + scope() : "")).then(r => r.json()).then(r => { all = r.skills; fill(); show(); });
+  // the targets on offer follow the chosen stretch (a boss fight lists only what was fought in it);
+  // a target not fought there falls back to all
+  let whole = [];
+  const targets = enemies => { const was = target.value;
+    target.replaceChildren(el("option", { value: "", text: "目標：全部" }), ...enemies.map(e => el("option", { value: e.name, text: `${e.name}　${short(e.damage)}` })));
+    target.value = enemies.some(e => e.name === was) ? was : ""; return target.value === was; };
+  const refetch = () => fetch(`${API}/skills` + (scope() ? "?" + scope() : "")).then(r => r.json()).then(r => {
+    if (!targets(r.enemies || [])) return refetch();
+    all = r.skills; fill(); show(); });
   target.addEventListener("change", refetch); span.addEventListener("change", refetch);
-  early.skills.then(r => target.append(...r.enemies.map(e => el("option", { value: e.name, text: `${e.name}　${short(e.damage)}` })))).catch(() => {});
+  early.skills.then(r => { whole = r.enemies || []; if (span.value === "") targets(whole); }).catch(() => {});
   show();
-  const card = el("section", { class: "card c-full" }, el("h2", { text: "技能分析" }), el("div", { class: "pick" }, select, target, d.encounters.length ? span : null), people, body, spread,
+  const card = el("section", { class: "card c-full" }, el("h2", { text: "技能分析" }), el("div", { class: "pick" }, select, d.encounters.length ? span : null, target), people, body, spread,
     el("div", { class: "small", text: "每一筆命中、致命與未命中都來自戰鬥紀錄檔。致命一擊率是「命中的次數裡有幾次致命」；持續傷害與反傷不會致命。次數少的技能，百分比會很跳，參考就好。" }));
-  openSkill = (who, k) => { if (target.value || span.value !== "") { target.value = ""; span.value = ""; all = d.skills; fill(); } select.value = key(k); focus = who; show(); card.scrollIntoView(); };
+  openSkill = (who, k) => { if (target.value || span.value !== "") { target.value = ""; span.value = ""; targets(whole); all = d.skills; fill(); } select.value = key(k); focus = who; show(); card.scrollIntoView(); };
   return card;
 }
 
