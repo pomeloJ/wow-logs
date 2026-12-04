@@ -22,8 +22,10 @@ const AIR = {
 };
 
 // ---------------------------------------------------------------- dungeons
-// wall/floor/roof tint the stone; supports: timber | column | rib | none; props stand along the walls
+// wall/floor/roof tint the stone; supports: timber | column | rib | none; props stand along the walls.
+// open: a dungeon under the sky (an excavation in a jungle...): no walls, the way runs through that biome's land
 const DUNGEON = {
+  jungle: { open: "jungle", fog: 0x2a4a2a, far: 60, hemi: [0xd8ffc0, 0x1a2a10, 0.6], torch: 0xffc060, hall: 0xc8ff5a, rune: 0xc8ff5a, air: AIR.leaves, glow: 0x8aff6a },
   mine: { wall: 0xb8b0a6, floor: 0xb8b8b8, roof: 0xb0a8a0, rock: false, fog: 0x0a0706, far: 48, hemi: [0xffd6a8, 0x1a120c, 0.32], torch: 0xffa040, hall: 0xff8a30, rune: 0xff9a3c,
     supports: "timber", props: ["barrel", "crate", "rubble"], rails: true, air: AIR.dust, glow: 0xffa040 },
   cave: { wall: 0x8ab87a, floor: 0x9ab88a, roof: 0x6a9a5a, rock: true, fog: 0x06100a, far: 52, hemi: [0xa8ffb8, 0x0c1a10, 0.4], torch: 0x8dff6a, hall: 0x5aff9a, rune: 0x5aff9a,
@@ -48,6 +50,7 @@ const DUNGEON = {
     supports: "column", props: ["urn", "mushroom", "thorn", "bones"], water: 0x1a5a3a, air: AIR.spores, glow: 0x6affb0 },
 };
 const DUNGEON_BY_NAME = [
+  [/挖掘場/, "jungle"],
   [/礦|坑道/, "mine"], [/哀嚎|洞穴|巢穴|瑪拉頓/, "cave"], [/黑澗|黑暗深淵|深淵|水|海|毒蛇神殿/, "deep"], [/影牙|城堡|監獄|要塞|卡拉贊/, "castle"],
   [/修道院|教堂|大教堂|聖/, "cathedral"], [/通靈|斯坦索姆|納克薩|墓|陵|亡/, "crypt"], [/黑石|熔火|怒焰|火|熔/, "lava"], [/諾姆瑞根|諾莫瑞根|機|工廠/, "tech"],
   [/剃刀|荊棘/, "thorn"], [/奧達曼|祖爾法拉克|厄運|遺跡|廢墟/, "ruins"], [/神廟|神殿|祖爾/, "temple"],
@@ -57,7 +60,9 @@ export function dungeonTheme(name) {
   const n = name || "";
   const hit = DUNGEON_BY_NAME.find(([re]) => re.test(n));
   const key = hit ? hit[1] : ["mine", "cave", "castle", "crypt", "ruins", "temple"][hashOf(n) % 6];
-  return { key, ...DUNGEON[key] };
+  const look = { key, ...DUNGEON[key] };
+  if (look.open) look.biome = { key: look.open, ...BIOME[look.open], sights: ["ruin", "totem", "stones", "camp", "ruin"] };
+  return look;
 }
 
 // ---------------------------------------------------------------- outdoors

@@ -383,7 +383,7 @@ function model(d, ctx, hitsJson) {
   else if (scenes.length) scenes[scenes.length - 1].t1 = Math.max(scenes[scenes.length - 1].t1, Math.min(end, cursor + 60000));
   for (const s of scenes) if (s.t1 - s.t0 < 1000) s.t1 = s.t0 + 1000;
   for (const s of scenes) {                                        // how the place looks
-    if (s.kind === "virtual" && s.theme === "dungeon") s.look = TH.dungeonTheme(s.name);
+    if (s.kind === "virtual" && s.theme === "dungeon") { s.look = TH.dungeonTheme(s.name); if (s.look.biome) s.biome = s.look.biome; }   // open to the sky: drawn as land
     else s.biome = TH.biomeOf(s.kind === "field" ? (d.maps.find(m => m.map_id === s.map) || {}).name : s.name, s.theme === "flight" || (s.kind === "field" && !!CONTINENT[s.map]));
   }
 
@@ -972,7 +972,7 @@ export async function openReplay(d, ctx) {
     } else {
       Object.assign(w, walkway(sc, r));
       const look = sc.look;
-      if (chase && sc.theme === "dungeon") {
+      if (chase && sc.theme === "dungeon" && !look.open) {
         const tn = S.tunnel(w.segs, w.rooms, seed, look);
         group.add(tn.group); w.tunnel = tn; w.lights = tn.lights; w.flames = tn.group.userData.flames; w.air = look.air;
         scene.fog = new THREE.Fog(look.fog, 10, look.far); scene.background = new THREE.Color(look.fog);
@@ -983,7 +983,7 @@ export async function openReplay(d, ctx) {
         const xs = pts.map(p => p[0]), zs = pts.map(p => p[1]);
         outdoors(w, { cx: (Math.max(...xs) + Math.min(...xs)) / 2, cz: (Math.max(...zs) + Math.min(...zs)) / 2, size: clamp(Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs)) + 260, 260, 1400),
           seed, biome: sc.biome, avoid: pts, road: sc.theme !== "flight", lush: 0.35, sample: null });
-      } else if (sc.theme === "dungeon") dungeon(group, w.segs, w.rooms, r, seed, look); else forestRoad(group, w.segs, r, seed);
+      } else if (sc.theme === "dungeon" && !look.open) dungeon(group, w.segs, w.rooms, r, seed, look); else forestRoad(group, w.segs, r, seed);
     }
     for (const l of lamps) l.intensity = 0;
     return w;
@@ -1682,7 +1682,7 @@ export async function openReplay(d, ctx) {
     let fwd = [0, -1], wideMax = 0, longMax = 0, bn = 1, bw = 0;      // fwd: the scene's direction for "north" (or for "towards the monsters")
     if (anchor && sc.kind !== "field") {
       const i = lowerBound(PL.bouts, t + 6000, q => q.a) - 1, q = PL.bouts[i];
-      if (q) { bn = q.n; bw = q.w; } fwd = [dir.x, dir.z]; wideMax = sc.theme === "dungeon" ? 2.8 : 7; longMax = sc.theme === "dungeon" ? 9 : 16;
+      if (q) { bn = q.n; bw = q.w; } fwd = [dir.x, dir.z]; wideMax = world.tunnel ? 2.8 : 7; longMax = world.tunnel ? 9 : 16;
     }
     const stood = (list, hold) => {
       const p = anchor && list ? placeAt(list, t, 10000, hold) : null; if (!p) return null;
