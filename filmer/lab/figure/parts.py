@@ -413,6 +413,168 @@ def cactus():
 PARTS["treeCactus"] = cactus()
 
 
+# ------------------------------------------------------------------ things by the way (scenery.js, sights): metres, standing on y 0
+def slab(outline, t, z=0.0):
+    """A flat shape drawn in x-y (points around), t thick about z."""
+    n = len(outline)
+    pts = [(x, y, z - t / 2) for x, y in outline] + [(x, y, z + t / 2) for x, y in outline]
+    faces = [(k, (k + 1) % n, (k + 1) % n + n, k + n) for k in range(n)] + [tuple(range(n - 1, -1, -1)), tuple(range(n, 2 * n))]
+    return pts, faces, 0
+
+
+def plate(a, b, c, t=0.03):
+    """A thin triangle (a, b, c) with a face on each side."""
+    nx, ny, nz = ((b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1]), (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]),
+                  (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]))
+    L = math.sqrt(nx * nx + ny * ny + nz * nz) or 1
+    o = (nx / L * t / 2, ny / L * t / 2, nz / L * t / 2)
+    pts = [tuple(p[i] - o[i] for i in range(3)) for p in (a, b, c)] + [tuple(p[i] + o[i] for i in range(3)) for p in (a, b, c)]
+    return pts, [(0, 2, 1), (3, 4, 5), (0, 1, 4, 3), (1, 2, 5, 4), (2, 0, 3, 5)], 0
+
+
+def tent():
+    """An A-frame tent of canvas, its ridge sagging between the poles, the door flaps thrown back (its door to +z)."""
+    w, L, h = 1.25, 1.4, 1.75
+    pts = [(0, h, L), (0, h - 0.12, 0), (0, h, -L), (-w, 0, L), (-w - 0.06, 0, 0), (-w, 0, -L), (w, 0, L), (w + 0.06, 0, 0), (w, 0, -L)]
+    faces = [(3, 0, 1, 4), (4, 1, 2, 5), (0, 6, 7, 1), (1, 7, 8, 2), (3, 6, 0), (5, 2, 8), (3, 4, 5, 8, 7, 6)]
+    poles = [bough((0, 0, s * (L + 0.02)), (0, h + 0.2, s * (L + 0.02)), 0.04, 0.035, 5) for s in (1, -1)]
+    flaps = [plate((s * 0.5, 0.02, L + 0.03), (0, 1.25, L + 0.03), (s * 1.0, 0.02, L + 0.08), 0.025) for s in (1, -1)]   # thrown back against the front
+    pegs = [bough((s * (w + 0.35), 0, z), (s * (w + 0.35), 0.18, z), 0.025, 0.02, 4) for s in (1, -1) for z in (L * 0.7, -L * 0.7)]
+    return join((pts, faces, 0), *poles, *flaps, *pegs)
+
+
+PARTS["tent"] = tent()
+PARTS["tentDoor"] = plate((-0.5, 0.0, 1.415), (0.5, 0.0, 1.415), (0, 1.25, 1.415), 0.01)
+PARTS["campLogs"] = join(*[bough((0.42 * math.cos(a), 0.04, 0.42 * math.sin(a)), (0.05 * math.cos(a), 0.62, 0.05 * math.sin(a)), 0.07, 0.04, 5) for a in (0.3, 1.9, 3.4, 4.9)],
+                         bough((-0.5, 0.06, 0.25), (0.45, 0.06, -0.3), 0.08, 0.07, 5))
+PARTS["campSpit"] = join(bough((-0.7, 0, 0), (-0.68, 0.95, 0), 0.04, 0.035, 4), bough((-0.68, 0.8, 0), (-0.76, 1.0, 0), 0.025, 0.02, 4),
+                         bough((0.7, 0, 0), (0.68, 0.95, 0), 0.04, 0.035, 4), bough((0.68, 0.8, 0), (0.76, 1.0, 0), 0.025, 0.02, 4), bough((-0.85, 0.9, 0), (0.85, 0.9, 0), 0.025, 0.025, 4))
+PARTS["logSeat"] = join(bough((-0.7, 0.17, 0), (0.7, 0.16, 0), 0.18, 0.16, 7), bough((0.2, 0.25, 0.1), (0.35, 0.36, 0.26), 0.05, 0.03, 4))
+PARTS["barrel"] = loft([(0, 0.25, 0.25), (0.06, 0.27, 0.27), (0.36, 0.3, 0.3), (0.66, 0.27, 0.27), (0.72, 0.25, 0.25)], n=10, flat=False, bevel=0)
+PARTS["barrelHoops"] = join(loft([(0.1, 0.287, 0.287), (0.16, 0.296, 0.296)], n=10, flat=False, bevel=0), loft([(0.56, 0.296, 0.296), (0.62, 0.287, 0.287)], n=10, flat=False, bevel=0))
+PARTS["bedroll"] = across(loft([(-0.5, 0.15, 0.12), (-0.47, 0.17, 0.14), (0.47, 0.17, 0.14), (0.5, 0.15, 0.12)], n=8, flat=False, bevel=0), (0, 0.13, 0))
+PARTS["boulder"] = lump(0.5, (0, 0.18, 0), (1, 0.62, 0.85), 51, 0.24)
+
+
+def menhir(seed, top):
+    """A standing stone one metre high (scenery.js stretches it to its height), worn at the edges, its top as given."""
+    rr = random.Random(seed)
+    jig = [1 + (rr.random() - 0.5) * 0.22 for _ in range(6)]
+    return loft([(0, 0.4, 0.27), (0.12, 0.37, 0.25), (0.5, 0.34, 0.23, 0.01, 0.01), (0.8, 0.3, 0.2, -0.01, -0.01)] + top, n=6, wave=lambda k, y: jig[k], bevel=0)
+
+
+PARTS["menhir"] = menhir(61, [(0.93, 0.22, 0.16, 0, 0.04), (1.0, 0.08, 0.07, 0, 0.08)])
+PARTS["menhirB"] = menhir(62, [(0.9, 0.27, 0.19, 0, -0.03), (0.97, 0.2, 0.16, 0, -0.1), (1.0, 0.04, 0.12, 0, -0.18)])
+PARTS["altar"] = lump(0.9, (0, 0.2, 0), (1, 0.28, 0.65), 63, 0.12)
+
+
+def street_lamp():
+    """A lamp of iron by a street: a stepped foot, an eight-sided post with collars, an arm curling out to hang its lantern (at x 0.55)."""
+    post = loft([(0, 0.2, 0.2), (0.16, 0.2, 0.2), (0.16, 0.14, 0.14), (0.32, 0.12, 0.12), (0.4, 0.075, 0.075), (2.75, 0.055, 0.055), (2.85, 0.07, 0.07), (2.9, 0.07, 0.07),
+                 (2.95, 0.04, 0.04), (3.1, 0.035, 0.035), (3.22, 0.005, 0.005)], n=8, bevel=0)
+    collar = loft([(1.0, 0.085, 0.085), (1.06, 0.085, 0.085)], n=8, bevel=0)
+    arm = join(bough((0, 2.85, 0), (0.3, 3.0, 0), 0.03, 0.028, 5), bough((0.3, 3.0, 0), (0.55, 2.98, 0), 0.028, 0.025, 5), bough((0.55, 2.98, 0), (0.6, 3.05, 0), 0.025, 0.02, 4),
+               bough((0, 2.45, 0), (0.3, 2.99, 0), 0.022, 0.02, 4), bough((0.55, 2.98, 0), (0.55, 2.83, 0), 0.012, 0.012, 4))
+    s, y0, y1 = 0.12, 2.42, 2.73
+    cage = [loft([(y0 - 0.04, 0.09, 0.09), (y0, s + 0.02, s + 0.02), (y0 + 0.03, s + 0.02, s + 0.02)], n=4, bevel=0, flat=True),
+            loft([(y1, s + 0.035, s + 0.035), (y1 + 0.03, s + 0.035, s + 0.035), (y1 + 0.1, 0.05, 0.05), (y1 + 0.13, 0.02, 0.02)], n=4, bevel=0, flat=True)]
+    cage += [bough((x * s, y0, z * s), (x * s, y1, z * s), 0.012, 0.012, 4) for x, z in ((1, 1), (1, -1), (-1, 1), (-1, -1))]
+    cage = [([(x + 0.55, y, z) for x, y, z in p], f, 0) for p, f, _ in cage]
+    return join(post, collar, arm, *cage)
+
+
+PARTS["lampPost"] = street_lamp()
+PARTS["lampGlass"] = ([(x + 0.55, y, z) for x, y, z in loft([(2.45, 0.105, 0.105), (2.72, 0.105, 0.105)], n=4, bevel=0)[0]], loft([(0, 1, 1), (1, 1, 1)], n=4)[1], 0)
+
+
+def sweep(path, radii, n=6):
+    """A tube along a path in the x-y plane ((x, y) points), each ring square to the path and as thick as given."""
+    pts, faces = [], []
+    for k, ((x, y), r) in enumerate(zip(path, radii)):
+        a, b = path[max(0, k - 1)], path[min(len(path) - 1, k + 1)]
+        tx, ty = b[0] - a[0], b[1] - a[1]
+        L = math.hypot(tx, ty) or 1
+        nx, ny = ty / L, -tx / L                                   # the path's normal in the plane
+        for j in range(n):
+            u = math.tau * j / n
+            pts.append((x + nx * r * math.cos(u), y + ny * r * math.cos(u), r * math.sin(u)))
+    for k in range(len(path) - 1):
+        for j in range(n):
+            faces.append((k * n + j, k * n + (j + 1) % n, (k + 1) * n + (j + 1) % n, (k + 1) * n + j))
+    faces += [tuple(range(n - 1, -1, -1)), tuple(range((len(path) - 1) * n, len(path) * n))]
+    return pts, faces, 0
+
+
+def lantern_stalk():
+    """A slender stalk of stone that rises from a root and bends over like a shepherd's crook, to hang a light (at x 0.64)."""
+    path = [(0, 0.0), (0.0, 0.6), (-0.03, 1.3), (-0.02, 1.9), (0.03, 2.3), (0.12, 2.6), (0.26, 2.8), (0.42, 2.88), (0.56, 2.84), (0.63, 2.74), (0.64, 2.66)]
+    radii = [0.12, 0.085, 0.07, 0.062, 0.056, 0.05, 0.046, 0.042, 0.038, 0.032, 0.025]
+    root = lump(0.28, (0, 0.06, 0), (1, 0.45, 1), 71, 0.2)
+    return join(root, sweep(path, radii, 6))
+
+
+PARTS["lanternStalk"] = lantern_stalk()
+PARTS["lanternOrb"] = ico(0.15, y=2.42, sy=1.25, sub=1)
+PARTS["lanternCap"] = join(loft([(2.53, 0.03, 0.03), (2.56, 0.16, 0.16), (2.6, 0.15, 0.15), (2.66, 0.07, 0.07), (2.68, 0.02, 0.02)], n=6, flat=False, bevel=0),
+                           *[plate((0.15 * math.cos(a), 2.56, 0.15 * math.sin(a)), (0.15 * math.cos(a + 0.5), 2.56, 0.15 * math.sin(a + 0.5)), (0.19 * math.cos(a + 0.25), 2.36, 0.19 * math.sin(a + 0.25)), 0.015)
+                             for a in (0, 2.1, 4.2)])
+PARTS["lanternCap"] = ([(x + 0.64, y, z) for x, y, z in PARTS["lanternCap"][0]], PARTS["lanternCap"][1], 0)
+PARTS["lanternOrb"] = ([(x + 0.64, y, z) for x, y, z in PARTS["lanternOrb"][0]], PARTS["lanternOrb"][1], 0)
+
+
+# a totem pole: three carved faces one above another (their brows, beaks and jaws painted, their eyes white),
+# a bird at the top with its wings spread, stones about its foot
+_SEG = [(0.0, 1.0, 0.36), (1.0, 1.9, 0.33), (1.9, 2.7, 0.3), (2.7, 3.4, 0.25)]
+
+
+def totem_pole():
+    rings = []
+    for y0, y1, R in _SEG:
+        rings += [(y0 + 0.02, R, R * 0.92), (y0 + 0.08, R - 0.04, R * 0.92 - 0.04), (y1 - 0.06, R - 0.03, R * 0.92 - 0.03)]
+    rings += [(3.45, 0.14, 0.13), (3.55, 0.03, 0.03)]
+    return loft(rings, n=8, bevel=0)
+
+
+def totem_paint():
+    parts = []
+    for i, (y0, y1, R) in enumerate(_SEG):
+        yc, f = (y0 + y1) / 2, R * 0.92 - 0.04                      # the face's front
+        big = 1 - i * 0.1
+        parts.append(across(loft([(-0.24 * big, 0.04, 0.05), (-0.2 * big, 0.055, 0.07), (0.2 * big, 0.055, 0.07), (0.24 * big, 0.04, 0.05)], n=4, bevel=0), (0, yc + 0.17, f)))   # brow
+        if i < 3:
+            beak = [(0, 0.08 * big, 0.06), (0.12 + 0.05 * i, 0.04, 0.035, 0.03), (0.2 + 0.08 * i, 0.008, 0.008, 0.08 + 0.04 * i)]
+            parts.append(turned(loft(beak, n=4, bevel=0), math.pi / 2, (0, yc + 0.06, f - 0.02)))
+            parts.append(across(loft([(-0.17 * big, 0.035, 0.05), (0.17 * big, 0.035, 0.05)], n=4, bevel=0), (0, yc - 0.2, f)))                     # the jaw
+            parts += [plate((x * 0.15, yc - 0.17, f + 0.04), (x * 0.15 + 0.06, yc - 0.17, f + 0.04), (x * 0.15 + 0.03, yc - 0.27, f + 0.03), 0.02) for x in (-1, -0.2, 0.6)]
+        else:
+            parts.append(turned(loft([(0, 0.07, 0.05), (0.14, 0.03, 0.025, 0.02), (0.24, 0.005, 0.005, 0.09)], n=4, bevel=0), math.pi / 2, (0, yc, f - 0.02)))
+    return join(*parts)
+
+
+def totem_eyes():
+    eyes = []
+    for i, (y0, y1, R) in enumerate(_SEG):
+        yc, f = (y0 + y1) / 2, R * 0.92 - 0.04
+        for x in (-1, 1):
+            eyes.append(ico(0.065 - 0.008 * i, y=yc + 0.08 + (0.03 if i == 3 else 0), z=f + 0.01, sz=0.45))
+            eyes[-1] = ([(px + x * (0.12 - 0.01 * i), py, pz) for px, py, pz in eyes[-1][0]], eyes[-1][1], 0)
+    return join(*eyes)
+
+
+def totem_wings():
+    right = [(0.15, 3.12), (0.55, 3.35), (1.05, 3.52), (1.4, 3.5), (1.32, 3.36), (1.18, 3.3), (1.15, 3.12), (1.0, 3.2), (0.92, 2.98), (0.78, 3.1), (0.68, 2.9),
+             (0.54, 3.04), (0.42, 2.88), (0.3, 3.0), (0.15, 2.92)]
+    crest = [(-0.03, 3.5), (0.05, 3.78), (0.12, 3.72), (0.1, 3.5)]
+    return join(slab(right, 0.07, -0.02), slab([(-x, y) for x, y in reversed(right)], 0.07, -0.02), slab(crest, 0.05), slab([(-x, y) for x, y in reversed(crest)], 0.05, -0.04))
+
+
+PARTS["totemPole"] = totem_pole()
+PARTS["totemStones"] = join(*[lump(0.22, (0.42 * math.cos(a), 0.03, 0.42 * math.sin(a)), (1, 0.6, 1), 80 + k, 0.2) for k, a in enumerate((0.4, 2.5, 4.3))])
+PARTS["totemPaint"] = totem_paint()
+PARTS["totemEyes"] = totem_eyes()
+PARTS["totemWings"] = totem_wings()
+
+
 def to_blender(p):
     return (p[0], -p[2], p[1])
 

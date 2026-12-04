@@ -17,7 +17,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(HERE)))
 from adventurefilm import core  # noqa: E402
 
 BEFORE = "ecc5287"                                             # figures.js as it was before it wore parts
-BEFORE_SCENE = "bb3e7d3"                                       # scenery.js as it was before its trees were made in Blender
+BEFORE_SCENE = "af25058"                                       # scenery.js as it was before its camps, stones, lamps and totems were made in Blender
 APP = os.path.join(HERE, "..", "..", "..", "server", "app")
 PAGE = """<!doctype html><meta charset="utf-8"><style>html,body{margin:0;background:#11151c}canvas{display:block}</style><canvas id="c"></canvas>
 <script type="module">
@@ -44,7 +44,7 @@ if (view === "scene") {                                        // trees and buil
   const T = { seed: 7, size: 60, avgColor: new THREE.Color(0x4a5a40), height: () => 0, pathDist: (x, z) => Math.abs(z), info: (x, z) => ({ b: { water: 0, forest: z < 0 ? 0.9 : 0.25, mount: 0, snow: 0, dry: 0 } }) };
   if (!q.get("town")) { const trees = SC.scatter({ ...T, size: 34 }, { cx: 0, cz: -14, biome: { trees: { pine: 3, broad: 3, giant: 1, bush: 2, dead: 1, palm: 1, cactus: 1 }, lush: 0.4 } });
     trees.children.filter(o => !o.isInstancedMesh).forEach(o => trees.remove(o)); scene.add(trees); }
-  else { const S = SC.sights(T, { avoid: [[-16, 0], [16, 0]] }, { sights: ["house", "tower", "well", "ruin", "house"], dense: 14 }); scene.add(S.group); }
+  else { const S = SC.sights(T, { avoid: [[-16, 0], [16, 0]] }, { sights: q.get("town") === "1" ? ["house", "tower", "well", "ruin", "house"] : q.get("town").split(","), dense: 14 }); scene.add(S.group); window.__S = S; }
 }
 if (view === "zoo") {                                          // a polymorphed sheep, a flight-path bird, and pets of each kind
   const put = (o, x, z = 0, ry = 0.6) => { o.position.set(x, 0, z); o.rotation.y = ry; scene.add(o); };   // as the replay has them: casting shadows, not taking them
@@ -69,13 +69,15 @@ else if (view === "foes") { camera.position.set(0, 3.2, 17); camera.lookAt(0, 0.
 else if (view === "far") { camera.fov = 48; camera.updateProjectionMatrix(); camera.position.set(0, 9, 13); camera.lookAt(0, 0.8, 0); }
 else { camera.position.set(0.6, 1.9, 6.2); camera.lookAt(0, 1.12, 0); }
 if (q.get("cam")) { const [x, y, z, lx, ly, lz, fov] = q.get("cam").split(",").map(Number); camera.fov = fov; camera.updateProjectionMatrix(); camera.position.set(x, y, z); camera.lookAt(lx, ly, lz); }   // a closer look
+if (q.get("look") && window.__S) { const g = window.__S.group.children[+q.get("look")], d = (q.get("dist") || "5,3,6").split(",").map(Number);   // a sight seen from in front of it
+  camera.fov = 40; camera.updateProjectionMatrix(); camera.position.copy(g.localToWorld(new THREE.Vector3(d[0], d[1], d[2]))); camera.lookAt(g.localToWorld(new THREE.Vector3(0, d[3] ?? 1.2, 0))); }
 renderer.render(scene, camera); document.title = "done";
 </script>"""
 
 
 # what is photographed: a view of bench's own, or one of them seen from closer (x, y, z, looking at x, y, z, field of view)
 ONLY = os.environ.get("BENCH_ONLY")                             # e.g. BENCH_ONLY=scene: only the views whose name starts so
-VIEWS = [("row", None), ("near", None), ("far", None), ("beasts", None), ("foes", None), ("scene", None), ("scene-near", "-4,3.2,6,-4,2.4,-6,50"), ("scene-town", "town=1&cam=0,14,32,0,1,0,55"), ("scene-house", "town=1&cam=-3,4.5,-1,-6,2,6,60"), ("zoo", None), ("zoo-bird", "-1.4,6,1.5,-1.4,1.3,-2.5,40"),
+VIEWS = [("row", None), ("near", None), ("far", None), ("beasts", None), ("foes", None), ("scene", None), ("scene-near", "-4,3.2,6,-4,2.4,-6,50"), ("scene-town", "town=1&cam=0,14,32,0,1,0,55"), ("scene-house", "town=1&cam=-3,4.5,-1,-6,2,6,60"), ("scene-props", "town=camp,stones,lamp,totem,lantern,camp&cam=0,11,26,0,1,0,50"), ("scene-camp", "town=camp,camp,camp&look=0&dist=3.5,3.6,6.5,0.6"), ("scene-totem", "town=totem,totem,totem&look=0&dist=1.5,2.4,5,1.9"), ("scene-lamp", "town=lamp,lamp,lamp&look=0&dist=1.5,2,3.4,2.2"), ("scene-lantern", "town=lantern,lantern,lantern&look=0&dist=2.2,2,3.6,1.7"), ("zoo", None), ("zoo-bird", "-1.4,6,1.5,-1.4,1.3,-2.5,40"),
          ("beasts-wolf", "-3.2,1.5,4.2,-4.6,0.55,0,32"), ("beasts-bear", "0.6,1.8,4.8,-0.95,0.7,0,32"), ("beasts-seal", "4.2,1.2,3.8,2.85,0.35,0,32"),
          ("foes-murloc", "-2.0,1.9,2.6,-3,1.7,0,30"), ("foes-owl", "5.5,2.2,3.0,4.5,1.8,0,30"),
          ("near-faces", "who=MAGE,DRUID,HUNTER,PRIEST&cam=0.2,1.95,3.2,0,1.82,0,30")]
@@ -95,7 +97,7 @@ def main(out, parts):
         text = (subprocess.run(["git", "show", BEFORE_SCENE + ":server/app/scenery.js"], capture_output=True, cwd=APP, check=True).stdout.decode("utf-8") if kind == "old"
                 else open(os.path.join(APP, "scenery.js"), encoding="utf-8").read()).replace('"./three.module.min.js"', '"../three.module.min.js"')
         open(os.path.join(web, kind, "scenery.js"), "w", encoding="utf-8").write(text)
-    shutil.copy(parts, os.path.join(web, "new", "parts.js"))
+    shutil.copy(parts, os.path.join(web, "new", "parts.js")); shutil.copy(parts, os.path.join(web, "old", "parts.js"))   # the old scenery.js reads trees from it too
     shutil.copy(os.path.join(APP, "vendor", "three.module.min.js"), web)
     open(os.path.join(web, "index.html"), "w", encoding="utf-8").write(PAGE)
     handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=web)

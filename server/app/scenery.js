@@ -370,6 +370,10 @@ export function sights(T, opts, biome) {
   const dark = new THREE.MeshStandardMaterial({ color: 0x2b2b2b, roughness: 0.6, metalness: 0.5 }), gt = glowTex();
   const mk = (g, geo, m, x, y, z) => { const n = new THREE.Mesh(geo, m); n.position.set(x, y, z); n.castShadow = true; n.receiveShadow = true; g.add(n); return n; };
   const glass = new THREE.MeshStandardMaterial({ color: 0x2a2018, roughness: 0.4 });          // a window's dark
+  const shade = new THREE.MeshStandardMaterial({ color: 0x2a2018, roughness: 1 }), char = new THREE.MeshStandardMaterial({ color: 0x3a2a1e, roughness: 1, flatShading: true });
+  const bed = new THREE.MeshStandardMaterial({ color: 0x6a4a3a, roughness: 1, flatShading: true }), paint = new THREE.MeshStandardMaterial({ color: 0x2f6f74, roughness: 0.8, flatShading: true });
+  const warm = new THREE.MeshBasicMaterial({ color: 0xffd890 }), pale = new THREE.MeshBasicMaterial({ color: 0xa8dcff });                    // lit from within
+  const own = g => rng((Math.round(g.position.x * 97) * 73856093 ^ Math.round(g.position.z * 89) * 19349663) >>> 0);   // a sight's own draws, so those after it stand where they stood
   // a gabled roof w long and d deep, rising h to the ridge, as two shapes: the slopes (a thin plate, a face above and below)
   // and the two triangles of wall under its ends (wall wide); both from the eaves up
   const gable = (w, d, h, wall) => {
@@ -390,10 +394,27 @@ export function sights(T, opts, biome) {
     if (power) lights.push({ at: [g, x, y, z], color, power });
   };
   const make = {
-    camp(g) { mk(g, new THREE.ConeGeometry(1.7, 2.3, 4), cloth, -1.6, 1.15, 0.4).rotation.y = 0.6; for (let k = 0; k < 3; k++) mk(g, new THREE.CylinderGeometry(0.07, 0.07, 0.9, 5), wood, 1.5, 0.12, 0).rotation.set(Math.PI / 2, 0, k * 2.1); flame(g, 1.5, 0.55, 0, 0xff9a40, 1.5, 16); mk(g, new THREE.BoxGeometry(0.6, 0.5, 0.6), wood, 0.2, 0.25, -1.4); },
-    stones(g) { const n = 5 + Math.floor(r() * 3); for (let k = 0; k < n; k++) { const a = k / n * Math.PI * 2, h = 1.6 + r() * 1.6; mk(g, new THREE.BoxGeometry(0.7, h, 0.45), stone, Math.cos(a) * 3, h / 2 - 0.2, Math.sin(a) * 3).rotation.set((r() - 0.5) * 0.25, -a, (r() - 0.5) * 0.2); } },
+    camp(g) {                                                       // a tent with its flaps thrown back, a fire in a ring of stones under a spit, a log to sit on, a crate, a barrel, a bedroll
+      const q = own(g), at = (geo, m, x, z, ry = 0, y = 0) => { const n = mk(g, geo, m, x, y, z); n.rotation.y = ry; return n; };
+      at(part("tent"), cloth, -2, -0.8, 1.0); at(part("tentDoor"), shade, -2, -0.8, 1.0); at(part("bedroll"), bed, -0.5, 0.75, 0.4 + q() * 0.4);
+      for (let k = 0; k < 8; k++) { const a = k / 8 * Math.PI * 2; at(part("boulder"), stone, 1.5 + Math.cos(a) * 0.62, Math.sin(a) * 0.62, k * 1.7).scale.setScalar(0.28 + q() * 0.08); }
+      at(part("campLogs"), char, 1.5, 0, q() * 3); at(part("campSpit"), wood, 1.5, 0, 0.2);
+      flame(g, 1.5, 0.55, 0, 0xff9a40, 1.5, 16);
+      at(part("logSeat"), wood, 1.5, 1.45, (q() - 0.5) * 0.4); at(part("logSeat"), wood, 2.95, 0.1, Math.PI / 2 + (q() - 0.5) * 0.4);
+      at(new THREE.BoxGeometry(0.6, 0.5, 0.6), wood, 0.1, -1.6, 0.3, 0.25); at(new THREE.BoxGeometry(0.64, 0.05, 0.64), char, 0.1, -1.6, 0.3, 0.5);
+      at(part("barrel"), wood, 0.85, -1.75); at(part("barrelHoops"), dark, 0.85, -1.75);
+    },
+    stones(g) {                                                     // a ring of standing stones, worn, leaning a little, about a low altar
+      const q = own(g), n = 5 + Math.floor(r() * 3);
+      for (let k = 0; k < n; k++) {
+        const a = k / n * Math.PI * 2, h = 1.6 + r() * 1.6, s = mk(g, part(q() < 0.5 ? "menhir" : "menhirB"), stone, Math.cos(a) * 3, -0.2, Math.sin(a) * 3);
+        s.scale.set(0.85 + q() * 0.3, h, 0.9 + q() * 0.2); s.rotation.set((r() - 0.5) * 0.25, -a, (r() - 0.5) * 0.2);
+      }
+      mk(g, part("altar"), stone, 0, -0.05, 0).rotation.y = q() * 3;
+      for (let k = 0; k < 4; k++) { const a = q() * 6.28, d = 1.2 + q() * 2.6; mk(g, part("boulder"), stone, Math.cos(a) * d, -0.05, Math.sin(a) * d).scale.setScalar(0.25 + q() * 0.3); }
+    },
     ruin(g) {                                                       // a broken floor, stumps of columns, a wall worn down unevenly, a fallen drum, rubble
-      const q = rng((Math.round(g.position.x * 97) * 73856093 ^ Math.round(g.position.z * 89) * 19349663) >>> 0);   // its own draws, so the sights after it stand where they stood
+      const q = own(g);
       mk(g, new THREE.BoxGeometry(5, 0.3, 4), stone, 0, 0.05, 0);
       for (let k = 0; k < 5; k++) { const h = 1 + r() * 3.2, x = (k % 3 - 1) * 2, z = k < 3 ? -1.5 : 1.5; mk(g, new THREE.CylinderGeometry(0.32, 0.38, h, 8), stone, x, h / 2, z); mk(g, new THREE.BoxGeometry(0.95, 0.25, 0.95), stone, x, 0.12, z); if (h > 3) mk(g, new THREE.BoxGeometry(0.9, 0.25, 0.9), stone, x, h + 0.1, z); }
       for (let k = 0; k < 6; k++) { const h = 0.5 + q() * 2.2 * (1 - Math.abs(k - 2) / 4); mk(g, new THREE.BoxGeometry(0.82, h, 0.5), stone, -2.85, h / 2, -1.9 + k * 0.78); }
@@ -411,8 +432,15 @@ export function sights(T, opts, biome) {
       mk(g, new THREE.BoxGeometry(0.4, 0.4, 0.06), glass, 0, y0 + H + w * 0.2, d / 2 + 0.03);   // a small window up in the gable
       mk(g, new THREE.BoxGeometry(0.45, 1.6, 0.45), stone, w * 0.22, y0 + H + w * 0.3, -d * 0.25);
     },
-    lamp(g) { mk(g, new THREE.CylinderGeometry(0.06, 0.09, 3, 6), dark, 0, 1.5, 0); mk(g, new THREE.BoxGeometry(0.28, 0.34, 0.28), dark, 0, 3.1, 0); flame(g, 0, 3.1, 0, 0xffc060, 1.0, 14); },
-    lantern(g) { mk(g, new THREE.CylinderGeometry(0.07, 0.12, 2.6, 6), stone, 0, 1.3, 0); flame(g, 0, 2.9, 0, 0x8ac8ff, 1.2, 14); },
+    lamp(g) {                                                       // an iron post on a stepped foot, its arm curling out over the road to hang a glazed lantern
+      mk(g, part("lampPost"), dark, 0, 0, 0).rotation.y = -Math.PI / 2; const l = mk(g, part("lampGlass"), warm, 0, 0, 0); l.rotation.y = -Math.PI / 2; l.castShadow = false;
+      flame(g, 0, 2.6, 0.55, 0xffc060, 1.0, 14);
+    },
+    lantern(g) {                                                    // a slender stalk of stone bending over like a crook, a pale light hanging from it under a leafed cap
+      mk(g, part("lanternStalk"), stone, 0, 0, 0).rotation.y = -Math.PI / 2; mk(g, part("lanternCap"), stone, 0, 0, 0).rotation.y = -Math.PI / 2;
+      const o = mk(g, part("lanternOrb"), pale, 0, 0, 0); o.rotation.y = -Math.PI / 2; o.castShadow = false;
+      flame(g, 0, 2.42, 0.64, 0x8ac8ff, 1.2, 14);
+    },
     brazier(g) { mk(g, new THREE.CylinderGeometry(0.2, 0.35, 1.2, 6), dark, 0, 0.6, 0); mk(g, new THREE.CylinderGeometry(0.8, 0.4, 0.5, 10), dark, 0, 1.4, 0); flame(g, 0, 2.2, 0, 0xff7a2a, 2.4, 22); },
     column(g) { const h = 9 + r() * 5; mk(g, new THREE.CylinderGeometry(0.9, 1.1, h, 10), stone, 0, h / 2, 0); mk(g, new THREE.BoxGeometry(2.6, 0.6, 2.6), stone, 0, 0.3, 0); mk(g, new THREE.BoxGeometry(2.4, 0.5, 2.4), stone, 0, h, 0); },
     well(g) {                                                       // a stone ring under a little gabled roof, a winch and its bucket
@@ -423,7 +451,9 @@ export function sights(T, opts, biome) {
     },
     moonwell(g) { mk(g, new THREE.TorusGeometry(1.8, 0.3, 6, 18), stone, 0, 0.2, 0).rotation.x = Math.PI / 2; const w = mk(g, new THREE.CircleGeometry(1.7, 20), new THREE.MeshBasicMaterial({ color: 0x9ad8ff, transparent: true, opacity: 0.85 }), 0, 0.3, 0); w.rotation.x = -Math.PI / 2; w.castShadow = false; flame(g, 0, 0.9, 0, 0x8ac8ff, 3, 18); },
     bones(g) { for (let k = 0; k < 5; k++) mk(g, new THREE.TorusGeometry(1.5 - k * 0.12, 0.09, 5, 12, Math.PI), bone, 0, 0, -2 + k); mk(g, new THREE.SphereGeometry(0.55, 8, 6), bone, 0, 0.4, 3.3).scale.set(1, 0.8, 1.4); },
-    totem(g) { let y = 0; for (let k = 0; k < 4; k++) { const h = 0.9 - k * 0.1; mk(g, new THREE.BoxGeometry(0.8 - k * 0.1, h, 0.8 - k * 0.1), k % 2 ? roof : wood, 0, y + h / 2, 0); y += h; } mk(g, new THREE.BoxGeometry(2.4, 0.3, 0.12), wood, 0, y - 0.6, 0); },
+    totem(g) {                                                      // a pole carved in three faces (painted brows, beaks and jaws, white eyes), a bird on top with its wings spread
+      mk(g, part("totemPole"), wood, 0, 0, 0); mk(g, part("totemStones"), stone, 0, 0, 0); mk(g, part("totemPaint"), roof, 0, 0, 0); mk(g, part("totemEyes"), bone, 0, 0, 0); mk(g, part("totemWings"), paint, 0, 0, 0);
+    },
     tomb(g) { const n = 4 + Math.floor(r() * 4); for (let k = 0; k < n; k++) mk(g, new THREE.BoxGeometry(0.6, 0.9 + r() * 0.5, 0.16), stone, (k % 3 - 1) * 1.5 + (r() - 0.5) * 0.4, 0.4, Math.floor(k / 3) * 1.8 - 1).rotation.z = (r() - 0.5) * 0.3; },
     obelisk(g) { mk(g, new THREE.CylinderGeometry(0.3, 0.7, 6, 4), stone, 0, 3, 0); mk(g, new THREE.ConeGeometry(0.42, 0.8, 4), stone, 0, 6.4, 0); flame(g, 0, 7, 0, 0x6ae0ff, 1.4, 0); },
     tower(g) {                                                      // a round stone tower on a plinth, slit windows, a corbelled rim and a tall roof
