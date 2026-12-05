@@ -106,6 +106,29 @@ dialog#studio-box::backdrop { background: rgba(20, 16, 10, .55); }
 .draft input[type=text] { flex: 1 1 12em; min-width: 0; font: inherit; font-size: 13px; padding: 4px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); }
 .draft small, .studio .say { font-size: 12px; color: var(--muted); }
 .draft small.bad, .studio .say.bad { color: var(--warn); }
+.draft .btns { display: flex; gap: 6px; flex-wrap: wrap; }
+.studio label.how { display: inline-flex; align-items: center; gap: 6px; }
+.dropped { border-top: 1px dashed var(--line); padding-top: 8px; font-size: 13px; }
+.dropped summary { color: var(--muted); cursor: pointer; }
+.dropped .gone { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 6px 0; color: var(--muted); }
+.dropped .gone span { min-width: 0; overflow-wrap: anywhere; }
+.dropped .gone b { color: var(--accent); font-weight: 600; margin-right: 6px; }
+/* on a phone the panel takes the whole screen, every button is big enough for a thumb */
+@media (max-width: 560px) {
+  dialog#studio-box { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; border: 0; border-radius: 0; }
+  .dlg-head { padding-top: max(10px, env(safe-area-inset-top, 0px)); }
+  #studio { padding: 10px 10px max(16px, env(safe-area-inset-bottom, 0px)); }
+  .studio { padding: 12px; }
+  .studio button.act, .studio button.soft, .studio .mode button { min-height: 40px; font-size: 14px; }
+  .studio input[type=checkbox] { width: 22px; height: 22px; }
+  .draft .t { font-size: 13px; padding: 4px 0; }
+  .draft p { font-size: 15px; }
+  .draft input[type=text] { flex-basis: 100%; min-height: 40px; font-size: 16px; }
+  .draft .btns { width: 100%; }
+  .draft .btns button { flex: 1 1 0; padding: 4px 6px; }
+  .go.bulk { position: sticky; top: -12px; z-index: 1; background: var(--panel); margin: 0 -12px; padding: 8px 12px; border-bottom: 1px solid var(--line); justify-content: space-between; }
+  .dropped .gone button { min-height: 36px; }
+}
 </style>
 </head>
 <body>
@@ -273,6 +296,7 @@ $("as-guest").addEventListener("click", () => viewAs(true));
 const S = "/api/v1/feed/studio";
 let studioTimer = null, wasBusy = false;
 const picked = new Set();                   // drafts ticked for a picture
+const openDropped = new Set();               // characters whose 已捨棄 list is open, kept open while the panel is drawn again
 const typing = new Map();                    // what was typed into a draft's box, kept while the panel is drawn again
 async function ask(method, path, body) {
   const r = await fetch(S + path, { method, headers: { ...auth, ...(body ? { "content-type": "application/json" } : {}) },
@@ -331,8 +355,19 @@ function studioOf(c, d) {
       for (const x of ready.filter(x => picked.has(x.id))) { await ask("POST", `/posts/${x.id}/paint`); picked.delete(x.id); }
     }, "畫圖中…"));
     count();
-    sec.append(el("div", { class: "go" }, el("label", { class: "how" }, all, ` 全選（草稿 ${c.drafts.length} 則）`), paint));
+    sec.append(el("div", { class: "go bulk" }, el("label", { class: "how" }, all, ` 全選（草稿 ${c.drafts.length} 則）`), paint));
     for (const x of c.drafts) sec.append(draftOf(x, run, count));
+  }
+  if (c.dropped && c.dropped.length) {      // 已捨棄: a draft dropped by mistake is brought back from here
+    const box = el("details", { class: "dropped" }, el("summary", { text: `已捨棄（${c.dropped.length}）` }));
+    for (const x of c.dropped) {
+      const t = when(x.started_at), back = el("button", { type: "button", class: "soft", text: "救回" });
+      back.addEventListener("click", () => run(() => ask("POST", `/posts/${x.id}/restore`), "救回來了，回到草稿。"));
+      box.append(el("div", { class: "gone" }, el("span", null, el("b", { text: x.kind_name }), `${t.getMonth() + 1}/${t.getDate()} ${part(t)} · ${x.title || ""}`), back));
+    }
+    if (openDropped.has(c.id)) box.open = true;
+    box.addEventListener("toggle", () => { box.open ? openDropped.add(c.id) : openDropped.delete(c.id); });
+    sec.append(box);
   }
   return sec;
 }
@@ -352,14 +387,12 @@ function draftOf(x, run, count) {
   input.addEventListener("input", () => typing.set(x.id, input.value));
   const b = (text, cls, fn) => { const k = el("button", { type: "button", class: cls, text }); k.disabled = x.working; k.addEventListener("click", fn); return k; };
   const P = `/posts/${x.id}`;
-  let sure = false;
-  const drop = b("不要", "soft bad", () => {
-    if (!sure) { sure = true; drop.textContent = "確定不要"; return; }
-    run(() => ask("DELETE", P), "拿掉了");
-  });
+  const drop = b("捨棄草稿", "soft bad", () => run(() => ask("DELETE", P), "已捨棄。在最下面的「已捨棄」可以救回。"));
+  drop.title = "不發這則，這段也不會再自動寫；之後可以在「已捨棄」救回";
   wrap.append(el("div", { class: "row" }, input,
-    b(ready ? "重寫" : "再寫", "soft", () => { typing.delete(x.id); run(() => ask("POST", P + "/write", { text: input.value }), "重寫中…"); }),
-    ready ? b("只發文字", "soft", () => run(() => ask("POST", P + "/publish").then(() => load(true)), "發出去了")) : null, drop));
+    el("div", { class: "btns" },
+      b(ready ? "照補充重寫" : "再寫一次", "soft", () => { typing.delete(x.id); run(() => ask("POST", P + "/write", { text: input.value }), "重寫中…"); }),
+      ready ? b("只發文字", "soft", () => run(() => ask("POST", P + "/publish").then(() => load(true)), "發出去了")) : null, drop)));
   if (x.working && ready) wrap.append(el("small", { text: "處理中…" }));
   if (x.error && !x.working) wrap.append(el("small", { class: "bad", text: "沒成功：" + x.error }));
   return wrap;

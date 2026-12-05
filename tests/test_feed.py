@@ -272,8 +272,18 @@ def test_the_owner_makes_posts_by_hand_text_first_and_the_picture_when_asked(tmp
     TestClient(app, client=("192.168.1.5", 1)).put("/api/v1/admin/feed", json={"image_model_lite": ""})
     assert web.get(S, headers=AUTH).json()["characters"][0]["drafts"][0]["painter"] == "nano-banana-2"
     assert web.post(f"{S}/posts/{two}/publish", headers=AUTH).json() == {"state": "ready"}
-    assert web.delete(f"{S}/posts/{three}", headers=AUTH).json() == {"state": "hidden"}
-    up = web.get("/api/v1/feed", headers=AUTH).json()["posts"]
+    assert web.delete(f"{S}/posts/{three}", headers=AUTH).json() == {"state": "dropped"}
+    me = web.get(S, headers=AUTH).json()["characters"][0]
+    assert [x["id"] for x in me["dropped"]] == [three] and three not in [x["id"] for x in me["drafts"]] and len(me["drafts"]) == 1
+    # dropped by mistake: brought back as it was, then dropped again
+    assert web.post(f"{S}/posts/{three}/restore", headers=READ).status_code == 403
+    assert web.post(f"{S}/posts/{three}/restore", headers=AUTH).json() == {"state": "draft"}
+    me = web.get(S, headers=AUTH).json()["characters"][0]
+    assert me["dropped"] == [] and len(me["drafts"]) == 2
+    assert web.post(f"{S}/posts/{three}/restore", headers=AUTH).status_code == 404     # not dropped now
+    assert web.delete(f"{S}/posts/{three}", headers=AUTH).json() == {"state": "dropped"}
+    assert "捨棄草稿" in web.get("/feed").text and "救回" in web.get("/feed").text
+    up =web.get("/api/v1/feed", headers=AUTH).json()["posts"]
     assert {p["id"]: bool(p["image"]) for p in up} == {one: True, two: False} and up[0]["caption"] == "照補充寫的。"
     assert web.post(f"{S}/posts/{one}/paint", headers=AUTH).status_code == 404       # up already: not a draft
     assert len(web.get(S, headers=AUTH).json()["characters"][0]["drafts"]) == 1

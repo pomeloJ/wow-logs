@@ -895,8 +895,12 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                 w = who_is(conn, cid)
                 drafts = [drafted(r, cfg) for r in conn.execute("SELECT * FROM feed_posts WHERE character_id=? AND state IN ('writing','draft') "
                                                            "ORDER BY started_at DESC", (cid,))]
+                dropped = [{"id": r["id"], "kind_name": KINDS.get(r["kind"], r["kind"]), "title": r["title"], "started_at": r["started_at"]}
+                           for r in conn.execute("SELECT id, kind, title, started_at FROM feed_posts WHERE character_id=? AND state='dropped' "
+                                                 "AND started_at>=? ORDER BY started_at DESC LIMIT 20",
+                                                 (cid, _z(datetime.now(timezone.utc) - timedelta(days=BACK))))]
                 out.append({"id": cid, "name": w.get("full_name") or w.get("name"), "mode": "manual" if cid in hand else "auto",
-                            "waiting": waiting(conn, cid), "drafts": drafts})
+                            "waiting": waiting(conn, cid), "drafts": drafts, "dropped": dropped})
         return {"characters": out, "making": busy.locked(), "server_looks": cfg["feed_auto"] == "1",
                 "every_minutes": EVERY // 60, "gap_minutes": GAP // 60, "batch": BATCH, "back_days": BACK}
 
@@ -972,11 +976,26 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
 
     @app.delete("/api/v1/feed/studio/posts/{post_id}")
     def studio_drop(post_id: str, mine: Optional[List[str]] = Depends(writer)):
-        """A draft not wanted: it is not put up, and its stretch is not made again."""
+        """捨棄: a draft not wanted is not put up and its stretch is not made again, but it is kept (dropped)
+        to be brought back."""
         with db() as conn:
-            draft_of(conn, post_id, mine)
-            conn.execute("UPDATE feed_posts SET state='hidden', image=NULL WHERE id=?", (post_id,))
-        return {"state": "hidden"}
+            r = draft_of(conn, post_id, mine)
+            if r["redo"]:
+                raise HTTPException(409, "這一則還在處理")
+            conn.execute("UPDATE feed_posts SET state='dropped', updated_at=? WHERE id=?", (_z(datetime.now(timezone.utc)), post_id))
+        return {"state": "dropped"}
+
+    @app.post("/api/v1/feed/studio/posts/{post_id}/restore")
+    def studio_restore(post_id: str, mine: Optional[List[str]] = Depends(writer)):
+        """救回: a dropped draft back among the drafts, as it was (written or still to be written)."""
+        with db() as conn:
+            r = conn.execute("SELECT * FROM feed_posts WHERE id=? AND state='dropped'", (post_id,)).fetchone()
+            if r is None:
+                raise HTTPException(404, "no such dropped draft")
+            owned(conn, r["character_id"], mine)
+            state = "draft" if r["caption"] else "writing"
+            conn.execute("UPDATE feed_posts SET state=?, updated_at=? WHERE id=?", (state, _z(datetime.now(timezone.utc)), post_id))
+        return {"state": state}
 
     @app.get("/feed", include_in_schema=False)
     def page():
@@ -1049,8 +1068,8 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
         if again:
             with db() as conn:
                 since = _z(datetime.now(timezone.utc) - timedelta(days=days))
-                gone = conn.execute("SELECT id, image FROM feed_posts WHERE state!='hidden' AND ended_at>=?", (since,)).fetchall()
-                conn.execute("DELETE FROM feed_posts WHERE state!='hidden' AND ended_at>=?", (since,))
+                gone = conn.execute("SELECT id, image FROM feed_posts WHERE state NOT IN ('hidden','dropped') AND ended_at>=?", (since,)).fetchall()
+                conn.execute("DELETE FROM feed_posts WHERE state NOT IN ('hidden','dropped') AND ended_at>=?", (since,))
             for r in gone:
                 if r["image"]:
                     try:

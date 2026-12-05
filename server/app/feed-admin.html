@@ -119,7 +119,7 @@ async function call(method, path, body) {
 }
 function say(text, bad) { $("say").textContent = text; $("say").className = bad ? "bad" : ""; }
 const KIND = { diary: "日記", dungeon: "副本戰報", level: "里程碑" };
-const STATE = { ready: "已發", pending: "等著寫", failed: "失敗", hidden: "已拿掉", writing: "手動・寫作中", draft: "手動・草稿" };
+const STATE = { ready: "已發", pending: "等著寫", failed: "失敗", hidden: "已拿掉", writing: "手動・寫作中", draft: "手動・草稿", dropped: "手動・捨棄" };
 
 function options(sel, items, chosen, how) {
   sel.replaceChildren(...items.map(x => el("option", { value: x.id, text: x.name, selected: x.id === chosen })));
