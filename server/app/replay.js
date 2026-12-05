@@ -198,7 +198,9 @@ function model(d, ctx, hitsJson) {
   // ---- monsters: one per enemy in the combat log, then one per kill the log did not cover
   const byGuid = new Map();
   for (const h of hits) {
-    if ((h.way !== "out" && h.way !== "in") || !h.guid || inParty.has(short(h.enemy))) continue;
+    // a guid of zeros is no one: harm with no source the game names (a burning patch, a falling log...). Taken as
+    // one monster it would stand there from its first hit to its last, across the whole dungeon, and the party would wait on it
+    if ((h.way !== "out" && h.way !== "in") || !h.guid || /^0+$/.test(h.guid) || inParty.has(short(h.enemy))) continue;
     let m = byGuid.get(h.guid);
     if (!m) { const pvp = h.guid.startsWith("Player-");            // another player fought: not a monster
       byGuid.set(h.guid, m = { guid: h.guid, name: pvp ? short(h.enemy) : h.enemy, pvp, first: h.t, last: h.t, kill: null, by: null, total: 0, dmg: [], logged: true }); }
