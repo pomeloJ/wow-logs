@@ -374,6 +374,26 @@ def test_a_quest_reward_is_told_as_one_and_quests_and_flights_are_told_plainly()
     assert "冰川石（「萊恩的淨化」的獎勵）" in told and "不是打怪撿的" in told and "打怪或撿到的東西：鋒利的獠牙" in told
 
 
+def test_the_quest_a_stretch_was_spent_on_is_its_main_thread():
+    from app import feed as F
+    t = datetime(2026, 12, 5, 8, 0, tzinfo=timezone.utc)
+    s = lambda n: t + timedelta(seconds=n)
+    ash = {"zone_name": "梣谷"}
+    part = [(s(0), "QUEST_COMPLETED", {**ash, "quest_name": "守衛石爪山"}), (s(10), "QUEST_COMPLETED", {**ash, "quest_name": "萊恩的淨化"}),
+            (s(20), "MOB_KILLED", {**ash, "monster_name": "血牙守衛"}),
+            (s(21), "QUEST_PROGRESS", {**ash, "quest_name": "萊恩的淨化", "objective": "4/4 殺死血牙守衛", "have": 4, "need": 4}),
+            (s(30), "MOB_KILLED", {**ash, "monster_name": "蘭恩·血牙"}), (s(31), "ITEM_LOOTED", {"item_name": "蘭恩·血牙的顱骨", "sell_price": 0}),
+            (s(32), "QUEST_PROGRESS", {**ash, "quest_name": "萊恩的淨化", "objective": "1/1 蘭恩·血牙的顱骨", "have": 1, "need": 1}),
+            (s(40), "ITEM_LOOTED", {"item_name": "冰川石", "sell_price": 5871}), (s(40), "QUEST_COMPLETED", {**ash, "quest_name": "萊恩的淨化"})]
+    f = F.facts(part, {"name": "亞克"})
+    assert f["main_quest"] == {"name": "萊恩的淨化", "times": 2, "rewards": ["冰川石"], "goals": [
+        {"goal": "殺死血牙守衛", "have": 4, "need": 4}, {"goal": "蘭恩·血牙的顱骨", "have": 1, "need": 1, "from": "蘭恩·血牙"}]}
+    told = F.brief({"kind": "diary", "title": "梣谷", "facts": {**f, "level_to": 33, "level_from": 33}}, {"name": "亞克"})
+    assert "主線" in told and "蘭恩·血牙的顱骨（1/1），是打倒蘭恩·血牙拿到的" in told and "不要拿物品當結尾的笑點" in told
+    # one quest handed in once, nothing pushed: no main thread made up
+    assert "main_quest" not in F.facts([(s(0), "QUEST_COMPLETED", {**ash, "quest_name": "守衛石爪山"})], {"name": "亞克"})
+
+
 def test_a_character_knows_the_players_other_characters_without_taking_their_story():
     from app import feed as F
     t = datetime(2026, 12, 5, 6, 0, tzinfo=timezone.utc)

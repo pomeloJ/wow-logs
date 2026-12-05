@@ -351,6 +351,9 @@ def facts(part: List[Tuple[datetime, str, Dict[str, Any]]], who: Dict[str, Any])
     level, flying = None, False
     done: List[Tuple[datetime, str]] = []          # quests handed in, when: what is got in the same moment is their reward
     took_off: Optional[str] = None
+    goals: Dict[str, Dict[str, Dict[str, Any]]] = {}       # what was done for each quest: its goals, as far as they got
+    pushed: Counter = Counter()                           # how many times each quest moved on
+    last_kill: Optional[Tuple[datetime, str]] = None
     flights: List[Dict[str, str]] = []
     story: List[str] = []                # the turns of the stretch in the order they came
     here: Optional[str] = None           # where the character is, and the dungeon it is inside
@@ -377,6 +380,7 @@ def facts(part: List[Tuple[datetime, str, Dict[str, Any]]], who: Dict[str, Any])
                 order.append(zone)
         if kind == "MOB_KILLED":
             kills[p.get("monster_name") or ""] += 1
+            last_kill = (t, p.get("monster_name") or "")
             level = level or p.get("player_level")
         elif kind == "LEVEL_UP" and p.get("level"):
             by = next((f"剛交了任務「{q['quest_name']}」" if k == "QUEST_COMPLETED" else f"剛打倒{q.get('monster_name') or '一隻怪'}"
@@ -387,6 +391,15 @@ def facts(part: List[Tuple[datetime, str, Dict[str, Any]]], who: Dict[str, Any])
         elif kind == "QUEST_COMPLETED" and p.get("quest_name"):
             f["quests"].append(p["quest_name"])
             done.append((t, p["quest_name"]))
+        elif kind == "QUEST_PROGRESS" and p.get("quest_name"):
+            pushed[p["quest_name"]] += 1
+            goal = re.sub(r"^\s*\d+\s*/\s*\d+\s*", "", str(p.get("objective") or "")).strip()
+            if goal:
+                g = goals.setdefault(p["quest_name"], {}).setdefault(goal, {"goal": goal})
+                g.update({k: p[k] for k in ("have", "need") if isinstance(p.get(k), int)})
+                # a named one felled right before: what was got was taken from it (蘭恩·血牙 for 蘭恩·血牙的顱骨)
+                if last_kill and last_kill[1] and goal.startswith(last_kill[1]) and goal != last_kill[1] and 0 <= (t - last_kill[0]).total_seconds() <= 10:
+                    g["from"] = last_kill[1]
         elif kind == "PLAYER_DIED":
             f["deaths"].append({"at": _z(t), "zone": zone})
             story.append(f"在{inside or zone or '路上'}陣亡")
@@ -423,6 +436,13 @@ def facts(part: List[Tuple[datetime, str, Dict[str, Any]]], who: Dict[str, Any])
         if q:
             x["for"] = q
     f["flights"] = flights[:4]
+    # the quest the stretch was spent on most: handed in (a chain, again and again) and pushed on
+    worked = Counter({q: 2 * n for q, n in Counter(f["quests"]).items()})
+    worked.update(pushed)
+    best = next((q for q, n in worked.most_common(1) if n >= 3), None)
+    if best:
+        f["main_quest"] = {"name": best, "times": f["quests"].count(best), "goals": list(goals.get(best, {}).values())[:4],
+                           "rewards": [x["name"] for x in f["loot"] if x.get("for") == best][:3]}
     seen = {x["name"]: x for x in sorted(f["loot"], key=lambda x: x["price"])}          # one of each, the dearest first
     f["loot"] = sorted(seen.values(), key=lambda x: -x["price"])[:6]
     f["dungeons"] = [{"name": r["name"], "bosses": r["bosses"], "times": r["times"],
@@ -581,6 +601,15 @@ def brief(post: Dict[str, Any], who: Dict[str, Any], tone: str = "funny", tz: fl
         times = Counter(f["quests"])
         lines.append(f"交了 {about(len(f['quests']))} 次任務：" + "、".join(
             q + (f"（一連串交了 {times[q]} 次）" if times[q] > 1 else "") for q in list(times)[:8]))
+    m = f.get("main_quest")
+    if m:
+        def goal(g: Dict[str, Any]) -> str:
+            n = f"{g['goal']}（{g['have']}/{g['need']}）" if g.get("need") else g["goal"]
+            return n + (f"，是打倒{g['from']}拿到的" if g.get("from") else "")
+        lines.append(f"這一段的主線（花最多力氣的事）：任務「{m['name']}」" + (f"，一連串交了 {m['times']} 次" if m["times"] > 1 else "")
+                     + (f"；過程：{'、'.join(goal(g) for g in m['goals'])}" if m["goals"] else "")
+                     + (f"；換到：{'、'.join(m['rewards'])}" if m["rewards"] else "")
+                     + "。貼文以這條主線為主角，寫出過程裡最有畫面的一刻；其他任務、飛行和拿到的東西一兩句帶過就好，不要拿物品當結尾的笑點。")
     rewards = [x for x in f["loot"] if x.get("for")]
     found = [x for x in f["loot"] if not x.get("for")]
     if rewards:
