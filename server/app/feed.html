@@ -83,7 +83,14 @@ body.guest .add, body.guest .opener { display: none !important; }
 dialog#studio-box { width: min(560px, calc(100vw - 24px)); max-height: min(86vh, 900px); padding: 0; border: 1px solid var(--line); border-radius: 14px;
   background: var(--bg); color: var(--ink); overflow: hidden; }
 dialog#studio-box[open] { display: flex; flex-direction: column; }
-dialog#studio-box::backdrop { background: rgba(20, 16, 10, .55); }
+dialog#studio-box::backdrop, dialog#sure-box::backdrop { background: rgba(20, 16, 10, .55); }
+dialog#sure-box { width: min(360px, calc(100vw - 32px)); padding: 18px 18px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--ink); }
+#sure-box h2 { margin: 0 0 8px; font-size: 16px; }
+#sure-box p { margin: 0 0 8px; font-size: 14px; overflow-wrap: anywhere; }
+#sure-box p.how { font-size: 13px; color: var(--muted); }
+#sure-box .sure-do { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
+#sure-box button { font: inherit; font-size: 14px; min-height: 40px; padding: 4px 18px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); cursor: pointer; }
+#sure-box button.bad { color: var(--warn); border-color: var(--warn); }
 .dlg-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px 10px 16px; border-bottom: 1px solid var(--line); background: var(--panel); }
 .dlg-head h2 { margin: 0; font-size: 16px; }
 .dlg-head button { font: inherit; font-size: 15px; width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--line); background: var(--bg); color: var(--ink); cursor: pointer; }
@@ -145,6 +152,12 @@ dialog#studio-box::backdrop { background: rgba(20, 16, 10, .55); }
   <dialog id="studio-box" aria-labelledby="studio-title">
     <div class="dlg-head"><h2 id="studio-title">製作貼文</h2><button type="button" id="close-studio" aria-label="關閉">✕</button></div>
     <div id="studio"></div>
+  </dialog>
+  <dialog id="sure-box" aria-labelledby="sure-title">
+    <h2 id="sure-title">捨棄這則草稿？</h2>
+    <p id="sure-what"></p>
+    <p class="how">不會發出去，這段也不會再自動寫。之後可以在最下面的「已捨棄」救回。</p>
+    <div class="sure-do"><button type="button" class="soft" id="sure-no">取消</button><button type="button" class="soft bad" id="sure-yes">捨棄</button></div>
   </dialog>
   <div class="who-pick" id="pick" hidden></div>
   <div id="list"></div>
@@ -387,7 +400,8 @@ function draftOf(x, run, count) {
   input.addEventListener("input", () => typing.set(x.id, input.value));
   const b = (text, cls, fn) => { const k = el("button", { type: "button", class: cls, text }); k.disabled = x.working; k.addEventListener("click", fn); return k; };
   const P = `/posts/${x.id}`;
-  const drop = b("捨棄草稿", "soft bad", () => run(() => ask("DELETE", P), "已捨棄。在最下面的「已捨棄」可以救回。"));
+  const drop = b("捨棄草稿", "soft bad", () => sure(`${x.kind_name} · ${t.getMonth() + 1}/${t.getDate()} ${part(t)} · ${x.title || ""}`,
+    () => run(() => ask("DELETE", P), "已捨棄。在最下面的「已捨棄」可以救回。")));
   drop.title = "不發這則，這段也不會再自動寫；之後可以在「已捨棄」救回";
   wrap.append(el("div", { class: "row" }, input,
     el("div", { class: "btns" },
@@ -397,6 +411,15 @@ function draftOf(x, run, count) {
   if (x.error && !x.working) wrap.append(el("small", { class: "bad", text: "沒成功：" + x.error }));
   return wrap;
 }
+// 捨棄 asks first, in a small window of its own over the panel (取消 is where the focus starts)
+let sureThen = null;
+function sure(what, then) {
+  $("sure-what").textContent = what; sureThen = then;
+  $("sure-box").showModal(); $("sure-no").focus();
+}
+$("sure-no").addEventListener("click", () => $("sure-box").close());
+$("sure-yes").addEventListener("click", () => { const f = sureThen; sureThen = null; $("sure-box").close(); f && f(); });
+$("sure-box").addEventListener("click", e => { if (e.target === $("sure-box")) $("sure-box").close(); });
 // the panel opens over the feed, so it does not mix with one's own posts
 const dlg = $("studio-box");
 $("open-studio").addEventListener("click", () => { dlg.showModal(); studio(); });
