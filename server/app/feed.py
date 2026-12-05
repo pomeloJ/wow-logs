@@ -62,6 +62,9 @@ SILENCE = 18 * 3600           # seconds since the last post after which such a s
 IDLE = ("WEATHER_CHANGED", "CHAT_MESSAGE", "SESSION_START", "MAP_RECT", "MAP_SCREENSHOT", "AI_SCREENSHOT",
         "TERRAIN")   # not play
 KINDS = {"diary": "日記", "dungeon": "副本戰報", "level": "里程碑"}
+# 增益 a reader may give a post (the names of World of Warcraft's own buffs); the key is what is kept
+BUFFS = {"fortitude": "真言術：韌", "wild": "野性印記", "intellect": "秘法智慧", "kings": "王者祝福", "shout": "戰鬥怒吼",
+         "windfury": "風怒圖騰", "trueshot": "強擊光環", "soulstone": "靈魂石", "fed": "進食充分"}
 TONES = {            # key: (name, how the words are written)
     "funny": ("幽默自嘲", "幽默、愛自嘲，像在跟朋友講今晚的蠢事：挑最糗、最荒謬的一兩件事來講，有梗，結尾可以補一刀。"),
     "brag": ("誇張吹牛", "誇張到一看就知道在吹牛：把小事講成史詩，把自己講成傳說，丟臉的事也硬拗成戰術。越浮誇越好，但發生過的事不能改。"),
@@ -131,6 +134,10 @@ class PageIn(BaseModel):
     characters: Optional[List[str]] = Field(None, max_length=200, description="the characters it shows")
     every: bool = Field(False, description="every character, also those to come")
     renew: bool = Field(False, description="a new link; the old one stops working")
+
+
+class BuffIn(BaseModel):
+    buff: str
 
 
 class NoteIn(BaseModel):
@@ -676,7 +683,7 @@ def as_jpeg(data: bytes, side: int = 1080) -> bytes:
 
 def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = None, painter: Optional[Callable] = None,
              writer: Optional[Callable] = None, wait_for_rewrites: bool = False, friends: Optional[Callable] = None,
-             owner: Optional[Callable] = None) -> Callable:
+             owner: Optional[Callable] = None, giver: Optional[Callable] = None) -> Callable:
     """`reader`: a dependency giving the characters a request may read the feed of (None: every one); `writer`:
     the same for the one who may add a word to their posts; `friends`: a dependency giving the friends' characters a
     request may read too, each with whose it is ({} by default); `owner`: whose 個人頁 a writer's is (the person's key).
@@ -687,6 +694,7 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
     llm, painter, writer = llm or chat, painter or paint, writer or reader
     friends = friends or (lambda: {})
     owner = owner or (lambda: "*")
+    giver = giver or (lambda: None)
     only = [Depends(local_only)]
     busy = threading.Lock()
     state: Dict[str, Any] = {"last": None, "error": None}
@@ -699,6 +707,10 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
         # 個人頁: a person's posts at a link of their own (owner: the person's key, '*' for the server's own token)
         conn.execute("CREATE TABLE IF NOT EXISTS feed_pages (owner TEXT PRIMARY KEY, slug TEXT NOT NULL UNIQUE, open INTEGER NOT NULL DEFAULT 0, "
                      "characters TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)")
+        # 增益: a buff a reader gives a post, one each (giving another changes it), kept for good. giver: the Google account's key
+        # (never sent out); name and picture: as they were when it was given
+        conn.execute("CREATE TABLE IF NOT EXISTS feed_buffs (post_id TEXT NOT NULL, giver TEXT NOT NULL, buff TEXT NOT NULL, name TEXT, "
+                     "picture TEXT, created_at TEXT NOT NULL, PRIMARY KEY (post_id, giver))")
         have = {r[1] for r in conn.execute("PRAGMA table_info(feed_posts)")}
         for col, kind in (("note", "TEXT"), ("hook", "TEXT"), ("threads", "TEXT"), ("redo", "INTEGER NOT NULL DEFAULT 0"), ("complex", "INTEGER"), ("angles", "TEXT")):
             if col not in have:                      # added after the first servers had the table
@@ -927,6 +939,19 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                 "rewriting": bool(r["redo"]) and own, "angles": json.loads(r["angles"] or "[]") if own else [],
                 "rewrite_error": r["error"] if r["note"] and own else None}
 
+    def with_buffs(conn, posts: List[Dict[str, Any]], me: Optional[Dict[str, Any]], public: bool = False) -> None:
+        """Each post's buffs (增益), first given first: which, from whom (on a 個人頁, from no one named) and whether it is
+        `mine`; and whether the reader may give one (`can_buff`: signed in with Google, not on a 個人頁)."""
+        got: Dict[str, List[Dict[str, Any]]] = {p["id"]: [] for p in posts}
+        if posts:
+            for r in conn.execute(f"SELECT * FROM feed_buffs WHERE post_id IN ({','.join('?' * len(got))}) ORDER BY created_at",
+                                  list(got)).fetchall():
+                if r["buff"] in BUFFS:
+                    got[r["post_id"]].append({"buff": r["buff"], "label": BUFFS[r["buff"]], "mine": bool(me) and r["giver"] == me["sub"],
+                                              "name": None if public else r["name"], "picture": None if public else r["picture"]})
+        for p in posts:
+            p["buffs"], p["can_buff"] = got[p["id"]], bool(me) and not public
+
     def readable(mine: Optional[List[str]], friends: Dict[str, Dict[str, Any]]) -> Optional[List[str]]:
         """The characters whose posts may be read: one's own and what friends share (None: every one)."""
         return None if mine is None else [*mine, *(c for c in friends if c not in mine)]
@@ -937,7 +962,8 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
         return ["p.state='ready'", f"p.character_id IN ({','.join('?' * len(seen)) or 'NULL'})"], list(seen)
 
     def listing(seen: Optional[List[str]], friends: Dict[str, Dict[str, Any]], character_id: Optional[str], before: Optional[str],
-                limit: int, whose: Optional[str], pic: Callable[[str], str] = url_of, public: bool = False) -> Dict[str, Any]:
+                limit: int, whose: Optional[str], pic: Callable[[str], str] = url_of, public: bool = False,
+                me: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         where, args = within(seen)
         whole, whole_args = list(where), list(args)      # every character with a post, not only those on this page
         if character_id:
@@ -957,7 +983,8 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
             who = conn.execute("SELECT p.character_id, COALESCE(c.full_name, c.name) AS name, MAX(p.started_at) AS last FROM feed_posts p "
                                "LEFT JOIN characters c ON c.id=p.character_id WHERE " + " AND ".join(whole)
                                + " GROUP BY p.character_id ORDER BY last DESC", whole_args).fetchall()
-        posts = [shown(r, friends, pic, public) for r in rows[:limit]]
+            posts = [shown(r, friends, pic, public) for r in rows[:limit]]
+            with_buffs(conn, posts, me, public)
         return {"posts": posts, "next": posts[-1]["started_at"] if len(rows) > limit else None,
                 "characters": [{"id": r["character_id"], "name": r["name"],
                                 "friend": {k: friends[r["character_id"]].get(k) for k in ("name", "picture")} if r["character_id"] in friends else None}
@@ -1027,14 +1054,14 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                 "days": [{"date": (first + timedelta(days=i)).isoformat(), "minutes": played[(first + timedelta(days=i)).isoformat()]} for i in range(days)]}
 
     @app.get("/api/v1/feed")
-    def feed(mine: Optional[List[str]] = Depends(reader), pals: Dict[str, Dict[str, Any]] = Depends(friends), character_id: Optional[str] = None,
+    def feed(mine: Optional[List[str]] = Depends(reader), pals: Dict[str, Dict[str, Any]] = Depends(friends), me=Depends(giver), character_id: Optional[str] = None,
              whose: Optional[str] = Query(None, pattern="^(mine|friends)$", description="only one's own posts, or only friends'"),
              before: Optional[str] = Query(None, description="`started_at` of the last post of the page before"), limit: int = Query(20, ge=1, le=50)):
         """冒險動態: the posts of the reader's characters and of what their friends share with them (a signed-in browser), newest
         first (by when its play began). A post is `caption` (written as the character), `tags`, `image` (painted; fetch it with
         the same token) and `facts` (the numbers of that stretch of play). `kind`: diary (a stretch of play), dungeon (a dungeon
         in a long one), level. A friend's says whose it is (`friend`) and is read only (`own` false)."""
-        return listing(readable(mine, pals), pals, character_id, before, limit, whose)
+        return listing(readable(mine, pals), pals, character_id, before, limit, whose, me=me)
 
     @app.get("/api/v1/feed/side")
     def side(mine: Optional[List[str]] = Depends(reader), pals: Dict[str, Dict[str, Any]] = Depends(friends), character_id: Optional[str] = None,
@@ -1054,10 +1081,35 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
         return r
 
     @app.get("/api/v1/feed/posts/{post_id}")
-    def post_of(post_id: str, mine: Optional[List[str]] = Depends(reader), pals: Dict[str, Dict[str, Any]] = Depends(friends)):
+    def post_of(post_id: str, mine: Optional[List[str]] = Depends(reader), pals: Dict[str, Dict[str, Any]] = Depends(friends), me=Depends(giver)):
         """One post, as /feed gives it. `rewriting`: it is being written again after a note."""
         with db() as conn:
-            return shown(one(conn, post_id, readable(mine, pals)), pals)
+            out = shown(one(conn, post_id, readable(mine, pals)), pals)
+            with_buffs(conn, [out], me)
+            return out
+
+    @app.get("/api/v1/feed/buffs")
+    def buff_list():
+        """The buffs (增益) one may give a post: key and name."""
+        return {"buffs": [{"buff": k, "label": v} for k, v in BUFFS.items()]}
+
+    @app.put("/api/v1/feed/posts/{post_id}/buff")
+    def give_buff(post_id: str, body: BuffIn, mine: Optional[List[str]] = Depends(reader), pals: Dict[str, Dict[str, Any]] = Depends(friends),
+                  me=Depends(giver)):
+        """Give a post one's buff (增益): one's own or a friend's, signed in with Google. One each: giving another changes it.
+        It stays; the post as /feed gives it."""
+        if not me:
+            raise HTTPException(401, "要用 Google 登入才能給增益")
+        if body.buff not in BUFFS:
+            raise HTTPException(422, "沒有這個增益")
+        with db() as conn:
+            one(conn, post_id, readable(mine, pals))
+            conn.execute("INSERT INTO feed_buffs (post_id, giver, buff, name, picture, created_at) VALUES (?,?,?,?,?,?) ON CONFLICT (post_id, giver) "
+                         "DO UPDATE SET buff=excluded.buff, name=excluded.name, picture=excluded.picture",
+                         (post_id, me["sub"], body.buff, me["name"], me.get("picture"), _z(datetime.now(timezone.utc))))
+            out = shown(one(conn, post_id, readable(mine, pals)), pals)
+            with_buffs(conn, [out], me)
+            return out
 
     @app.put("/api/v1/feed/posts/{post_id}/note")
     def note(post_id: str, body: NoteIn, mine: Optional[List[str]] = Depends(writer)):

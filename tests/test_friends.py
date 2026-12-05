@@ -282,3 +282,31 @@ def test_a_personal_page_has_a_link_of_its_own_that_is_opened_closed_and_renewed
     ming.put("/api/v1/feed/page", json={"open": False})
     assert anyone.get(new).status_code == 404 and anyone.get("/api/v1/feed/public/" + new.split("/")[-1]).status_code == 404
     assert hua.get("/api/v1/feed/page").json()["path"] is None                                 # each has their own
+
+
+def test_buffs_are_given_to_ones_own_and_friends_posts_one_each_and_kept(tmp_path):
+    lan, browser = site(tmp_path)
+    ming, ming_token = person(lan, browser, "s-ming", "小明", ["m1"])
+    hua, _ = person(lan, browser, "s-hua", "小華", ["h1"])
+    ming.get("/feed")
+    posts_for(tmp_path, "m1", "h1")
+    assert [b["label"] for b in ming.get("/api/v1/feed/buffs").json()["buffs"]][:2] == ["真言術：韌", "野性印記"]
+    assert hua.put("/api/v1/feed/posts/p-m1/buff", json={"buff": "wild"}).status_code == 404          # not friends yet: not theirs to read
+    befriend(ming, hua)
+    got = hua.put("/api/v1/feed/posts/p-m1/buff", json={"buff": "wild"}).json()
+    assert [(b["buff"], b["name"], b["mine"]) for b in got["buffs"]] == [("wild", "小華", True)] and got["can_buff"]
+    ming.put("/api/v1/feed/posts/p-m1/buff", json={"buff": "fortitude"})
+    hua.put("/api/v1/feed/posts/p-m1/buff", json={"buff": "kings"})                                   # one each: changed, not added
+    mine = next(p for p in ming.get("/api/v1/feed").json()["posts"] if p["id"] == "p-m1")
+    assert [(b["buff"], b["name"], b["mine"]) for b in mine["buffs"]] == [("wild" if False else "kings", "小華", False), ("fortitude", "小明", True)] \
+        or [(b["buff"], b["name"], b["mine"]) for b in mine["buffs"]] == [("kings", "小華", False), ("fortitude", "小明", True)]
+    assert "email" not in str(mine["buffs"]) and "s-hua" not in str(mine["buffs"])
+    assert hua.put("/api/v1/feed/posts/p-m1/buff", json={"buff": "nope"}).status_code == 422
+    # through a token: no one to say it was from; on a 個人頁: who gave it is not said
+    t = lan.put("/api/v1/feed/posts/p-m1/buff", json={"buff": "fed"}, headers={"Authorization": f"Bearer {ming_token}"})
+    assert t.status_code == 401
+    slug = ming.put("/api/v1/feed/page", json={"open": True}).json()["path"].split("/")[-1]
+    anyone = browser("s-zz", "zz@gmail.com", "路人")
+    anyone.cookies.clear()
+    pub = anyone.get(f"/api/v1/feed/public/{slug}").json()["posts"][0]
+    assert sorted(b["buff"] for b in pub["buffs"]) == ["fortitude", "kings"] and all(b["name"] is None for b in pub["buffs"]) and not pub["can_buff"]

@@ -238,7 +238,10 @@ article, .day { scroll-margin-top: 96px; }
 @media (min-width: 1180px) {
   .page { display: grid; grid-template-columns: minmax(0, 1fr) 552px minmax(0, 1fr); gap: 36px; align-items: start; max-width: 1280px; margin: 0 auto; padding: 0 24px; }
   .page > main { margin: 0; padding-left: 0; padding-right: 0; }
-  .side { display: flex; flex-direction: column; gap: 16px; position: sticky; top: 0; padding: 24px 0 32px; max-height: 100vh; overflow-y: auto; scrollbar-width: thin; }
+  .side { display: flex; flex-direction: column; gap: 16px; position: sticky; top: 0; padding: 24px 0 32px; max-height: 100vh; overflow-y: auto;
+    scrollbar-width: thin; scrollbar-color: transparent transparent; scrollbar-gutter: stable; }
+  /* the side columns scroll on their own: no bright bar standing there; a quiet one only while the pointer is over it */
+  .side:hover, .side:focus-within { scrollbar-color: var(--line) transparent; }
   #left { justify-self: end; width: 268px; }
   #right { justify-self: start; width: 288px; }
   .feed-head .who-pick { display: none; }
@@ -263,8 +266,23 @@ body.guest .me .own { display: none; }
 .mains { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
 .mains li::before { content: "◆ "; color: var(--accent); font-size: 10px; }
 .nums { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.buffs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--line); }
+.blist { display: flex; flex-wrap: wrap; gap: 4px; }
+.bi { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 5px; font-style: normal; font-weight: 700; font-size: 13px; line-height: 1; color: #1a140c;
+  background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--bc) 65%, white), var(--bc) 60%, color-mix(in srgb, var(--bc) 55%, black));
+  box-shadow: inset 0 0 0 1px rgba(0,0,0,.45), 0 0 0 1px color-mix(in srgb, var(--bc) 40%, transparent); }
+.bi.big { width: 30px; height: 30px; font-size: 15px; border-radius: 6px; }
+.buff { border-radius: 6px; outline-offset: 2px; }
+.buff.mine { box-shadow: 0 0 0 2px var(--accent); }
+.bsay { font-size: 13px; color: var(--muted); }
+.bgive { margin-left: auto; font: inherit; font-size: 13px; padding: 4px 12px; border-radius: 99px; border: 1px solid var(--line); background: none; color: var(--accent); cursor: pointer; }
+.bpick { flex-basis: 100%; display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 6px; }
+.bpick button { display: flex; align-items: center; gap: 8px; font: inherit; font-size: 13px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--bg); color: var(--ink); cursor: pointer; text-align: left; }
+.bpick button[aria-pressed=true] { border-color: var(--accent); }
+.bpick button:hover { border-color: var(--accent); }
 .nums div { background: var(--bg); border-radius: 8px; padding: 8px 6px; text-align: center; min-width: 0; }
-.nums b { display: block; font: 700 18px/1.2 ui-monospace, "Cascadia Mono", Consolas, monospace; font-variant-numeric: tabular-nums; }
+.nums b { display: block; white-space: nowrap; font: 700 18px/1.2 ui-monospace, "Cascadia Mono", Consolas, monospace; font-variant-numeric: tabular-nums; }
 .nums span { font-size: 11px; color: var(--muted); }
 .nums .up { color: var(--ok); } .nums .down { color: var(--warn); }
 .cal { display: grid; grid-template-columns: 30px repeat(7, 1fr); gap: 4px; align-items: center; }
@@ -451,9 +469,46 @@ function card(p) {
     said.push(`同行 ${f.party.length} 人`);
   }
   if (said.length) body.append(el("details", { class: "more" }, el("summary", { text: said.join(" · ") }), more));
+  body.append(buffRow(p));
   art.append(body);
   if (p.own) art.append(noteForm(p, art));               // a friend's post, or one on a 個人頁: to read only
   return art;
+}
+
+// 增益: buffs readers give a post, a row of them like the game's own; one each, kept for good
+const BUFF = { fortitude: ["韌", "#f2efe6"], wild: ["野", "#ff7c0a"], intellect: ["智", "#3fc7eb"], kings: ["王", "#f48cba"], shout: ["吼", "#c69b6d"],
+  windfury: ["風", "#3d8bfd"], trueshot: ["強", "#aad372"], soulstone: ["魂", "#8788ee"], fed: ["食", "#e8b04a"] };
+const BUFF_NAME = { fortitude: "真言術：韌", wild: "野性印記", intellect: "秘法智慧", kings: "王者祝福", shout: "戰鬥怒吼",
+  windfury: "風怒圖騰", trueshot: "強擊光環", soulstone: "靈魂石", fed: "進食充分" };
+const icon = (k, big) => { const [g, c] = BUFF[k] || ["?", "#888"]; return el("i", { class: "bi" + (big ? " big" : ""), style: `--bc:${c}`, text: g, "aria-hidden": "true" }); };
+function buffRow(p) {
+  const row = el("div", { class: "buffs" });
+  const draw = () => {
+    const bs = p.buffs || [], mine = bs.find(b => b.mine);
+    const list = el("div", { class: "blist" }, ...bs.map(b => el("span", { class: "buff" + (b.mine ? " mine" : ""), tabindex: "0",
+      title: b.name ? `${b.name} 施放了 ${b.label}` : b.label, "aria-label": b.name ? `${b.name} 施放了 ${b.label}` : b.label }, icon(b.buff))));
+    const kids = [];
+    if (bs.length) kids.push(list, el("span", { class: "bsay", text: bs.length === 1 ? (bs[0].name ? `${bs[0].name} 施放了 ${bs[0].label}` : bs[0].label) : `${bs.length} 個增益` }));
+    if (p.can_buff) {
+      const give = el("button", { type: "button", class: "bgive", "aria-expanded": "false", text: mine ? "換增益" : "＋ 給增益" });
+      const pick = el("div", { class: "bpick", hidden: "" }, ...Object.keys(BUFF).map(k => {
+        const b = el("button", { type: "button", "aria-pressed": String(!!mine && mine.buff === k) }, icon(k, true), el("span", { text: BUFF_NAME[k] }));
+        b.addEventListener("click", async () => {
+          b.disabled = true;
+          const r = await fetch(`/api/v1/feed/posts/${p.id}/buff`, { method: "PUT", headers: { ...auth, "content-type": "application/json" },
+            body: JSON.stringify({ buff: k }) }).catch(() => null);
+          if (r && r.ok) { p.buffs = (await r.json()).buffs; draw(); } else { b.disabled = false; give.textContent = "沒給成，再試一次"; }
+        });
+        return b;
+      }));
+      give.addEventListener("click", () => { pick.hidden = !pick.hidden; give.setAttribute("aria-expanded", String(!pick.hidden)); });
+      kids.push(give, pick);
+    }
+    row.hidden = !kids.length;
+    row.replaceChildren(...kids);
+  };
+  draw();
+  return row;
 }
 
 // a day of play: its date, then its posts; how long it was played, from its diaries (each covers a whole stretch)

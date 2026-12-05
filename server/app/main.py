@@ -1198,7 +1198,20 @@ def create_app(
             return p
         raise HTTPException(403, {"error": "no_feed", "message": "this token has no 個人頁 (use a sync token, or sign in)"})
 
+    def feed_giver(request: Request, authorization: Optional[str] = Header(None)) -> Optional[Dict[str, Any]]:
+        """Who gives a buff (增益) to a post: the signed-in Google account (its key, name and picture; never the e-mail), and
+        only from a page of this site; None through a token, or not signed in."""
+        if authorization is not None:
+            return None
+        acct = app.state.account_of(request)
+        if not acct:
+            return None
+        origin = request.headers.get("origin")
+        if request.method != "GET" and origin and urlsplit(origin).netloc.lower() != request.headers.get("host", "").lower():
+            raise HTTPException(403, "not from this site")
+        return {"sub": acct["sub"], "name": acct.get("name") or "旅人", "picture": acct.get("picture")}
+
     app.state.feed_tick = feed.register(app, db, feed_reader, os.path.join(os.path.dirname(os.path.abspath(db_path)), "feed-images"),
                                         narration_llm, feed_painter, feed_writer, wait_for_rewrites=feed_painter is not None,
-                                        friends=feed_friends, owner=feed_owner)
+                                        friends=feed_friends, owner=feed_owner, giver=feed_giver)
     return app
