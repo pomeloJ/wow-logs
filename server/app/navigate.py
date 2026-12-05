@@ -24,6 +24,7 @@ the map vouches for end to end is `verified_passable`. Without a way through on 
 back to the guess above and says so.
 """
 import heapq
+import copy
 import io
 import json
 import math
@@ -31,6 +32,7 @@ import os
 import sqlite3
 import threading
 import time
+from collections import OrderedDict
 from datetime import datetime
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
@@ -49,6 +51,7 @@ COST_WATER, COST_MOUNTAIN = 8.0, 40.0           # a swim; a mountain only when n
 # taken when it adds less than half again), water 3, and blocked cells are not entered at all.
 NAV_OPEN, NAV_WATER = 1.5, 3.0
 NAV_MAX_CELLS = 900_000     # on the map's own ~8 yard cells; a longer way samples coarser cells
+ROUTE_CACHE_SECONDS = 60    # /world/route and its /image share one search for this long
 TYPES = {0: "cosmic", 1: "world", 2: "continent", 3: "zone", 4: "dungeon", 5: "micro", 6: "battleground"}
 GROUND = {"trail": "玩家走過", "road": "NPC 巡邏的路", "open": "野地（沒人走過）", "water": "水域（要游泳）",
           "mountain": "地圖上畫的山區"}
@@ -176,6 +179,55 @@ def _simplify(points: List[Tuple[float, float]], tol: float) -> List[Tuple[float
     if far <= tol:
         return [points[0], points[-1]]
     return _simplify(points[:idx + 1], tol)[:-1] + _simplify(points[idx:], tol)
+
+
+COMPASS = ["北", "東北", "東", "東南", "南", "西南", "西", "西北"]
+HOW = {"trail": "沿玩家常走的路", "road": "沿大路", "open": "", "water": "游泳", "mountain": "翻過山區"}
+
+
+def bearing(a: Tuple[float, float], b: Tuple[float, float]) -> str:
+    """The compass word for going from world point a to b (X grows north, Y west)."""
+    north, east = b[0] - a[0], a[1] - b[1]
+    return COMPASS[round(math.degrees(math.atan2(east, north)) % 360 / 45) % 8]
+
+
+def _keep_indices(pts: List[Tuple[float, float]], lo: int, hi: int, tol: float, out: Set[int]) -> None:
+    """Douglas-Peucker on world points, adding the indices it keeps between lo and hi."""
+    if hi <= lo + 1:
+        return
+    (ax, ay), (bx, by) = pts[lo], pts[hi]
+    dx, dy = bx - ax, by - ay
+    n = math.hypot(dx, dy) or 1e-9
+    far, idx = -1.0, lo
+    for i in range(lo + 1, hi):
+        d = abs(dy * (pts[i][0] - ax) - dx * (pts[i][1] - ay)) / n
+        if d > far:
+            far, idx = d, i
+    if far > tol:
+        out.add(idx)
+        _keep_indices(pts, lo, idx, tol, out)
+        _keep_indices(pts, idx, hi, tol, out)
+
+
+def cap_points(points: List[Dict[str, Any]], max_points: int) -> List[Dict[str, Any]]:
+    """At most `max_points` of a route's points (more only when the points that must stay are more): the
+    ends, every zone border and every change of ground stay; the rest are thinned, coarser the longer."""
+    if len(points) <= max_points:
+        return points
+    must = {0, len(points) - 1}
+    for i in range(1, len(points)):
+        if points[i]["map_id"] != points[i - 1]["map_id"] or points[i].get("ground") != points[i - 1].get("ground"):
+            must.update((i - 1, i))
+    world = [p["_w"] for p in points]
+    anchors = sorted(must)
+    tol = 2.0
+    while True:
+        keep = set(must)
+        for lo, hi in zip(anchors, anchors[1:]):
+            _keep_indices(world, lo, hi, tol, keep)
+        if len(keep) <= max_points or len(keep) == len(must):
+            return [points[i] for i in sorted(keep)]
+        tol *= 1.6
 
 
 class _Resampled:
@@ -742,13 +794,35 @@ def register(app, db, world, can_read, maps_dir: str, nav: Optional["navdata.Nav
         if navmap is None:
             report = {}
             pts = plan(geo.walked(inst), a, b, terrain.roads(inst), terrain.ground(zones), report=report)
+        prefer = (start["map_id"], goal["map_id"])
+
+        def on(wx, wy):
+            return geo.where(inst, wx, wy, prefer=prefer) or ms
+        # every point on its map, with a point added where the way crosses from one zone into the next
+        placed: List[Tuple[float, float, str, Dict[str, Any], Optional[int]]] = []
+        for i, (wx, wy, g) in enumerate(pts):
+            m = on(wx, wy)
+            if placed and m["ui_map_id"] != placed[-1][3]["ui_map_id"]:
+                (ax, ay, _, ma, _), lo, hi = placed[-1], 0.0, 1.0
+                for _ in range(16):                    # where along the leg the map changes
+                    t = (lo + hi) / 2
+                    if on(ax + (wx - ax) * t, ay + (wy - ay) * t)["ui_map_id"] == ma["ui_map_id"]:
+                        lo = t
+                    else:
+                        hi = t
+                bx, by = ax + (wx - ax) * hi, ay + (wy - ay) * hi
+                mb = on(bx, by)
+                if mb["ui_map_id"] != ma["ui_map_id"]:
+                    placed.append((bx, by, g, mb, ma["ui_map_id"]))
+                    if mb["ui_map_id"] != m["ui_map_id"]:
+                        m = on(wx, wy)
+            placed.append((wx, wy, g, m, None))
         legs, total, maps_seen = [], 0.0, []
         yards = {k: 0.0 for k in GROUND}
-        for i, (wx, wy, g) in enumerate(pts):
-            m = geo.where(inst, wx, wy, prefer=(start["map_id"], goal["map_id"])) or ms
+        for i, (wx, wy, g, m, came_from) in enumerate(placed):
             x, y = geo.to_map(m, wx, wy)
             if i:
-                seg = math.hypot(wx - pts[i - 1][0], wy - pts[i - 1][1])
+                seg = math.hypot(wx - placed[i - 1][0], wy - placed[i - 1][1])
                 total += seg
                 yards[g] += seg
             if m["ui_map_id"] not in maps_seen:
@@ -756,6 +830,9 @@ def register(app, db, world, can_read, maps_dir: str, nav: Optional["navdata.Nav
             leg = {"map_id": m["ui_map_id"], "x": round(x, 2), "y": round(y, 2), "walked": g in ("trail", "road") if i else None}
             if i:
                 leg["ground"] = g
+            if came_from is not None:
+                leg["enters_from"] = came_from
+            leg["_w"] = (wx, wy)
             legs.append(leg)
         share = (yards["trail"] + yards["road"]) / total if total else 1.0
         if len(maps_seen) > 1:
@@ -795,6 +872,92 @@ def register(app, db, world, can_read, maps_dir: str, nav: Optional["navdata.Nav
             warnings=warnings)
         return out
 
+    def segments_and_steps(out: Dict[str, Any]) -> None:
+        """Adds `segments` (the way cut where it crosses into another zone: each on its own map, where it
+        comes in and goes out, how long and on what ground) and `steps` (directions in words, each with
+        the point it ends at), from the route's full points."""
+        legs = out.get("waypoints") or []
+        if len(legs) < 2 or "_w" not in legs[0]:
+            return
+        segs: List[Dict[str, Any]] = []
+        steps: List[Dict[str, Any]] = []
+        run: Optional[Dict[str, Any]] = None
+
+        def close_run():
+            nonlocal run
+            if run and (run["yards"] >= 10 or run["ground"] == "water"):
+                how = HOW.get(run["ground"], "")
+                verb = "游" if run["ground"] == "water" else "走"
+                text = f"往{run['dir']}{'' if run['ground'] == 'water' else how}{verb}約 {round(run['yards'])} 碼"
+                steps.append({"text": text, "map_id": run["end"]["map_id"], "x": run["end"]["x"], "y": run["end"]["y"],
+                              "yards": round(run["yards"]), "ground": run["ground"]})
+            run = None
+        for i, leg in enumerate(legs):
+            if i == 0:
+                segs.append({"map_id": leg["map_id"], "map_name": map_name(leg["map_id"]),
+                             "from": {"x": leg["x"], "y": leg["y"]}, "yards": 0.0, "ground_yards": {}})
+                continue
+            prev = legs[i - 1]
+            d = math.hypot(leg["_w"][0] - prev["_w"][0], leg["_w"][1] - prev["_w"][1])
+            g = leg.get("ground", "open")
+            seg = segs[-1]                                   # a border point's leg still lies in the zone left
+            seg["yards"] += d
+            seg["ground_yards"][g] = seg["ground_yards"].get(g, 0.0) + d
+            way = bearing(prev["_w"], leg["_w"])
+            point = {"map_id": leg["map_id"], "x": leg["x"], "y": leg["y"]}
+            if run and run["ground"] == g and (run["dir"] == way or d < 25):
+                run["yards"] += d
+                run["end"] = point
+            elif run and d < 25 and g != "water" and run["ground"] != "water":
+                run["yards"] += d
+                run["end"] = point
+            else:
+                close_run()
+                run = {"ground": g, "dir": way, "yards": d, "end": point}
+            if leg.get("enters_from") is not None:
+                close_run()
+                left = geo.rect(seg["map_id"])
+                if left:
+                    x, y = geo.to_map(left, *leg["_w"])
+                    seg["to"] = {"x": round(x, 2), "y": round(y, 2)}
+                segs.append({"map_id": leg["map_id"], "map_name": map_name(leg["map_id"]),
+                             "from": {"x": leg["x"], "y": leg["y"]}, "enters_from": leg["enters_from"],
+                             "yards": 0.0, "ground_yards": {}})
+                steps.append({"text": f"進入{map_name(leg['map_id']) or leg['map_id']}（地圖 {leg['map_id']}），"
+                                      f"在 ({leg['x']}, {leg['y']})", "map_id": leg["map_id"], "x": leg["x"], "y": leg["y"],
+                              "yards": 0, "border": True})
+        close_run()
+        last = legs[-1]
+        segs[-1]["to"] = {"x": last["x"], "y": last["y"]}
+        for sg in segs:
+            sg["yards"] = round(sg["yards"])
+            sg["ground_yards"] = {k: round(v) for k, v in sg["ground_yards"].items() if v >= 1}
+        to = out.get("to") or {}
+        steps.append({"text": f"抵達{to.get('name') or '目的地'}（{last['x']}, {last['y']}）", "map_id": last["map_id"],
+                      "x": last["x"], "y": last["y"], "yards": 0, "arrive": True})
+        out["segments"], out["steps"] = segs, steps
+
+    recent: "OrderedDict[Any, Tuple[float, Dict[str, Any]]]" = OrderedDict()
+    recent_lock = threading.Lock()
+
+    def cached_solve(scope, p: Dict[str, Any]) -> Dict[str, Any]:
+        """solve(), remembered for a minute: an MCP client asks for the route and then its picture, and the
+        two should be one search and one route. Callers must not change what it returns."""
+        key = (scope, tuple(sorted(p.items())), nav._stamp if nav is not None else None)
+        now = time.time()
+        with recent_lock:
+            hit = recent.get(key)
+            if hit and now - hit[0] < ROUTE_CACHE_SECONDS:
+                recent.move_to_end(key)
+                return hit[1]
+        out = solve(scope=scope, **p)
+        with recent_lock:
+            recent[key] = (now, out)
+            recent.move_to_end(key)
+            while len(recent) > 32:
+                recent.popitem(last=False)
+        return out
+
     def params(character_id: Optional[str] = None,
                from_map: Optional[int] = None, from_x: Optional[float] = Query(None, ge=0, le=100),
                from_y: Optional[float] = Query(None, ge=0, le=100),
@@ -806,7 +969,9 @@ def register(app, db, world, can_read, maps_dir: str, nav: Optional["navdata.Nav
                     to_x=to_x, to_y=to_y, npc_id=npc_id, object_id=object_id, quest_id=quest_id, role=role)
 
     @app.get("/api/v1/world/route")
-    def route(p: Dict[str, Any] = Depends(params), scope: Optional[str] = Depends(can_read)):
+    def route(p: Dict[str, Any] = Depends(params), scope: Optional[str] = Depends(can_read),
+              max_points: int = Query(30, ge=2, le=500),
+              detail: str = Query("compact", pattern="^(compact|full)$")):
         """A suggested way from a character (its last known position, or `from_map`/`from_x`/`from_y`, e.g.
         read off an AI screenshot) to a destination: a point (`to_map`/`to_x`/`to_y`), an NPC (`npc_id`), an object
         (`object_id`) or a quest (`quest_id`; `role` auto picks where the character needs to go: the quest giver,
@@ -818,8 +983,21 @@ def register(app, db, world, can_read, maps_dir: str, nav: Optional["navdata.Nav
         trail and road. `ground_yards` adds the legs up by ground. With a walking map on the server
         (`walking_map` in the answer) blocked ground is never crossed and a way it vouches for end to end is
         `verified_passable: true`; without one small cliffs are on no map and `verified_passable` is false.
-        `/world/route/image` draws the same route on the map."""
-        out = solve(scope=scope, **p)
+        For a client with little room (an MCP tool, a chat), the answer is kept small: `waypoints` are thinned
+        to about `max_points` (default 30; ends, zone borders and changes of ground always stay, so a client
+        drawing straight lines between them follows the way), `points_total` says how many the full route has,
+        and `detail=full` gives them all. `segments` cuts the route where it crosses into another zone (each on
+        its own map's 0-100 coordinates, `from` where it comes in, `to` where it leaves, `enters_from` the zone
+        before); `steps` says it in words, each step with the point it ends at. `image` is the picture of the
+        same route (`/world/route/image`), drawn from all the points; the two share one search for a minute."""
+        out = copy.deepcopy(cached_solve(scope, p))
+        segments_and_steps(out)
+        legs = out.get("waypoints") or []
+        out["points_total"] = len(legs)
+        if detail != "full" and legs and "_w" in legs[0]:
+            legs = cap_points(legs, max_points)
+            out["max_points"] = max_points
+        out["waypoints"] = [{k: v for k, v in w.items() if k != "_w"} for w in legs]
         q = "&".join(f"{k}={v}" for k, v in p.items() if v is not None and k != "role") + f"&role={p['role']}"
         out["image"] = "/api/v1/world/route/image?" + q
         return out
@@ -835,7 +1013,7 @@ def register(app, db, world, can_read, maps_dir: str, nav: Optional["navdata.Nav
             from PIL import Image  # noqa: F401
         except ImportError:
             raise HTTPException(503, "drawing needs Pillow on the server")
-        out = solve(scope=scope, **p)
+        out = cached_solve(scope, p)
         data = draw(out, facing)
         return Response(data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 

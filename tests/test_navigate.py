@@ -192,3 +192,56 @@ def test_marks_are_drawn_on_the_map_where_the_percent_says(nav):
     assert nav.get("/api/v1/world/map/marked?map_id=1436&npc_id=999999", headers=READ).status_code == 404
     assert nav.get("/api/v1/world/map/marked?map_id=1437&marker=5,5").status_code in (401, 403)
     assert "/api/v1/world/map/marked" in nav.get("/openapi.json").json()["paths"]
+
+
+def test_route_answer_is_small_cut_at_borders_and_in_words(nav):
+    # a long winding walk, then on into Elwynn
+    pts = [(1436, 20 + i * 0.5, 70 - (i % 10) * 0.8) for i in range(0, 120)]
+    walk(nav, "w2", pts)
+    q = "/api/v1/world/route?from_map=1436&from_x=20&from_y=70&to_map=1429&to_x=30&to_y=60"
+    full = nav.get(q + "&detail=full", headers=READ).json()
+    small = nav.get(q + "&max_points=8", headers=READ).json()
+    assert full["points_total"] == small["points_total"] == len(full["waypoints"])
+    assert "max_points" not in full and small["max_points"] == 8
+    assert len(small["waypoints"]) < len(full["waypoints"])
+    assert not any("_w" in w for w in full["waypoints"] + small["waypoints"])
+    # ends, the border and every change of ground survive the thinning
+    assert small["waypoints"][0] == full["waypoints"][0] and small["waypoints"][-1] == full["waypoints"][-1]
+    border = [w for w in full["waypoints"] if w.get("enters_from") == 1436]
+    assert len(border) == 1 and border[0]["map_id"] == 1429 and border[0] in small["waypoints"]
+    changes = sum(1 for a, b in zip(full["waypoints"][1:], full["waypoints"][2:]) if a["ground"] != b["ground"])
+    assert sum(1 for a, b in zip(small["waypoints"][1:], small["waypoints"][2:]) if a["ground"] != b["ground"]) == changes
+    # segments: one per zone, each on its own map, meeting at the border
+    segs = small["segments"]
+    assert [s["map_id"] for s in segs] == [1436, 1429] and segs[1]["enters_from"] == 1436
+    assert segs[0]["from"] == {"x": 20.0, "y": 70.0} and "to" in segs[0] and segs[1]["to"] == {"x": 30.0, "y": 60.0}
+    assert segs[1]["from"] == {"x": border[0]["x"], "y": border[0]["y"]}
+    assert abs(sum(s["yards"] for s in segs) - small["distance_yards"]) <= 2
+    assert segs == full["segments"]                         # cut from the full route either way
+    # steps in words, ending where the route ends
+    texts = [s["text"] for s in small["steps"]]
+    assert any(t.startswith("進入") and "1429" in t for t in texts)
+    assert small["steps"][-1]["arrive"] and texts[-1].startswith("抵達")
+    assert all(s["yards"] >= 10 or s.get("border") or s.get("arrive") or s.get("ground") == "water"
+               for s in small["steps"])
+
+
+def test_route_and_its_picture_share_one_search(nav, monkeypatch):
+    from app import navigate
+    calls = []
+    real = navigate.plan
+
+    def counting(*a, **k):
+        calls.append(1)
+        return real(*a, **k)
+    monkeypatch.setattr(navigate, "plan", counting)
+    nav.put("/api/v1/maps/1436/image?name=Westfall", headers=AUTH, content=jpeg())
+    q = "from_map=1436&from_x=40&from_y=40&to_map=1436&to_x=60&to_y=55"
+    r = nav.get("/api/v1/world/route?" + q, headers=READ).json()
+    n = len(calls)
+    assert n >= 1
+    assert nav.get(r["image"], headers=READ).status_code == 200
+    assert nav.get("/api/v1/world/route?" + q + "&max_points=5", headers=READ).status_code == 200
+    assert len(calls) == n                                  # neither the picture nor a smaller answer searched again
+    nav.get("/api/v1/world/route?from_map=1436&from_x=41&from_y=40&to_map=1436&to_x=60&to_y=55", headers=READ)
+    assert len(calls) > n
