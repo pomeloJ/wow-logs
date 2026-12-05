@@ -189,6 +189,32 @@ def events(conn, character_id: str, start_ms: int, end_ms: int, me: str, limit: 
              "miss": MISS_NAMES.get(r["miss"], r["miss"]) if r["miss"] else None} for r in rows]
 
 
+def fights(conn, character_id: str, start_ms: int, end_ms: int, gap_ms: int = 8000, limit: int = 400) -> List[Dict[str, Any]]:
+    """The stretch cut into fights: runs of the group's attacks with no pause longer than `gap_ms`.
+    Each with when, how long, the damage dealt and the enemies hit, most damage first. A fight of a
+    single swing is left out. The latest `limit`, oldest first."""
+    where, args = _out(character_id, start_ms, end_ms)
+    out: List[Dict[str, Any]] = []
+    cur: Optional[Dict[str, Any]] = None
+
+    def close():
+        if cur and cur["hits"] > 1:
+            foes = sorted(cur["foes"].items(), key=lambda x: -x[1])
+            out.append({"start": cur["start"], "end": cur["end"], "damage": round(cur["damage"]), "hits": cur["hits"],
+                        "enemies": [{"name": n, "damage": round(v)} for n, v in foes]})
+    for r in conn.execute(f"SELECT ts, enemy, amount FROM combat_hits WHERE {where} ORDER BY ts", args):
+        if cur is None or r["ts"] - cur["end"] > gap_ms:
+            close()
+            cur = {"start": r["ts"], "end": r["ts"], "damage": 0.0, "hits": 0, "foes": {}}
+        cur["end"] = r["ts"]
+        cur["damage"] += r["amount"] or 0
+        cur["hits"] += 1
+        if r["enemy"]:
+            cur["foes"][r["enemy"]] = cur["foes"].get(r["enemy"], 0) + (r["amount"] or 0)
+    close()
+    return out[-limit:]
+
+
 def timeline(conn, character_id: str, start_ms: int, end_ms: int, me: str, enemy: Optional[str] = None,
              limit: int = 20000) -> Dict[str, Any]:
     """A stretch of time hit by hit, for drawing on a time line, times in ms from its start:

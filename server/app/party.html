@@ -1087,7 +1087,7 @@ function matrixCard(d, P) {
 // of abilities, whatever their class, with what each did to that target.
 function versusCard(d, P) {
   let all = d.skills || [];
-  if (!all.length) return null;
+  if (new Set(all.filter(k => k.total > 0).map(k => k.who)).size < 2) return null;   // one person alone has no one to set side by side
   const people = el("div", { class: "pick", role: "group", "aria-label": "比較的隊員" }), holder = el("div"), chosen = new Set();
   const draw = () => {
     const sums = {};
@@ -1124,15 +1124,27 @@ function versusCard(d, P) {
 // sorts. Only what the log holds is drawn: a hit is not a cast, and gaps are not reckoned into
 // cooldowns.
 function fightCard(d, P) {
-  if (!d.encounters.length || !(d.skills || []).length) return null;
-  const fight = el("select", { "aria-label": "首領戰" }, ...d.encounters.map((e, i) => el("option", { value: i, text: `首領戰：${e.name}（${hm(e.timestamp)}）` })));
+  if (!(d.skills || []).length) return null;
+  // the fights on offer: the boss fights, then every other fight (a run of attacks with no pause over eight seconds)
+  let segs = [];
+  const fight = el("select", { "aria-label": "戰鬥" }, el("option", { value: "", text: "讀取戰鬥中…" }));
+  const listFights = () => {
+    const secs = f => Math.max(1, Math.round((f.end - f.start) / 1000));
+    const label = f => `${hm(f.start)}　${f.enemies[0] ? f.enemies[0].name : "看不到名字的目標"}${f.enemies.length > 1 ? ` 等 ${f.enemies.length} 種` : ""}　${secs(f)} 秒　${short(f.damage)}`;
+    fight.replaceChildren(...(d.encounters.length ? [el("optgroup", { label: "首領戰" }, ...d.encounters.map((e, i) => el("option", { value: "b" + i, text: `首領戰：${e.name}（${hm(e.timestamp)}）` })))] : []),
+      ...(segs.length ? [el("optgroup", { label: `一般戰鬥（${segs.length} 場）` }, ...segs.map((f, i) => el("option", { value: "f" + i, text: label(f) })))] : []));
+    // a boss fight first; without one, the fight with the most damage
+    fight.value = d.encounters.length ? "b0" : "f" + segs.reduce((best, f, i) => f.damage > segs[best].damage ? i : best, 0);
+  };
   const target = el("select", { "aria-label": "目標" });
   const src = el("select", { "aria-label": "來源" }, ...[["", "全部來源"], ["own", "本人"], ["pet", "寵物"]].map(([v, t]) => el("option", { value: v, text: t })));
   const shared = el("input", { type: "checkbox" }), search = el("select", { "aria-label": "技能", class: "find" }, el("option", { value: "", text: "技能：全部" }));
-  const cards = el("div", { class: "fcards" }), events = el("div"), casts = el("div"), tableBox = el("div"), info = el("div", { class: "small" });
+  const cards = el("div", { class: "fcards" }), events = el("div"), casts = el("div"), tableBox = el("div"), info = el("div", { class: "small", text: "讀取中…" });
   const chosen = new Set();
   let data = null, skills = [], asked = 0, allSkills = false, sortBy = [2, -1];
-  const win = () => { const e = d.encounters[fight.value], end = new Date(e.timestamp).getTime() + 2000; return [end - (e.duration || 30) * 1000 - 6000, end]; };
+  const boss = () => fight.value.startsWith("b") ? d.encounters[+fight.value.slice(1)] : null, seg = () => segs[+fight.value.slice(1)];
+  const win = () => { const e = boss(); if (!e) return [seg().start - 2000, seg().end + 2000];
+    const end = new Date(e.timestamp).getTime() + 2000; return [end - (e.duration || 30) * 1000 - 6000, end]; };
   const kindKey = k => k.spell + "|" + (k.pet ? 1 : 0);
   const load = keepTarget => {
     const mine = ++asked, [a, b] = win();
@@ -1142,8 +1154,9 @@ function fightCard(d, P) {
       if (mine !== asked) return;
       const enemies = s.enemies || [], was = keepTarget ? target.value : null;
       target.replaceChildren(el("option", { value: "", text: "目標：全部" }), ...enemies.map(e => el("option", { value: e.name, text: `${e.name}　${short(e.damage)}` })));
-      // a fight opens on its boss when the boss was hit; another target is kept while it was fought here
-      const boss = d.encounters[fight.value].name, pick = was && enemies.some(e => e.name === was) ? was : !keepTarget && enemies.some(e => e.name === boss) ? boss : "";
+      // a boss fight opens on its boss when the boss was hit, a fight with one enemy on that enemy; another target is kept while it was fought here
+      const main = boss() ? boss().name : seg().enemies.length === 1 ? seg().enemies[0].name : null;
+      const pick = was && enemies.some(e => e.name === was) ? was : !keepTarget && main && enemies.some(e => e.name === main) ? main : "";
       target.value = pick;
       if (pick !== (keepTarget ? was || "" : "")) return load(true);
       data = t; skills = s.skills || []; spellList(); draw();
@@ -1259,12 +1272,16 @@ function fightCard(d, P) {
   };
   fight.addEventListener("change", () => load(false)); target.addEventListener("change", () => load(true));
   for (const c of [src, shared, search]) c.addEventListener("change", () => data && draw());
-  load(false);
-  return el("section", { class: "card c-full fight" }, el("h2", { text: "首領戰逐筆分析" }),
+  fetch(`${API}/fights`).then(r => r.json()).then(r => { segs = r.items || []; }).catch(() => {}).then(() => {
+    if (!d.encounters.length && !segs.length) { info.textContent = "這段沒有記到戰鬥。"; fight.replaceChildren(el("option", { value: "", text: "沒有戰鬥" })); return; }
+    listFights(); load(false);
+  });
+  return el("section", { class: "card c-full fight" }, el("h2", { text: "逐筆分析" }),
     el("div", { class: "pick" }, fight, target), info, cards,
-    el("div", { class: "pick" }, src, el("label", { class: "fcheck" }, shared, "只看共同技能"), search),
+    el("div", { class: "pick" }, src, new Set(d.skills.map(k => k.who)).size > 1 ? el("label", { class: "fcheck" }, shared, "只看共同技能") : null, search),
     events, casts, tableBox,
-    el("div", { class: "small", text: "時間從那場首領戰開始前 6 秒算起。點隊員卡片可以加入或移除，三個區塊一起變；「沒有紀錄」是紀錄者附近沒記到他對這個目標的傷害，不是 0。每一點都來自戰鬥紀錄檔，紀錄只有攻擊結果，兩次命中的間隔不等於冷卻時間。" }));
+    el("div", { class: "small", text: (d.solo ? "" : "點隊員卡片可以加入或移除，三個區塊一起變。") + "首領戰從開始前 6 秒算起；一般戰鬥是連續出手、中間沒停超過 8 秒的一段，前後各多留 2 秒。目標與技能下拉選單只列這場打過、用過的。"
+      + "「沒有紀錄」是紀錄者附近沒記到他對這個目標的傷害，不是 0。每一點都來自戰鬥紀錄檔，紀錄只有攻擊結果，兩次命中的間隔不等於冷卻時間。" }));
 }
 
 // A hunter and their pet: who did how much.
@@ -1637,20 +1654,20 @@ function auraCard(U, P, d) {
     el("div", { class: "small", text: "來自戰鬥紀錄檔（/combatlog），隊員要在紀錄者附近才記得到。開始記錄前就在身上的效果，從第一次刷新或消失才看得到。" }));
 }
 
-function debuffCard(R, P) {
+function debuffCard(R, P, solo) {
   if (!(R.debuffs || []).length) return null;
-  return el("section", { class: "card c-full" }, el("h2", { text: "隊員身上的減益" }),
-    table(["隊員", "減益", "次數", "總秒數", "最多層", "來自"], R.debuffs.map(x => el("tr", null, whoCell(P, x.who), el("td", { class: "l", text: x.spell }),
+  return el("section", { class: "card c-full" }, el("h2", { text: solo ? "身上的減益" : "隊員身上的減益" }),
+    table([solo ? "誰" : "隊員", "減益", "次數", "總秒數", "最多層", "來自"], R.debuffs.map(x => el("tr", null, whoCell(P, x.who), el("td", { class: "l", text: x.spell }),
       el("td", { text: x.times.toLocaleString() }), el("td", { text: x.up_seconds.toLocaleString() }), el("td", { text: x.stacks ? x.stacks : "—" }), el("td", { class: "l", text: N(x.by) || "—" })))),
-    el("div", { class: "small", text: "敵人放在隊員身上的負面效果（中毒、緩速、減甲、網住……）：被上了幾次、加起來多久、最多疊幾層、最常是誰上的。" }));
+    el("div", { class: "small", text: (solo ? "敵人上的負面效果" : "敵人放在隊員身上的負面效果") + "（中毒、緩速、減甲、網住……）：被上了幾次、加起來多久、最多疊幾層、最常是誰上的。" }));
 }
 
-function guardCard(R, P) {
+function guardCard(R, P, solo) {
   if (!R.guard.length) return null;
-  return el("section", { class: "card c-full" }, el("h2", { text: "隊員防禦" }),
-    table(["隊員", "被攻擊", "承受傷害", "平均每下", "被打中", "對方未擊中", "閃躲", "招架", "格擋", "抵抗", "被致命", "被碾壓"], R.guard.map(g => el("tr", null, whoCell(P, g.who), el("td", { text: g.attacks.toLocaleString() }),
+  return el("section", { class: "card c-full" }, el("h2", { text: solo ? "防禦" : "隊員防禦" }),
+    table([solo ? "誰" : "隊員", "被攻擊", "承受傷害", "平均每下", "被打中", "對方未擊中", "閃躲", "招架", "格擋", "抵抗", "被致命", "被碾壓"], R.guard.map(g => el("tr", null, whoCell(P, g.who), el("td", { text: g.attacks.toLocaleString() }),
       el("td", { text: g.damage.toLocaleString() }), el("td", { text: num(g.avg_hit) }), rateCell(g.hit), rateCell(g.miss), rateCell(g.dodge), rateCell(g.parry), rateCell(g.block), rateCell(g.resist), rateCell(g.crit), rateCell(g.crushing)))),
-    el("div", { class: "small", text: "敵人對每個隊員出手的結果。「被致命」「被碾壓」是佔打中次數的比例，其餘佔被攻擊次數。" + STAR }));
+    el("div", { class: "small", text: (solo ? "敵人出手打過來的結果（寵物另列一行）。" : "敵人對每個隊員出手的結果。") + "「被致命」「被碾壓」是佔打中次數的比例，其餘佔被攻擊次數。" + STAR }));
 }
 
 // Healing per ability, for the whole run or one fight, and one fight set beside another: the
@@ -2084,8 +2101,8 @@ function render(d) {
   // The research cards need their own, heavier, numbers: fetched once the page is up.
   if ((d.skills || []).length) early.research.then(R => {
     const more = [["治療", healCard2(R, P, d), "a"], ["活躍", activityCard(R, P), "a"],
-      ["防禦", defenceCard(R, P), "r"], ["怪物", npcCard(R), "r"], ["跨目標", acrossCard(d, P), "r"], ["等級差", gapCard(R), "r"], ["持續傷害", dotCard(R, P), "r"], ["隊員防禦", guardCard(R, P), "r"],
-      ["增益", buffCard(R, P), "r"], ["減益", debuffCard(R, P), "r"], ["寵物", petFightCard(R, P), "r"], ["射擊", shotCard(R, P), "r"], ["資源", costCard(R, P), "r"]].filter(([, card]) => card);
+      ["防禦", defenceCard(R, P), "r"], ["怪物", npcCard(R), "r"], ["跨目標", acrossCard(d, P), "r"], ["等級差", gapCard(R), "r"], ["持續傷害", dotCard(R, P), "r"], [d.solo ? "承受" : "隊員防禦", guardCard(R, P, d.solo), "r"],
+      ["增益", buffCard(R, P), "r"], ["減益", debuffCard(R, P, d.solo), "r"], ["寵物", petFightCard(R, P), "r"], ["射擊", shotCard(R, P), "r"], ["資源", costCard(R, P), "r"]].filter(([, card]) => card);
     parts.push(...more);
     if (location.hash === "#r" && more.length) view = "r";
     place();

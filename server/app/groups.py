@@ -1306,6 +1306,14 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
             cid, a, b, me = window(conn, token, start, end)
             return combat.timeline(conn, cid, a, min(b, a + 30 * 60 * 1000), me, enemy)
 
+    @app.get("/api/v1/shared/party/{token}/fights")
+    def shared_fights(token: str, start: Optional[int] = None, end: Optional[int] = None):
+        """For the session's page: the session cut into fights (no pause in the attacks longer than
+        eight seconds), each with when, how long, the damage dealt and the enemies hit."""
+        with db() as conn:
+            cid, a, b, me = window(conn, token, start, end)
+            return {"items": combat.fights(conn, cid, a, b)}
+
     @app.get("/api/v1/shared/party/{token}/hits")
     def shared_hits(token: str, start: Optional[int] = None, end: Optional[int] = None, limit: int = 600):
         """For the session's page: hits, misses, heals, auras and deaths of a stretch of time, oldest first."""

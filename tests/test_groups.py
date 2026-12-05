@@ -177,6 +177,9 @@ def test_party_page_data_from_members(client):
     assert tl["start"] == t - 1000 and len(tl["hits"]) == 7
     assert tl["hits"][0] == [1000, "小德", 0, "月火術", 100, 0, None] and tl["hits"][2][5] == 1 and tl["hits"][3][6] == "抵抗"
     assert [h[3] for h in client.get(base + "/timeline", params={"start": t - 1000, "enemy": "迪菲亞法師"}).json()["hits"]] == ["月火術"]
+    fs = client.get(base + "/fights").json()["items"]
+    assert [(f["start"], f["end"], f["damage"], f["hits"]) for f in fs] == [(t, t, 710, 7)]
+    assert fs[0]["enemies"] == [{"name": "迪菲亞盜賊", "damage": 650}, {"name": "迪菲亞法師", "damage": 60}]
     cast = hit(10, "波波", "瞄準射擊", 0)
     cast[2], cast[6], cast[13] = "cast", "迪菲亞法師", 2500
     assert post([cast]).json()["accepted"] == 1
@@ -1364,3 +1367,21 @@ def test_a_party_is_cut_into_dungeon_runs_and_the_fighting_outside(client):
     assert "（20:56:00） 到 2026-11-22T13:25:00Z（21:25:00），共 29 分鐘" in brief and "鱷魚" not in brief      # that stretch alone
     assert client.delete(run_n, headers=AUTH).json() == {"removed": True}
     assert client.get(run_n).json()["styles"][0]["whole"] is True
+
+
+def test_fights_split_on_pauses():
+    import sqlite3
+    from app import combat
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.executescript(combat.SCHEMA)
+    rows = [(0, "狼", 10), (2000, "狼", 20), (9000, "狼", 5),        # one fight: no pause over eight seconds
+            (30000, "熊", 40), (31000, "狼", 1),                       # another, after twenty-one seconds
+            (60000, "鷹", 7)]                                          # a single swing: not a fight
+    for i, (ts, foe, amount) in enumerate(rows):
+        conn.execute("INSERT INTO combat_hits (source, pos, character_id, ts, way, who, pet, enemy, amount) VALUES ('s', ?, 'c', ?, 'out', '', 0, ?, ?)",
+                     (i, ts, foe, amount))
+    got = combat.fights(conn, "c", 0, 100000)
+    assert [(f["start"], f["end"], f["damage"], f["hits"]) for f in got] == [(0, 9000, 35, 3), (30000, 31000, 41, 2)]
+    assert [e["name"] for e in got[1]["enemies"]] == ["熊", "狼"]
+    assert combat.fights(conn, "c", 0, 100000, limit=1)[0]["start"] == 30000
