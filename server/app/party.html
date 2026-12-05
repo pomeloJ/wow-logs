@@ -275,8 +275,9 @@ details.boss[open] .name::after { content: "▾"; }
 .pchip.some::before { background: linear-gradient(var(--accent), var(--accent)) center / 6px 2px no-repeat; border-color: var(--accent); }
 .pchip .dflt { margin-left: 5px; font-size: 10px; color: var(--accent); }
 .pchip .mic { margin-left: 5px; font-size: 11px; }
-a.pchip.told { padding-left: 10px; text-decoration: none; } a.pchip.told::before { content: none; }
-a.pchip.told.on { border-color: var(--accent); background: var(--accent-soft); } a.pchip.told.on::after { content: none; }
+.toldv { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 2px 0 10px; font-size: 12px; color: var(--muted); }
+.toldv a { display: inline-flex; gap: 6px; align-items: baseline; padding: 3px 10px; border: 1px solid var(--line); border-radius: 99px; color: var(--ink); text-decoration: none; font-size: 12px; }
+.toldv a small { color: var(--muted); font-size: 11px; } .toldv a.on { border-color: var(--accent); background: var(--accent-soft); }
 .parts .phead .pnote { color: var(--accent); }
 .pchip.group { font-weight: 700; } .pchip.group small { font-weight: 400; }
 .pfoot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
@@ -544,6 +545,19 @@ function replayFromAddress(d) {
   check();
 }
 
+// What has a narration, by the replay button: each a link that opens that stretch's replay with its lines.
+function toldLinks(d) {
+  const box = el("div", { class: "toldv", hidden: true });
+  toldNow.then(j => {
+    const list = toldStretches(d, j);
+    if (!list.length || !canReplay(d)) return;
+    box.append(el("span", { text: "有旁白的回放：" }), ...list.map(t => el("a", { class: t.current ? "on" : "", href: `${location.pathname}?part=${encodeURIComponent(t.key)}#replay`,
+      title: "看這一段的回放（有旁白）" }, t.name, el("small", { text: t.styles.join("、") }))));
+    box.hidden = false;
+  });
+  return box;
+}
+
 function mapCard(d) {
   const card = el("section", { class: "card c-map" });
   // Every position in time order, then one stretch per run on a single map, so the route
@@ -551,7 +565,7 @@ function mapCard(d) {
   const all = [];
   for (const m of d.maps) for (const p of m.points) all.push({ t: new Date(p[0]).getTime(), x: p[1], y: p[2], map: m.map_id });
   all.sort((a, b) => a.t - b.t);
-  if (!all.length) { card.append(el("div", { class: "head" }, el("h2", { text: "路線" }), replayButton(d) || ""), el("div", { class: "small", text: "這次組隊沒有位置紀錄（副本裡沒有座標）。" + (replayButton(d) ? "3D 回放會用示意的副本場景呈現。" : "") })); return card; }
+  if (!all.length) { card.append(el("div", { class: "head" }, el("h2", { text: "路線" }), replayButton(d) || ""), toldLinks(d), el("div", { class: "small", text: "這次組隊沒有位置紀錄（副本裡沒有座標）。" + (replayButton(d) ? "3D 回放會用示意的副本場景呈現。" : "") })); return card; }
   const meta = Object.fromEntries(d.maps.map(m => [m.map_id, m]));
   const CONTINENT = { 1414: "卡林多（移動中）", 1415: "東部王國（移動中）" };
   const nameOf = id => CONTINENT[id] || meta[id].name || "地圖 " + id;
@@ -692,7 +706,7 @@ function mapCard(d) {
   window.addEventListener("resize", paint);
   const ctl = el("div", null, play, slider);
   ctl.style.cssText = "display:flex;align-items:center;gap:10px;margin-top:10px;flex-wrap:wrap";
-  card.append(el("div", { class: "head" }, el("h2", { text: "路線" }), replayButton(d) || ""), legs.length > 1 ? strip : "", canvas, ctl, cap);
+  card.append(el("div", { class: "head" }, el("h2", { text: "路線" }), replayButton(d) || ""), toldLinks(d), legs.length > 1 ? strip : "", canvas, ctl, cap);
   requestAnimationFrame(() => show(cur));
   return card;
 }
@@ -2000,15 +2014,14 @@ function partsBar(d) {
     location.href = `${location.pathname}?part=${encodeURIComponent(one ? one.id : ids.join(","))}${view}`;
   });
   const note = el("small", { class: "pnote" });
-  const toldRow = el("div", { class: "prow told", hidden: true });
   const box = el("nav", { class: "parts", "aria-label": "這場的段落" },
     el("div", { class: "phead" }, el("b", { text: "段落" }), el("small", { text: "可以複選，選好按「查看所選」" }), note),
     strip, el("div", { class: "strip-axis" }, el("span", { text: hm(d.whole.started_at) }), el("span", { text: d.whole.ongoing ? "現在" : hm(d.whole.ended_at) })),
-    row("副本", parts.filter(p => p.kind !== "field")), row("野外", parts.filter(p => p.kind === "field")), toldRow,
+    row("副本", parts.filter(p => p.kind !== "field")), row("野外", parts.filter(p => p.kind === "field")),
     el("div", { class: "pfoot" }, sum, reset, copy, whole, go));
   paint();
-  // what has a narration: a 🎙 on each part in it, and a row of what is told (a part, or several told together), each
-  // a link to that stretch; the stretch shown without one is said to play the picture alone
+  // what has a narration: a 🎙 on each part in it; the stretch shown without one is said to play the picture alone
+  // (the links to what is told stand by the replay button, see toldLinks, away from the boxes ticked here)
   toldNow.then(j => {
     const list = (j && j.told) || [];
     if (!list.length) return;
@@ -2020,10 +2033,6 @@ function partsBar(d) {
       const by = list.filter(t => t.part != null && mine.every(q => within(q, spans(t.part))));
       if (by.length) c.append(el("span", { class: "mic", text: "🎙", title: "有旁白：" + [...new Set(by.flatMap(t => t.styles))].join("、") }));
     }
-    toldRow.append(el("span", { text: "旁白" }), el("div", null, ...toldStretches(d, j).map(t => el("a", {
-      class: "pchip told" + (t.current ? " on" : ""), href: `${location.pathname}?part=${encodeURIComponent(t.key)}#replay`,
-      title: "看這一段的回放（有旁白）" }, t.name, el("small", { text: t.styles.join("、") })))));
-    toldRow.hidden = false;
     if (!list.some(t => keyOf(t.part) === d.part)) note.textContent = "・這段沒有旁白，回放只有畫面";
   });
   return box;
