@@ -149,8 +149,9 @@ limited token ever shows chat messages. `GET /api/v1/token` says what a token is
   pixels and to yards), `/world/route` (a suggested way from the character to a point, an NPC, an object
   or a quest, with distance and time) and `/world/route/image` (the same drawn on the map). Routes keep to
   players' trails and the roads NPCs patrol and go round water and mountains as the zone maps paint them;
-  each leg says its `ground` (trail, road, open, water, mountain). There is no terrain data: small cliffs
-  are on no map, a route is never verified passable, and open legs are straight guesses
+  each leg says its `ground` (trail, road, open, water, mountain). Where the server has a walking map (baked
+  from the game client) a route keeps off what it blocks and says `verified_passable: true` with `walking_map`;
+  without one small cliffs are on no map, the route is not verified and open legs are straight guesses
 * marking places on a map without planning a way: `/world/map/marked?map_id=1437&marker=56.3,40.5,arrow,入口`
   draws dots, circles, arrows, facing arrows, NPC names and text on the map's own picture at the exact percent
   positions (`npc_id` marks where an NPC stands); the pixel of each mark comes back in `X-Marker-Pixels`

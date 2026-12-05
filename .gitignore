@@ -22,3 +22,6 @@ handoff/
 # local Questie trace dumps and their viewer: private, never committed
 tools/questie-trace-*.txt
 tools/questie-trace-viewer.html
+
+# the walking-map decoder (reads Shortest Path Forever's Nav data): private, deployed with server/, never committed
+server/private/

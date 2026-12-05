@@ -7,15 +7,21 @@ is taken from the addon's MAP_RECT events, which ask the client the same thing. 
 to the north and Y to the west. Positions everywhere else in the API are a UiMapID with x, y
 in percent of that map's picture (0,0 top-left), which is what the game itself shows.
 
-Routes. There is no terrain, collision or navigation mesh for this game version, so a route
+Routes. Without a walking map (below) there is no terrain, collision or navigation mesh, so a route
 cannot be proved walkable. It is computed on a grid over the continent. Cheap: cells where
 characters have actually walked (their position samples, flights left out) and cells an NPC
 path runs through (the roads guards and couriers keep to, see terrain.py). Dear: everything
 else, dearer still what the zone picture paints as water (a swim), and dearest what it paints
 as mountains. The way follows roads where it can and cuts across where nothing is known.
 Each leg says which ground it is on (`ground`, and `walked` for trail or road);
-`verified_passable` is always false, and the answer says so in words, so an assistant never
+`verified_passable` is false, and the answer says so in words, so an assistant never
 presents a guessed line as a sure way.
+
+Walking maps. Where the server has one (navdata.py: another addon's map baked from the game client,
+kept on the server only), the search runs on its ~8 yard cells instead: blocked cells are never
+entered, water and ground are what the map says, trails and roads are still preferred, and a way
+the map vouches for end to end is `verified_passable`. Without a way through on it, the route falls
+back to the guess above and says so.
 """
 import heapq
 import io
@@ -31,6 +37,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 from fastapi import Depends, HTTPException, Query
 from fastapi.responses import Response
 
+from . import navdata
 from .terrain import Terrain
 
 RES = 15.0                  # yards: the size of a cell of walked ground
@@ -38,9 +45,16 @@ MAX_CELLS = 160_000         # a larger search area is searched on coarser cells
 WALK, MOUNT60, MOUNT100 = 7.0, 11.2, 14.0       # yards per second
 COST_WALKED, COST_NEAR, COST_UNKNOWN = 1.0, 1.6, 3.0
 COST_WATER, COST_MOUNTAIN = 8.0, 40.0           # a swim; a mountain only when nothing else gets there
+# With a walking map (navdata.py) the ground is known: off a trail or road a yard counts 1.5 (a road is
+# taken when it adds less than half again), water 3, and blocked cells are not entered at all.
+NAV_OPEN, NAV_WATER = 1.5, 3.0
+NAV_MAX_CELLS = 900_000     # on the map's own ~8 yard cells; a longer way samples coarser cells
 TYPES = {0: "cosmic", 1: "world", 2: "continent", 3: "zone", 4: "dungeon", 5: "micro", 6: "battleground"}
 GROUND = {"trail": "玩家走過", "road": "NPC 巡邏的路", "open": "野地（沒人走過）", "water": "水域（要游泳）",
           "mountain": "地圖上畫的山區"}
+NOTE_NAV = ("走路地圖驗證過的路線：可走、水域與擋住的格子來自從遊戲用戶端烘出的走路地圖（約 8 碼一格），"
+            "路線不會穿過山壁與建築；仍優先走玩家走過的路與 NPC 的路。這份地圖還沒區分單向的斷崖、洞穴與上下樓層，"
+            "那些地方以遊戲內為準。")
 NOTE = ("推測路線：沒有這個遊戲版本的地形與導航資料。路線優先走玩家走過的路與 NPC 巡邏的大路（walked），"
         "並避開區域地圖上畫的水域與山區；但地圖上看不出小懸崖與斷層，野地路段是直線推測，"
         "可能被山壁、水域或建築擋住，不保證能到達。")
@@ -164,31 +178,73 @@ def _simplify(points: List[Tuple[float, float]], tol: float) -> List[Tuple[float
     return _simplify(points[:idx + 1], tol)[:-1] + _simplify(points[idx:], tol)
 
 
+class _Resampled:
+    """A set of RES cells asked about cells of another size: is the centre of this cell on one of them."""
+    def __init__(self, cells: Set[Tuple[int, int]], size: float):
+        self.cells, self.size = cells, size
+
+    def __contains__(self, c) -> bool:
+        return (int((c[0] + 0.5) * self.size // RES), int((c[1] + 0.5) * self.size // RES)) in self.cells
+
+
 def plan(walked: Set[Tuple[int, int]], a: Tuple[float, float], b: Tuple[float, float],
          roads: Optional[Set[Tuple[int, int]]] = None,
-         ground: Optional[Callable[[float, float], int]] = None) -> List[Tuple[float, float, str]]:
+         ground: Optional[Callable[[float, float], int]] = None,
+         nav=None, report: Optional[Dict[str, Any]] = None, widen: float = 1.0) -> List[Tuple[float, float, str]]:
     """World points from a to b, each with the ground of the leg that ends there: `trail` (players
-    walked it), `road` (an NPC path), `water`, `mountain` (as the zone picture shows them) or `open`."""
+    walked it), `road` (an NPC path), `water`, `mountain` (as the zone picture shows them) or `open`.
+    With `nav` (a walking map, navdata.py) blocked cells are never entered and water and ground are
+    what the map says; `report` is filled with `found` (the goal was reached) and `nav_cells` /
+    `guessed_cells` (cells of the way the map knew / did not). `widen` grows the area searched round
+    the straight line, for a way round a long wall."""
     dist = math.hypot(b[0] - a[0], b[1] - a[1])
-    pad = max(300.0, dist * 0.3)
+    pad = max(300.0, dist * 0.3) * widen
     x0, x1 = min(a[0], b[0]) - pad, max(a[0], b[0]) + pad
     y0, y1 = min(a[1], b[1]) - pad, max(a[1], b[1]) + pad
+    base, limit = (nav.cell, NAV_MAX_CELLS) if nav is not None else (RES, MAX_CELLS)
     k = 1
-    while ((x1 - x0) / (RES * k)) * ((y1 - y0) / (RES * k)) > MAX_CELLS:
+    while ((x1 - x0) / (base * k)) * ((y1 - y0) / (base * k)) > limit:
         k *= 2
-    size = RES * k
+    size = base * k
     roads = roads or set()
-    trail = walked if k == 1 else {(i // k, j // k) for i, j in walked}
-    road = roads if k == 1 else {(i // k, j // k) for i, j in roads}
-    known = trail | road
+    if nav is None:
+        trail = walked if k == 1 else {(i // k, j // k) for i, j in walked}
+        road = roads if k == 1 else {(i // k, j // k) for i, j in roads}
+    else:                       # trails and roads are kept on RES cells: look each cell's centre up there
+        trail, road = _Resampled(walked, size), _Resampled(roads, size)
+    known = trail | road if nav is None else set()
     gx0, gy0 = int(x0 // size), int(y0 // size)
     gx1, gy1 = int(x1 // size), int(y1 // size)
     start, goal = (int(a[0] // size), int(a[1] // size)), (int(b[0] // size), int(b[1] // size))
 
     kinds: Dict[Tuple[int, int], str] = {}
 
+    def on_map(c: Tuple[int, int]) -> Optional[int]:
+        """The walking map's word for a cell: its centre on fine cells, the most of its samples on coarse."""
+        cx, cy = c[0] * size, c[1] * size
+        if k == 1:
+            return nav.kind(cx + size / 2, cy + size / 2)
+        seen = [nav.kind(cx + (i + 0.5) * nav.cell, cy + (j + 0.5) * nav.cell) for i in range(k) for j in range(k)]
+        if all(s is None for s in seen):
+            return None
+        open_ = sum(1 for s in seen if s in (1, 2))
+        if open_ * 2 < len(seen):
+            return 0
+        return 2 if sum(1 for s in seen if s == 2) * 2 > open_ else 1
+
     def kind(c: Tuple[int, int]) -> str:
         v = kinds.get(c)
+        if v is None and nav is not None:
+            m = on_map(c)
+            if m == 0:
+                v = "blocked"
+            elif m == 2:
+                v = "water"
+            elif m == 1:
+                v = "trail" if c in trail else "road" if c in road else "open"
+            if v is not None:
+                kinds[c] = v
+                return v
         if v is None:
             if c in trail:
                 v = "trail"
@@ -204,6 +260,19 @@ def plan(walked: Set[Tuple[int, int]], a: Tuple[float, float], b: Tuple[float, f
 
     def cost(c: Tuple[int, int]) -> float:
         v = near_cache.get(c)
+        if v is None and nav is not None:
+            g = kind(c)
+            if g == "blocked":
+                v = math.inf
+            elif g in ("trail", "road"):
+                v = COST_WALKED
+            elif g == "water":
+                v = NAV_WATER if on_map(c) is not None else COST_WATER
+            elif g == "open" and on_map(c) is not None:
+                v = NAV_OPEN
+            if v is not None:
+                near_cache[c] = v
+                return v
         if v is None:
             g = kind(c)
             if g in ("trail", "road"):
@@ -233,7 +302,10 @@ def plan(walked: Set[Tuple[int, int]], a: Tuple[float, float], b: Tuple[float, f
             n = (c[0] + di, c[1] + dj)
             if not (gx0 <= n[0] <= gx1 and gy0 <= n[1] <= gy1):
                 continue
-            ng = g + w * (cost(c) + cost(n)) / 2
+            cn = cost(n)
+            if cn == math.inf and n != goal:
+                continue
+            ng = g + w * (cost(c) + (cn if cn != math.inf else NAV_OPEN)) / 2
             if ng < best.get(n, 1e18):
                 best[n], came[n] = ng, c
                 heapq.heappush(heap, (ng + 1.2 * math.hypot(goal[0] - n[0], goal[1] - n[1]), n))
@@ -241,6 +313,11 @@ def plan(walked: Set[Tuple[int, int]], a: Tuple[float, float], b: Tuple[float, f
     while path[-1] != start and path[-1] in came:
         path.append(came[path[-1]])
     path.reverse()
+    if report is not None:
+        report["found"] = path[0] == start
+        if nav is not None:
+            known_cells = sum(1 for c in path if on_map(c) is not None)
+            report.update(nav_cells=known_cells, guessed_cells=len(path) - known_cells, cell_yards=round(size, 1))
     # runs of cells on the same ground, each simplified on its own
     out: List[Tuple[float, float, str]] = [(a[0], a[1], kind(start))]
     run: List[Tuple[float, float]] = []
@@ -260,8 +337,11 @@ def plan(walked: Set[Tuple[int, int]], a: Tuple[float, float], b: Tuple[float, f
     return out
 
 
-def register(app, db, world, can_read, maps_dir: str) -> Geometry:
+def register(app, db, world, can_read, maps_dir: str, nav: Optional["navdata.NavData"] = None) -> Geometry:
     geo = Geometry(world, db)
+    nav = nav or navdata.NavData(os.environ.get("AH_NAV_DIR") or os.path.join(os.path.dirname(maps_dir), "nav"),
+                                 os.environ.get("AH_NAV_DECODER") or navdata.DECODER)
+    app.state.nav = nav
     terrain = Terrain(world, maps_dir, RES)
     threading.Thread(target=terrain.warm, name="terrain-warm", daemon=True).start()
 
@@ -642,7 +722,26 @@ def register(app, db, world, can_read, maps_dir: str) -> Geometry:
         zones = [m for m in geo.maps().values() if m.get("x_min") is not None and m.get("instance_id") == inst
                  and m.get("type") in (3, 6) and m["x_min"] < max(a[0], b[0]) + pad and m["x_max"] > min(a[0], b[0]) - pad
                  and m["y_min"] < max(a[1], b[1]) + pad and m["y_max"] > min(a[1], b[1]) - pad]
-        pts = plan(geo.walked(inst), a, b, terrain.roads(inst), terrain.ground(zones))
+        navmap, report, moved = nav.get(inst), {}, []
+        if navmap is not None:          # endpoints inside a wall or on a cliff go to the nearest walkable spot
+            sa, sb = navdata.snap(navmap, *a), navdata.snap(navmap, *b)
+            if sa and sb:
+                if sa[2] >= 8 or sb[2] >= 8:
+                    moved = [round(sa[2]), round(sb[2])]
+                for widen in (1.0, 2.5, 6.0):          # a long wall may need a wider search to go round
+                    report.clear()
+                    pts = plan(geo.walked(inst), sa[:2], sb[:2], terrain.roads(inst), terrain.ground(zones),
+                               navmap, report, widen)
+                    if report.get("found"):
+                        break
+                if report.get("found"):
+                    pts = [(a[0], a[1], pts[0][2])] + pts[1:-1] + [(b[0], b[1], pts[-1][2])]
+            if not report.get("found"):
+                warnings.append("走路地圖上找不到走得到的路（目的地可能在洞穴、樓上或要搭乘交通工具），以下改用推測路線。")
+                navmap = None
+        if navmap is None:
+            report = {}
+            pts = plan(geo.walked(inst), a, b, terrain.roads(inst), terrain.ground(zones), report=report)
         legs, total, maps_seen = [], 0.0, []
         yards = {k: 0.0 for k in GROUND}
         for i, (wx, wy, g) in enumerate(pts):
@@ -665,15 +764,27 @@ def register(app, db, world, can_read, maps_dir: str) -> Geometry:
         if share < 0.5:
             warnings.append("大部分路段不在已知的路上，請以遊戲內地形為準。")
         if yards["water"] >= 30:
-            warnings.append(f"約 {round(yards['water'])} 碼要游泳（地圖上畫的水域）。")
+            warnings.append(f"約 {round(yards['water'])} 碼要游泳" + ("。" if navmap is not None else "（地圖上畫的水域）。"))
         if yards["mountain"] >= 30:
             warnings.append(f"約 {round(yards['mountain'])} 碼穿過地圖上畫的山區，可能過不去，找不到別的路才這樣走。")
         confidence = "high" if share > 0.8 else "medium" if share > 0.4 else "low"
         if yards["mountain"] >= 30 and confidence == "high":
             confidence = "medium"
+        method = ("grid search over the continent: players' trails and NPC roads cheap, open ground dear, "
+                  "water (a swim) and mountains as the zone pictures paint them dearer still")
+        if navmap is not None:
+            verified = report.get("guessed_cells", 1) == 0
+            out.update(verified_passable=verified, note=NOTE_NAV,
+                       walking_map={"cell_yards": report.get("cell_yards"), "cells_known": report.get("nav_cells"),
+                                    "cells_guessed": report.get("guessed_cells"), "build": navmap.info().get("build")})
+            confidence = "high" if verified else "medium"
+            method = ("grid search on the walking map baked from the game client (blocked cells never entered), "
+                      "players' trails and NPC roads preferred")
+            warnings[:] = [w for w in warnings if not w.startswith("大部分路段不在已知的路上")]
+            if moved:
+                warnings.append(f"起點或終點不在可走的地面上（例如在牆裡），已移到最近的可走處（約 {max(moved)} 碼）。")
         out.update(
-            method="grid search over the continent: players' trails and NPC roads cheap, open ground dear, "
-                   "water (a swim) and mountains as the zone pictures paint them dearer still",
+            method=method,
             waypoints=legs, maps=[{"map_id": m, "name": map_name(m)} for m in maps_seen],
             distance_yards=round(total), straight_yards=round(math.hypot(b[0] - a[0], b[1] - a[1])),
             walked_share=round(share, 2), confidence=confidence,
@@ -704,8 +815,9 @@ def register(app, db, world, can_read, maps_dir: str) -> Geometry:
         that ends there (`ground`): `trail` (players walked it), `road` (a path NPCs patrol, mostly the roads),
         `open` (nothing known: a straight guess), `water` (painted as water on the zone map: a swim) or
         `mountain` (painted as mountains: a way only when nothing else gets there); `walked` is true for
-        trail and road. `ground_yards` adds the legs up by ground. There is no terrain data: small cliffs are
-        not on any map and a route is never verified passable (`verified_passable` is false).
+        trail and road. `ground_yards` adds the legs up by ground. With a walking map on the server
+        (`walking_map` in the answer) blocked ground is never crossed and a way it vouches for end to end is
+        `verified_passable: true`; without one small cliffs are on no map and `verified_passable` is false.
         `/world/route/image` draws the same route on the map."""
         out = solve(scope=scope, **p)
         q = "&".join(f"{k}={v}" for k, v in p.items() if v is not None and k != "role") + f"&role={p['role']}"
@@ -807,12 +919,13 @@ def register(app, db, world, can_read, maps_dir: str) -> Geometry:
             x, y = to(p)
             d.ellipse((x - 4, y - 4, x + 4, y + 4), fill=(220, 40, 40), outline=(0, 0, 0))
         dashed = {"water": (70, 150, 255), "mountain": (240, 60, 60)}
+        mapped = bool(r.get("walking_map"))          # open ground the walking map vouches for is drawn solid
         for i in range(1, len(line)):
             (a, _), (b, ground) = line[i - 1], line[i]
             a, b = to(a), to(b)
-            if ground in ("trail", "road"):
+            if ground in ("trail", "road") or (mapped and ground == "open"):
                 d.line((a, b), fill=(0, 0, 0), width=9)
-                d.line((a, b), fill=(60, 220, 100), width=5)
+                d.line((a, b), fill=(60, 220, 100) if ground != "open" else (255, 170, 30), width=5)
             else:                                   # dashed: a guess, a swim or a mountain
                 n = max(1, int(math.hypot(b[0] - a[0], b[1] - a[1]) / 14))
                 for k in range(0, n, 2):
@@ -833,6 +946,9 @@ def register(app, db, world, can_read, maps_dir: str) -> Geometry:
         legend = ["start (blue)  destination (red)  other spots (red dots)",
                   "green: players' trails and NPC roads   orange dashed: open ground, a guess",
                   "blue dashed: swim (painted water)   red dashed: over painted mountains"]
+        if mapped:
+            legend[1:] = ["checked against the walking map: green players' trails and NPC roads, orange open ground",
+                          "blue dashed: swim"]
         if r.get("distance_yards"):
             legend.append(f"about {r['distance_yards']} yards, {r['minutes']['walking']} min on foot"
                           f" / {r['minutes']['mount_60']} min mounted")
@@ -848,5 +964,45 @@ def register(app, db, world, can_read, maps_dir: str) -> Geometry:
         buf = io.BytesIO()
         img.save(buf, "JPEG", quality=88)
         return buf.getvalue()
+
+    # ---------------------------------------------------------------- the owner's 圖資 panel (/admin)
+    from .admin import local_only
+    only = [Depends(local_only)]
+    pictures: Dict[Any, bytes] = {}
+
+    def kept(key, make):
+        key = (key, nav._stamp)
+        if key not in pictures:
+            data = make()
+            if data is None:
+                raise HTTPException(404, "no walking map for that")
+            if len(pictures) > 40:
+                pictures.clear()
+            pictures[key] = data
+        return pictures[key]
+
+    @app.get("/api/v1/admin/nav", include_in_schema=False, dependencies=only)
+    def nav_status(refresh: bool = False):
+        st = nav.status(refresh)
+        have = {m["map"] for m in st["maps"]}
+        st["zones"] = sorted(({"map_id": m["ui_map_id"], "name": map_name(m["ui_map_id"]) or m.get("name"),
+                               "continent": m["instance_id"]}
+                              for m in geo.maps().values() if m.get("x_min") is not None and m.get("instance_id") in have
+                              and m.get("type") in (3, 6) and os.path.isfile(os.path.join(maps_dir, f"{m['ui_map_id']}.jpg"))),
+                             key=lambda z: (z["continent"], z["name"] or ""))
+        return st
+
+    @app.get("/api/v1/admin/nav/continent/{continent}.png", include_in_schema=False, dependencies=only)
+    def nav_continent(continent: int):
+        return Response(kept(("c", continent), lambda: nav.continent_png(continent)), media_type="image/png",
+                        headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/v1/admin/nav/zone/{map_id}.jpg", include_in_schema=False, dependencies=only)
+    def nav_zone(map_id: int):
+        rect = geo.rect(map_id)
+        if not rect:
+            raise HTTPException(404, "no world rectangle for that map")
+        return Response(kept(("z", map_id), lambda: nav.overlay_jpeg(rect, os.path.join(maps_dir, f"{map_id}.jpg"))),
+                        media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
     return geo

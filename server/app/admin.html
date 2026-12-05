@@ -85,6 +85,14 @@ thead th { border-top: 0; color: var(--muted); font-weight: 600; font-size: 13px
 td select { padding: 4px 8px; font-size: 13px; }
 tr.nobody td:first-child::before { content: "●"; color: var(--accent); margin-right: 6px; font-size: 10px; vertical-align: 2px; }
 .empty { color: var(--muted); padding: 18px; text-align: center; border: 1px dashed var(--line); border-radius: 12px; font-size: 14px; }
+/* 圖資 (walking maps) */
+.preview { padding: 12px 16px; border-top: 1px solid var(--line); }
+.preview .tools select { flex: 1 1 200px; }
+.preview img { display: block; max-width: 100%; max-height: 75vh; width: auto; height: auto; margin: 0 auto; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); }
+.legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-top: 6px; }
+.legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; border: 1px solid var(--line); }
+#pane-nav a { color: var(--accent); }
+code.cmd { font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 2px 7px; }
 .say { font-size: 14px; min-height: 1.4em; margin: 0 0 10px; } .say.ok { color: var(--ok); } .say.bad { color: var(--bad); }
 .section-title { display: flex; align-items: baseline; gap: 8px; margin: 18px 0 8px; }
 .section-title:first-child { margin-top: 0; }
@@ -106,6 +114,7 @@ tr.nobody td:first-child::before { content: "●"; color: var(--accent); margin-
   <section class="pane" id="pane-people"></section>
   <section class="pane" id="pane-chars" hidden></section>
   <section class="pane" id="pane-google" hidden></section>
+  <section class="pane" id="pane-nav" hidden></section>
 </main>
 <script>
 "use strict";
@@ -132,14 +141,15 @@ const face = (a, small) => a && a.picture ? el("img", { class: "face" + (small ?
   : el("span", { class: "face" + (small ? " sm" : ""), text: ((a && (a.name || a.email)) || "?").trim().charAt(0).toUpperCase() });
 const badge = (text, on, title) => el("span", { class: "badge " + (on ? "on" : "off"), text, title: title || "" });
 
-let data = null, tab = "people", fresh = null, filter = "";
+let data = null, tab = "people", fresh = null, filter = "", nav = null;
 try { tab = localStorage.getItem("admin-tab") || "people"; } catch (e) { /* the first tab */ }
 
 function tabs(d) {
   const nobody = d.characters.filter(c => !c.token).length;
   const loose = d.google.filter(g => !g.kind).length;
   const list = [["people", "使用者", d.tokens.length], ["chars", "角色", d.characters.length + (nobody ? ` · ${nobody} 未歸屬` : "")],
-    ["google", "Google 帳號", d.google.length + (loose ? ` · ${loose} 未綁定` : "")]];
+    ["google", "Google 帳號", d.google.length + (loose ? ` · ${loose} 未綁定` : "")],
+    ["nav", "圖資", nav ? (nav.installed ? (nav.upstream && nav.upstream.newer ? "有新版" : nav.maps.length + " 張") : "未安裝") : "…"]];
   $("tabs").replaceChildren(...list.map(([key, name, n]) => {
     const b = btn("", "", () => { tab = key; try { localStorage.setItem("admin-tab", key); } catch (e) { /* not kept */ } show(); });
     b.setAttribute("role", "tab"); b.setAttribute("aria-selected", String(key === tab));
@@ -148,8 +158,8 @@ function tabs(d) {
   }));
 }
 function show() {
-  for (const k of ["people", "chars", "google"]) $("pane-" + k).hidden = k !== tab;
-  for (const b of $("tabs").children) b.setAttribute("aria-selected", String(b.firstChild.textContent === { people: "使用者", chars: "角色", google: "Google 帳號" }[tab]));
+  for (const k of ["people", "chars", "google", "nav"]) $("pane-" + k).hidden = k !== tab;
+  for (const b of $("tabs").children) b.setAttribute("aria-selected", String(b.firstChild.textContent === { people: "使用者", chars: "角色", google: "Google 帳號", nav: "圖資" }[tab]));
 }
 
 function stats(d) {
@@ -280,13 +290,71 @@ function google(d) {
     el("p", { class: "muted small", text: "用 Google 登入只能看，不能上傳。第一次登入時本人貼上自己的權杖就會綁定；刪除權杖時綁在上面的帳號也會一起失去存取。" }));
 }
 
+// 圖資: the walking maps routes use (another addon's data, uploaded with scripts/upload-nav.sh)
+const unix = t => t ? new Date(t * 1000).toISOString() : null;
+const mb = n => (n / 1048576).toFixed(1) + " MB";
+function navPane(n) {
+  const pane = $("pane-nav");
+  if (!n) { pane.replaceChildren(el("div", { class: "empty", text: "讀取中…" })); return; }
+  const src = n.source || {}, up = n.upstream || {};
+  const row = (k, ...v) => el("div", { class: "row" }, el("div", { class: "k", text: k }), el("div", null, ...v));
+  const upText = up.error ? "查不到（" + up.error + "）" : up.version
+    ? `${up.version}（${when(up.published_at)} 發佈）` : "—";
+  const status = el("div", { class: "card" },
+    el("div", { class: "top" }, el("div", { class: "who" }, el("div", null,
+      el("div", { class: "name", text: "走路地圖" }),
+      el("div", { class: "acct", text: "路線用它避開山壁、建築與水域；資料來自 Shortest Path Forever，只放在這台伺服器，不在程式庫裡。" }))),
+      el("div", { class: "badges" }, badge(n.installed ? "已安裝" : "未安裝", n.installed),
+        up.newer ? badge("插件有新版", true, "重新上傳就會用新的地圖") : null)),
+    el("div", { class: "rows" },
+      n.problem ? row("狀態", el("span", { style: "color:var(--bad)", text: n.problem })) : null,
+      row("來源", el("span", { text: src.addon_version ? `${src.addon || "Shortest Path Forever"} ${src.addon_version}` : "—" })),
+      row("遊戲版本", el("span", { text: src.client_build || (n.maps[0] && n.maps[0].build) || "—" }),
+        el("span", { class: "muted small", text: "　烘地圖時用的用戶端" })),
+      row("上傳時間", el("span", { text: src.uploaded_at ? `${when(src.uploaded_at)}（${ago(src.uploaded_at)}）` : "—" })),
+      row("伺服器載入", el("span", { text: n.loaded_at ? ago(unix(n.loaded_at)) : "—" })),
+      row("最新版", el("span", { text: upText }), " ", el("a", { href: up.url || up.home, target: "_blank", rel: "noopener", text: "看更新內容" }),
+        el("span", { class: "muted small", text: up.checked_at ? `　${ago(unix(up.checked_at))}查過` : "" })),
+      row("更新方式", el("span", { class: "small" }, "遊戲裡的插件更新後，在 Mac 上執行 ", el("code", { class: "cmd", text: "scripts/upload-nav.sh" })))),
+    el("div", { class: "foot" }, el("span", { class: "grow" }),
+      btn("重新檢查更新", "", () => { say("檢查中…"); loadNav(true).then(() => say("已檢查", "ok")); })));
+  const maps = n.maps.length ? el("div", { class: "scroll" }, el("table", null,
+    el("thead", null, el("tr", null, ...["地圖", "大陸 id", "區塊", "大小", "格子"].map(h => el("th", { text: h })))),
+    el("tbody", null, ...n.maps.map(m => el("tr", null, el("td", { text: m.name || "—" }), el("td", { text: m.map }),
+      el("td", { text: m.clusters }), el("td", { text: mb(m.bytes) }), el("td", { text: m.cell_yards + " 碼" }))))))
+    : el("div", { class: "empty", text: "還沒有地圖。在 Mac 上執行 scripts/upload-nav.sh 上傳。" });
+  const kids = [status, maps];
+  if (n.installed) {
+    const conti = el("select", null, ...n.maps.map(m => el("option", { value: m.map, text: m.name || "大陸 " + m.map })));
+    const cimg = el("img", { alt: "整塊大陸的走路地圖" });
+    const showC = () => { cimg.src = `/api/v1/admin/nav/continent/${conti.value}.png`; };
+    conti.addEventListener("change", showC);
+    const zone = el("select", null, el("option", { value: "", text: "選一個區域" }),
+      ...n.zones.map(z => el("option", { value: z.map_id, text: `${z.name || z.map_id}（${z.map_id}）` })));
+    const zimg = el("img", { alt: "區域地圖疊上走路地圖", hidden: "" });
+    zone.addEventListener("change", () => { if (!zone.value) { zimg.hidden = true; return; } zimg.hidden = false; zimg.src = `/api/v1/admin/nav/zone/${zone.value}.jpg`; });
+    const key = (c, t) => el("span", null, el("i", { style: "background:" + c }), t);
+    kids.push(el("div", { class: "card", style: "margin-top:12px" },
+      el("div", { class: "preview" }, el("div", { class: "tools" }, el("b", { text: "整塊大陸" }), conti),
+        cimg, el("div", { class: "legend" }, key("#5c8e46", "可走"), key("#3a70be", "水域"), key("#c44034", "過不去"), key("#181a1e", "沒有資料"))),
+      el("div", { class: "preview" }, el("div", { class: "tools" }, el("b", { text: "區域疊圖" }), zone),
+        zimg, el("div", { class: "legend" }, key("rgba(255,40,30,.6)", "過不去"), key("rgba(30,120,255,.6)", "水域"), el("span", { text: "沒塗色的是可走的地面" })))));
+    showC();
+  }
+  pane.replaceChildren(...kids);
+}
+const loadNav = refresh => api("/nav" + (refresh ? "?refresh=true" : "")).then(n => { nav = n; navPane(n); if (data) tabs(data), show(); },
+  e => { $("pane-nav").replaceChildren(el("div", { class: "empty", text: "讀不到圖資狀態：" + e.message })); });
+
 function draw(d) {
   data = d;
   stats(d); tabs(d); people(d); chars(d); google(d); show();
 }
 const load = () => api("/overview").then(draw, e => say("讀取失敗：" + e.message, "bad"));
-$("reload").addEventListener("click", () => { say(""); load().then(() => say("已更新 " + new Date().toLocaleTimeString("zh-TW", { hour12: false }), "ok")); });
+$("reload").addEventListener("click", () => { say(""); load().then(() => say("已更新 " + new Date().toLocaleTimeString("zh-TW", { hour12: false }), "ok")); loadNav(); });
+navPane(null);
 load();
+loadNav();
 </script>
 </body>
 </html>
