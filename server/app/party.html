@@ -157,6 +157,45 @@ table.cmp th .who { display: inline-flex; align-items: center; }
 .versus { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px 24px; margin-top: 8px; }
 .versus .rank li { grid-template-columns: minmax(120px, 52%) 1fr auto; } .versus .rank .name small { white-space: normal; }
 .versus h3 { font-size: 14px; margin: 0 0 4px; display: flex; align-items: center; flex-wrap: wrap; } .versus h3 small { color: var(--muted); font-weight: 400; margin-left: 8px; }
+/* the boss fight hit by hit */
+.fcards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin: 10px 0 14px; }
+.fcard { font: inherit; text-align: left; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-top: 3px solid var(--c); border-radius: 8px;
+  padding: 9px 11px; cursor: pointer; display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; align-items: baseline; }
+.fcard[aria-pressed="false"] { opacity: .45; border-top-color: var(--line); }
+.fcard .who { grid-column: 1 / -1; display: flex; align-items: center; font-size: 13px; color: var(--muted); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.fcard b { font-size: 19px; font-variant-numeric: tabular-nums; } .fcard small { color: var(--muted); font-size: 12px; }
+.fbar { grid-column: 1 / -1; display: block; height: 5px; border-radius: 3px; background: var(--line); overflow: hidden; margin-top: 4px; }
+.fbar i { display: block; height: 100%; border-radius: 3px; }
+.fcheck { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; } .find { font: inherit; padding: 6px 9px; min-width: 0; width: 150px; }
+.ftime { min-width: 700px; }
+.frow { display: grid; grid-template-columns: 170px 1fr 104px; gap: 12px; align-items: center; padding: 3px 0; }
+.frow.axis { position: sticky; top: 0; background: var(--panel); z-index: 2; padding: 0 0 4px; }
+.flabel { position: sticky; left: 0; background: var(--panel); z-index: 1; min-width: 0; display: grid; gap: 1px; padding-right: 4px; }
+.flabel .who { display: flex; align-items: center; font-size: 13px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.flabel small { color: var(--muted); font-size: 12px; } .fnum { display: grid; grid-template-columns: auto 1fr; gap: 6px; align-items: center; font-size: 12px; }
+.fnum .fbar { margin: 0; }
+.fend { font-size: 12px; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
+.fruler { position: relative; height: 16px; } .fruler span { position: absolute; transform: translateX(-50%); font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.fruler span:first-child { transform: none; }
+.fgrid { position: relative; height: 34px; border-left: 1px solid var(--line); border-right: 1px solid var(--line);
+  background-image: linear-gradient(90deg, var(--line) 1px, transparent 1px); }
+.fblock { border-top: 1px solid var(--line); padding: 6px 0 4px; }
+.fhead { display: flex; gap: 10px; align-items: baseline; position: sticky; left: 0; } .fhead b { font-size: 14px; } .fhead small { color: var(--muted); font-size: 12px; }
+.fdot { position: absolute; width: 7px; height: 7px; margin-left: -3.5px; border-radius: 50%; background: #3f86c9; display: block; }
+.legend .fdot { position: static; margin: 0 5px 0 0; } .legend .fdot:not(.crit):not(.miss) { background: var(--muted); }
+.fight .subhead { margin-top: 18px; font-size: 14px; } .fcard b.none { font-size: 14px; color: var(--muted); font-weight: 600; }
+.ftable thead th:nth-child(2) { text-align: left; }
+.fdot.crit { background: #b57d14; border-radius: 1px; transform: rotate(45deg); width: 8px; height: 8px; margin-left: -4px; }
+.fdot.miss { background: none; width: 9px; height: 9px; margin-left: -4.5px; border-radius: 0;
+  background-image: linear-gradient(45deg, transparent 42%, #b5404f 42% 58%, transparent 58%), linear-gradient(-45deg, transparent 42%, #b5404f 42% 58%, transparent 58%); }
+.fcast { position: absolute; top: 7px; height: 20px; width: 2px; min-width: 2px; border-radius: 2px; display: block; overflow: hidden;
+  background: hsl(var(--h) 55% 50% / .35); border-left: 2px solid hsl(var(--h) 60% 52%); font-size: 11px; font-weight: 600; line-height: 20px; font-style: normal; color: var(--ink); padding-left: 2px; white-space: nowrap; }
+.fkeys { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 12px; color: var(--muted); padding: 0 0 8px 182px; }
+.fkeys span { display: inline-flex; align-items: center; } .fkeys i { width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; background: hsl(var(--h) 60% 52%); }
+.fmore { margin-top: 8px; }
+.ftable { max-height: 560px; overflow: auto; } .ftable thead th { position: sticky; top: 0; background: var(--panel); z-index: 1; }
+.ftable td.fsum { background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 22%, transparent) var(--w), transparent var(--w)); font-weight: 600; }
+@media (max-width: 600px) { .frow { grid-template-columns: 116px 1fr 74px; gap: 8px; } .fkeys { padding-left: 124px; } .find { width: 120px; } }
 .dist svg { display: block; width: 100%; height: auto; overflow: visible; } .dist text { font-size: 10px; fill: var(--muted); font-variant-numeric: tabular-nums; }
 table.cmp td small { display: block; font-size: 11px; color: var(--muted); font-weight: 400; }
 table.cmp td.up { background: color-mix(in srgb, #3f86c9 calc(var(--tint) * 1%), transparent); }
@@ -1079,6 +1118,147 @@ function versusCard(d, P) {
     el("div", { class: "small", text: "選一場首領戰或一種怪，再點隊員（可選兩個以上），並排看各自對它用了哪些技能。百分比是佔那個人對這個目標總傷害的比例；「共同」是選到的人裡有兩人以上用過的技能。目標是同名的怪合在一起算。" }));
 }
 
+// One boss fight hit by hit: the members' share of it (cards that choose who is shown), every
+// ability's hits on the fight's own clock (a dot each: a diamond for a crit, a cross for a miss),
+// every cast the log recorded (a bar where it took time to cast), and all of it as one table that
+// sorts. Only what the log holds is drawn: a hit is not a cast, and gaps are not reckoned into
+// cooldowns.
+function fightCard(d, P) {
+  if (!d.encounters.length || !(d.skills || []).length) return null;
+  const fight = el("select", { "aria-label": "首領戰" }, ...d.encounters.map((e, i) => el("option", { value: i, text: `首領戰：${e.name}（${hm(e.timestamp)}）` })));
+  const target = el("select", { "aria-label": "目標" });
+  const src = el("select", { "aria-label": "來源" }, ...[["", "全部來源"], ["own", "本人"], ["pet", "寵物"]].map(([v, t]) => el("option", { value: v, text: t })));
+  const shared = el("input", { type: "checkbox" }), search = el("input", { type: "search", placeholder: "搜尋技能…", "aria-label": "搜尋技能", class: "find" });
+  const cards = el("div", { class: "fcards" }), events = el("div"), casts = el("div"), tableBox = el("div"), info = el("div", { class: "small" });
+  const chosen = new Set();
+  let data = null, skills = [], asked = 0, allSkills = false, sortBy = [2, -1];
+  const win = () => { const e = d.encounters[fight.value], end = new Date(e.timestamp).getTime() + 2000; return [end - (e.duration || 30) * 1000 - 6000, end]; };
+  const kindKey = k => k.spell + "|" + (k.pet ? 1 : 0);
+  const load = keepTarget => {
+    const mine = ++asked, [a, b] = win();
+    const q = `start=${a}&end=${b}` + (target.value && keepTarget ? "&enemy=" + encodeURIComponent(target.value) : "");
+    info.textContent = "讀取中…";
+    Promise.all([fetch(`${API}/skills?${q}`).then(r => r.json()), fetch(`${API}/timeline?${q}`).then(r => r.json())]).then(([s, t]) => {
+      if (mine !== asked) return;
+      const enemies = s.enemies || [], was = keepTarget ? target.value : null;
+      target.replaceChildren(el("option", { value: "", text: "目標：全部" }), ...enemies.map(e => el("option", { value: e.name, text: `${e.name}　${short(e.damage)}` })));
+      // a fight opens on its boss when the boss was hit; another target is kept while it was fought here
+      const boss = d.encounters[fight.value].name, pick = was && enemies.some(e => e.name === was) ? was : !keepTarget && enemies.some(e => e.name === boss) ? boss : "";
+      target.value = pick;
+      if (pick !== (keepTarget ? was || "" : "")) return load(true);
+      data = t; skills = s.skills || []; draw();
+    }).catch(() => { if (mine === asked) info.textContent = "讀不到這場的逐筆紀錄。"; });
+  };
+  // what passes the source, shared and search choices
+  const passes = (who, spell, pet) => chosen.has(who) && (!src.value || (src.value === "pet") === !!pet)
+    && (!search.value.trim() || spell.includes(search.value.trim()));
+  const draw = () => {
+    const [a, b] = win(), span = Math.max(1000, b - a);
+    const sums = {};
+    for (const k of skills) sums[k.who] = (sums[k.who] || 0) + k.total;
+    const names = d.meter.members.map(r => r.name), party = Object.values(sums).reduce((s, v) => s + v, 0);
+    if (!chosen.size) names.filter(n => sums[n]).forEach(n => chosen.add(n));
+    cards.replaceChildren(...names.map(n => { const share = party ? (sums[n] || 0) / party : 0, bar = el("i"); bar.style.width = (share * 100).toFixed(1) + "%"; bar.style.background = P(n).color;
+      const b = el("button", { type: "button", class: "fcard", "aria-pressed": String(chosen.has(n)) }, el("span", { class: "who" }, dot(P(n)), N(n)),
+        el("b", { class: sums[n] ? "" : "none", text: sums[n] ? sums[n].toLocaleString() : "沒有紀錄" }), el("small", { text: sums[n] ? pct(sums[n], party) : "" }), el("span", { class: "fbar" }, bar));
+      b.style.setProperty("--c", P(n).color);
+      b.addEventListener("click", () => { if (chosen.has(n)) chosen.delete(n); else chosen.add(n); if (!chosen.size) chosen.add(n); draw(); }); return b; }));
+    const hits = data.hits.filter(h => passes(h[1], h[3], h[2]));
+    const users = {};                                   // how many of the chosen used each ability
+    for (const k of skills) if (chosen.has(k.who)) users[kindKey(k)] = (users[kindKey(k)] || 0) + 1;
+    const rows = skills.filter(k => passes(k.who, k.spell, k.pet) && (!shared.checked || users[kindKey(k)] > 1));
+    const keys = [...new Set(rows.map(kindKey))];
+    info.textContent = `${hits.length.toLocaleString()} 筆命中與未命中・${keys.length} 種技能・${Math.round(span / 1000)} 秒`
+      + (data.hits.length >= 20000 ? "（太多，只列前 20,000 筆）" : "");
+    // ---- the ruler: about eight marks, at round seconds
+    const stepS = [1, 2, 5, 10, 15, 20, 30, 60, 120, 300].find(s => span / 1000 / s <= 9) || 600;
+    const ruler = el("div", { class: "fruler" });
+    for (let s = 0; s * 1000 <= span; s += stepS) { const m = el("span", { text: s >= 60 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : s + "s" }); m.style.left = (s * 1000 / span * 100) + "%"; ruler.append(m); }
+    const grid = () => { const g = el("div", { class: "fgrid" }); g.style.backgroundSize = `${stepS * 1000 / span * 100}% 100%`; return g; };
+    // ---- the hits, ability by ability
+    const byKey = {};
+    for (const h of hits) (byKey[h[3] + "|" + h[2]] = byKey[h[3] + "|" + h[2]] || []).push(h);
+    const top = Math.max(1, ...rows.map(k => k.total));
+    const shownKeys = allSkills ? keys : keys.slice(0, 8);
+    const blocks = shownKeys.map(key => {
+      const of = rows.filter(k => kindKey(k) === key).sort((x, y) => y.total - x.total), list = byKey[key] || [];
+      return el("div", { class: "fblock" }, el("div", { class: "fhead" }, el("b", { text: skillName(of[0]) }),
+        of.length > 1 ? el("small", { text: `${N(of[0].who)} 多 ${short(of[0].total - of[1].total)}` }) : null),
+        ...of.map(k => { const fill = el("i"); fill.style.width = (k.total / top * 100).toFixed(1) + "%"; fill.style.background = P(k.who).color;
+          const track = grid(), mine = list.filter(h => h[1] === k.who), lanes = [];
+          for (const h of mine) {                         // hits close together are stacked, not drawn over each other
+            const x = h[0] / span * 100;
+            let lane = lanes.findIndex(last => x - last > 0.9); if (lane < 0) { lane = lanes.length < 3 ? lanes.length : lanes.indexOf(Math.min(...lanes)); }
+            lanes[lane] = x;
+            const m = el("i", { class: "fdot" + (h[6] ? " miss" : h[5] ? " crit" : ""), title: `${(h[0] / 1000).toFixed(1)} 秒　${h[6] || (h[5] ? "致命 " : "命中 ") + h[4].toLocaleString()}` });
+            m.style.left = x + "%"; m.style.top = (6 + lane * 9) + "px"; if (!h[5] && !h[6]) m.style.background = P(k.who).color;
+            track.append(m);
+          }
+          return el("div", { class: "frow" }, el("span", { class: "flabel" }, el("span", { class: "who" }, dot(P(k.who)), N(k.who)),
+            el("span", { class: "fnum" }, el("b", { text: k.total.toLocaleString() }), el("span", { class: "fbar" }, fill))), track,
+            el("span", { class: "fend", text: `${k.hits} / ${k.attempts} 命中` }));
+        }));
+    });
+    const moreSkills = keys.length > 8 ? el("button", { type: "button", class: "who-btn fmore", text: allSkills ? "只看前 8 種" : `顯示全部 ${keys.length} 種技能` }) : null;
+    if (moreSkills) moreSkills.addEventListener("click", () => { allSkills = !allSkills; draw(); });
+    events.replaceChildren(el("div", { class: "subhead", text: "技能事件時間軸" }),
+      el("div", { class: "legend" }, el("span", null, el("i", { class: "fdot" }), "命中"), el("span", null, el("i", { class: "fdot crit" }), "致命"), el("span", null, el("i", { class: "fdot miss" }), "未命中、閃躲、免疫等")),
+      blocks.length ? el("div", { class: "scroll-x" }, el("div", { class: "ftime" }, el("div", { class: "frow axis" }, el("span"), ruler, el("span")), ...blocks))
+        : el("div", { class: "small", text: "沒有符合的技能。" }), moreSkills);
+    // ---- casts, member by member
+    const castRows = [...chosen].filter(n => names.includes(n)).map(n => {
+      const mine = data.casts.filter(c => c[1] === n && !c[2] && (!search.value.trim() || c[3].includes(search.value.trim())));
+      if (!mine.length) return null;
+      const track = grid(), count = {};
+      for (const c of mine) count[c[3]] = (count[c[3]] || 0) + 1;
+      const order = Object.keys(count).sort((x, y) => count[y] - count[x]), HUES = [210, 35, 150, 280, 0, 95, 320, 185];
+      const hue = s => HUES[order.indexOf(s) % HUES.length];
+      for (const c of mine) {
+        const from = Math.max(0, c[0] - (c[4] || 0)), m = el("i", { class: "fcast", title: `${(c[0] / 1000).toFixed(1)} 秒　${c[3]}` + (c[4] ? `（讀條 ${(c[4] / 1000).toFixed(1)} 秒）` : "") + (c[5] ? `　→ ${c[5]}` : "") });
+        m.style.left = (from / span * 100) + "%"; m.style.width = c[4] ? Math.max(0.4, (c[0] - from) / span * 100) + "%" : "";
+        m.style.setProperty("--h", hue(c[3])); m.textContent = c[4] && (c[0] - from) / span > 0.03 ? c[3].charAt(0) : "";
+        track.append(m);
+      }
+      const times = mine.map(c => c[0]), gaps = times.slice(1).map((t, i) => t - times[i]), gap = gaps.length ? Math.max(...gaps) : 0;
+      return [el("div", { class: "frow" }, el("span", { class: "flabel" }, el("span", { class: "who" }, dot(P(n)), N(n)), el("small", { text: `施法 ${mine.length} 次` })), track,
+        el("span", { class: "fend", text: gap ? `最長空檔 ${(gap / 1000).toFixed(1)} 秒` : "" })),
+        el("div", { class: "fkeys" }, ...order.map(s => { const k = el("span", null, el("i"), `${s} ×${count[s]}`); k.firstChild.style.setProperty("--h", hue(s)); return k; }))];
+    }).filter(Boolean);
+    casts.replaceChildren(el("div", { class: "subhead", text: "施法時間軸" }),
+      castRows.length ? el("div", { class: "scroll-x" }, el("div", { class: "ftime" }, el("div", { class: "frow axis" }, el("span"), ruler.cloneNode(true), el("span")), ...castRows.flat()))
+        : el("div", { class: "small", text: "這場沒有記到選取隊員的施法。" }),
+      el("div", { class: "small", text: "只畫遊戲記到的施法（不含寵物）：有讀條的畫成長條，從開始讀條到放出；瞬發的是一條細線。「最長空檔」是兩次施法之間最久的間隔，可能在跑位、等能量或沒有目標，不一定是漏按。" }));
+    // ---- every ability as one table
+    const COLS = [["技能", k => skillName(k), null], ["隊員", k => N(k.who), null], ["總傷害", k => k.total, num], ["出手", k => k.attempts, num], ["命中", k => k.hits, num],
+      ["最小", k => k.min, num], ["平均", k => k.avg, num], ["最大", k => k.max, num], ["命中率", k => k.attempts ? k.hits / k.attempts : null, v => (v * 100).toFixed(1) + "%"],
+      ["致命率", k => k.can_crit && k.hits ? k.crit.n / k.hits : null, v => (v * 100).toFixed(1) + "%"], ["減免", k => k.reduced, v => (Math.max(0, v) * 100).toFixed(1) + "%"]];
+    const [col, dir] = sortBy, get = COLS[col][1];
+    const sorted = rows.slice().sort((x, y) => { const p = get(x), q = get(y); if (p == null) return 1; if (q == null) return -1;
+      return (typeof p === "string" ? p.localeCompare(q, "zh-Hant") : p - q) * dir; });
+    const head = el("tr", null, ...COLS.map(([name], i) => { const th = el("th", { class: "sort", text: name + (i === col ? (dir < 0 ? " ▼" : " ▲") : ""), tabIndex: 0 });
+      const go = () => { sortBy = [i, i === col ? -dir : i < 2 ? 1 : -1]; draw(); }; th.addEventListener("click", go); th.addEventListener("keydown", e => { if (e.key === "Enter") go(); }); return th; }));
+    const most = Math.max(1, ...rows.map(k => k.total));
+    tableBox.replaceChildren(el("div", { class: "subhead", text: "技能數據" }), el("div", { class: "scroll-x ftable" }, el("table", { class: "cmp" }, el("thead", null, head),
+      el("tbody", null, ...sorted.map(k => { const tr = el("tr", { class: "pickable", title: "看這個技能的詳細分析" }, ...COLS.map(([, g, fmt], i) => {
+        const v = g(k); if (i === 0) return el("th", { text: v });
+        if (i === 1) return el("td", { class: "l" }, el("span", { class: "who" }, dot(P(k.who)), v));
+        const td = el("td", { text: v == null ? "—" : fmt(v) });
+        if (i === 2) { td.className = "fsum"; td.style.setProperty("--w", (k.total / most * 100).toFixed(1) + "%"); }
+        return td; }));
+        tr.addEventListener("click", () => openSkill && openSkill(k.who, k)); return tr; })))),
+      el("div", { class: "small", text: "點欄名排序，點一列看那個技能的詳細分析（上面的「技能分析」）。出手包含持續傷害與反傷，未必等於施放次數；平均與致命率以命中為分母；減免是被護甲與抗性減掉的比例。「—」是不適用或沒有資料。" }));
+  };
+  fight.addEventListener("change", () => load(false)); target.addEventListener("change", () => load(true));
+  for (const c of [src, shared]) c.addEventListener("change", () => data && draw());
+  search.addEventListener("input", () => data && draw());
+  load(false);
+  return el("section", { class: "card c-full fight" }, el("h2", { text: "首領戰逐筆分析" }),
+    el("div", { class: "pick" }, fight, target), info, cards,
+    el("div", { class: "pick" }, src, el("label", { class: "fcheck" }, shared, "只看共同技能"), search),
+    events, casts, tableBox,
+    el("div", { class: "small", text: "時間從那場首領戰開始前 6 秒算起。點隊員卡片可以加入或移除，三個區塊一起變；「沒有紀錄」是紀錄者附近沒記到他對這個目標的傷害，不是 0。每一點都來自戰鬥紀錄檔，紀錄只有攻擊結果，兩次命中的間隔不等於冷卻時間。" }));
+}
+
 // A hunter and their pet: who did how much.
 function petCard(d, P) {
   const rows = d.meter.members.map(r => { const mine = (d.skills || []).filter(k => k.who === r.name), sum = f => mine.filter(f).reduce((a, k) => a + k.total, 0);
@@ -1863,7 +2043,7 @@ function render(d) {
   const parts = [["成果", tiles, "o"], ["稱號", d.solo ? null : awardsCard(d, P), "o"], ["傷害", raceCard(d, P), "o"], ["統計", meterCard(d, P), "o"], ["首領", bossCard(d, P), "o"],
     ["敵人", threatCard(d), "o"], ["節奏", paceCard(d), "o"], ["經驗", xpCard(d), "o"], ["精華", hlCard, "o"], ["補刀", killCard, "o"], ["怪物", monsterCard, "o"], ["傷害", dmgCard, "o"], ["治療", healCard, "o"],
     ["相簿", albumCard(d), "o"], ["地圖", mapCard(d), "o"], ["經過", evCard, "o"], ["戰利品", lootCard, "o"], ["任務", questCard, "o"],
-    ["技能", kitCard(d, P), "a"], ["分析", skillCard(d, P), "a"], ["比較", matrixCard(d, P), "a"], ["對比", versusCard(d, P), "a"], ["時間軸", dpsCard(d, P), "a"], ["寵物", petCard(d, P), "a"]].filter(([, card]) => card);
+    ["技能", kitCard(d, P), "a"], ["分析", skillCard(d, P), "a"], ["比較", matrixCard(d, P), "a"], ["對比", versusCard(d, P), "a"], ["逐筆", fightCard(d, P), "a"], ["時間軸", dpsCard(d, P), "a"], ["寵物", petCard(d, P), "a"]].filter(([, card]) => card);
   const grid = el("div", { class: "grid" }), nav = el("nav", { class: "nav", "aria-label": "跳到段落" });
   const VIEWS = [["o", "總覽", "成果、首領、地圖"], ["a", "戰鬥分析", "技能、比較、時間軸"], ["r", "目標研究", "怪物防禦、等級差"]];
   const tabs = el("div", { class: "views", role: "tablist" });

@@ -189,6 +189,26 @@ def events(conn, character_id: str, start_ms: int, end_ms: int, me: str, limit: 
              "miss": MISS_NAMES.get(r["miss"], r["miss"]) if r["miss"] else None} for r in rows]
 
 
+def timeline(conn, character_id: str, start_ms: int, end_ms: int, me: str, enemy: Optional[str] = None,
+             limit: int = 20000) -> Dict[str, Any]:
+    """A stretch of time hit by hit, for drawing on a time line, times in ms from its start:
+    what the group dealt (to one kind of enemy when asked), [t, who, pet, spell, amount, crit,
+    miss], and every finished cast, [t, who, pet, spell, cast ms or None, target]. With an
+    enemy, the casts aimed at it and those aimed at nobody (on oneself, around oneself)."""
+    where, args = _out(character_id, start_ms, end_ms, enemy)
+    hits = [[r["ts"] - start_ms, r["who"] or me, r["pet"], r["spell"], round(r["amount"] or 0), r["crit"] or 0,
+             MISS_NAMES.get(r["miss"], r["miss"]) if r["miss"] else None]
+            for r in conn.execute(f"SELECT ts, who, pet, spell, amount, crit, miss FROM combat_hits WHERE {where} "
+                                  "ORDER BY ts, pos LIMIT ?", args + [limit])]
+    cast_where, cast_args = "character_id=? AND ts>=? AND ts<=? AND way='cast'", [character_id, start_ms, end_ms]
+    if enemy:
+        cast_where, cast_args = cast_where + " AND (enemy=? OR enemy IS NULL)", cast_args + [enemy]
+    casts = [[r["ts"] - start_ms, r["who"] or me, r["pet"], r["spell"], round(r["raw"]) if r["raw"] else None, r["enemy"]]
+             for r in conn.execute(f"SELECT ts, who, pet, spell, raw, enemy FROM combat_hits WHERE {cast_where} "
+                                   "ORDER BY ts, pos LIMIT ?", cast_args + [limit])]
+    return {"start": start_ms, "end": end_ms, "hits": hits, "casts": casts}
+
+
 def csv_lines(conn, character_id: str, start_ms: int, end_ms: int, me: str):
     """All rows of a stretch of time as CSV text, a line at a time."""
     import csv

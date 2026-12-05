@@ -173,6 +173,15 @@ def test_party_page_data_from_members(client):
     assert (line["start"], line["step"], line["count"]) == (t, 5, 2)
     assert line["series"]["小德"]["own"] == [600, 0] and line["series"]["波波"] == {"own": [80, 0], "pet": [30, 0]}
     assert client.get(base + "/dps", params={"step": 1}).json()["count"] <= 1501          # widened to stay drawable
+    tl = client.get(base + "/timeline", params={"start": t - 1000, "end": t + 9000}).json()
+    assert tl["start"] == t - 1000 and len(tl["hits"]) == 7
+    assert tl["hits"][0] == [1000, "小德", 0, "月火術", 100, 0, None] and tl["hits"][2][5] == 1 and tl["hits"][3][6] == "抵抗"
+    assert [h[3] for h in client.get(base + "/timeline", params={"start": t - 1000, "enemy": "迪菲亞法師"}).json()["hits"]] == ["月火術"]
+    cast = hit(10, "波波", "瞄準射擊", 0)
+    cast[2], cast[6], cast[13] = "cast", "迪菲亞法師", 2500
+    assert post([cast]).json()["accepted"] == 1
+    assert client.get(base + "/timeline", params={"start": t - 1000}).json()["casts"] == [[1000, "波波", 0, "瞄準射擊", 2500, "迪菲亞法師"]]
+    assert client.get(base + "/timeline", params={"start": t - 1000, "enemy": "迪菲亞盜賊"}).json()["casts"] == []
     ev = client.get(base + "/hits", params={"limit": 4}).json()["items"]
     assert len(ev) == 4 and ev[3]["miss"] == "抵抗" and ev[0]["who"] == "小德" and ev[0]["spell"] == "月火術"
     assert post([hit(9, "=cmd()", "@x", 1)]).json()["accepted"] == 1               # a name shaped like a formula
@@ -180,7 +189,7 @@ def test_party_page_data_from_members(client):
     assert "'=cmd()" in sheet.text and "'@x" in sheet.text and ",-1.0," in sheet.text   # text is defused, numbers are not
     assert (sheet.headers["referrer-policy"], sheet.headers["x-content-type-options"], sheet.headers["x-frame-options"]) == \
         ("no-referrer", "nosniff", "DENY")
-    assert sheet.headers["content-type"].startswith("text/csv") and len(sheet.text.strip().splitlines()) == 9
+    assert sheet.headers["content-type"].startswith("text/csv") and len(sheet.text.strip().splitlines()) == 10     # 8 hits, a cast, the header line
     assert "999" not in sheet.text                                # nothing from outside the session
     assert client.get("/api/v1/shared/party/nope/skills").status_code == 404
 
