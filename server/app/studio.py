@@ -525,6 +525,7 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
                 voiced(cfg, s, token, t["lines"], ways.get(t["style"]))
                 t["template"] = model.get(t["style"]) == (s["character_id"], s["group_id"])
             lacks = [x["name"] for x in lacking(conn, d)]
+            told_all = narration.told_parts(conn, s)
             base, whole = s["token"].partition("~")[0], s["whole_group_id"]
             told_parts: Dict[str, int] = {}
             for r in conn.execute("SELECT group_id, COUNT(*) AS n FROM group_narrations WHERE character_id=? AND group_id LIKE ? GROUP BY group_id",
@@ -543,6 +544,7 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
                 fitted = film.fit(t["lines"], movie) if movie else None
                 t["film"] = {"cut": fitted["cut"], "tight": len(fitted["tight"])} if fitted else None
         return {"token": s["token"], "base": base, "part": s.get("part"), "parts": parts, "default_part": info["default"],
+                "told": told_all,
                 "film": round(movie.total, 1) if movie else None, "worked": sorted(steps - {""}), "music": music, "music_all": music_all, "lacking": lacks,
                 "started_at": s["started_at"], "ended_at": s["ended_at"],
                 "owner": d["owner"], "members": d["members"], "zones": d["zones"], "instances": d["instances"],
