@@ -237,7 +237,7 @@ async function openSession(token, keepScroll) {
       onclick: () => openSession(key ? `${d.base}~${key}` : d.base) }, nameOf(key), el("small", { text: t.styles.join("、") })); });
   const madeRow = el("div", { class: "parts" }, el("span", { class: "small muted", text: "已製作：" }),
     ...(made.length ? made : [el("span", { class: "small muted", text: "這場還沒有做過旁白" })]));
-  const partsRow = el("div", null, madeRow, pickRow);
+  const partsRow = el("div", {}, madeRow, pickRow);
   const partNote = el("p", { class: "note", text: d.part ? `正在寫：${nameOf(d.part)}。只用這段時間的資料寫稿、配音、配樂，存成這段自己的版本，不會蓋掉整場的。網址（影片程式可以直接貼）：${location.origin}${pageOf(token)}` : "正在寫：整場" });
   const jl = d.jobs["lore|all"], loreMsg = el("span", { class: "msg", style: "margin:0" });
   if (jl) say(loreMsg, `${jl.state === "running" ? "進行中，" : ""}${jl.message}`, jl.state === "error" ? "err" : jl.state === "done" ? "ok" : "");
