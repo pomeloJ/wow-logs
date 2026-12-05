@@ -557,7 +557,7 @@ async function sides() {
     const me = el("button", { type: "button", class: "pane me", "aria-pressed": String(only === c.id || d.characters.length === 1) },
       el("div", { class: "top" }, el("span", { class: "face", text: (c.name || "?")[0] }),
         el("div", null, el("strong", { text: c.name || "?" }), el("small", { text: `Lv ${c.level || "?"} ${cls}` }))),
-      pct == null ? null : el("div", null, el("div", { class: "xp", title: `${c.xp} / ${c.xp_max}` }, el("i", { style: `width:${pct}%` })),
+      pct == null ? null : el("div", { class: "own" }, el("div", { class: "xp", title: `${c.xp} / ${c.xp_max}` }, el("i", { style: `width:${pct}%` })),
         el("small", { text: `離 ${(c.level || 0) + 1} 級還有 ${100 - pct}%` })),
       // where it is and when it was last on: the owner's to see, not shown in 別人看到的
       el("dl", null, ...(c.zone ? [el("dt", { class: "own", text: "在" }), el("dd", { class: "own", text: [c.zone, c.sub_zone].filter(Boolean).join("・") })] : []),
