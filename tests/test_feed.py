@@ -190,6 +190,13 @@ def test_the_server_tells_what_ended_once_and_only_to_the_person(tmp_path):
     assert lan.post(f"{A}/posts/{posts[1]['id']}/redo").json() == {"state": "pending"}
     assert lan.post(f"{A}/run?wait=true").json() == {"noted": 0, "made": 1} and len(painted) == painted_before + 1
     assert len(web.get("/api/v1/feed", headers=READ).json()["posts"]) == 3
+    # the side columns: who the posts are of (level, how far to the next, where now) and the latest pictures
+    side = web.get("/api/v1/feed/side?tz=480&days=14", headers=READ).json()
+    assert [(c["id"], c["name"], c["level"], c["posts"]) for c in side["characters"]] == [("c1", "亞克", 31, 3)]
+    assert len(side["days"]) == 14 and side["days"][-1]["date"] > side["days"][0]["date"] and set(side["week"]) >= {"minutes", "kills", "main"}
+    assert [x["id"] for x in side["album"]] == [p["id"] for p in web.get("/api/v1/feed", headers=READ).json()["posts"]]
+    assert web.get("/api/v1/feed/side?character_id=nobody", headers=READ).json()["album"] == []
+    assert web.get("/api/v1/feed/side").status_code == 401
     assert web.get(posts[1]["image"], headers=READ).status_code == 404           # the old picture went with the new one
     assert top["awards"] == [] and posts[2]["awards"][0] == {"title": "火力擔當", "who": "亞克"}
 

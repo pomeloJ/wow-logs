@@ -203,6 +203,53 @@ dialog#sure-box { width: min(360px, calc(100vw - 32px)); padding: 18px 18px 14px
 .dropped .gone span { min-width: 0; overflow-wrap: anywhere; }
 .dropped .gone b { color: var(--accent); font-weight: 600; margin-right: 6px; }
 /* on a phone the panel takes the whole screen, every button is big enough for a thumb */
+/* 電腦版: the character on the left, the last days on the right; on a narrower screen only the posts */
+.side { display: none; }
+article, .day { scroll-margin-top: 96px; }
+@media (min-width: 1180px) {
+  .page { display: grid; grid-template-columns: minmax(0, 1fr) 552px minmax(0, 1fr); gap: 36px; align-items: start; max-width: 1280px; margin: 0 auto; padding: 0 24px; }
+  .page > main { margin: 0; padding-left: 0; padding-right: 0; }
+  .side { display: flex; flex-direction: column; gap: 16px; position: sticky; top: 0; padding: 24px 0 32px; max-height: 100vh; overflow-y: auto; scrollbar-width: thin; }
+  #left { justify-self: end; width: 268px; }
+  #right { justify-self: start; width: 288px; }
+  .feed-head .who-pick { display: none; }
+}
+.side h3 { margin: 0 0 8px; }
+.pane { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+.me { display: flex; flex-direction: column; gap: 10px; width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.me:hover { border-color: color-mix(in srgb, var(--accent) 50%, var(--line)); }
+.me[aria-pressed="true"] { border-color: var(--c, var(--accent)); box-shadow: inset 3px 0 0 var(--c, var(--accent)); }
+.me .top { display: flex; align-items: center; gap: 12px; }
+.me .face { width: 46px; height: 46px; font-size: 19px; }
+.me strong { color: var(--c, var(--accent)); font-size: 16px; display: block; line-height: 1.3; }
+.me small { color: var(--muted); font-size: 12px; }
+.xp { height: 6px; border-radius: 99px; background: var(--bg); overflow: hidden; }
+.xp i { display: block; height: 100%; background: linear-gradient(90deg, var(--c, var(--accent)), color-mix(in srgb, var(--c, var(--accent)) 60%, #fff)); border-radius: 99px; }
+.me dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; font-size: 12px; }
+.me dt { color: var(--muted); }
+.me dd { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side .all { font: inherit; font-size: 13px; padding: 6px 12px; border-radius: 8px; border: 1px dashed var(--line); background: none; color: var(--muted); cursor: pointer; text-align: left; }
+.side .all[aria-pressed="true"] { border-style: solid; border-color: var(--accent); color: var(--accent); }
+.mains { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.mains li::before { content: "◆ "; color: var(--accent); font-size: 10px; }
+.nums { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.nums div { background: var(--bg); border-radius: 8px; padding: 8px 6px; text-align: center; min-width: 0; }
+.nums b { display: block; font: 700 18px/1.2 ui-monospace, "Cascadia Mono", Consolas, monospace; font-variant-numeric: tabular-nums; }
+.nums span { font-size: 11px; color: var(--muted); }
+.nums .up { color: var(--ok); } .nums .down { color: var(--warn); }
+.cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.cal span { aspect-ratio: 1; border-radius: 4px; background: var(--bg); border: 1px solid transparent; }
+.cal span[data-m] { cursor: pointer; }
+.cal .l1 { background: color-mix(in srgb, var(--accent) 28%, var(--bg)); }
+.cal .l2 { background: color-mix(in srgb, var(--accent) 55%, var(--bg)); }
+.cal .l3 { background: var(--accent); }
+.cal .now { border-color: var(--ink); }
+.cal-week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; font-size: 10px; color: var(--muted); text-align: center; margin-bottom: 4px; }
+.cal-say { font-size: 11px; color: var(--muted); margin-top: 8px; display: flex; justify-content: space-between; }
+.album { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.album button { padding: 0; border: 0; background: var(--accent-soft); aspect-ratio: 1; border-radius: 6px; overflow: hidden; cursor: pointer; }
+.album img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .2s; }
+.album button:hover img { transform: scale(1.06); }
 @media (max-width: 560px) {
   dialog#studio-box { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; border: 0; border-radius: 0; }
   .dlg-head { padding-top: max(10px, env(safe-area-inset-top, 0px)); }
@@ -223,6 +270,8 @@ dialog#sure-box { width: min(360px, calc(100vw - 32px)); padding: 18px 18px 14px
 </style>
 </head>
 <body>
+<div class="page">
+<aside class="side" id="left" aria-label="角色"></aside>
 <main>
   <header><h1>冒險動態</h1><span style="color:var(--muted);font-size:13px">角色自己寫的近況，圖是 AI 畫的</span><a id="home" href="/">← 總覽</a></header>
   <div class="viewbar">
@@ -249,6 +298,8 @@ dialog#sure-box { width: min(360px, calc(100vw - 32px)); padding: 18px 18px 14px
   <div id="list"></div>
   <button type="button" id="more" hidden>看更早的</button>
 </main>
+<aside class="side" id="right" aria-label="最近的冒險"></aside>
+</div>
 <script>
 "use strict";
 // 冒險動態 (feed.py): the posts the server wrote about the reader's characters, newest first.
@@ -300,7 +351,7 @@ function card(p) {
       el("small", { text: `${part(a)} ${String(a.getHours()).padStart(2, "0")}:${String(a.getMinutes()).padStart(2, "0")} · ${p.title || ""}` })),
     el("span", { class: "kind", text: p.kind_name }));
   if (color) head.style.setProperty("--c", color);
-  const art = el("article", { class: "k-" + kind }, head);
+  const art = el("article", { class: "k-" + kind, id: "post-" + p.id }, head);
   const body = el("div", { class: "body" });
   const words = () => {
     body.append(el("p", { text: p.caption || "" }));
@@ -365,6 +416,7 @@ function card(p) {
 
 // a day of play: its date, then its posts; how long it was played, from its diaries (each covers a whole stretch)
 let today = null;
+const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const WEEK = "日一二三四五六";
 function dayHead(p) {
   const d = when(p.started_at), key = d.toDateString();
@@ -372,7 +424,7 @@ function dayHead(p) {
   const ago = Math.round((new Date(new Date().toDateString()) - new Date(key)) / 864e5);
   const sum = el("small");
   today = { key, sum, n: 0, minutes: 0 };
-  return el("div", { class: "day" }, el("b", { text: `${d.getMonth() + 1} 月 ${d.getDate()} 日` }),
+  return el("div", { class: "day", id: "day-" + ymd(d) }, el("b", { text: `${d.getMonth() + 1} 月 ${d.getDate()} 日` }),
     el("span", { text: `週${WEEK[d.getDay()]}${ago === 0 ? "・今天" : ago === 1 ? "・昨天" : ""}` }), sum);
 }
 function counted(p) {
@@ -450,6 +502,7 @@ async function load(reset) {
   if (!list.childNodes.length) list.append(el("div", { class: "empty", text: "還沒有發出去的貼文。" }));
   next = got.next;
   $("more").hidden = !next;
+  if (reset) sides();
   if (reset && !only) {
     // every character with a post (the server says), not only those on the first page
     const seen = new Map((got.characters || got.posts.map(p => ({ id: p.character_id, name: p.name }))).map(c => [c.id, c.name]));
@@ -457,12 +510,93 @@ async function load(reset) {
     pick.hidden = seen.size < 2;
     pick.replaceChildren(...[["", "全部"], ...seen].map(([id, n]) => {
       const b = el("button", { type: "button", text: n, "aria-pressed": String(id === only) });
-      b.addEventListener("click", () => { only = id; for (const x of pick.children) x.setAttribute("aria-pressed", String(x === b)); load(true); });
+      b.dataset.id = id;
+      b.addEventListener("click", () => choose(id));
       return b;
     }));
   }
 }
 $("more").addEventListener("click", () => load(false));
+function choose(id) {
+  only = id;
+  for (const x of $("pick").children) x.setAttribute("aria-pressed", String(x.dataset.id === id));
+  load(true);
+}
+
+// 電腦版的兩欄: who the posts are of (left; picking one shows only its posts) and the last days (right)
+const ago = ts => { const m = Math.round((Date.now() - when(ts)) / 6e4);
+  return m < 60 ? `${Math.max(1, m)} 分鐘前` : m < 1440 ? `${Math.round(m / 60)} 小時前` : `${Math.round(m / 1440)} 天前`; };
+const hours = sec => { const h = Math.round(sec / 3600); return h >= 48 ? `${Math.floor(h / 24)} 天 ${h % 24} 小時` : `${h} 小時`; };
+// a day or a post further down: the pages before it are fetched until it is there
+async function goTo(sel) {
+  for (let i = 0; i < 12 && !document.querySelector(sel) && next; i++) await load(false);
+  const x = document.querySelector(sel);
+  if (x) x.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+async function sides() {
+  if (!matchMedia("(min-width: 1180px)").matches) return;
+  const q = new URLSearchParams({ tz: String(-new Date().getTimezoneOffset()) });
+  if (only) q.set("character_id", only);
+  const r = await fetch("/api/v1/feed/side?" + q, { headers: auth }).catch(() => null);
+  if (!r || !r.ok) return;
+  const d = await r.json(), left = $("left"), right = $("right");
+  left.replaceChildren(el("h3", { text: "角色" }));
+  if (d.characters.length > 1) {
+    const all = el("button", { type: "button", class: "all", text: "全部角色", "aria-pressed": String(!only) });
+    all.addEventListener("click", () => choose(""));
+    left.append(all);
+  }
+  for (const c of d.characters) {
+    const [cls, color] = CLASS[c.class] || [c.class || "", ""];
+    const pct = c.xp != null && c.xp_max ? Math.round(c.xp / c.xp_max * 100) : null;
+    const me = el("button", { type: "button", class: "pane me", "aria-pressed": String(only === c.id || d.characters.length === 1) },
+      el("div", { class: "top" }, el("span", { class: "face", text: (c.name || "?")[0] }),
+        el("div", null, el("strong", { text: c.name || "?" }), el("small", { text: `Lv ${c.level || "?"} ${cls}` }))),
+      pct == null ? null : el("div", null, el("div", { class: "xp", title: `${c.xp} / ${c.xp_max}` }, el("i", { style: `width:${pct}%` })),
+        el("small", { text: `離 ${(c.level || 0) + 1} 級還有 ${100 - pct}%` })),
+      el("dl", null, ...(c.zone ? [el("dt", { text: "在" }), el("dd", { text: [c.zone, c.sub_zone].filter(Boolean).join("・") })] : []),
+        ...(c.seen_at ? [el("dt", { text: "上線" }), el("dd", { text: ago(c.seen_at) })] : []),
+        ...(c.played ? [el("dt", { text: "總共玩了" }), el("dd", { text: hours(c.played) })] : []),
+        el("dt", { text: "貼文" }), el("dd", { text: `${c.posts} 則` })));
+    if (color) me.style.setProperty("--c", color);
+    if (d.characters.length > 1) me.addEventListener("click", () => choose(only === c.id ? "" : c.id));
+    left.append(me);
+  }
+  if (d.week && d.week.main.length) left.append(el("div", { class: "pane" }, el("h3", { text: "這週的主線" }),
+    el("ul", { class: "mains" }, ...d.week.main.slice(0, 5).map(n => el("li", { text: n })))));
+
+  right.replaceChildren();
+  const w = d.week;
+  if (w) {
+    const n = (v, label, cls) => el("div", null, el("b", { text: v, class: cls }), el("span", { text: label }));
+    right.append(el("div", { class: "pane" }, el("h3", { text: `最近 7 天${only ? "" : "・全部角色"}` }), el("div", { class: "nums" },
+      n(w.minutes ? lasted(w.minutes).replace("約 ", "") : "0", `玩了 ${w.days} 天`), n(lots(w.kills), "打倒"), n(String(w.quests), "任務"),
+      n(String(w.levels), "升級", w.levels ? "up" : ""), n(String(w.bosses), "首領戰"), n(String(w.deaths), "躺了", w.deaths ? "down" : ""))));
+  }
+  if (d.days.length) {
+    // whole weeks, Sunday first, the last one this week
+    const cells = [], first = new Date(d.days[0].date + "T00:00");
+    for (let i = 0; i < first.getDay(); i++) cells.push(el("span", { style: "visibility:hidden" }));
+    const top = Math.max(60, ...d.days.map(x => x.minutes)), now = ymd(new Date());
+    for (const x of d.days) {
+      const lv = !x.minutes ? "" : x.minutes < top / 3 ? "l1" : x.minutes < top * 2 / 3 ? "l2" : "l3";
+      const k = el("span", { class: [lv, x.date === now ? "now" : ""].join(" ").trim() || null,
+        title: `${x.date.slice(5).replace("-", "/")}　${x.minutes ? "玩了" + lasted(x.minutes) : "沒玩"}`, "data-m": x.minutes ? "1" : null });
+      if (x.minutes) k.addEventListener("click", () => goTo("#day-" + x.date));
+      cells.push(k);
+    }
+    const playedDays = d.days.filter(x => x.minutes).length;
+    right.append(el("div", { class: "pane" }, el("h3", { text: "遊玩日曆" }),
+      el("div", { class: "cal-week" }, ...[..."日一二三四五六"].map(t => el("span", { text: t }))), el("div", { class: "cal" }, ...cells),
+      el("div", { class: "cal-say" }, el("span", { text: `${d.days.length} 天裡玩了 ${playedDays} 天` }), el("span", { text: "點一天看那天的貼文" }))));
+  }
+  if (d.album.length) right.append(el("div", { class: "pane" }, el("h3", { text: "相簿" }), el("div", { class: "album" }, ...d.album.map(x => {
+    const b = el("button", { type: "button", title: x.title || "" }, picture(x, ""));
+    b.addEventListener("click", () => goTo("#post-" + x.id));
+    return b;
+  }))));
+}
+matchMedia("(min-width: 1180px)").addEventListener("change", e => { if (e.matches) sides(); });
 // 別人看到的: the same page without what only the owner can do (the note box and its rewrite state)
 function viewAs(guest) {
   document.body.classList.toggle("guest", guest);

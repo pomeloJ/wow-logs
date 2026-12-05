@@ -931,6 +931,70 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
         return {"posts": posts, "next": posts[-1]["started_at"] if len(rows) > limit else None,
                 "characters": [{"id": r["character_id"], "name": r["name"]} for r in who]}
 
+    @app.get("/api/v1/feed/side")
+    def side(mine: Optional[List[str]] = Depends(reader), character_id: Optional[str] = None,
+             tz: int = Query(480, ge=-720, le=840, description="the reader's offset from UTC, in minutes: whose day a stretch is on"),
+             days: int = Query(35, ge=7, le=91)):
+        """What the feed's two side columns show. `characters`: everyone with a post (as /feed), each with its level, how far it
+        is to the next (`xp` of `xp_max`), where it was last seen and how many posts; then, for `character_id` (or all of them),
+        `week`: the last 7 days in numbers (from the diaries: each covers a whole stretch of play), `days`: minutes played a day
+        for the last `days` days, oldest first, and `album`: the latest pictures."""
+        where, args = ["p.state='ready'"], []
+        if mine is not None:
+            if not mine:
+                return {"characters": [], "week": None, "days": [], "album": []}
+            where.append(f"p.character_id IN ({','.join('?' * len(mine))})")
+            args += list(mine)
+        shift, now = timedelta(minutes=tz), datetime.now(timezone.utc)
+        with db() as conn:
+            chars = []
+            for r in conn.execute("SELECT p.character_id AS id, COUNT(*) AS posts, MAX(p.started_at) AS last, c.name, c.full_name, c.class, c.race, "
+                                  "c.level FROM feed_posts p LEFT JOIN characters c ON c.id=p.character_id WHERE " + " AND ".join(where)
+                                  + " GROUP BY p.character_id ORDER BY last DESC", args).fetchall():
+                s = conn.execute("SELECT payload_json, captured_at FROM character_snapshots WHERE character_id=? ORDER BY captured_at DESC LIMIT 1",
+                                 (r["id"],)).fetchone()
+                d = json.loads(s["payload_json"]) if s else {}
+                num = lambda k: d.get(k) if isinstance(d.get(k), int) else None
+                chars.append({"id": r["id"], "name": r["full_name"] or r["name"], "class": r["class"], "race": r["race"],
+                              "level": num("level") or r["level"], "xp": num("xp"), "xp_max": num("xp_max"), "zone": d.get("zone_name"),
+                              "sub_zone": d.get("sub_zone"), "seen_at": s["captured_at"] if s else None, "played": num("played_total"),
+                              "posts": r["posts"]})
+            if character_id:
+                where.append("p.character_id=?")
+                args.append(character_id)
+            first = (now + shift).date() - timedelta(days=days - 1)
+            begin = datetime(first.year, first.month, first.day, tzinfo=timezone.utc) - shift
+            rows = conn.execute("SELECT kind, started_at, facts FROM feed_posts p WHERE " + " AND ".join(where) + " AND p.started_at>=?",
+                                (*args, _z(begin))).fetchall()
+            album = [{"id": r["id"], "kind": r["kind"], "title": r["title"], "started_at": r["started_at"], "image": f"/api/v1/feed/images/{r['image']}"}
+                     for r in conn.execute("SELECT id, kind, title, image, started_at FROM feed_posts p WHERE " + " AND ".join(where)
+                                           + " AND p.image IS NOT NULL ORDER BY p.started_at DESC LIMIT 9", args).fetchall()]
+        played: Counter = Counter()
+        week = {"posts": 0, "minutes": 0, "days": 0, "kills": 0, "quests": 0, "deaths": 0, "bosses": 0, "levels": 0, "money": 0, "main": []}
+        since = now - timedelta(days=7)
+        for r in rows:
+            f, t = json.loads(r["facts"]), _at(r["started_at"])
+            if r["kind"] == "diary":
+                played[(t + shift).date().isoformat()] += f.get("minutes") or 0
+            if t < since:
+                continue
+            week["posts"] += 1
+            if r["kind"] == "diary":
+                week["minutes"] += f.get("minutes") or 0
+                week["kills"] += f.get("kills") or 0
+                week["quests"] += len(f.get("quests") or [])
+                week["deaths"] += len(f.get("deaths") or [])
+                week["bosses"] += len(f.get("fights") or [])
+                week["levels"] += len(f.get("levels") or [])
+                week["money"] += f.get("money") or 0
+                m = f.get("main_quest")
+                if m and m["name"] not in week["main"]:
+                    week["main"].append(m["name"])
+        today = (now + shift).date()
+        week["days"] = sum(1 for k, v in played.items() if v and k > (today - timedelta(days=7)).isoformat())
+        return {"characters": chars, "week": week, "album": album,
+                "days": [{"date": (first + timedelta(days=i)).isoformat(), "minutes": played[(first + timedelta(days=i)).isoformat()]} for i in range(days)]}
+
     def one(conn, post_id: str, mine: Optional[List[str]]):
         r = conn.execute("SELECT p.*, c.name, c.full_name, c.class FROM feed_posts p LEFT JOIN characters c ON c.id=p.character_id "
                          "WHERE p.id=? AND p.state='ready'", (post_id,)).fetchone()
