@@ -34,6 +34,7 @@ import io
 import json
 import os
 import re
+import secrets
 import sqlite3
 import threading
 import uuid
@@ -42,7 +43,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from fastapi import Depends, HTTPException, Query
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from . import narration
@@ -123,6 +124,13 @@ class SettingsIn(BaseModel):
     tone: Optional[str] = Field(None, description="how the words are written: a key of TONES")
     look: Optional[str] = Field(None, description="how the pictures look: a key of LOOKS")
     image_style: Optional[str] = Field(None, max_length=600, description="the owner's own words for the painter; empty: the look's")
+
+
+class PageIn(BaseModel):
+    open: Optional[bool] = None
+    characters: Optional[List[str]] = Field(None, max_length=200, description="the characters it shows")
+    every: bool = Field(False, description="every character, also those to come")
+    renew: bool = Field(False, description="a new link; the old one stops working")
 
 
 class NoteIn(BaseModel):
@@ -667,13 +675,18 @@ def as_jpeg(data: bytes, side: int = 1080) -> bytes:
 
 
 def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = None, painter: Optional[Callable] = None,
-             writer: Optional[Callable] = None, wait_for_rewrites: bool = False) -> Callable:
+             writer: Optional[Callable] = None, wait_for_rewrites: bool = False, friends: Optional[Callable] = None,
+             owner: Optional[Callable] = None) -> Callable:
     """`reader`: a dependency giving the characters a request may read the feed of (None: every one); `writer`:
-    the same for the one who may add a word to their posts. `wait_for_rewrites`: a note's rewrite is done before
+    the same for the one who may add a word to their posts; `friends`: a dependency giving the friends' characters a
+    request may read too, each with whose it is ({} by default); `owner`: whose 個人頁 a writer's is (the person's key).
+    `wait_for_rewrites`: a note's rewrite is done before
     the answer (tests).
     Returns `tick`, one look for stretches to tell (the server takes it by itself every few minutes)."""
     from .studio import chat, parse
     llm, painter, writer = llm or chat, painter or paint, writer or reader
+    friends = friends or (lambda: {})
+    owner = owner or (lambda: "*")
     only = [Depends(local_only)]
     busy = threading.Lock()
     state: Dict[str, Any] = {"last": None, "error": None}
@@ -683,6 +696,9 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                      "image_prompt TEXT, image TEXT, state TEXT NOT NULL, tries INTEGER NOT NULL DEFAULT 0, error TEXT, "
                      "created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE (character_id, kind, started_at))")
         conn.execute("CREATE INDEX IF NOT EXISTS ix_feed_char_time ON feed_posts(character_id, ended_at)")
+        # 個人頁: a person's posts at a link of their own (owner: the person's key, '*' for the server's own token)
+        conn.execute("CREATE TABLE IF NOT EXISTS feed_pages (owner TEXT PRIMARY KEY, slug TEXT NOT NULL UNIQUE, open INTEGER NOT NULL DEFAULT 0, "
+                     "characters TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)")
         have = {r[1] for r in conn.execute("PRAGMA table_info(feed_posts)")}
         for col, kind in (("note", "TEXT"), ("hook", "TEXT"), ("threads", "TEXT"), ("redo", "INTEGER NOT NULL DEFAULT 0"), ("complex", "INTEGER"), ("angles", "TEXT")):
             if col not in have:                      # added after the first servers had the table
@@ -893,30 +909,44 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
         threading.Thread(target=loop, daemon=True).start()
     app.router.on_startup.append(watch)              # only a server that is really started looks by itself
 
-    def shown(r) -> Dict[str, Any]:
+    # ------------------------------------------------------------------ reading: one's own posts, friends' (read only), a 個人頁 (public)
+    def url_of(name: str) -> str:
+        return f"/api/v1/feed/images/{name}"
+
+    def shown(r, friends: Optional[Dict[str, Dict[str, Any]]] = None, pic: Callable[[str], str] = url_of, public: bool = False) -> Dict[str, Any]:
+        """A post as the feed gives it. A friend's (`friend`: whose it is) or one on a 個人頁 is to be read only: `own` false,
+        without the writer's other ways to tell it or the state of a rewrite."""
+        friend = (friends or {}).get(r["character_id"])
+        own = not friend and not public
         return {"id": r["id"], "character_id": r["character_id"], "name": r["full_name"] or r["name"], "class": r["class"], "kind": r["kind"],
                 "kind_name": KINDS.get(r["kind"], r["kind"]), "title": r["title"], "started_at": r["started_at"], "ended_at": r["ended_at"],
-                "caption": r["caption"], "tags": json.loads(r["tags"] or "[]"), "image": f"/api/v1/feed/images/{r['image']}" if r["image"] else None,
+                "caption": r["caption"], "tags": json.loads(r["tags"] or "[]"), "image": pic(r["image"]) if r["image"] else None,
                 "facts": json.loads(r["facts"]), "awards": awards(json.loads(r["facts"]), r["name"] or "", r["kind"]),
-                "threads": json.loads(r["threads"] or "[]"), "note": r["note"], "rewriting": bool(r["redo"]), "angles": json.loads(r["angles"] or "[]"),
-                "rewrite_error": r["error"] if r["note"] else None}
+                "threads": json.loads(r["threads"] or "[]"), "note": r["note"], "own": own,
+                "friend": {"name": friend["name"], "picture": friend.get("picture")} if friend else None,
+                "rewriting": bool(r["redo"]) and own, "angles": json.loads(r["angles"] or "[]") if own else [],
+                "rewrite_error": r["error"] if r["note"] and own else None}
 
-    @app.get("/api/v1/feed")
-    def feed(mine: Optional[List[str]] = Depends(reader), character_id: Optional[str] = None,
-             before: Optional[str] = Query(None, description="`started_at` of the last post of the page before"), limit: int = Query(20, ge=1, le=50)):
-        """冒險動態: the posts of the reader's characters, newest first (by when its play began). A post is `caption` (written as the
-        character), `tags`, `image` (painted; fetch it with the same token) and `facts` (the numbers of that
-        stretch of play). `kind`: diary (a stretch of play), dungeon (a dungeon in a long one), level."""
-        where, args = ["p.state='ready'"], []
-        if mine is not None:
-            if not mine:
-                return {"posts": [], "next": None, "characters": []}
-            where.append(f"p.character_id IN ({','.join('?' * len(mine))})")
-            args += list(mine)
-        whose, whose_args = list(where), list(args)     # every character with a post, not only those on this page
+    def readable(mine: Optional[List[str]], friends: Dict[str, Dict[str, Any]]) -> Optional[List[str]]:
+        """The characters whose posts may be read: one's own and what friends share (None: every one)."""
+        return None if mine is None else [*mine, *(c for c in friends if c not in mine)]
+
+    def within(seen: Optional[List[str]]) -> Tuple[List[str], List[Any]]:
+        if seen is None:
+            return ["p.state='ready'"], []
+        return ["p.state='ready'", f"p.character_id IN ({','.join('?' * len(seen)) or 'NULL'})"], list(seen)
+
+    def listing(seen: Optional[List[str]], friends: Dict[str, Dict[str, Any]], character_id: Optional[str], before: Optional[str],
+                limit: int, whose: Optional[str], pic: Callable[[str], str] = url_of, public: bool = False) -> Dict[str, Any]:
+        where, args = within(seen)
+        whole, whole_args = list(where), list(args)      # every character with a post, not only those on this page
         if character_id:
             where.append("p.character_id=?")
             args.append(character_id)
+        elif whose in ("mine", "friends"):
+            theirs = list(friends)
+            where.append(f"p.character_id {'NOT ' if whose == 'mine' else ''}IN ({','.join('?' * len(theirs)) or 'NULL'})")
+            args += theirs
         if before:
             where.append("p.started_at<?")
             args.append(before)
@@ -925,26 +955,20 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                                 + " AND ".join(where) + " ORDER BY p.started_at DESC, p.kind LIMIT ?", (*args, limit + 1)).fetchall()
             # for the buttons that show one character: everyone with a post, the most recently played first
             who = conn.execute("SELECT p.character_id, COALESCE(c.full_name, c.name) AS name, MAX(p.started_at) AS last FROM feed_posts p "
-                               "LEFT JOIN characters c ON c.id=p.character_id WHERE " + " AND ".join(whose)
-                               + " GROUP BY p.character_id ORDER BY last DESC", whose_args).fetchall()
-        posts = [shown(r) for r in rows[:limit]]
+                               "LEFT JOIN characters c ON c.id=p.character_id WHERE " + " AND ".join(whole)
+                               + " GROUP BY p.character_id ORDER BY last DESC", whole_args).fetchall()
+        posts = [shown(r, friends, pic, public) for r in rows[:limit]]
         return {"posts": posts, "next": posts[-1]["started_at"] if len(rows) > limit else None,
-                "characters": [{"id": r["character_id"], "name": r["name"]} for r in who]}
+                "characters": [{"id": r["character_id"], "name": r["name"],
+                                "friend": {k: friends[r["character_id"]].get(k) for k in ("name", "picture")} if r["character_id"] in friends else None}
+                               for r in who]}
 
-    @app.get("/api/v1/feed/side")
-    def side(mine: Optional[List[str]] = Depends(reader), character_id: Optional[str] = None,
-             tz: int = Query(480, ge=-720, le=840, description="the reader's offset from UTC, in minutes: whose day a stretch is on"),
-             days: int = Query(35, ge=7, le=91)):
-        """What the feed's two side columns show. `characters`: everyone with a post (as /feed), each with its level, how far it
-        is to the next (`xp` of `xp_max`), where it was last seen and how many posts; then, for `character_id` (or all of them),
-        `week`: the last 7 days in numbers (from the diaries: each covers a whole stretch of play), `days`: minutes played a day
-        for the last `days` days, oldest first, and `album`: the latest pictures."""
-        where, args = ["p.state='ready'"], []
-        if mine is not None:
-            if not mine:
-                return {"characters": [], "week": None, "days": [], "album": []}
-            where.append(f"p.character_id IN ({','.join('?' * len(mine))})")
-            args += list(mine)
+    def columns(seen: Optional[List[str]], own: Optional[List[str]], friends: Dict[str, Dict[str, Any]], character_id: Optional[str],
+                tz: int, days: int, pic: Callable[[str], str] = url_of, private: bool = True) -> Dict[str, Any]:
+        """The two side columns. Where a character is, when it was last on and how far to its next level: only `private`
+        (the owner's own characters, never a friend's or on a 個人頁). The numbers, days and pictures: of `character_id`,
+        else of one's own characters."""
+        where, args = within(seen)
         shift, now = timedelta(minutes=tz), datetime.now(timezone.utc)
         with db() as conn:
             chars = []
@@ -955,18 +979,25 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                                  (r["id"],)).fetchone()
                 d = json.loads(s["payload_json"]) if s else {}
                 num = lambda k: d.get(k) if isinstance(d.get(k), int) else None
+                friend = friends.get(r["id"])
+                mine = private and not friend
                 chars.append({"id": r["id"], "name": r["full_name"] or r["name"], "class": r["class"], "race": r["race"],
-                              "level": num("level") or r["level"], "xp": num("xp"), "xp_max": num("xp_max"), "zone": d.get("zone_name"),
-                              "sub_zone": d.get("sub_zone"), "seen_at": s["captured_at"] if s else None, "played": num("played_total"),
-                              "posts": r["posts"]})
+                              "level": num("level") or r["level"], "played": num("played_total"), "posts": r["posts"],
+                              "friend": {k: friend.get(k) for k in ("name", "picture")} if friend else None,
+                              **({"xp": num("xp"), "xp_max": num("xp_max"), "zone": d.get("zone_name"), "sub_zone": d.get("sub_zone"),
+                                  "seen_at": s["captured_at"] if s else None} if mine else
+                                 {"xp": None, "xp_max": None, "zone": None, "sub_zone": None, "seen_at": None})})
             if character_id:
                 where.append("p.character_id=?")
                 args.append(character_id)
+            elif friends:
+                where.append(f"p.character_id NOT IN ({','.join('?' * len(friends))})")
+                args += list(friends)
             first = (now + shift).date() - timedelta(days=days - 1)
             begin = datetime(first.year, first.month, first.day, tzinfo=timezone.utc) - shift
             rows = conn.execute("SELECT kind, started_at, facts FROM feed_posts p WHERE " + " AND ".join(where) + " AND p.started_at>=?",
                                 (*args, _z(begin))).fetchall()
-            album = [{"id": r["id"], "kind": r["kind"], "title": r["title"], "started_at": r["started_at"], "image": f"/api/v1/feed/images/{r['image']}"}
+            album = [{"id": r["id"], "kind": r["kind"], "title": r["title"], "started_at": r["started_at"], "image": pic(r["image"])}
                      for r in conn.execute("SELECT id, kind, title, image, started_at FROM feed_posts p WHERE " + " AND ".join(where)
                                            + " AND p.image IS NOT NULL ORDER BY p.started_at DESC LIMIT 9", args).fetchall()]
         played: Counter = Counter()
@@ -995,6 +1026,26 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
         return {"characters": chars, "week": week, "album": album,
                 "days": [{"date": (first + timedelta(days=i)).isoformat(), "minutes": played[(first + timedelta(days=i)).isoformat()]} for i in range(days)]}
 
+    @app.get("/api/v1/feed")
+    def feed(mine: Optional[List[str]] = Depends(reader), pals: Dict[str, Dict[str, Any]] = Depends(friends), character_id: Optional[str] = None,
+             whose: Optional[str] = Query(None, pattern="^(mine|friends)$", description="only one's own posts, or only friends'"),
+             before: Optional[str] = Query(None, description="`started_at` of the last post of the page before"), limit: int = Query(20, ge=1, le=50)):
+        """冒險動態: the posts of the reader's characters and of what their friends share with them (a signed-in browser), newest
+        first (by when its play began). A post is `caption` (written as the character), `tags`, `image` (painted; fetch it with
+        the same token) and `facts` (the numbers of that stretch of play). `kind`: diary (a stretch of play), dungeon (a dungeon
+        in a long one), level. A friend's says whose it is (`friend`) and is read only (`own` false)."""
+        return listing(readable(mine, pals), pals, character_id, before, limit, whose)
+
+    @app.get("/api/v1/feed/side")
+    def side(mine: Optional[List[str]] = Depends(reader), pals: Dict[str, Dict[str, Any]] = Depends(friends), character_id: Optional[str] = None,
+             tz: int = Query(480, ge=-720, le=840, description="the reader's offset from UTC, in minutes: whose day a stretch is on"),
+             days: int = Query(35, ge=7, le=91)):
+        """What the feed's two side columns show. `characters`: everyone with a post (as /feed), each with its level and how many
+        posts, and of one's own how far it is to the next (`xp` of `xp_max`) and where it was last seen; then, for
+        `character_id` (or one's own), `week`: the last 7 days in numbers (from the diaries: each covers a whole stretch of
+        play), `days`: minutes played a day for the last `days` days, oldest first, and `album`: the latest pictures."""
+        return columns(readable(mine, pals), mine, pals, character_id, tz, days)
+
     def one(conn, post_id: str, mine: Optional[List[str]]):
         r = conn.execute("SELECT p.*, c.name, c.full_name, c.class FROM feed_posts p LEFT JOIN characters c ON c.id=p.character_id "
                          "WHERE p.id=? AND p.state='ready'", (post_id,)).fetchone()
@@ -1003,10 +1054,10 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
         return r
 
     @app.get("/api/v1/feed/posts/{post_id}")
-    def post_of(post_id: str, mine: Optional[List[str]] = Depends(reader)):
+    def post_of(post_id: str, mine: Optional[List[str]] = Depends(reader), pals: Dict[str, Dict[str, Any]] = Depends(friends)):
         """One post, as /feed gives it. `rewriting`: it is being written again after a note."""
         with db() as conn:
-            return shown(one(conn, post_id, mine))
+            return shown(one(conn, post_id, readable(mine, pals)), pals)
 
     @app.put("/api/v1/feed/posts/{post_id}/note")
     def note(post_id: str, body: NoteIn, mine: Optional[List[str]] = Depends(writer)):
@@ -1029,14 +1080,17 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
         return out
 
     @app.get("/api/v1/feed/images/{name}")
-    def picture(name: str, mine: Optional[List[str]] = Depends(reader)):
+    def picture(name: str, mine: Optional[List[str]] = Depends(reader), pals: Dict[str, Dict[str, Any]] = Depends(friends)):
         """A post's picture (JPEG), for whoever may read the post."""
+        return picture_of(name, readable(mine, pals))
+
+    def picture_of(name: str, seen: Optional[List[str]]):
         if not FILE.match(name):
             raise HTTPException(404, "no such picture")
         with db() as conn:
             row = conn.execute("SELECT character_id FROM feed_posts WHERE image=?", (name,)).fetchone()
         path = os.path.join(folder, name)
-        if row is None or (mine is not None and row["character_id"] not in mine) or not os.path.isfile(path):
+        if row is None or (seen is not None and row["character_id"] not in seen) or not os.path.isfile(path):
             raise HTTPException(404, "no such picture")
         return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=31536000, immutable"})
 
@@ -1202,6 +1256,93 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
     @app.get("/feed", include_in_schema=False)
     def page():
         return FileResponse(os.path.join(HERE, "feed.html"), media_type="text/html", headers={"Cache-Control": "no-cache"})
+
+    # ------------------------------------------------------------------ 個人頁: one's posts at a link of its own, for anyone, while it is open
+    def chars_of(conn, who: str) -> List[str]:
+        """The characters of a 個人頁's owner, as they are now: the person's, or every one for '*'."""
+        if who == "*":
+            return [r["id"] for r in conn.execute("SELECT id FROM characters ORDER BY updated_at DESC")]
+        return [r["character_id"] for r in conn.execute("SELECT character_id FROM token_characters WHERE token=? ORDER BY claimed_at", (who,))]
+
+    def page_row(conn, who: str):
+        return conn.execute("SELECT * FROM feed_pages WHERE owner=?", (who,)).fetchone()
+
+    def page_of(conn, r) -> Dict[str, Any]:
+        picked = json.loads(r["characters"]) if r and r["characters"] is not None else None
+        return {"open": bool(r and r["open"]), "path": f"/p/{r['slug']}" if r else None, "characters": picked}
+
+    def choices(conn, who: str, mine: Optional[List[str]]) -> List[Dict[str, Any]]:
+        ids = chars_of(conn, who) if mine is None else mine
+        rows = {r["id"]: r for r in conn.execute(f"SELECT id, name, full_name, class, level FROM characters WHERE id IN ({','.join('?' * len(ids)) or 'NULL'})", ids)}
+        return [{"id": i, "name": rows[i]["full_name"] or rows[i]["name"], "class": rows[i]["class"], "level": rows[i]["level"]} for i in ids if i in rows]
+
+    @app.get("/api/v1/feed/page")
+    def my_page(mine: Optional[List[str]] = Depends(writer), who: str = Depends(owner)):
+        """The owner's 個人頁: whether it is `open`, its `path` (/p/…, made the first time it is opened) and which
+        `characters` it shows (null: every one, also those to come), with the ones to choose from."""
+        with db() as conn:
+            return {**page_of(conn, page_row(conn, who)), "choices": choices(conn, who, mine)}
+
+    @app.put("/api/v1/feed/page")
+    def set_page(body: PageIn, mine: Optional[List[str]] = Depends(writer), who: str = Depends(owner)):
+        """Open or close the 個人頁, choose its characters (`every`: all of them), or give it a new link (`renew`: the old
+        one stops working). Anyone with the link sees its posts while it is open; nothing of the owner's to change."""
+        with db() as conn:
+            r, now = page_row(conn, who), _z(datetime.now(timezone.utc))
+            if r is None:
+                conn.execute("INSERT INTO feed_pages (owner, slug, open, characters, created_at, updated_at) VALUES (?,?,0,NULL,?,?)",
+                             (who, secrets.token_urlsafe(9), now, now))
+            if body.characters is not None:
+                ok = set(chars_of(conn, who) if mine is None else mine)
+                if not set(body.characters) <= ok:
+                    raise HTTPException(404, "no such character")
+                conn.execute("UPDATE feed_pages SET characters=? WHERE owner=?", (json.dumps(body.characters), who))
+            if body.every:
+                conn.execute("UPDATE feed_pages SET characters=NULL WHERE owner=?", (who,))
+            if body.open is not None:
+                conn.execute("UPDATE feed_pages SET open=? WHERE owner=?", (int(body.open), who))
+            if body.renew:
+                conn.execute("UPDATE feed_pages SET slug=? WHERE owner=?", (secrets.token_urlsafe(9), who))
+            conn.execute("UPDATE feed_pages SET updated_at=? WHERE owner=?", (now, who))
+            return {**page_of(conn, page_row(conn, who)), "choices": choices(conn, who, mine)}
+
+    def public(slug: str) -> List[str]:
+        """The characters an open 個人頁 shows; 404 for a link that is closed, renewed or never was."""
+        with db() as conn:
+            r = conn.execute("SELECT * FROM feed_pages WHERE slug=? AND open=1", (slug,)).fetchone()
+            if r is None:
+                raise HTTPException(404, "這個個人頁沒有開放")
+            have = chars_of(conn, r["owner"])
+            picked = json.loads(r["characters"]) if r["characters"] is not None else None
+            return have if picked is None else [c for c in have if c in set(picked)]
+
+    PUBLIC = {"Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow"}
+
+    @app.get("/p/{slug}", include_in_schema=False)
+    def public_page(slug: str):
+        try:
+            public(slug)
+        except HTTPException:
+            return HTMLResponse("<!doctype html><meta charset=utf-8><meta name=robots content=noindex><title>沒有開放</title>"
+                                "<body style='font:16px sans-serif;background:#17140f;color:#ece5d8;display:grid;place-items:center;height:90vh'>"
+                                "<p>這個個人頁沒有開放，或網址已經換了。</p>", status_code=404, headers=PUBLIC)
+        return FileResponse(os.path.join(HERE, "feed.html"), media_type="text/html", headers=PUBLIC)
+
+    @app.get("/api/v1/feed/public/{slug}", include_in_schema=False)
+    def public_feed(slug: str, character_id: Optional[str] = None, before: Optional[str] = None, limit: int = Query(20, ge=1, le=50)):
+        pic = lambda n: f"/api/v1/feed/public/{slug}/images/{n}"
+        out = listing(public(slug), {}, character_id, before, limit, None, pic, public=True)
+        return JSONResponse(out, headers=PUBLIC)
+
+    @app.get("/api/v1/feed/public/{slug}/side", include_in_schema=False)
+    def public_side(slug: str, character_id: Optional[str] = None, tz: int = Query(480, ge=-720, le=840), days: int = Query(35, ge=7, le=91)):
+        pic = lambda n: f"/api/v1/feed/public/{slug}/images/{n}"
+        return JSONResponse(columns(public(slug), None, {}, character_id, tz, days, pic, private=False), headers=PUBLIC)
+
+    @app.get("/api/v1/feed/public/{slug}/images/{name}", include_in_schema=False)
+    def public_picture(slug: str, name: str):
+        return picture_of(name, public(slug))
+
 
     # ------------------------------------------------------------------ the owner's side (local network only)
     @app.get("/admin/feed", include_in_schema=False, dependencies=only)

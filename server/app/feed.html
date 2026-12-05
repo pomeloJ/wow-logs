@@ -145,6 +145,25 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .mode { display: flex; gap: 0; border: 1px solid var(--line); border-radius: 99px; overflow: hidden; align-self: flex-start; }
 .mode button { font: inherit; font-size: 13px; padding: 5px 14px; border: 0; background: var(--panel); color: var(--muted); cursor: pointer; }
 .mode button[aria-pressed="true"] { background: var(--accent); color: var(--panel); font-weight: 600; }
+.opener.soft { background: none; color: var(--accent); }
+.pal { font-size: 11px; font-weight: 600; color: var(--see); border: 1px solid color-mix(in srgb, var(--see) 60%, transparent); border-radius: 99px;
+  padding: 0 8px; margin-left: 6px; white-space: nowrap; vertical-align: 1px; }
+article.friend { border-color: color-mix(in srgb, var(--see) 35%, var(--line)); }
+.side h3.pals { margin-top: 10px; color: var(--see); }
+.me .whose { font-size: 11px; color: var(--see); }
+dialog#page-box { width: min(560px, calc(100vw - 24px)); padding: 0; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); color: var(--ink); }
+dialog#page-box::backdrop { background: rgba(20, 16, 10, .55); }
+#page { padding: 18px 22px 22px; display: flex; flex-direction: column; gap: 16px; font-size: 14px; }
+#page .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+#page input[type=text] { flex: 1 1 16em; min-width: 0; font: inherit; font-size: 13px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--ink); }
+#page button.soft, #page a.soft { font: inherit; font-size: 13px; padding: 7px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; text-decoration: none; }
+#page button.bad { color: var(--warn); border-color: var(--warn); }
+#page .how { margin: 0; font-size: 13px; color: var(--muted); }
+#page .chars { display: flex; flex-direction: column; gap: 6px; }
+#page label { display: inline-flex; gap: 8px; align-items: center; cursor: pointer; }
+#page input[type=checkbox] { width: 17px; height: 17px; accent-color: var(--accent); margin: 0; }
+#page h3 { margin: 0 0 6px; }
+body.public #home, body.public #edit { display: none !important; }
 .edit-switch { font: inherit; font-size: 13px; display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px 5px 6px; border-radius: 99px;
   border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; }
 .edit-switch .knob { width: 30px; height: 18px; border-radius: 99px; background: var(--bg); border: 1px solid var(--line); position: relative; flex: none; transition: background .15s; }
@@ -294,12 +313,17 @@ body.guest .me .own { display: none; }
   <div class="bar">
     <p class="seeing" id="seeing" role="status"><b>瀏覽中</b><span>跟別人看到的一樣</span></p>
     <button type="button" class="opener" id="open-studio" aria-haspopup="dialog" hidden>製作貼文</button>
+    <button type="button" class="opener soft" id="open-page" aria-haspopup="dialog" hidden>個人頁</button>
     <button type="button" class="edit-switch" id="edit" role="switch" aria-checked="false" hidden><span class="knob" aria-hidden="true"></span>編輯模式</button>
   </div>
   </div>
   <dialog id="studio-box" aria-labelledby="studio-title">
     <div class="dlg-head"><div><h2 id="studio-title">製作貼文</h2><p>每隻角色的貼文怎麼產生；手動的在這裡寫成草稿，看過再畫圖發出去</p></div><button type="button" id="close-studio" aria-label="關閉">✕</button></div>
     <div id="studio"></div>
+  </dialog>
+  <dialog id="page-box" aria-labelledby="page-title">
+    <div class="dlg-head"><div><h2 id="page-title">個人頁</h2><p>你的貼文在一個自己的網址，拿到網址的人不用登入就看得到</p></div><button type="button" id="close-page" aria-label="關閉">✕</button></div>
+    <div id="page"></div>
   </dialog>
   <dialog id="sure-box" aria-labelledby="sure-title">
     <h2 id="sure-title">捨棄這則草稿？</h2>
@@ -318,8 +342,12 @@ body.guest .me .own { display: none; }
 // 冒險動態 (feed.py): the posts the server wrote about the reader's characters, newest first.
 // Signed in, the browser's own cookie is used; with a token after "#t=" in the address it is sent
 // as a bearer token (pictures too, so they are fetched and shown from memory).
-const TOKEN = new URLSearchParams(location.hash.slice(1)).get("t") || "";
+// a 個人頁 (/p/…): the same page, for anyone with the link: its posts only, nothing to change
+const PUB = (location.pathname.match(/^\/p\/([\w-]+)$/) || [])[1] || "";
+const BASE = PUB ? `/api/v1/feed/public/${PUB}` : "/api/v1/feed";
+const TOKEN = PUB ? "" : new URLSearchParams(location.hash.slice(1)).get("t") || "";
 const auth = TOKEN ? { Authorization: "Bearer " + TOKEN } : {};
+if (PUB) document.body.classList.add("public");
 const CLASS = { DRUID: ["德魯伊", "#ff7d0a"], HUNTER: ["獵人", "#8fb04a"], PALADIN: ["聖騎士", "#e58aab"], PRIEST: ["牧師", "#9a9a9a"],
   WARRIOR: ["戰士", "#b08d5b"], MAGE: ["法師", "#3fa7d6"], ROGUE: ["盜賊", "#c9b037"], WARLOCK: ["術士", "#8788ee"], SHAMAN: ["薩滿", "#2f7fe0"] };
 const $ = id => document.getElementById(id);
@@ -360,11 +388,11 @@ function card(p) {
   const f = p.facts, a = when(p.started_at), [cls, color] = CLASS[p.class] || [p.class || "", ""];
   const name = p.name || "?", kind = p.kind === "diary" && !p.image ? "text" : p.kind;
   const head = el("div", { class: "who" }, el("span", { class: "face", text: name[0] }),
-    el("div", null, el("strong", { text: name }), ` · ${f.level_to || "?"} 級 ${cls}`,
+    el("div", null, el("strong", { text: name }), ` · ${f.level_to || "?"} 級 ${cls}`, p.friend ? el("span", { class: "pal", text: "好友・" + p.friend.name }) : null,
       el("small", { text: `${part(a)} ${String(a.getHours()).padStart(2, "0")}:${String(a.getMinutes()).padStart(2, "0")} · ${p.title || ""}` })),
     el("span", { class: "kind", text: p.kind_name }));
   if (color) head.style.setProperty("--c", color);
-  const art = el("article", { class: "k-" + kind, id: "post-" + p.id }, head);
+  const art = el("article", { class: "k-" + kind + (p.friend ? " friend" : ""), id: "post-" + p.id }, head);
   const body = el("div", { class: "body" });
   const words = () => {
     body.append(el("p", { text: p.caption || "" }));
@@ -423,7 +451,8 @@ function card(p) {
     said.push(`同行 ${f.party.length} 人`);
   }
   if (said.length) body.append(el("details", { class: "more" }, el("summary", { text: said.join(" · ") }), more));
-  art.append(body, noteForm(p, art));
+  art.append(body);
+  if (p.own) art.append(noteForm(p, art));               // a friend's post, or one on a 個人頁: to read only
   return art;
 }
 
@@ -502,10 +531,10 @@ async function load(reset) {
   if (reset) { list.replaceChildren(); next = null; today = null; }
   const q = new URLSearchParams({ limit: "10" });
   if (next) q.set("before", next);
-  if (only) q.set("character_id", only);
-  const r = await fetch("/api/v1/feed?" + q, { headers: auth });
+  if (only.startsWith("@")) q.set("whose", only.slice(1)); else if (only) q.set("character_id", only);
+  const r = await fetch(BASE + "?" + q, { headers: auth });
   if (!r.ok) {
-    list.replaceChildren(el("div", { class: "empty", text: r.status === 401 ? "要先在總覽登入，或從總覽上的「動態」按鈕進來。"
+    list.replaceChildren(el("div", { class: "empty", text: PUB ? "這個個人頁沒有開放，或網址已經換了。" : r.status === 401 ? "要先在總覽登入，或從總覽上的「動態」按鈕進來。"
       : r.status === 403 ? "這個連結的權杖不能看動態（分享連結看不到，要用自己的同步權杖或登入）。" : `讀不到動態（${r.status}）。` }));
     $("more").hidden = true;
     return;
@@ -516,12 +545,20 @@ async function load(reset) {
   next = got.next;
   $("more").hidden = !next;
   if (reset) sides();
+  if (PUB && reset && got.characters.length) {
+    const top = got.characters[0].name;
+    document.querySelector("header h1").textContent = `${top} 的冒險動態`;
+    document.title = `${top} 的冒險動態`;
+  }
   if (reset && !only) {
-    // every character with a post (the server says), not only those on the first page
-    const seen = new Map((got.characters || got.posts.map(p => ({ id: p.character_id, name: p.name }))).map(c => [c.id, c.name]));
+    // every character with a post (the server says), not only those on the first page; mine and friends' apart
+    const chars = got.characters || got.posts.map(p => ({ id: p.character_id, name: p.name }));
+    const pals = chars.filter(c => c.friend);
+    const seen = [["", "全部"], ...(pals.length ? [["@mine", "我的"], ["@friends", "好友"]] : []),
+      ...chars.map(c => [c.id, c.friend ? `${c.name}（${c.friend.name}）` : c.name])];
     const pick = $("pick");
-    pick.hidden = seen.size < 2;
-    pick.replaceChildren(...[["", "全部"], ...seen].map(([id, n]) => {
+    pick.hidden = chars.length < 2;
+    pick.replaceChildren(...seen.map(([id, n]) => {
       const b = el("button", { type: "button", text: n, "aria-pressed": String(id === only) });
       b.dataset.id = id;
       b.addEventListener("click", () => choose(id));
@@ -549,22 +586,25 @@ async function goTo(sel) {
 async function sides() {
   if (!matchMedia("(min-width: 1180px)").matches) return;
   const q = new URLSearchParams({ tz: String(-new Date().getTimezoneOffset()) });
-  if (only) q.set("character_id", only);
-  const r = await fetch("/api/v1/feed/side?" + q, { headers: auth }).catch(() => null);
+  if (only && !only.startsWith("@")) q.set("character_id", only);
+  const r = await fetch(BASE + "/side?" + q, { headers: auth }).catch(() => null);
   if (!r || !r.ok) return;
   const d = await r.json(), left = $("left"), right = $("right");
-  left.replaceChildren(el("h3", { text: "角色" }));
+  const pals = d.characters.filter(c => c.friend);
+  left.replaceChildren(el("h3", { text: PUB || !pals.length ? "角色" : "我的角色" }));
   if (d.characters.length > 1) {
-    const all = el("button", { type: "button", class: "all", text: "全部角色", "aria-pressed": String(!only) });
+    const all = el("button", { type: "button", class: "all", text: pals.length ? "全部（我的和好友）" : "全部角色", "aria-pressed": String(!only) });
     all.addEventListener("click", () => choose(""));
     left.append(all);
   }
-  for (const c of d.characters) {
+  for (const c of [...d.characters.filter(c => !c.friend), ...pals]) {
+    if (c === pals[0]) left.append(el("h3", { class: "pals", text: "好友" }));
     const [cls, color] = CLASS[c.class] || [c.class || "", ""];
     const pct = c.xp != null && c.xp_max ? Math.round(c.xp / c.xp_max * 100) : null;
     const me = el("button", { type: "button", class: "pane me", "aria-pressed": String(only === c.id || d.characters.length === 1) },
       el("div", { class: "top" }, el("span", { class: "face", text: (c.name || "?")[0] }),
-        el("div", null, el("strong", { text: c.name || "?" }), el("small", { text: `Lv ${c.level || "?"} ${cls}` }))),
+        el("div", null, el("strong", { text: c.name || "?" }), el("small", { text: `Lv ${c.level || "?"} ${cls}` }),
+          c.friend ? el("div", { class: "whose", text: c.friend.name + " 的角色" }) : null)),
       pct == null ? null : el("div", { class: "own" }, el("div", { class: "xp", title: `${c.xp} / ${c.xp_max}` }, el("i", { style: `width:${pct}%` })),
         el("small", { text: `離 ${(c.level || 0) + 1} 級還有 ${100 - pct}%` })),
       // where it is and when it was last on: the owner's to see, not shown in 別人看到的
@@ -583,7 +623,7 @@ async function sides() {
   const w = d.week;
   if (w) {
     const n = (v, label, cls) => el("div", null, el("b", { text: v, class: cls }), el("span", { text: label }));
-    right.append(el("div", { class: "pane" }, el("h3", { text: `最近 7 天${only ? "" : "・全部角色"}` }), el("div", { class: "nums" },
+    right.append(el("div", { class: "pane" }, el("h3", { text: `最近 7 天${only && !only.startsWith("@") ? "" : pals.length ? "・我的角色" : "・全部角色"}` }), el("div", { class: "nums" },
       n(w.minutes ? lasted(w.minutes).replace("約 ", "") : "0", `玩了 ${w.days} 天`), n(lots(w.kills), "打倒"), n(String(w.quests), "任務"),
       n(String(w.levels), "升級", w.levels ? "up" : ""), n(String(w.bosses), "首領戰"), n(String(w.deaths), "躺了", w.deaths ? "down" : ""))));
   }
@@ -646,7 +686,7 @@ async function studio() {
   clearTimeout(studioTimer);
   let d;
   try { d = await ask("GET", ""); } catch (e) { $("open-studio").hidden = $("edit").hidden = true; return; }    // not the owner: no button, no editing
-  $("edit").hidden = false;
+  $("edit").hidden = $("open-page").hidden = false;
   const n = d.characters.reduce((s, c) => s + c.drafts.length, 0);
   $("open-studio").hidden = !d.characters.length;
   const atWork = d.making || d.characters.some(c => c.drafts.some(x => x.working));
@@ -771,8 +811,53 @@ const dlg = $("studio-box");
 $("open-studio").addEventListener("click", () => { dlg.showModal(); studio(); });
 $("close-studio").addEventListener("click", () => dlg.close());
 dlg.addEventListener("click", e => { if (e.target === dlg) dlg.close(); });    // a click on the dim backdrop
+// 個人頁: open or close it, its link (copied, opened, renewed), which characters it shows
+const pageDlg = $("page-box");
+async function askPage(body) {
+  const r = await fetch("/api/v1/feed/page", { method: body ? "PUT" : "GET", headers: { ...auth, ...(body ? { "content-type": "application/json" } : {}) },
+    body: body ? JSON.stringify(body) : undefined }).catch(() => null);
+  if (!r || !r.ok) throw new Error(r ? `伺服器回了 ${r.status}` : "連不上伺服器。");
+  return r.json();
+}
+let renewing = false;
+function pagePanel(d) {
+  const box = $("page"), say = el("p", { class: "how", role: "status" });
+  const run = async body => { try { pagePanel(await askPage(body)); } catch (e) { say.textContent = e.message; } };
+  const sw = el("button", { type: "button", class: "edit-switch", role: "switch", "aria-checked": String(d.open) },
+    el("span", { class: "knob", "aria-hidden": "true" }), d.open ? "開放中" : "沒有開放");
+  sw.addEventListener("click", () => run({ open: !d.open }));
+  const parts = [el("div", { class: "row" }, sw, el("span", { class: "how", text: d.open ? "拿到網址的人都看得到" : "關閉時網址打不開；再打開還是同一個網址" }))];
+  if (d.path) {
+    const url = location.origin + d.path, field = el("input", { type: "text", readonly: "", value: url, "aria-label": "個人頁網址" });
+    const copy = el("button", { type: "button", class: "soft", text: "複製" });
+    copy.addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(url); copy.textContent = "複製好了"; } catch { field.select(); copy.textContent = "已選取，按 Ctrl+C"; }
+    });
+    const renew = el("button", { type: "button", class: "soft bad", text: renewing ? "確定換？舊網址會失效" : "換一個網址" });
+    renew.addEventListener("click", () => { if (!renewing) { renewing = true; pagePanel(d); return; } renewing = false; run({ renew: true }); });
+    parts.push(el("div", null, el("h3", { text: "網址" }), el("div", { class: "row" }, field, copy, el("a", { class: "soft", href: url, target: "_blank", rel: "noopener", text: "開啟" }), renew)));
+  }
+  const every = el("input", { type: "checkbox" });
+  every.checked = d.characters === null;
+  every.addEventListener("change", () => run(every.checked ? { every: true } : { characters: d.choices.map(c => c.id) }));
+  const picks = d.choices.map(c => {
+    const b = el("input", { type: "checkbox", value: c.id });
+    b.checked = d.characters === null || d.characters.includes(c.id);
+    b.disabled = d.characters === null;
+    b.addEventListener("change", () => run({ characters: [...box.querySelectorAll(".chars input[value]")].filter(x => x.checked).map(x => x.value) }));
+    return el("label", null, b, `${c.name}　Lv ${c.level || "?"} ${(CLASS[c.class] || [c.class || ""])[0]}`);
+  });
+  parts.push(el("div", null, el("h3", { text: "放哪些角色" }), el("div", { class: "chars" }, el("label", null, every, "全部角色（之後的新角色也會放上去）"), ...picks)));
+  parts.push(el("p", { class: "how", text: "看得到：貼文、圖、等級、玩了多久、遊玩日曆和相簿。看不到：所在地、上線時間、經驗值，也不能補充或重寫。" }), say);
+  box.replaceChildren(...parts);
+}
+$("open-page").addEventListener("click", async () => { renewing = false; pageDlg.showModal(); try { pagePanel(await askPage()); } catch (e) { $("page").textContent = e.message; } });
+$("close-page").addEventListener("click", () => pageDlg.close());
+pageDlg.addEventListener("click", e => { if (e.target === pageDlg) pageDlg.close(); });
+
 load(true);
-studio();
+if (PUB) $("seeing").replaceChildren(el("b", { text: "個人頁" }), el("span", { text: "公開的冒險動態" }));
+else studio();
 </script>
 </body>
 </html>

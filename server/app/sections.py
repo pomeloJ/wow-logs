@@ -24,11 +24,13 @@ PARTS = [
     ("character", "屬性、專業與聲望"),
     ("groups", "組隊與戰鬥紀錄"),
     ("screenshots", "遊戲截圖"),
+    ("feed", "冒險動態（貼文）"),         # for friends only: the posts in their 冒險動態 (feed.py); a sharing link has no feed
 ]
 KEYS = frozenset(k for k, _ in PARTS)
 # what a new sharing token shows until its maker changes it: not the bank, trades (they name
 # other players), group sessions or screenshots
-SHARE_DEFAULT = [k for k, _ in PARTS if k not in ("bank", "trades", "groups", "screenshots")]
+SHARE_DEFAULT = [k for k, _ in PARTS if k not in ("bank", "trades", "groups", "screenshots", "feed")]
+VIEW_PARTS = [(k, n) for k, n in PARTS if k != "feed"]      # what a sharing link can show
 
 P = "/api/v1"
 ALWAYS = {
@@ -98,6 +100,19 @@ def split_items(conn, table: str) -> None:
                      "WHERE sections IS NOT NULL AND (',' || sections || ',') LIKE '%,items,%' "
                      f"AND (',' || sections || ',') NOT LIKE '%,{part},%'")
         conn.execute("INSERT INTO section_upgrades (name) VALUES (?)", (name,))
+
+
+def add_part(conn, table: str, part: str) -> None:
+    """A part added later is shown wherever a choice was stored before it (once per part and table: taking it off
+    afterwards stays off). A choice of every part (NULL) shows it already; one of no part (only the name and level)
+    stays so."""
+    conn.execute("CREATE TABLE IF NOT EXISTS section_upgrades (name TEXT PRIMARY KEY)")
+    name = part + ":" + table
+    if conn.execute("SELECT 1 FROM section_upgrades WHERE name=?", (name,)).fetchone():
+        return
+    conn.execute(f"UPDATE {table} SET sections = sections || ',{part}' "
+                 f"WHERE sections IS NOT NULL AND sections != '' AND (',' || sections || ',') NOT LIKE '%,{part},%'")
+    conn.execute("INSERT INTO section_upgrades (name) VALUES (?)", (name,))
 
 
 def parse(text: Optional[str]) -> Optional[FrozenSet[str]]:

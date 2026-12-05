@@ -91,6 +91,7 @@ def register(app, db, account_of: Callable[[Request], Optional[Dict[str, Any]]])
     with db() as conn:
         conn.executescript(SCHEMA)
         parts.split_items(conn, "friend_shares")     # trades and the bank became parts of their own
+        parts.add_part(conn, "friend_shares", "feed")   # friends already sharing show their 冒險動態 too
         # what the invite's maker will show whoever accepts: JSON {"sections", "characters"};
         # NULL for an invite made before this column (DEFAULT, every character)
         if "shares" not in {r[1] for r in conn.execute("PRAGMA table_info(friend_invites)")}:
@@ -334,4 +335,22 @@ def register(app, db, account_of: Callable[[Request], Optional[Dict[str, Any]]])
             chars, shown, _ = shared(conn, other, acct["sub"])
         return chars, shown
 
+    def feed_of(request: Request) -> Dict[str, Dict[str, Any]]:
+        """The characters whose 冒險動態 the signed-in account's friends show it (the feed part), each with whose it is:
+        the friend's id, name and picture (never the e-mail)."""
+        acct = account_of(request)
+        if not acct:
+            return {}
+        out: Dict[str, Dict[str, Any]] = {}
+        with db() as conn:
+            for other in friends_of(conn, acct["sub"]):
+                chars, shown, _ = shared(conn, other, acct["sub"])
+                if not chars or not parts.shows(shown, "feed"):
+                    continue
+                who = conn.execute("SELECT name, picture FROM google_accounts WHERE sub=?", (other,)).fetchone()
+                for c in chars:
+                    out[c] = {"id": friend_id(other), "name": (who["name"] if who else None) or "好友", "picture": who["picture"] if who else None}
+        return out
+
+    view.feed = feed_of                  # type: ignore[attr-defined]
     return view

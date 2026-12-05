@@ -1173,6 +1173,32 @@ def create_app(
     def feed_writer(request: Request, authorization: Optional[str] = Header(None)) -> Optional[List[str]]:
         return feed_access(request, authorization, True)
 
+    def feed_friends(request: Request, authorization: Optional[str] = Header(None)) -> Dict[str, Dict[str, Any]]:
+        """The friends' characters whose posts a signed-in browser reads too (what they share with the feed part)."""
+        if authorization is not None:
+            return {}
+        return signed_in["friend"].feed(request)
+
+    def feed_owner(request: Request, authorization: Optional[str] = Header(None)) -> str:
+        """Whose 個人頁 a writer's is: the person (their sync token) or '*' for the server's own token or an account bound to it."""
+        if authorization is None:
+            link = signed_in["link"](request)
+            if link is None:
+                raise HTTPException(401, "missing bearer token")
+            if link["kind"] == "all":
+                return "*"
+            with db() as conn:
+                return person_of(conn, link["token"]) or link["token"]
+        t = _token(authorization)
+        if _eq(t, write_token):
+            return "*"
+        with db() as conn:
+            p = person_of(conn, t)
+        if p:
+            return p
+        raise HTTPException(403, {"error": "no_feed", "message": "this token has no 個人頁 (use a sync token, or sign in)"})
+
     app.state.feed_tick = feed.register(app, db, feed_reader, os.path.join(os.path.dirname(os.path.abspath(db_path)), "feed-images"),
-                                        narration_llm, feed_painter, feed_writer, wait_for_rewrites=feed_painter is not None)
+                                        narration_llm, feed_painter, feed_writer, wait_for_rewrites=feed_painter is not None,
+                                        friends=feed_friends, owner=feed_owner)
     return app

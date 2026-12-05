@@ -47,7 +47,7 @@ def test_an_invite_makes_two_accounts_friends_who_see_each_others_characters(tmp
     assert r.status_code == 200
     f, = r.json()["friends"]
     assert f["name"] == "小明" and [c["id"] for c in f["shown"]["characters"]] == ["m1", "m2"]
-    assert f["shown"]["sections"] == ["location", "activity", "items", "quests", "character", "groups"]   # not the bank, trades or screenshots
+    assert f["shown"]["sections"] == ["location", "activity", "items", "quests", "character", "groups", "feed"]   # not the bank, trades or screenshots
     # 小華 reads 小明's characters through the friend header, with the sign-in cookie only
     fid = f["id"]
     assert seen(hua, **{"X-Friend": fid}) == ["m1", "m2"]
@@ -185,3 +185,89 @@ def test_the_admin_page_shows_what_each_person_has_set_up(tmp_path):
     assert (me["friends"], me["invites"]) == (1, 1)
     assert d["people"][hua_token]["friends"] == 1 and d["people"][hua_token]["invites"] == 0
     assert made not in str(d["people"])                                       # sharing tokens are named, never shown
+
+
+def posts_for(tmp_path, *chars):
+    """A post up for each character, written straight into the database (no writer or painter)."""
+    import json, sqlite3
+    from datetime import datetime, timezone
+    from app import feed as F
+    conn = sqlite3.connect(tmp_path / "f.db")
+    for i, c in enumerate(chars):
+        t = datetime(2026, 12, 1, 10 + i, tzinfo=timezone.utc)
+        f = F.facts([(t, "MOB_KILLED", {"monster_name": "狼", "zone_name": "艾爾文森林", "player_level": 5})], {"name": c})
+        conn.execute("INSERT INTO feed_posts (id, character_id, kind, started_at, ended_at, title, facts, caption, tags, state, created_at, "
+                     "updated_at, angles) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", (f"p-{c}", c, "diary", f["started_at"], f["ended_at"], "艾爾文森林",
+                     json.dumps(f), f"{c} 的一天", "[]", "ready", f["started_at"], f["started_at"], json.dumps(["重點放在狼"])))
+    conn.commit()
+
+
+def test_friends_read_each_others_posts_in_one_feed_without_what_is_private(tmp_path):
+    lan, browser = site(tmp_path)
+    ming, ming_token = person(lan, browser, "s-ming", "小明", ["m1", "m2"])
+    hua, hua_token = person(lan, browser, "s-hua", "小華", ["h1"])
+    hua.get("/feed")                                             # the feed's table is made with the server
+    posts_for(tmp_path, "m1", "h1")
+    assert [p["character_id"] for p in hua.get("/api/v1/feed").json()["posts"]] == ["h1"]
+    befriend(ming, hua)
+    got = hua.get("/api/v1/feed").json()
+    assert [(p["character_id"], p["own"], (p["friend"] or {}).get("name")) for p in got["posts"]] == [("h1", True, None), ("m1", False, "小明")]
+    theirs = got["posts"][1]
+    assert theirs["angles"] == [] and got["posts"][0]["angles"] == ["重點放在狼"]
+    assert [c["id"] for c in got["characters"]] == ["h1", "m1"] and got["characters"][1]["friend"]["name"] == "小明"
+    assert [p["character_id"] for p in hua.get("/api/v1/feed?whose=friends").json()["posts"]] == ["m1"]
+    assert [p["character_id"] for p in hua.get("/api/v1/feed?whose=mine").json()["posts"]] == ["h1"]
+    # read only: no word added to a friend's post; where a friend's character is, never said
+    assert hua.put("/api/v1/feed/posts/p-m1/note", json={"text": "x"}).status_code == 404
+    side = {c["id"]: c for c in hua.get("/api/v1/feed/side").json()["characters"]}
+    assert side["m1"]["zone"] is None and side["m1"]["seen_at"] is None and side["m1"]["friend"]["name"] == "小明"
+    assert [x["id"] for x in hua.get("/api/v1/feed/side").json()["album"]] == []          # one's own pictures (none here)
+    assert hua.get("/api/v1/feed/posts/p-m1").json()["own"] is False
+    # through a sync token only one's own; and taking the feed off what is shown to a friend takes the posts away
+    assert [p["character_id"] for p in lan.get("/api/v1/feed", headers={"Authorization": f"Bearer {hua_token}"}).json()["posts"]] == ["h1"]
+    to_hua = ming.get("/api/v1/me/friends").json()["friends"][0]
+    ming.post("/api/v1/me/friends/share", json={"id": to_hua["id"], "sections": ["location"], "characters": None})
+    assert [p["character_id"] for p in hua.get("/api/v1/feed").json()["posts"]] == ["h1"]
+
+
+def test_friends_already_sharing_show_their_feed_once_it_is_a_part():
+    import sqlite3
+    from app import sections
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE friend_shares (sub TEXT, friend TEXT, sections TEXT, characters TEXT)")
+    conn.executemany("INSERT INTO friend_shares VALUES (?,?,?,NULL)", [("a", "b", "location,quests"), ("b", "a", None), ("c", "a", "")])
+    sections.add_part(conn, "friend_shares", "feed")
+    conn.execute("UPDATE friend_shares SET sections='location' WHERE sub='a'")      # taken off afterwards: stays off
+    sections.add_part(conn, "friend_shares", "feed")
+    assert [r[0] for r in conn.execute("SELECT sections FROM friend_shares ORDER BY sub")] == ["location", None, ""]
+
+
+def test_a_personal_page_has_a_link_of_its_own_that_is_opened_closed_and_renewed(tmp_path):
+    lan, browser = site(tmp_path)
+    ming, _ = person(lan, browser, "s-ming", "小明", ["m1", "m2"])
+    hua, _ = person(lan, browser, "s-hua", "小華", ["h1"])
+    ming.get("/feed")
+    posts_for(tmp_path, "m1", "m2", "h1")
+    first = ming.get("/api/v1/feed/page").json()
+    assert (first["open"], first["path"], first["characters"]) == (False, None, None) and [c["id"] for c in first["choices"]] == ["m1", "m2"]
+    page = ming.put("/api/v1/feed/page", json={"open": True}).json()
+    slug = page["path"].split("/")[-1]
+    anyone = browser("s-zz", "zz@gmail.com", "路人")
+    anyone.cookies.clear()
+    assert anyone.get(page["path"]).status_code == 200 and "noindex" in anyone.get(page["path"]).headers["x-robots-tag"]
+    got = anyone.get(f"/api/v1/feed/public/{slug}").json()
+    assert sorted(p["character_id"] for p in got["posts"]) == ["m1", "m2"] and not any(p["own"] or p["angles"] for p in got["posts"])
+    side = anyone.get(f"/api/v1/feed/public/{slug}/side").json()
+    assert all(c["zone"] is None and c["xp"] is None for c in side["characters"])
+    # only the characters chosen; then every one again
+    ming.put("/api/v1/feed/page", json={"characters": ["m2"]})
+    assert [p["character_id"] for p in anyone.get(f"/api/v1/feed/public/{slug}").json()["posts"]] == ["m2"]
+    assert ming.put("/api/v1/feed/page", json={"characters": ["h1"]}).status_code == 404       # not theirs to show
+    assert ming.put("/api/v1/feed/page", json={"every": True}).json()["characters"] is None
+    # a new link: the old one stops; closed: none works
+    new = ming.put("/api/v1/feed/page", json={"renew": True}).json()["path"]
+    assert anyone.get(page["path"]).status_code == 404 and anyone.get(f"/api/v1/feed/public/{slug}").status_code == 404
+    assert anyone.get(new).status_code == 200
+    ming.put("/api/v1/feed/page", json={"open": False})
+    assert anyone.get(new).status_code == 404 and anyone.get("/api/v1/feed/public/" + new.split("/")[-1]).status_code == 404
+    assert hua.get("/api/v1/feed/page").json()["path"] is None                                 # each has their own

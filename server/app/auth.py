@@ -320,13 +320,13 @@ def register(app, db, settings: Optional[Dict[str, str]] = None,
                 (voice if r["kind"] == "voice" else view).append({
                     "id": fingerprint(r["token"]), "token": r["token"], "label": r["label"],
                     "created_at": r["created_at"], "last_used_at": r["last_used_at"],
-                    "sections": [k for k, _ in parts.PARTS if shown is None or k in shown],
+                    "sections": [k for k, _ in parts.VIEW_PARTS if shown is None or k in shown],
                     "characters": json.loads(r["characters"]) if r["characters"] else None,
                     **({"notes": bool(r["notes"]), "board": bool(r["board"])} if r["kind"] == "voice" else {})})
         return {"kind": link["kind"], "sync": sync if link["kind"] == "personal" else None, "characters": names,
                 "owned": owned, "view": view, "voice": voice, "max_voice": MAX_VOICE_TOKENS,
                 "max_sync": MAX_SYNC_TOKENS, "max_view": MAX_VIEW_TOKENS,
-                "parts": [{"key": k, "name": n} for k, n in parts.PARTS]}
+                "parts": [{"key": k, "name": n} for k, n in parts.VIEW_PARTS]}
 
     def owned_by(conn, link: Dict[str, Any]) -> List[Dict[str, Any]]:
         """The characters a sharing token of this account can show: the person's, or every one
@@ -423,7 +423,8 @@ def register(app, db, settings: Optional[Dict[str, str]] = None,
             return None
         if not set(names) <= parts.KEYS:
             raise HTTPException(400, "unknown part: " + ", ".join(sorted(set(names) - parts.KEYS)))
-        return parts.dump(names)
+        names = [n for n in names if n != "feed"]                    # a sharing link never shows the feed
+        return None if set(names) >= {k for k, _ in parts.VIEW_PARTS} else parts.dump(names)
 
     @app.post("/api/v1/me/tokens", include_in_schema=False)
     def new_view_token(body: NewViewIn, request: Request):

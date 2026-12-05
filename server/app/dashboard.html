@@ -1290,7 +1290,7 @@ async function friendCall(method, path, body) {
 // What one side will show a friend: parts ticked, and every character or the ones ticked.
 // d: parts, my_characters, kind, default from the server. value() is what the server takes.
 // opts.note adds the line on what always shows; buttons go in opts.acts.
-const PART_SHORT = { location: "位置", activity: "動態", items: "裝備", bank: "銀行", trades: "交易", quests: "任務",
+const PART_SHORT = { feed: "貼文", location: "位置", activity: "動態", items: "裝備", bank: "銀行", trades: "交易", quests: "任務",
   character: "屬性", groups: "組隊", screenshots: "截圖" };
 const charText = c => shownName(c) + (c.level ? ` Lv${c.level}` : "");
 // which characters a choice shares: "全部角色", or their names (ids looked up in d.my_characters)
