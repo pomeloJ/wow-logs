@@ -49,7 +49,6 @@ td.n { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .parts { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
 .parts > button { font-size: 13px; padding: 4px 10px; border-radius: 999px; } .parts > button.cur { background: var(--accent); border-color: var(--accent); color: #fff; }
 .parts > button small { opacity: 0.75; margin-left: 4px; }
-.parts > button .tick { margin-right: 5px; padding: 0 2px; cursor: pointer; }
 .style { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin-top: 12px; }
 .style > .top { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .lines { margin-top: 10px; display: grid; gap: 6px; }
@@ -209,25 +208,43 @@ async function openSession(token, keepScroll) {
       onclick: async () => { try { await api(`/sessions/${token}/music?on=${!d.music}`, { method: "PUT" }); openSession(token, true); } catch (e) { alert(e.message); } } }),
     el("button", { class: "mini", text: "收起", onclick: () => { open = null; box.hidden = true; clearTimeout(timer); drawRows(); } }));
   const info = el("p", { class: "note", text: `${d.owner.name}（紀錄的人）、${d.members.map(m => m.name).join("、")}・${span(d.duration)}・首領戰 ${d.encounters.length} 場・` + (d.has_log ? "有戰鬥紀錄" : "沒有戰鬥紀錄（旁白只能講路線和事件，內容會很少）") });
-  // 區段: the whole session, one part of it, or several parts taken together (ticked, then 寫所選的幾段), each with
+  // 區段: the whole session, one part of it, or several parts taken together (lit up by clicking, then 確定), each with
   // its own narration (a part without one plays the picture alone)
   const leaves = d.parts.filter(p => p.kind === "dungeon" || p.kind === "field");
   const spans = id => id.split(",").map(w => w.split("-").map(Number));
   const within = (p, id) => { const [a, b] = p.id.split("-").map(Number); return spans(id).some(([x, y]) => a >= x - 1 && b <= y + 1); };
   const one = p => p.kind === "field" ? (p.name || "野外") : `${p.name || "副本"}${p.run > 1 ? ` 第 ${p.run} 次` : ""}${p.kind === "dungeons" ? "（連續）" : ""}`;
   const partName = p => p.kind === "picked" ? (leaves.filter(q => within(q, p.id)).map(one).join("＋") || "多段合併") : one(p);
-  const ticked = new Set();
-  const goMany = el("button", { class: "mini", hidden: true, title: "把勾的幾段合成一個版本：只用這幾段的資料寫稿、配音、配樂，回放和 party 頁選到同樣這幾段時播",
-    onclick: () => openSession(`${d.base}~${leaves.filter(p => ticked.has(p.id)).map(p => p.id).join(",")}`) });
-  const tick = p => el("span", { class: "tick", title: "勾起來，和別段合在一起寫", text: "☐", onclick: e => {
-    e.stopPropagation(); ticked.has(p.id) ? ticked.delete(p.id) : ticked.add(p.id); e.target.textContent = ticked.has(p.id) ? "☑" : "☐";
-    goMany.hidden = ticked.size < 2; goMany.textContent = `寫所選的 ${ticked.size} 段`; } });
-  const partBtn = (id, label, sub, told, p) => el("button", { class: id === (d.part || "") ? "cur" : "", title: id ? `這一段自己的旁白、配樂和影片時間；網址 ${location.origin}${pageOf(d.base + "~" + id)}` : "整場",
-    onclick: () => openSession(id ? `${d.base}~${id}` : d.base) }, p && leaves.includes(p) ? tick(p) : null, label, sub ? el("small", { text: sub }) : null, told ? el("small", { text: `・${told} 種稿` }) : null);
+  // picking: a click lights a part up or puts it out (several may be lit), 整場 lights the whole session alone, a
+  // version told before (several parts, or a dungeon's runs together) lights its parts; 確定 opens what is lit
+  const picked = new Set(d.part ? leaves.filter(p => within(p, d.part)).map(p => p.id) : []);
+  let whole = !d.part;
+  const leavesOf = p => p.kind === "picked" || p.kind === "dungeons" ? leaves.filter(q => within(q, p.id)) : [p];
+  const sameAs = list => !whole && list.length === picked.size && list.every(q => picked.has(q.id));
+  const nowOpen = () => whole ? !d.part : !!d.part && sameAs(leaves.filter(p => within(p, d.part)));
+  const btns = [];
+  const ok = el("button", { class: "mini", text: "確定", title: "打開所選的段落（幾段就合成一個版本：只用這幾段的資料寫稿、配音、配樂）",
+    onclick: () => openSession(whole ? d.base : `${d.base}~${leaves.filter(p => picked.has(p.id)).map(p => p.id).join(",")}`) });
+  const paint = () => {
+    for (const [p, b] of btns) b.classList.toggle("cur", p ? (leaves.includes(p) ? !whole && picked.has(p.id) : sameAs(leavesOf(p))) : whole);
+    ok.disabled = (!whole && !picked.size) || nowOpen();
+  };
+  const partBtn = (label, sub, told, p) => {
+    const b = el("button", { title: p ? `${p.started_at ? "點一下選起來或取消，可以選好幾段" : "這幾段合在一起的版本"}；網址 ${location.origin}${pageOf(d.base + "~" + p.id)}` : "整場",
+      onclick: () => {
+        if (!p) { whole = true; picked.clear(); }
+        else if (leaves.includes(p)) { if (whole) { whole = false; picked.clear(); } picked.has(p.id) ? picked.delete(p.id) : picked.add(p.id); }
+        else { whole = false; picked.clear(); for (const q of leavesOf(p)) picked.add(q.id); }
+        paint();
+      } }, label, sub ? el("small", { text: sub }) : null, told ? el("small", { text: `・${told} 種稿` }) : null);
+    btns.push([p, b]);
+    return b;
+  };
   const partsRow = el("div", { class: "parts" }, el("span", { class: "small muted", text: "寫哪一段：" }),
-    partBtn("", "整場", null, 0),
-    ...d.parts.filter(p => p.kind !== "dungeons" || p.told).map(p => partBtn(p.id, partName(p), p.started_at ? `${hm(p.started_at)}–${hm(p.ended_at)}` : null, p.told, p)),
-    goMany, el("span", { class: "small muted", text: "（☐ 可以勾幾段合在一起寫）" }));
+    partBtn("整場", null, 0, null),
+    ...d.parts.filter(p => p.kind !== "dungeons" || p.told).map(p => partBtn(partName(p), p.started_at ? `${hm(p.started_at)}–${hm(p.ended_at)}` : null, p.told, p)),
+    ok);
+  paint();
   const partNote = d.part ? el("p", { class: "note", text: `正在寫「區段」版本：只用這段時間的資料寫稿、配音、配樂，存成這段自己的稿，不會蓋掉整場的。這段的網址（影片程式可以直接貼）：${location.origin}${pageOf(token)}` }) : null;
   const jl = d.jobs["lore|all"], loreMsg = el("span", { class: "msg", style: "margin:0" });
   if (jl) say(loreMsg, `${jl.state === "running" ? "進行中，" : ""}${jl.message}`, jl.state === "error" ? "err" : jl.state === "done" ? "ok" : "");
