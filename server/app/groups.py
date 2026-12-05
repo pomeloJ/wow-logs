@@ -1115,6 +1115,22 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
         conn.execute(f"CREATE TEMP VIEW events AS SELECT * FROM main.events WHERE {at('timestamp')}")
         conn.execute(f"CREATE TEMP VIEW screenshots AS SELECT * FROM main.screenshots WHERE {at('taken_at')}")
 
+    def opening(conn, s: Dict[str, Any], default: Optional[str]) -> Optional[str]:
+        """The part a page opens on: the default one, unless it has no narration and something else of the
+        session has, then that ("all" for the whole session first, else the part told that begins first)."""
+        gid = s["group_id"]
+        try:
+            rows = conn.execute("SELECT group_id, lines_json FROM group_narrations WHERE character_id=? AND (group_id=? OR substr(group_id, 1, ?)=?)",
+                                (s["character_id"], gid, len(gid) + 1, gid + "~")).fetchall()
+        except sqlite3.OperationalError:                 # no narration kept on this server
+            return default
+        told = {r["group_id"].partition("~")[2] or "all" for r in rows if r["lines_json"] not in ("[]", "")}
+        if not told or default in told:
+            return default
+        if "all" in told:
+            return "all"
+        return min(told, key=lambda k: int(k.split("-")[0]) if k.split("-")[0].isdigit() else 2 ** 62)
+
     def shared(conn, token: str) -> Dict[str, Any]:
         """The session behind a link, or parts of it (see above): "~<start>-<end>", several joined by
         commas. Then it runs from the first part's start to the last one's end, as long as the parts
@@ -1129,8 +1145,8 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
         if want in ("", "all"):
             return {**s, "parts_info": info}
         if want == "auto":
-            want = info["default"]
-            if not want:
+            want = opening(conn, s, info["default"])
+            if not want or want == "all":
                 return {**s, "parts_info": info}
         S, E = _ms(s["started_at"]) // 1000, _ms(s["ended_at"]) // 1000
         wins: List[List[int]] = []

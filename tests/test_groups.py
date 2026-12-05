@@ -1356,6 +1356,7 @@ def test_a_party_is_cut_into_dungeon_runs_and_the_fighting_outside(client):
     whole_n, run_n = f"/api/v1/shared/party/{tok}/narration", f"/api/v1/shared/party/{tok}~{second}/narration"
     assert client.put(whole_n, json={"lines": [{"t": at(5), "text": "路上打鱷魚。"}]}, headers=AUTH).json()["lines"] == 1
     assert client.get(run_n).json()["styles"] == []
+    assert client.get(f"/api/v1/shared/party/{tok}~auto").json()["part"] == "all"     # opens on what is told, not a silent part
     assert client.put(run_n, json={"lines": [{"t": at(5), "text": "x"}]}, headers=AUTH).status_code == 422     # not in that part
     assert client.put(run_n, json={"lines": [{"t": at(60), "text": "第二趟打倒鹽脊。"}]}, headers=AUTH).json()["lines"] == 1
     got = client.get(run_n).json()
@@ -1366,7 +1367,9 @@ def test_a_party_is_cut_into_dungeon_runs_and_the_fighting_outside(client):
     brief = client.get(run_n + "/brief").text
     assert "（20:56:00） 到 2026-11-22T13:25:00Z（21:25:00），共 29 分鐘" in brief and "鱷魚" not in brief      # that stretch alone
     assert client.delete(run_n, headers=AUTH).json() == {"removed": True}
-    assert client.get(run_n).json()["styles"] == [] and client.get(run_n).json()["told"] == [{"part": None, "styles": ["旁白"]}]
+    client.delete(whole_n, headers=AUTH)
+    assert client.get(f"/api/v1/shared/party/{tok}~auto").json()["part"] == d["default_part"]   # nothing told: the default
+    assert client.get(run_n).json()["styles"] == [] and client.get(run_n).json()["told"] == []
 
 
 def test_fights_split_on_pauses():
