@@ -68,7 +68,11 @@ h3 { margin: 0; font-size: 12px; font-weight: 600; color: var(--muted); letter-s
 .serial span::before { content: "↻ "; color: var(--accent); }
 .said { font-size: 13px; border-left: 3px solid var(--accent); padding: 2px 0 2px 10px; }
 .said b { font-size: 11px; color: var(--muted); font-weight: 600; letter-spacing: .08em; display: block; }
-.add { border-top: 1px solid var(--line); padding: 9px 14px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+/* the owner's tools under a post: a tray of its own, plainly not part of the post */
+.add { border-top: 1px dashed color-mix(in srgb, var(--accent) 60%, transparent); padding: 10px 14px 12px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+  background: color-mix(in srgb, var(--accent) 13%, var(--bg)); }
+.add .tray { order: -1; flex-basis: 100%; font-size: 11px; font-weight: 700; letter-spacing: .1em; color: var(--accent); display: flex; gap: 8px; align-items: baseline; }
+.add .tray span { font-weight: 400; letter-spacing: 0; color: var(--muted); }
 .add textarea { flex: 1 1 12em; min-width: 0; font: inherit; font-size: 13px; line-height: 1.5; padding: 5px 9px; border: 1px solid var(--line); border-radius: 6px;
   background: var(--bg); color: var(--ink); resize: none; overflow: hidden; height: calc(1.5em + 12px); white-space: nowrap; text-overflow: ellipsis; }
 .add.open textarea { flex-basis: 100%; white-space: pre-wrap; min-height: calc(3 * 1.5em + 12px); border-color: var(--accent); }
@@ -293,7 +297,8 @@ function noteForm(p, art) {
     placeholder: p.note ? "改一下補充（清空就是收回）" : "補一句當時真正的狀況，AI 會照這個重寫" });
   input.value = p.note || "";
   const go = el("button", { type: "submit", text: "重寫" }), say = el("small", { role: "status" });
-  const form = el("form", { class: "add" }, input, go, ideas(p.angles, input), say);
+  const form = el("form", { class: "add" }, el("div", { class: "tray" }, "✎ 編輯區", el("span", { text: "只有你看得到，不會出現在貼文裡" })),
+    input, go, ideas(p.angles, input), say);
   // one line until clicked; then it opens, grows with what is typed, and closes again when left as it was
   input.addEventListener("focus", () => { form.classList.add("open"); fit(input); });
   input.addEventListener("input", () => fit(input));
