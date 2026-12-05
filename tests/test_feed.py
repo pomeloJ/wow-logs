@@ -59,13 +59,15 @@ def test_play_is_cut_where_it_stops_and_a_long_stretch_gives_posts_of_its_own():
     assert [(p["kind"], p["title"]) for p in long] == [("diary", "濕地"), ("dungeon", "暴風城監獄"), ("level", "升到 31 級")]
     f = long[0]["facts"]
     assert (f["level_from"], f["level_to"], f["kills"], f["money"], f["weather"]) == (29, 31, 12, 500, "rain")
-    assert f["fights"][0]["damage"] == {"亞克": 720, "戴恩": 1233} and [x["name"] for x in f["loot"]] == ["碎頭者"]
-    # the door walked through twice is one visit told once; the look inside with no boss is none
-    assert {k: f["dungeons"][0][k] for k in ("name", "bosses", "times", "minutes")} == {"name": "暴風城監獄", "bosses": 2, "times": 2, "minutes": 38}
+    # the dungeon has a post of its own: the diary is what was done outside it, the dungeon one line pointing there
+    assert f["fights"] == [] and f["dungeons"] == [] and [x["name"] for x in f["loot"]] == ["碎頭者"] and f["minutes"] == 140
     assert f["zones"] == ["濕地"] and [m["name"] for m in f["party"]] == ["戴恩", "我愛"]
-    # the dungeon's own post: who was there then, at the level it was done at
+    # the dungeon's own post: who was there then, at the level it was done at; the door walked through twice is one
+    # visit told once, the look inside with no boss is none
     d = long[1]["facts"]
     assert [m["name"] for m in d["party"]] == ["戴恩"] and len(d["fights"]) == 2 and (d["level_from"], d["level_to"]) == (29, 29)
+    assert d["fights"][0]["damage"] == {"亞克": 720, "戴恩": 1233}
+    assert {k: d["dungeons"][0][k] for k in ("name", "bosses", "times", "minutes")} == {"name": "暴風城監獄", "bosses": 2, "times": 2, "minutes": 38}
     # a short stretch is its diary only, whatever is in it; one with nothing to tell gives nothing
     assert [p["kind"] for p in short] == ["diary"] and empty == []
     # a little play is told only after a long silence (planned(..., quiet_ok)), and only when it lasted a while
@@ -74,26 +76,29 @@ def test_play_is_cut_where_it_stops_and_a_long_stretch_gives_posts_of_its_own():
     quiet.sort(key=lambda e: e[0])
     assert feed.planned(quiet, who) == [] and [p["kind"] for p in feed.planned(quiet, who, True)] == ["diary"]
     assert "只是上線小玩一下" in feed.brief(feed.planned(quiet, who, True)[0], who) and "小玩一下" not in feed.brief(short[0], who)
-    assert f["dungeons"][0]["with"] == ["戴恩"] and f["also"] == ["副本戰報（暴風城監獄）", "里程碑（升到 31 級）"]
-    # the levels' own post is about the moments they came at, not the night again
+    assert f["also"] == ["副本戰報（暴風城監獄）", "里程碑（升到 31 級）"]
+    # the levels' own post is about the moments they came at, not the night again, nor the dungeon just before them
     up = long[2]["facts"]
-    assert [x["name"] for x in up["fights"]] == ["哈姆霍克"] and up["kills"] == 0 and up["minutes"] == 140
+    assert up["fights"] == [] and up["kills"] == 0 and up["minutes"] == 140
     assert [(x["level"], x["where"], x["by"]) for x in up["levels"]] == [(30, "濕地", "剛交了任務「監獄暴動」"), (31, "濕地", None)]
     assert f["story"] == ["進暴風城監獄", "升到 30 級", "在濕地陣亡", "升到 31 級"] and feed.awards(up, "亞克", "level") == [{"title": "連升 2 級", "who": "亞克"}]
     assert "事情的先後（不要講反）：進暴風城監獄 → 升到 30 級" in feed.brief(long[0], {"name": "亞克"}) and "升到 30 級：人在濕地，剛交了任務「監獄暴動」" in feed.brief(long[2], {"name": "亞克"})
     # a post says things the way a feed does: no clock, roughly how much, titles instead of figures
     me = {"name": "亞克", "race": "NightElf", "class": "DRUID"}
     told = feed.brief(long[0], me, "brag")
-    assert "晚上，整段玩了兩個半小時" in told and "多了幾銀" in told and "自己打倒的怪（是我殺的，不是殺我的）：十幾隻" in told and "傷害排名（高到低）：亞克、戴恩；亞克排第 1" in told
+    assert "晚上，整段玩了兩個半小時" in told and "多了幾銀" in told and "自己打倒的怪（是我殺的，不是殺我的）：十幾隻" in told and "傷害排名" not in told
+    assert "傷害排名（高到低）：亞克、戴恩；亞克排第 1" in feed.brief(long[1], me, "brag")
     assert "誇張到一看就知道在吹牛" in told and "另有一則貼文專門講：副本戰報（暴風城監獄）" in told
     assert not any(x in told for x in ("秘密", "23:", "720", "1233", "5 銀")) and "不要重講" in feed.brief(long[2], me)
-    assert feed.awards(f, "亞克") == [{"title": "火力擔當", "who": "亞克"}, {"title": "人肉沙包", "who": "亞克"},
-                                      {"title": "連升 2 級", "who": "亞克"}, {"title": "今晚的苦主", "who": "雜斑迅猛龍"}]
+    assert feed.awards(f, "亞克") == [{"title": "連升 2 級", "who": "亞克"}, {"title": "今晚的苦主", "who": "雜斑迅猛龍"}]
+    whole = feed.facts(parts[0], who)                                 # the stretch as a whole: what the serial below reads
+    assert feed.awards(whole, "亞克") == [{"title": "火力擔當", "who": "亞克"}, {"title": "人肉沙包", "who": "亞克"},
+                                          {"title": "連升 2 級", "who": "亞克"}, {"title": "今晚的苦主", "who": "雜斑迅猛龍"}]
     # the serial: what runs on from the diaries before (the latest first) into this one
     last = {"dungeons": [{"name": "暴風城監獄"}], "fights": [{"name": "哈姆霍克", "won": False}], "deaths": [{"zone": "濕地"}],
             "party": [{"name": "戴恩"}], "main_zones": ["濕地"], "top_kills": [["雜斑迅猛龍", 9]]}
-    assert feed.threads([last, last], f) == ["第 3 次進暴風城監獄", "之前輸給哈姆霍克，這次打倒了", "連續 3 段都有陣亡", "上一段也在濕地躺過", "和戴恩連續 3 段同隊"]
-    assert feed.threads([last], d, "dungeon") == ["第 2 次進暴風城監獄", "之前輸給哈姆霍克，這次打倒了"] and feed.threads([], f) == []
+    assert feed.threads([last, last], whole) == ["第 3 次進暴風城監獄", "之前輸給哈姆霍克，這次打倒了", "連續 3 段都有陣亡", "上一段也在濕地躺過", "和戴恩連續 3 段同隊"]
+    assert feed.threads([last], d, "dungeon") == ["第 2 次進暴風城監獄", "之前輸給哈姆霍克，這次打倒了"] and feed.threads([], whole) == []
     assert feed.threads([last], short[0]["facts"]) == ["上一段躺了 1 次，這次一次都沒死", "連續 2 段都泡在濕地"]
     serial = feed.brief({**long[0], "threads": ["連續 3 段都有陣亡"], "last_hook": "下次不躺", "note": "是我自己拉錯怪",
                          "recent": [{"title": "日記・濕地", "caption": "昨天的事"}]}, me)

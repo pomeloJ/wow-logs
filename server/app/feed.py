@@ -525,6 +525,16 @@ def planned(part: List[Tuple[datetime, str, Dict[str, Any]]], who: Dict[str, Any
     out = [{"kind": "diary", "started_at": f["started_at"], "ended_at": f["ended_at"], "title": "、".join(f["main_zones"]) or "冒險", "facts": f}]
     if (part[-1][0] - part[0][0]).total_seconds() < LONG:
         return out
+    inside_any = lambda t: any(r["start"] <= t <= r["end"] for r in visits)
+    outside = [e for e in part if not inside_any(e[0])]
+    if visits and outside:
+        # a dungeon told in a post of its own is not told again in the diary: the diary is what was done outside it
+        # (before and after), over the whole stretch's time; the dungeon is one line pointing to its post
+        d = facts(outside, who)
+        d.update({k: f[k] for k in ("started_at", "ended_at", "minutes", "level_from", "level_to", "levels", "party", "weather")})
+        d["dungeons"] = []
+        out[0]["facts"] = d
+        out[0]["title"] = "、".join(d["main_zones"] or f["main_zones"]) or "冒險"
     for r in visits:
         inside = [e for e in part if r["start"] <= e[0] <= r["end"]]
         before = [x["level"] for x in f["levels"] if _at(x["at"]) < r["start"]]
@@ -535,14 +545,16 @@ def planned(part: List[Tuple[datetime, str, Dict[str, Any]]], who: Dict[str, Any
     if f["levels"]:
         # the level's own post is about the moments it came at, not the whole stretch again
         ups = [_at(x["at"]) for x in f["levels"]]
-        near = [e for e in part if any(u - timedelta(minutes=20) <= e[0] <= u for u in ups)]
+        # not what was done in a dungeon told on its own, unless the level came inside it
+        near = [e for e in part if any(u - timedelta(minutes=20) <= e[0] <= u for u in ups)
+                and not any(r["start"] <= e[0] <= r["end"] and not any(r["start"] <= u <= r["end"] for u in ups) for r in visits)]
         g = facts(near, who)
         there = set().union(*(company(part, u - timedelta(minutes=20), u) for u in ups))
         g["party"], g["minutes"], g["dungeons"] = [m for m in f["party"] if m["name"] in there], f["minutes"], []
         g["levels"] = f["levels"]                       # where and by what each came is known from the whole stretch
         out.append({"kind": "level", "started_at": f["levels"][0]["at"], "ended_at": f["levels"][-1]["at"],
                     "title": f"升到 {f['level_to']} 級", "facts": g})
-    f["also"] = [f"{KINDS[p['kind']]}（{p['title']}）" for p in out[1:]]
+    out[0]["facts"]["also"] = [f"{KINDS[p['kind']]}（{p['title']}）" for p in out[1:]]
     return out
 
 
