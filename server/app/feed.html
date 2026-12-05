@@ -104,7 +104,15 @@ dialog#sure-box { width: min(360px, calc(100vw - 32px)); padding: 18px 18px 14px
 .studio button.soft { font: inherit; font-size: 13px; padding: 4px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); cursor: pointer; }
 .studio button.bad { color: var(--warn); border-color: var(--warn); }
 .studio button:disabled { opacity: .5; cursor: default; }
-.draft { border-top: 1px dashed var(--line); padding-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.draft { border-top: 1px dashed var(--line); padding-top: 10px; display: flex; flex-direction: column; gap: 6px; position: relative; }
+.draft.working > :not(.busy) { opacity: .25; pointer-events: none; user-select: none; }
+.draft .busy { position: absolute; inset: 10px 0 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+  text-align: center; border: 1px solid var(--accent); border-radius: 10px; background: color-mix(in srgb, var(--panel) 85%, transparent); }
+.draft .busy b { color: var(--accent); font-size: 15px; }
+.draft .busy small { color: var(--muted); font-size: 12px; }
+.draft .spin { width: 26px; height: 26px; border-radius: 50%; border: 3px solid var(--accent-soft); border-top-color: var(--accent); animation: spin .9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .draft .spin { animation-duration: 3s; } }
 .draft .t { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 4px; cursor: pointer; }
 .studio input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--accent); margin: 0; }
 .draft .t b { color: var(--accent); font-weight: 600; margin-right: 6px; }
@@ -309,6 +317,7 @@ $("as-guest").addEventListener("click", () => viewAs(true));
 const S = "/api/v1/feed/studio";
 let studioTimer = null, wasBusy = false;
 const picked = new Set();                   // drafts ticked for a picture
+const doing = new Map();                     // what a draft at work was asked to do here: paint or write
 const openDropped = new Set();               // characters whose 已捨棄 list is open, kept open while the panel is drawn again
 const typing = new Map();                    // what was typed into a draft's box, kept while the panel is drawn again
 async function ask(method, path, body) {
@@ -324,7 +333,8 @@ async function studio() {
   try { d = await ask("GET", ""); } catch (e) { $("open-studio").hidden = true; return; }    // not the owner: no button
   const n = d.characters.reduce((s, c) => s + c.drafts.length, 0);
   $("open-studio").hidden = !d.characters.length;
-  $("open-studio").textContent = n ? `製作貼文（草稿 ${n}）` : "製作貼文";
+  const atWork = d.making || d.characters.some(c => c.drafts.some(x => x.working));
+  $("open-studio").textContent = atWork ? "製作貼文（處理中…）" : n ? `製作貼文（草稿 ${n}）` : "製作貼文";
   $("studio").replaceChildren(...d.characters.map(c => studioOf(c, d)));
   const busy = d.making || d.characters.some(c => c.drafts.some(x => x.working));
   if (wasBusy && !busy) load(true);          // something may have gone up
@@ -365,7 +375,7 @@ function studioOf(c, d) {
     all.addEventListener("change", () => { for (const x of ready) all.checked ? picked.add(x.id) : picked.delete(x.id);
       sec.querySelectorAll("input.pick").forEach(i => { i.checked = all.checked; }); count(); });
     paint.addEventListener("click", () => run(async () => {
-      for (const x of ready.filter(x => picked.has(x.id))) { await ask("POST", `/posts/${x.id}/paint`); picked.delete(x.id); }
+      for (const x of ready.filter(x => picked.has(x.id))) { doing.set(x.id, "paint"); await ask("POST", `/posts/${x.id}/paint`); picked.delete(x.id); }
     }, "畫圖中…"));
     count();
     sec.append(el("div", { class: "go bulk" }, el("label", { class: "how" }, all, ` 全選（草稿 ${c.drafts.length} 則）`), paint));
@@ -405,9 +415,15 @@ function draftOf(x, run, count) {
   drop.title = "不發這則，這段也不會再自動寫；之後可以在「已捨棄」救回";
   wrap.append(el("div", { class: "row" }, input,
     el("div", { class: "btns" },
-      b(ready ? "照補充重寫" : "再寫一次", "soft", () => { typing.delete(x.id); run(() => ask("POST", P + "/write", { text: input.value }), "重寫中…"); }),
+      b(ready ? "照補充重寫" : "再寫一次", "soft", () => { typing.delete(x.id); doing.set(x.id, "write"); run(() => ask("POST", P + "/write", { text: input.value }), "重寫中…"); }),
       ready ? b("只發文字", "soft", () => run(() => ask("POST", P + "/publish").then(() => load(true)), "發出去了")) : null, drop)));
-  if (x.working && ready) wrap.append(el("small", { text: "處理中…" }));
+  if (x.working) {                          // at work: the draft is covered, so it is plain that it is being made and is not touched meanwhile
+    const what = !ready ? "write0" : doing.get(x.id) || "";
+    const [say, hint] = { paint: ["畫圖中，畫好就自動發佈", "大約 10–30 秒"], write: ["照補充重寫中…", "大約 10–30 秒"],
+                          write0: ["寫文字中…", "大約 10–30 秒"] }[what] || ["處理中…", "畫圖或重寫，好了會自己更新"];
+    wrap.classList.add("working");
+    wrap.append(el("div", { class: "busy", role: "status" }, el("span", { class: "spin", "aria-hidden": "true" }), el("b", { text: say }), el("small", { text: hint })));
+  } else doing.delete(x.id);
   if (x.error && !x.working) wrap.append(el("small", { class: "bad", text: "沒成功：" + x.error }));
   return wrap;
 }
