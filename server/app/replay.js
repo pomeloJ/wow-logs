@@ -1476,6 +1476,18 @@ export async function openReplay(d, ctx) {
     }
     if (narMode !== "off") auto = null;                             // the telling starts at the start
   }
+  // the stretches of the session told (ctx.toldParts, from the page): where this one has none, or others are told,
+  // a choice of them; picking one has the page show that stretch and open its replay (ctx.goPart)
+  const elsewhere = (ctx.toldParts || []).filter(t => !t.current);
+  if (elsewhere.length && ctx.goPart) {
+    const go = h("select", "rp-style rp-told"); go.setAttribute("aria-label", "有旁白的片段");
+    go.title = NAR.length ? "其他有旁白的片段：選了就換到那一段播放" : "這段沒有旁白，只有畫面；選一段有旁白的換過去播放";
+    const head = h("option", null, NAR.length ? "🎙 其他有旁白的片段" : "🎙 這段沒有旁白・換到…"); head.value = ""; head.disabled = head.selected = true; go.append(head);
+    for (const t of elsewhere) { const o = h("option", null, `${t.name}（${t.styles.join("、")}）`); o.value = t.key; go.append(o); }
+    go.addEventListener("click", e => e.stopPropagation());
+    go.addEventListener("change", () => { if (go.value) ctx.goPart(go.value); });
+    menu.append(go);
+  }
   function stage(o) {
     if (!playing || calm || !world) return false;
     if (cine ? cine.rank >= o.rank : now - cineAt < 4000 && o.rank < 3) return false;

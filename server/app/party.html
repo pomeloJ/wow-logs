@@ -500,10 +500,13 @@ function openReplayHere(d, b) {
   const link = location.origin + location.pathname + location.search + "#replay";
   // 旁白: the lines someone wrote for this session, if any (the replay plays the same without them)
   const told = toldNow.then(j => (j && j.styles) || []);
+  const stretches = toldNow.then(j => toldStretches(d, j));
   const sfx = fetch("/api/v1/replay/sounds").then(r => r.ok ? r.json() : null).then(j => (j && j.sounds) || {}).catch(() => ({}));
   const tunes = fetch(API + "/music").then(r => r.ok ? r.json() : null).then(j => ({ tracks: (j && j.tracks) || [], cues: (j && j.cues) || [] })).catch(() => ({ tracks: [], cues: [] }));
-  return Promise.all([import("/assets/replay.js"), told, sfx, tunes])
-    .then(([m, narration, sounds, music]) => m.openReplay(d, { api: API, name: N, color: COLOR, link, narration, sounds, music,
+  // another stretch told, picked in the replay: this page for it, the replay opened again there
+  const goPart = key => { location.href = `${location.pathname}?part=${encodeURIComponent(key)}#replay`; };
+  return Promise.all([import("/assets/replay.js"), told, sfx, tunes, stretches])
+    .then(([m, narration, sounds, music, toldParts]) => m.openReplay(d, { api: API, name: N, color: COLOR, link, narration, sounds, music, toldParts, goPart,
       onOpen: shut => {
         replayShut = shut; hidePrep();
         if (replayCancelled) { shut(); return; }                // called off while it was loading
@@ -1910,6 +1913,19 @@ function xpCard(d) {
       + (p.avg_fight_seconds ? `；平均一場戰鬥 ${Math.round(p.avg_fight_seconds)} 秒，戰鬥佔 ${Math.round(p.combat_share * 100)}% 的時間` : "") + "。平的地方是在趕路或休息。" }));
 }
 
+// What of the session is told, as the page and the replay show it: [{key ("all" or the part), name, styles, current}],
+// a stretch of several parts named by them together (第 1 趟＋第 2 趟).
+function toldStretches(d, j) {
+  const list = (j && j.told) || [], leaves = (d.parts || []).filter(p => p.kind !== "dungeons");
+  const span = id => id.split("-").map(Number);
+  const within = (p, part) => { const [a, b] = span(p.id); return part.split(",").map(span).some(([x, y]) => a >= x - 1 && b <= y + 1); };
+  const one = p => p.kind === "dungeon" ? (p.within ? `${p.name} 第 ${p.run} 趟` : p.name + (p.run ? ` 第 ${p.run} 趟` : "")) : (p.name || "野外");
+  return list.map(t => {
+    const key = t.part == null ? "all" : t.part;
+    return { key, styles: t.styles, current: key === d.part, name: t.part == null ? "整場" : leaves.filter(p => within(p, t.part)).map(one).join("＋") || "這一段" };
+  });
+}
+
 // The parts of the session, to choose from: a strip of the whole evening in proportion (dungeon runs in
 // the accent colour) and the same parts below as boxes to tick, the dungeon runs on one row and the
 // fighting outside on another; several can be ticked and looked at together. Ticking a dungeon taken
@@ -2004,10 +2020,9 @@ function partsBar(d) {
       const by = list.filter(t => t.part != null && mine.every(q => within(q, spans(t.part))));
       if (by.length) c.append(el("span", { class: "mic", text: "🎙", title: "有旁白：" + [...new Set(by.flatMap(t => t.styles))].join("、") }));
     }
-    const name = t => t.part == null ? "整場" : leaves.filter(p => within(p, spans(t.part))).map(p => label(p)[0]).join("＋") || "這一段";
-    toldRow.append(el("span", { text: "旁白" }), el("div", null, ...list.map(t => el("a", {
-      class: "pchip told" + (keyOf(t.part) === d.part ? " on" : ""), href: `${location.pathname}?part=${encodeURIComponent(keyOf(t.part))}#replay`,
-      title: "看這一段的回放（有旁白）" }, name(t), el("small", { text: t.styles.join("、") })))));
+    toldRow.append(el("span", { text: "旁白" }), el("div", null, ...toldStretches(d, j).map(t => el("a", {
+      class: "pchip told" + (t.current ? " on" : ""), href: `${location.pathname}?part=${encodeURIComponent(t.key)}#replay`,
+      title: "看這一段的回放（有旁白）" }, t.name, el("small", { text: t.styles.join("、") })))));
     toldRow.hidden = false;
     if (!list.some(t => keyOf(t.part) === d.part)) note.textContent = "・這段沒有旁白，回放只有畫面";
   });
