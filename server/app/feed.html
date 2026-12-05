@@ -94,6 +94,49 @@ input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .chips span { font-size: 12px; border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px; }
 .route { font-size: 13px; color: var(--muted); }
 .route b { color: var(--ink); font-weight: 600; }
+/* a day of play: the posts under it read as that day's pages, not one endless list */
+.day { display: flex; align-items: baseline; gap: 4px 12px; flex-wrap: wrap; padding: 6px 2px 0; margin-bottom: -8px; }
+.day:not(:first-child) { margin-top: 18px; }
+.day b { font-size: 19px; font-weight: 700; letter-spacing: .02em; }
+.day span { font-size: 13px; color: var(--accent); font-weight: 600; }
+.day small { font-size: 12px; color: var(--muted); margin-left: auto; }
+.day::after { content: ""; flex-basis: 100%; height: 1px; background: linear-gradient(90deg, var(--line), transparent); }
+/* each kind of post has a shape of its own */
+article.k-dungeon .kind { color: var(--warn); border-color: var(--warn); }
+article.k-level .kind { color: var(--ok); border-color: var(--ok); }
+.pic.wide { aspect-ratio: 16 / 9; }
+.more { font-size: 13px; }
+.more summary { cursor: pointer; color: var(--muted); list-style: none; display: flex; gap: 6px; align-items: center; }
+.more summary::-webkit-details-marker { display: none; }
+.more summary::before { content: "▸"; color: var(--accent); transition: transform .15s; }
+.more[open] summary::before { transform: rotate(90deg); }
+.more > div { display: flex; flex-direction: column; gap: 10px; padding-top: 10px; }
+/* 只有文字: no picture, the words are the post */
+article.k-text .body > p { font-size: 17px; line-height: 1.7; border-left: 3px solid var(--accent); padding-left: 12px; }
+/* 里程碑: a banner, the level the thing seen first */
+.lvl { display: flex; align-items: center; gap: 14px; padding: 14px; margin: 0 14px; border-radius: 10px;
+  background: linear-gradient(120deg, color-mix(in srgb, var(--ok) 30%, var(--panel)), color-mix(in srgb, var(--ok) 6%, var(--panel))); }
+.lvl-n { display: flex; flex-direction: column; align-items: center; line-height: 1; flex: none; min-width: 64px; }
+.lvl-n small { font-size: 10px; letter-spacing: .18em; color: var(--ok); font-weight: 700; }
+.lvl-n b { font: 800 44px/1 ui-monospace, "Cascadia Mono", Consolas, monospace; color: var(--ink); margin: 4px 0 2px; }
+.lvl-n span { font-size: 11px; color: var(--muted); }
+.lvl-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.lvl-t strong { font-size: 17px; }
+.lvl-t span { font-size: 13px; color: var(--muted); }
+.lvl img { width: 88px; height: 88px; border-radius: 8px; object-fit: cover; flex: none; background: var(--accent-soft); }
+/* 副本戰報: who went, which bosses fell */
+.report { border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--line)); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px;
+  background: color-mix(in srgb, var(--warn) 6%, var(--panel)); }
+.report .r-head { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; }
+.report .r-head strong { font-size: 15px; }
+.report .r-head span { font-size: 12px; color: var(--muted); }
+.bosses, .party { display: flex; flex-wrap: wrap; gap: 6px; }
+.bosses span { font-size: 12px; border-radius: 6px; padding: 2px 8px; border: 1px solid var(--line); }
+.bosses .won { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 50%, var(--line)); }
+.bosses .lost { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 50%, var(--line)); }
+.party span { font-size: 12px; display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px 2px 4px; border-radius: 99px; background: var(--bg); }
+.party i { width: 8px; height: 8px; border-radius: 50%; background: var(--c, var(--muted)); display: inline-block; }
+.party em { font-style: normal; color: var(--muted); }
 #more { align-self: center; font: inherit; padding: 6px 22px; border-radius: 8px; border: 1px solid var(--line);
   background: var(--panel); color: var(--ink); cursor: pointer; }
 button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -239,42 +282,103 @@ function coins(c) {
 const lots = n => n < 20 ? String(n) : Math.floor(n / 10) * 10 + "+";
 function stat(value, label, cls) { return el("div", null, el("b", { text: value, class: cls }), el("span", { text: label })); }
 
+function picture(p, cls) {
+  const img = el("img", { class: cls, alt: p.title || "", loading: "lazy" });
+  if (TOKEN) fetch(p.image, { headers: auth }).then(r => r.ok ? r.blob() : null).then(x => { if (x) img.src = URL.createObjectURL(x); });
+  else img.src = p.image;
+  return img;
+}
+const lasted = m => m < 50 ? `${Math.max(5, Math.round(m / 5) * 5)} 分鐘` : `約 ${Math.round(m / 30) / 2} 小時`;
+
+// one post; each kind has a shape of its own: 日記 a picture post (a quiet one, or one without a picture, its words only),
+// 里程碑 a banner with the level, 副本戰報 a report of the run (bosses, who went)
 function card(p) {
-  const f = p.facts, a = when(p.started_at), b = when(p.ended_at), [cls, color] = CLASS[p.class] || [p.class || "", ""];
-  const name = p.name || "?";
+  const f = p.facts, a = when(p.started_at), [cls, color] = CLASS[p.class] || [p.class || "", ""];
+  const name = p.name || "?", kind = p.kind === "diary" && !p.image ? "text" : p.kind;
   const head = el("div", { class: "who" }, el("span", { class: "face", text: name[0] }),
     el("div", null, el("strong", { text: name }), ` · ${f.level_to || "?"} 級 ${cls}`,
-      el("small", { text: `${a.getMonth() + 1} 月 ${a.getDate()} 日 ${part(a)} · ${p.title || ""}` })),
+      el("small", { text: `${part(a)} ${String(a.getHours()).padStart(2, "0")}:${String(a.getMinutes()).padStart(2, "0")} · ${p.title || ""}` })),
     el("span", { class: "kind", text: p.kind_name }));
   if (color) head.style.setProperty("--c", color);
-  const art = el("article", null, head);
-  if (p.image) {
-    const img = el("img", { class: "pic", alt: p.title || "", loading: "lazy" });
-    if (TOKEN) fetch(p.image, { headers: auth }).then(r => r.ok ? r.blob() : null).then(x => { if (x) img.src = URL.createObjectURL(x); });
-    else img.src = p.image;
-    art.append(img);
+  const art = el("article", { class: "k-" + kind }, head);
+  const body = el("div", { class: "body" });
+  const words = () => {
+    body.append(el("p", { text: p.caption || "" }));
+    if (p.tags.length) body.append(el("div", { class: "tags", text: p.tags.map(t => "#" + t).join(" ") }));
+  };
+  if (p.kind === "level") {
+    const up = f.levels[f.levels.length - 1] || { level: f.level_to };
+    art.append(el("div", { class: "lvl" },
+      el("div", { class: "lvl-n" }, el("small", { text: "LEVEL UP" }), el("b", { text: String(up.level) }), el("span", { text: `${up.level - 1} → ${up.level}` })),
+      el("div", { class: "lvl-t" }, el("strong", { text: `升到 ${up.level} 級` }), el("span", { text: [up.where && "在" + up.where, up.by].filter(Boolean).join("，") })),
+      p.image ? picture(p, "") : null));
+    words();
+  } else if (p.kind === "dungeon") {
+    if (p.image) art.append(picture(p, "pic wide"));
+    const run = f.dungeons[0], bosses = new Map();
+    for (const x of f.fights) bosses.set(x.name, bosses.get(x.name) || x.won);
+    const report = el("div", { class: "report" }, el("div", { class: "r-head" }, el("strong", { text: run ? run.name : p.title || "副本" }),
+      el("span", { text: [run && run.times > 1 && `進去 ${run.times} 趟`, run && lasted(run.minutes), f.deaths.length && `躺了 ${f.deaths.length} 次`].filter(Boolean).join(" · ") })));
+    if (bosses.size) report.append(el("div", { class: "bosses" }, ...[...bosses].map(([n, won]) => el("span", { class: won ? "won" : "lost", text: (won ? "✓ " : "✕ ") + n }))));
+    if (f.party.length) report.append(el("div", { class: "party" }, ...f.party.map(m => {
+      const [c, col] = CLASS[m.class] || ["", ""], k = el("span", null, el("i"), m.name, el("em", { text: [m.level, c].filter(Boolean).join(" ") }));
+      if (col) k.style.setProperty("--c", col);
+      return k;
+    })));
+    words();
+    body.append(report);
+  } else {
+    if (p.image) art.append(picture(p, "pic"));
+    words();
+    if (kind !== "text") {
+      const stats = el("div", { class: "stats" });
+      stats.append(f.level_from !== f.level_to ? stat(`${f.level_from}→${f.level_to}`, "等級", "up") : stat(String(f.level_to ?? "?"), "等級"));
+      stats.append(f.fights.length ? stat(String(f.fights.length), "首領戰") : stat(lots(f.kills), "擊殺"));
+      stats.append(stat(String(f.quests.length), "任務"));
+      stats.append(f.deaths.length ? stat(String(f.deaths.length), "陣亡", "down")
+        : stat((f.money > 0 ? "+" : f.money < 0 ? "−" : "") + coins(f.money), "金錢", f.money > 0 ? "up" : f.money < 0 ? "down" : ""));
+      body.append(stats);
+    }
   }
-  const body = el("div", { class: "body" }, el("p", { text: p.caption || "" }));
-  if (p.tags.length) body.append(el("div", { class: "tags", text: p.tags.map(t => "#" + t).join(" ") }));
-  const stats = el("div", { class: "stats" });
-  stats.append(f.level_from !== f.level_to ? stat(`${f.level_from}→${f.level_to}`, "等級", "up") : stat(String(f.level_to ?? "?"), "等級"));
-  stats.append(f.fights.length ? stat(String(f.fights.length), "首領戰") : stat(lots(f.kills), "擊殺"));
-  stats.append(stat(String(f.quests.length), "任務"));
-  stats.append(f.deaths.length ? stat(String(f.deaths.length), "陣亡", "down")
-    : stat((f.money > 0 ? "+" : f.money < 0 ? "−" : "") + coins(f.money), "金錢", f.money > 0 ? "up" : f.money < 0 ? "down" : ""));
-  body.append(stats);
   if ((p.threads || []).length) body.append(el("div", { class: "serial" }, ...p.threads.map(t => el("span", { text: t }))));
   if (p.note) body.append(el("div", { class: "said" }, el("b", { text: "本人補充" }), p.note));
   if ((p.awards || []).length) body.append(el("div", { class: "block" }, el("h3", { text: "本場頒獎" }),
     el("div", { class: "awards" }, ...p.awards.map(a => el("span", null, el("b", { text: a.title }), a.who)))));
-  if (f.loot.length) body.append(el("div", { class: "block" }, el("h3", { text: "到手" }),
-    el("div", { class: "chips" }, ...f.loot.map(x => el("span", { text: x.name })))));
-  const line = el("div", { class: "route" });
-  if (f.zones.length) line.append(el("b", { text: "足跡" }), "　" + f.zones.join(" → "));
-  if (f.party.length) line.append(f.zones.length ? "　·　" : "", el("b", { text: "同行" }), "　" + f.party.map(m => m.name).join("、"));
-  if (line.childNodes.length) body.append(line);
+  // the rest of the night (what was got, where it went, who was along) folded away under one line
+  const more = el("div"), said = [];
+  if (f.loot.length && p.kind !== "level") {
+    more.append(el("div", { class: "block" }, el("h3", { text: "到手" }), el("div", { class: "chips" }, ...f.loot.map(x => el("span", { text: x.name })))));
+    said.push(`到手 ${f.loot.length} 件`);
+  }
+  if (f.zones.length > 1 && p.kind === "diary") {
+    more.append(el("div", { class: "route" }, el("b", { text: "足跡" }), "　" + f.zones.join(" → ")));
+    said.push(`走過 ${f.zones.length} 個地方`);
+  }
+  if (f.party.length && p.kind === "diary") {
+    more.append(el("div", { class: "route" }, el("b", { text: "同行" }), "　" + f.party.map(m => m.name).join("、")));
+    said.push(`同行 ${f.party.length} 人`);
+  }
+  if (said.length) body.append(el("details", { class: "more" }, el("summary", { text: said.join(" · ") }), more));
   art.append(body, noteForm(p, art));
   return art;
+}
+
+// a day of play: its date, then its posts; how long it was played, from its diaries (each covers a whole stretch)
+let today = null;
+const WEEK = "日一二三四五六";
+function dayHead(p) {
+  const d = when(p.started_at), key = d.toDateString();
+  if (today && today.key === key) return null;
+  const ago = Math.round((new Date(new Date().toDateString()) - new Date(key)) / 864e5);
+  const sum = el("small");
+  today = { key, sum, n: 0, minutes: 0 };
+  return el("div", { class: "day" }, el("b", { text: `${d.getMonth() + 1} 月 ${d.getDate()} 日` }),
+    el("span", { text: `週${WEEK[d.getDay()]}${ago === 0 ? "・今天" : ago === 1 ? "・昨天" : ""}` }), sum);
+}
+function counted(p) {
+  today.n += 1;
+  if (p.kind === "diary") today.minutes += p.facts.minutes || 0;
+  today.sum.textContent = [today.minutes && `玩了${lasted(today.minutes)}`, `${today.n} 則`].filter(Boolean).join(" · ");
 }
 
 // a box that grows with what is in it
@@ -330,7 +434,7 @@ function noteForm(p, art) {
 }
 
 async function load(reset) {
-  if (reset) { list.replaceChildren(); next = null; }
+  if (reset) { list.replaceChildren(); next = null; today = null; }
   const q = new URLSearchParams({ limit: "10" });
   if (next) q.set("before", next);
   if (only) q.set("character_id", only);
@@ -342,7 +446,7 @@ async function load(reset) {
     return;
   }
   const got = await r.json();
-  for (const p of got.posts) list.append(card(p));
+  for (const p of got.posts) { const h = dayHead(p); if (h) list.append(h); list.append(card(p)); counted(p); }
   if (!list.childNodes.length) list.append(el("div", { class: "empty", text: "還沒有發出去的貼文。" }));
   next = got.next;
   $("more").hidden = !next;
