@@ -354,6 +354,26 @@ def test_a_death_says_what_it_came_from_and_the_writer_is_not_left_to_guess():
     assert "在梣谷（不知道被什麼打死）" in F.brief({"kind": "diary", "title": "梣谷", "facts": {**f, "level_to": 33, "level_from": 32}}, {"name": "亞克"})
 
 
+def test_a_quest_reward_is_told_as_one_and_quests_and_flights_are_told_plainly():
+    from app import feed as F
+    t = datetime(2026, 12, 5, 8, 0, tzinfo=timezone.utc)
+    s = lambda n: t + timedelta(seconds=n)
+    ash = {"zone_name": "梣谷"}
+    part = [(s(0), "QUEST_COMPLETED", {**ash, "quest_name": "萊恩的淨化"}), (s(60), "QUEST_COMPLETED", {**ash, "quest_name": "萊恩的淨化"}),
+            (s(61), "ITEM_LOOTED", {"item_name": "冰川石", "sell_price": 5871}), (s(61), "QUEST_COMPLETED", {**ash, "quest_name": "萊恩的淨化"}),
+            (s(200), "ITEM_LOOTED", {"item_name": "鋒利的獠牙", "sell_price": 50, "quality": 2}),
+            (s(300), "FLIGHT_STARTED", ash), (s(320), "LOCATION_SAMPLE", {"zone_name": "濕地"}), (s(600), "FLIGHT_ENDED", {"zone_name": "鐵爐堡"}),
+            (s(640), "QUEST_COMPLETED", {"zone_name": "鐵爐堡", "quest_name": "史前稜石"}),
+            (s(639), "ITEM_LOOTED", {"item_name": "探險者協會防塵套", "sell_price": 2205})]
+    f = F.facts(sorted(part, key=lambda r: r[0]), {"name": "亞克"})
+    assert {x["name"]: x.get("for") for x in f["loot"]} == {"冰川石": "萊恩的淨化", "探險者協會防塵套": "史前稜石", "鋒利的獠牙": None}
+    assert f["flights"] == [{"from": "梣谷", "to": "鐵爐堡"}] and len(f["quests"]) == 4
+    json.dumps(f)                                     # stored as it is
+    told = F.brief({"kind": "diary", "title": "梣谷", "facts": {**f, "level_to": 33, "level_from": 33}}, {"name": "亞克"})
+    assert "萊恩的淨化（一連串交了 3 次）、史前稜石" in told and "搭飛行點：梣谷 → 鐵爐堡" in told
+    assert "冰川石（「萊恩的淨化」的獎勵）" in told and "不是打怪撿的" in told and "打怪或撿到的東西：鋒利的獠牙" in told
+
+
 def test_a_character_knows_the_players_other_characters_without_taking_their_story():
     from app import feed as F
     t = datetime(2026, 12, 5, 6, 0, tzinfo=timezone.utc)

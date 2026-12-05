@@ -349,6 +349,9 @@ def facts(part: List[Tuple[datetime, str, Dict[str, Any]]], who: Dict[str, Any])
     party: Dict[str, Dict[str, Any]] = {}
     skies: List[Tuple[Optional[str], str]] = []
     level, flying = None, False
+    done: List[Tuple[datetime, str]] = []          # quests handed in, when: what is got in the same moment is their reward
+    took_off: Optional[str] = None
+    flights: List[Dict[str, str]] = []
     story: List[str] = []                # the turns of the stretch in the order they came
     here: Optional[str] = None           # where the character is, and the dungeon it is inside
     inside: Optional[str] = None
@@ -363,6 +366,10 @@ def facts(part: List[Tuple[datetime, str, Dict[str, Any]]], who: Dict[str, Any])
             inside = None
         if kind in ("FLIGHT_STARTED", "FLIGHT_ENDED"):
             flying = kind == "FLIGHT_STARTED"
+            if flying:
+                took_off = zone or here
+            elif took_off and zone and zone != took_off:
+                flights.append({"from": took_off, "to": zone})
         # where the stretch was spent: something done there counts for more than standing there, flown over for nothing
         if zone and (kind in ("MOB_KILLED", "QUEST_COMPLETED", "PLAYER_DIED") or (kind == "LOCATION_SAMPLE" and not flying)):
             zones[zone] += 1 if kind == "LOCATION_SAMPLE" else 3
@@ -379,6 +386,7 @@ def facts(part: List[Tuple[datetime, str, Dict[str, Any]]], who: Dict[str, Any])
             story.append(f"升到 {p['level']} 級")
         elif kind == "QUEST_COMPLETED" and p.get("quest_name"):
             f["quests"].append(p["quest_name"])
+            done.append((t, p["quest_name"]))
         elif kind == "PLAYER_DIED":
             f["deaths"].append({"at": _z(t), "zone": zone})
             story.append(f"在{inside or zone or '路上'}陣亡")
@@ -397,7 +405,8 @@ def facts(part: List[Tuple[datetime, str, Dict[str, Any]]], who: Dict[str, Any])
                     old = party.get(m["name"], {})
                     party[m["name"]] = {"name": m["name"], "class": m.get("class") or old.get("class"), "level": m.get("level") or old.get("level")}
         elif kind == "ITEM_LOOTED" and p.get("item_name") and ((p.get("quality") or 0) >= 2 or (p.get("sell_price") or 0) >= 1000):
-            f["loot"].append({"name": p["item_name"], "price": p.get("sell_price") or 0})
+            got = {"name": p["item_name"], "price": p.get("sell_price") or 0, "at": t}
+            f["loot"].append(got)
         elif kind == "TRADE_COMPLETED" and p.get("with"):
             got = [i.get("name") for i in (p.get("got") or {}).get("items") or [] if i.get("name")]
             gave = [i.get("name") for i in (p.get("gave") or {}).get("items") or [] if i.get("name")]
@@ -408,6 +417,12 @@ def facts(part: List[Tuple[datetime, str, Dict[str, Any]]], who: Dict[str, Any])
             skies.append((zone, p["weather"]))
     for d in f["deaths"]:
         d.update(killed_by(part, _at(d["at"])))
+    for x in f["loot"]:                      # a reward of a quest handed in that moment, not something picked up
+        t = x.pop("at")
+        q = next((n for u, n in done if abs((u - t).total_seconds()) <= 3), None)
+        if q:
+            x["for"] = q
+    f["flights"] = flights[:4]
     seen = {x["name"]: x for x in sorted(f["loot"], key=lambda x: x["price"])}          # one of each, the dearest first
     f["loot"] = sorted(seen.values(), key=lambda x: -x["price"])[:6]
     f["dungeons"] = [{"name": r["name"], "bosses": r["bosses"], "times": r["times"],
@@ -560,10 +575,18 @@ def brief(post: Dict[str, Any], who: Dict[str, Any], tone: str = "funny", tz: fl
                      + "。誰打死的只照這裡寫；沒寫的就不要猜是誰，也不要拿下面打倒的怪來當兇手。")
     if f["kills"]:
         lines.append(f"自己打倒的怪（是我殺的，不是殺我的）：{about(f['kills'])}隻，最多的是（多到少）：" + "、".join(n for n, _ in f["top_kills"]))
+    if f.get("flights"):
+        lines.append("搭飛行點：" + "、".join(f"{x['from']} → {x['to']}" for x in f["flights"]))
     if f["quests"]:
-        lines.append(f"完成任務 {about(len(f['quests']))} 個，例如：" + "、".join(f["quests"][:6]))
-    if f["loot"]:
-        lines.append("拿到：" + "、".join(x["name"] for x in f["loot"][:4]))
+        times = Counter(f["quests"])
+        lines.append(f"交了 {about(len(f['quests']))} 次任務：" + "、".join(
+            q + (f"（一連串交了 {times[q]} 次）" if times[q] > 1 else "") for q in list(times)[:8]))
+    rewards = [x for x in f["loot"] if x.get("for")]
+    found = [x for x in f["loot"] if not x.get("for")]
+    if rewards:
+        lines.append("交任務拿到的獎勵（是任務給的，不是打怪撿的）：" + "、".join(f"{x['name']}（「{x['for']}」的獎勵）" for x in rewards[:4]))
+    if found:
+        lines.append("打怪或撿到的東西：" + "、".join(x["name"] for x in found[:4]))
     for x in f["trades"][:2]:
         lines.append(f"和 {x['with']} 交易" + (f"，拿到 {'、'.join(x['got'][:3])}" if x["got"] else "") + (f"，給了 {'、'.join(x['gave'][:3])}" if x["gave"] else ""))
     if f["achievements"]:
