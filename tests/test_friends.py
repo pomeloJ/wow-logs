@@ -310,3 +310,20 @@ def test_buffs_are_given_to_ones_own_and_friends_posts_one_each_and_kept(tmp_pat
     anyone.cookies.clear()
     pub = anyone.get(f"/api/v1/feed/public/{slug}").json()["posts"][0]
     assert sorted(b["buff"] for b in pub["buffs"]) == ["fortitude", "kings"] and all(b["name"] is None for b in pub["buffs"]) and not pub["can_buff"]
+
+
+def test_a_roll_is_thrown_once_each_on_ones_own_or_a_friends_post(tmp_path):
+    lan, browser = site(tmp_path)
+    ming, ming_token = person(lan, browser, "s-ming", "小明", ["m1"])
+    hua, _ = person(lan, browser, "s-hua", "小華", ["h1"])
+    ming.get("/feed")
+    posts_for(tmp_path, "m1", "h1")
+    assert hua.post("/api/v1/feed/posts/p-m1/roll").status_code == 404                 # not friends yet
+    befriend(ming, hua)
+    first = hua.post("/api/v1/feed/posts/p-m1/roll").json()["rolls"]
+    assert len(first) == 1 and 1 <= first[0]["points"] <= 100 and first[0]["name"] == "小華" and first[0]["mine"]
+    assert hua.post("/api/v1/feed/posts/p-m1/roll").json()["rolls"] == first             # no throwing again
+    ming.post("/api/v1/feed/posts/p-m1/roll")
+    got = next(p for p in ming.get("/api/v1/feed").json()["posts"] if p["id"] == "p-m1")["rolls"]
+    assert [(r["name"], r["mine"]) for r in got] == [("小華", False), ("小明", True)] and "s-hua" not in str(got)
+    assert lan.post("/api/v1/feed/posts/p-m1/roll", headers={"Authorization": f"Bearer {ming_token}"}).status_code == 401

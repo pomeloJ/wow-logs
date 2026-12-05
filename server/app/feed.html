@@ -275,6 +275,15 @@ body.guest .me .own { display: none; }
 .buff { border-radius: 6px; outline-offset: 2px; }
 .buff.mine { box-shadow: 0 0 0 2px var(--accent); }
 .bsay { font-size: 13px; color: var(--muted); }
+.rolls { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; order: 5; }
+.roll { font-size: 13px; color: var(--muted); padding: 3px 10px; border-radius: 99px; background: var(--bg); border: 1px solid var(--line); }
+.roll strong { color: var(--ink); font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; }
+.roll.top { border-color: var(--accent); color: var(--ink); } .roll.top strong { color: var(--accent); }
+.roll.mine { box-shadow: inset 0 0 0 1px var(--accent); }
+.crown { font-weight: normal; margin-right: 4px; }
+.roll-btn { margin-left: auto; color: var(--ink); }
+.roll-btn + .bgive { margin-left: 0; }
+.bpick { order: 6; }
 .bgive { margin-left: auto; font: inherit; font-size: 13px; padding: 4px 12px; border-radius: 99px; border: 1px solid var(--line); background: none; color: var(--accent); cursor: pointer; }
 .bpick { flex-basis: 100%; display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 6px; }
 .bpick button { display: flex; align-items: center; gap: 8px; font: inherit; font-size: 13px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line);
@@ -489,6 +498,19 @@ function buffRow(p) {
       title: b.name ? `${b.name} 施放了 ${b.label}` : b.label, "aria-label": b.name ? `${b.name} 施放了 ${b.label}` : b.label }, icon(b.buff))));
     const kids = [];
     if (bs.length) kids.push(list, el("span", { class: "bsay", text: bs.length === 1 ? (bs[0].name ? `${bs[0].name} 施放了 ${bs[0].label}` : bs[0].label) : `${bs.length} 個增益` }));
+    // /roll: once each, just for fun; the highest has a crown
+    const rs = p.rolls || [], top = Math.max(0, ...rs.map(r => r.points)), rolled = rs.some(r => r.mine);
+    if (rs.length) kids.push(el("div", { class: "rolls" }, ...rs.map(r => el("span", { class: "roll" + (r.mine ? " mine" : "") + (r.points === top ? " top" : "") },
+      r.points === top ? el("b", { class: "crown", text: "👑", "aria-label": "最高" }) : null, `${r.name || "有人"} 擲出 `, el("strong", { text: String(r.points) })))));
+    if (p.can_buff && !rolled) {
+      const dice = el("button", { type: "button", class: "bgive roll-btn", text: "🎲 /roll" });
+      dice.addEventListener("click", async () => {
+        dice.disabled = true;
+        const r = await fetch(`/api/v1/feed/posts/${p.id}/roll`, { method: "POST", headers: auth }).catch(() => null);
+        if (r && r.ok) { const d = await r.json(); p.rolls = d.rolls; draw(); } else { dice.disabled = false; dice.textContent = "沒擲成，再試一次"; }
+      });
+      kids.push(dice);
+    }
     if (p.can_buff) {
       const give = el("button", { type: "button", class: "bgive", "aria-expanded": "false", text: mine ? "換增益" : "＋ 給增益" });
       const pick = el("div", { class: "bpick", hidden: "" }, ...Object.keys(BUFF).map(k => {

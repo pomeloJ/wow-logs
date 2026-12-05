@@ -711,6 +711,9 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
         # (never sent out); name and picture: as they were when it was given
         conn.execute("CREATE TABLE IF NOT EXISTS feed_buffs (post_id TEXT NOT NULL, giver TEXT NOT NULL, buff TEXT NOT NULL, name TEXT, "
                      "picture TEXT, created_at TEXT NOT NULL, PRIMARY KEY (post_id, giver))")
+        # /roll: 1 to 100, thrown by the server, once each on a post; just for fun
+        conn.execute("CREATE TABLE IF NOT EXISTS feed_rolls (post_id TEXT NOT NULL, giver TEXT NOT NULL, points INTEGER NOT NULL, name TEXT, "
+                     "picture TEXT, created_at TEXT NOT NULL, PRIMARY KEY (post_id, giver))")
         have = {r[1] for r in conn.execute("PRAGMA table_info(feed_posts)")}
         for col, kind in (("note", "TEXT"), ("hook", "TEXT"), ("threads", "TEXT"), ("redo", "INTEGER NOT NULL DEFAULT 0"), ("complex", "INTEGER"), ("angles", "TEXT")):
             if col not in have:                      # added after the first servers had the table
@@ -949,8 +952,15 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                 if r["buff"] in BUFFS:
                     got[r["post_id"]].append({"buff": r["buff"], "label": BUFFS[r["buff"]], "mine": bool(me) and r["giver"] == me["sub"],
                                               "name": None if public else r["name"], "picture": None if public else r["picture"]})
+        rolls: Dict[str, List[Dict[str, Any]]] = {p["id"]: [] for p in posts}
+        if posts:
+            for r in conn.execute(f"SELECT * FROM feed_rolls WHERE post_id IN ({','.join('?' * len(rolls))}) ORDER BY created_at",
+                                  list(rolls)).fetchall():
+                rolls[r["post_id"]].append({"points": r["points"], "mine": bool(me) and r["giver"] == me["sub"],
+                                            "name": None if public else r["name"], "picture": None if public else r["picture"]})
         for p in posts:
             p["buffs"], p["can_buff"] = got[p["id"]], bool(me) and not public
+            p["rolls"] = rolls[p["id"]]
 
     def readable(mine: Optional[List[str]], friends: Dict[str, Dict[str, Any]]) -> Optional[List[str]]:
         """The characters whose posts may be read: one's own and what friends share (None: every one)."""
@@ -1084,6 +1094,19 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
     def post_of(post_id: str, mine: Optional[List[str]] = Depends(reader), pals: Dict[str, Dict[str, Any]] = Depends(friends), me=Depends(giver)):
         """One post, as /feed gives it. `rewriting`: it is being written again after a note."""
         with db() as conn:
+            out = shown(one(conn, post_id, readable(mine, pals)), pals)
+            with_buffs(conn, [out], me)
+            return out
+
+    @app.post("/api/v1/feed/posts/{post_id}/roll")
+    def roll(post_id: str, mine: Optional[List[str]] = Depends(reader), pals: Dict[str, Dict[str, Any]] = Depends(friends), me=Depends(giver)):
+        """/roll on a post: the server throws 1 to 100, once each (a second throw keeps the first). The post as /feed gives it."""
+        if not me:
+            raise HTTPException(401, "要用 Google 登入才能擲骰")
+        with db() as conn:
+            one(conn, post_id, readable(mine, pals))
+            conn.execute("INSERT OR IGNORE INTO feed_rolls (post_id, giver, points, name, picture, created_at) VALUES (?,?,?,?,?,?)",
+                         (post_id, me["sub"], secrets.randbelow(100) + 1, me["name"], me.get("picture"), _z(datetime.now(timezone.utc))))
             out = shown(one(conn, post_id, readable(mine, pals)), pals)
             with_buffs(conn, [out], me)
             return out
