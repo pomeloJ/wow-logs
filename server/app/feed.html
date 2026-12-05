@@ -227,6 +227,7 @@ article, .day { scroll-margin-top: 96px; }
 .xp i { display: block; height: 100%; background: linear-gradient(90deg, var(--c, var(--accent)), color-mix(in srgb, var(--c, var(--accent)) 60%, #fff)); border-radius: 99px; }
 .me dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; font-size: 12px; }
 .me dt { color: var(--muted); }
+body.guest .me .own { display: none; }
 .me dd { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side .all { font: inherit; font-size: 13px; padding: 6px 12px; border-radius: 8px; border: 1px dashed var(--line); background: none; color: var(--muted); cursor: pointer; text-align: left; }
 .side .all[aria-pressed="true"] { border-style: solid; border-color: var(--accent); color: var(--accent); }
@@ -554,8 +555,9 @@ async function sides() {
         el("div", null, el("strong", { text: c.name || "?" }), el("small", { text: `Lv ${c.level || "?"} ${cls}` }))),
       pct == null ? null : el("div", null, el("div", { class: "xp", title: `${c.xp} / ${c.xp_max}` }, el("i", { style: `width:${pct}%` })),
         el("small", { text: `離 ${(c.level || 0) + 1} 級還有 ${100 - pct}%` })),
-      el("dl", null, ...(c.zone ? [el("dt", { text: "在" }), el("dd", { text: [c.zone, c.sub_zone].filter(Boolean).join("・") })] : []),
-        ...(c.seen_at ? [el("dt", { text: "上線" }), el("dd", { text: ago(c.seen_at) })] : []),
+      // where it is and when it was last on: the owner's to see, not shown in 別人看到的
+      el("dl", null, ...(c.zone ? [el("dt", { class: "own", text: "在" }), el("dd", { class: "own", text: [c.zone, c.sub_zone].filter(Boolean).join("・") })] : []),
+        ...(c.seen_at ? [el("dt", { class: "own", text: "上線" }), el("dd", { class: "own", text: ago(c.seen_at) })] : []),
         ...(c.played ? [el("dt", { text: "總共玩了" }), el("dd", { text: hours(c.played) })] : []),
         el("dt", { text: "貼文" }), el("dd", { text: `${c.posts} 則` })));
     if (color) me.style.setProperty("--c", color);
