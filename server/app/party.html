@@ -275,9 +275,10 @@ details.boss[open] .name::after { content: "▾"; }
 .pchip.some::before { background: linear-gradient(var(--accent), var(--accent)) center / 6px 2px no-repeat; border-color: var(--accent); }
 .pchip .dflt { margin-left: 5px; font-size: 10px; color: var(--accent); }
 .pchip .mic { margin-left: 5px; font-size: 11px; }
-.toldv { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 2px 0 10px; font-size: 12px; color: var(--muted); }
-.toldv a { display: inline-flex; gap: 6px; align-items: baseline; padding: 3px 10px; border: 1px solid var(--line); border-radius: 99px; color: var(--ink); text-decoration: none; font-size: 12px; }
-.toldv a small { color: var(--muted); font-size: 11px; } .toldv a.on { border-color: var(--accent); background: var(--accent-soft); }
+.toldv { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; margin: -4px 0 10px; font-size: 12px; color: var(--muted); }
+.toldv a { display: inline-flex; gap: 6px; align-items: baseline; max-width: 100%; padding: 2px 10px; border: 1px solid var(--line); border-radius: 99px; color: var(--ink); text-decoration: none; font-size: 12px; white-space: nowrap; }
+.toldv a small { color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; } .toldv a.on { border-color: var(--accent); background: var(--accent-soft); }
+.toldv a:hover { border-color: var(--accent); }
 .parts .phead .pnote { color: var(--accent); }
 .pchip.group { font-weight: 700; } .pchip.group small { font-weight: 400; }
 .pfoot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
@@ -551,8 +552,12 @@ function toldLinks(d) {
   toldNow.then(j => {
     const list = toldStretches(d, j);
     if (!list.length || !canReplay(d)) return;
-    box.append(el("span", { text: "有旁白的回放：" }), ...list.map(t => el("a", { class: t.current ? "on" : "", href: `${location.pathname}?part=${encodeURIComponent(t.key)}#replay`,
-      title: "看這一段的回放（有旁白）" }, t.name, el("small", { text: t.styles.join("、") }))));
+    // short: the style and the time it covers; what it covers in full is in the tooltip
+    const when = t => { if (t.key === "all") return "整場"; const w = t.key.split(",").map(x => x.split("-").map(Number)), n = t.name.split("＋").length;
+      return `${hm(w[0][0] * 1000)}–${hm(w[w.length - 1][1] * 1000)}` + (n > 1 ? ` · ${n} 段` : ` · ${t.name}`); };
+    box.append(el("span", { text: "🎙 有旁白：" }), ...list.map(t => el("a", { class: t.current ? "on" : "", href: `${location.pathname}?part=${encodeURIComponent(t.key)}#replay`,
+      title: `看這一段的回放（${t.styles.join("、")}）
+${t.name}` }, el("b", { text: t.styles.join("、") }), el("small", { text: when(t) }))));
     box.hidden = false;
   });
   return box;
