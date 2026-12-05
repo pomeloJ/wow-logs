@@ -154,7 +154,8 @@ limited token ever shows chat messages. `GET /api/v1/token` says what a token is
   without one small cliffs are on no map, the route is not verified and open legs are straight guesses.
   The JSON stays small for a model: about 30 `waypoints` (`max_points`, `detail=full` for all of them; ends,
   zone borders and ground changes always kept), `segments` cut at zone borders (each on its own map), `steps`
-  in words, and `image`, the URL of the picture of the same route; ask for the picture rather than drawing
+  in words, and `image`, the URL of the picture of the same route; ask for the picture rather than
+  drawing one from the points
 * marking places on a map without planning a way: `/world/map/marked?map_id=1437&marker=56.3,40.5,arrow,入口`
   draws dots, circles, arrows, facing arrows, NPC names and text on the map's own picture at the exact percent
   positions (`npc_id` marks where an NPC stands); the pixel of each mark comes back in `X-Marker-Pixels`
