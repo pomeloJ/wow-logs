@@ -1154,3 +1154,21 @@ def test_quests_keep_their_text_and_their_goals_moving_on():
     g.fire("QUEST_LOG_UPDATE")
     p = [dict(x) for x in of(g, "QUEST_PROGRESS")]
     assert len(p) == 1 and p[0]["have"] == 4 and p[0]["need"] == 15 and p[0]["quest_name"] == "人民軍"
+
+
+def test_inside_an_inn_the_zone_is_the_map_not_the_inn():
+    g = Game()
+    g.login()
+    g.lua.execute("""
+        C_Map.GetMapInfo = function(id)
+            if id == 1429 then return { name = "艾爾文森林", mapType = 3 } end
+            return { name = "黑澗深淵", mapType = 4 }
+        end
+    """)
+    g.mock.map, g.mock.zone = 1429, "獅王之傲旅店"          # the game's zone text inside the inn
+    g.fire("ZONE_CHANGED_NEW_AREA")
+    [z] = [e for e in g.events() if e["event_type"] == "ZONE_CHANGED"]
+    assert z["payload"]["zone_name"] == "艾爾文森林"
+    g.mock.map, g.mock.zone, g.mock.instance = 221, "黑澗深淵", True    # an instance keeps the game's word
+    g.fire("ZONE_CHANGED_NEW_AREA")
+    assert [e for e in g.events() if e["event_type"] == "ZONE_CHANGED"][-1]["payload"]["zone_name"] == "黑澗深淵"

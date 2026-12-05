@@ -4,7 +4,7 @@ local ADDON_NAME, ns = ...
 ADDON_NAME = ADDON_NAME or "AdventureCollector"
 ns = ns or {}
 
-local VERSION = "0.4.5"
+local VERSION = "0.4.6"
 local DEFAULTS = {
     enabled = true,
     locationEnabled = true,
@@ -224,7 +224,18 @@ local function getPosition()
     return mapID, math.floor(x * 10000 + 0.5) / 100, math.floor(y * 10000 + 0.5) / 100
 end
 
+-- Inside some buildings (inns: 獅王之傲旅店, 血鴉旅店) the game's zone text is the building's own
+-- name. Out in the world the map the player is on names the zone (a map of the zone kind, 3);
+-- in an instance, or on any other kind of map, the zone text is still the word.
 local function zoneName()
+    if type(C_Map) == "table" and not plain(safe(IsInInstance)) then
+        local mapID = plain(safe(C_Map.GetBestMapForUnit, "player"))
+        local info = type(mapID) == "number" and safe(C_Map.GetMapInfo, mapID) or nil
+        if type(info) == "table" and not isSecret(info) and plain(info.mapType) == 3 then
+            local name = plain(info.name)
+            if type(name) == "string" and name ~= "" then return name end
+        end
+    end
     return plain(safe(GetRealZoneText)) or plain(safe(GetZoneText))
 end
 
