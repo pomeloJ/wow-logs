@@ -16,8 +16,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(os.path.dirname(HERE)))
 from adventurefilm import core  # noqa: E402
 
-BEFORE = "ecc5287"                                             # figures.js as it was before it wore parts
-BEFORE_SCENE = "5be7491"                                       # scenery.js as it was before its tombs, obelisks, bones and signs were made in Blender
+BEFORE = os.environ.get("BENCH_BEFORE", "ecc5287")              # figures.js as it was before it wore parts (or another commit's, which wears them)
+BEFORE_SCENE = "a57d26a"                                       # scenery.js as it was before its tombs, obelisks, bones and signs were made in Blender
 APP = os.path.join(HERE, "..", "..", "..", "server", "app")
 PAGE = """<!doctype html><meta charset="utf-8"><style>html,body{margin:0;background:#11151c}canvas{display:block}</style><canvas id="c"></canvas>
 <script type="module">
@@ -40,6 +40,7 @@ const stand = (rig, k, n, pose, gap = 1.9) => { rig.pose({ t: 1, ...pose }); rig
 if (view === "beasts") [["wolf", 0x6b5034], ["cat", 0x3a3046], ["bear", 0x5a3a24], ["stag", 0x8a6a44], ["seal", 0x6a7a8a], ["spider", 0x4a3a5a]].forEach(([shape, color], k) => stand(F.beast({ color, shape }), k, 6, k % 2 ? { walk: 1, phase: 1 } : {}));
 if (view === "foes") ["豺狼人", "魚人", "骷髏戰士", "迪菲亞盜賊", "暗影法師", "暴風城衛兵"].forEach((name, k) => stand(F.humanoid({ armor: 0x6a2a24, trim: 0x3a1a14, skin: 0xc79a74, hair: 0x1a1410, ...F.foeLook(name, k) }), k, 7, k % 2 ? { act: "swing", f: 0.3 } : {}, 1.5));
 if (view === "foes") stand(F.formRig("moonkin"), 6, 7, {}, 1.5);
+if (view === "forms") ["cat", "bear", "cheetah", "seal", "moonkin", "ghostwolf"].forEach((form, k) => stand(F.formRig(form), k, 6, k % 2 ? { walk: 1, phase: 1 } : {}, 2.3));   // a druid's shapes, a shaman's wolf
 if (view === "scene") {                                        // trees and buildings on flat ground, as scenery.js grows them beside a road along x
   const T = { seed: 7, size: 60, avgColor: new THREE.Color(0x4a5a40), height: () => 0, pathDist: (x, z) => Math.abs(z), info: (x, z) => ({ b: { water: 0, forest: z < 0 ? 0.9 : 0.25, mount: 0, snow: 0, dry: 0 } }) };
   if (!q.get("town")) { const trees = SC.scatter({ ...T, size: 34 }, { cx: 0, cz: -14, biome: { trees: { pine: 3, broad: 3, giant: 1, bush: 2, dead: 1, palm: 1, cactus: 1 }, lush: 0.4 } });
@@ -52,7 +53,7 @@ if (view === "zoo") {                                          // a polymorphed 
   const b = F.bird(0x6a4a30); b.flap(0.3); b.root.scale.setScalar(0.8); put(b.root, -1.4, -2.5, 0.9); b.root.position.y = 1.3;
   if (F.pet) ["小鬼", "虛無行者", "魅魔", "地獄獵犬", "豹", "熊"].forEach((f, k) => { const r = F.pet(f, "HUNTER"); r.pose({ t: 1, ...(k % 2 ? { walk: 1, phase: 1 } : {}) }); put(r.root, 0.3 + k * 0.85, 1.2); });
 }
-if (view !== "beasts" && view !== "foes" && view !== "zoo" && view !== "scene") pick.forEach((cls, k) => {
+if (!["beasts", "foes", "zoo", "scene", "forms"].includes(view)) pick.forEach((cls, k) => {
   const col = new THREE.Color(CLS[cls]);
   const rig = F.humanoid({ ...F.heroLook(cls), armor: col.clone(), trim: col.clone().multiplyScalar(0.5), skin: SKIN[k % 4], hair: HAIR[k % 4], cape: view === "row" && k % 3 === 0 ? 0x802020 : null });
   rig.pose({ t: 1, ...(view === "row" ? POSE[k] : {}) });
@@ -62,6 +63,7 @@ if (view !== "beasts" && view !== "foes" && view !== "zoo" && view !== "scene") 
 });
 const camera = new THREE.PerspectiveCamera(view === "row" ? 30 : 26, W / H, 0.1, 200);
 if (view === "row") { camera.position.set(0, 3.4, 15); camera.lookAt(0, 1.0, 0); }
+else if (view === "forms") { camera.position.set(0, 3.0, 17); camera.lookAt(0, 0.9, 0); }
 else if (view === "beasts") { camera.position.set(0, 2.6, 14); camera.lookAt(0, 0.6, 0); }
 else if (view === "scene") { camera.fov = 50; camera.updateProjectionMatrix(); camera.position.set(0, 9, 26); camera.lookAt(0, 1.5, -4); }
 else if (view === "zoo") { camera.position.set(0.4, 3.0, 13); camera.lookAt(0, 0.7, 0); }
@@ -77,9 +79,10 @@ renderer.render(scene, camera); document.title = "done";
 
 # what is photographed: a view of bench's own, or one of them seen from closer (x, y, z, looking at x, y, z, field of view)
 ONLY = os.environ.get("BENCH_ONLY")                             # e.g. BENCH_ONLY=scene: only the views whose name starts so
-VIEWS = [("row", None), ("near", None), ("far", None), ("beasts", None), ("foes", None), ("scene", None), ("scene-near", "-4,3.2,6,-4,2.4,-6,50"), ("scene-town", "town=1&cam=0,14,32,0,1,0,55"), ("scene-house", "town=1&cam=-3,4.5,-1,-6,2,6,60"), ("scene-props", "town=camp,stones,lamp,totem,lantern,camp&cam=0,11,26,0,1,0,50"), ("scene-camp", "town=camp,camp,camp&look=0&dist=3.5,3.6,6.5,0.6"), ("scene-totem", "town=totem,totem,totem&look=0&dist=1.5,2.4,5,1.9"), ("scene-lamp", "town=lamp,lamp,lamp&look=0&dist=1.5,2,3.4,2.2"), ("scene-tomb", "town=tomb,tomb,tomb&look=0&dist=2.5,3,6,0.6"), ("scene-obelisk", "town=obelisk,obelisk,obelisk&look=0&dist=3,3.5,9,3.2"), ("scene-bones", "town=bones,bones,bones&look=0&dist=5,4.5,7,0.6"), ("scene-sign", "town=sign,sign,sign&look=0&dist=1,1.8,3.6,1.6"), ("scene-rest", "town=tomb,obelisk,bones,sign,tomb,bones&cam=0,11,26,0,1,0,50"), ("scene-lantern", "town=lantern,lantern,lantern&look=0&dist=2.2,2,3.6,1.7"), ("zoo", None), ("zoo-bird", "-1.4,6,1.5,-1.4,1.3,-2.5,40"),
+VIEWS = [("row", None), ("near", None), ("far", None), ("beasts", None), ("foes", None), ("scene", None), ("scene-near", "-4,3.2,6,-4,2.4,-6,50"), ("scene-town", "town=1&cam=0,14,32,0,1,0,55"), ("scene-house", "town=1&cam=-3,4.5,-1,-6,2,6,60"), ("scene-props", "town=camp,stones,lamp,totem,lantern,camp&cam=0,11,26,0,1,0,50"), ("scene-camp", "town=camp,camp,camp&look=0&dist=3.5,3.6,6.5,0.6"), ("scene-totem", "town=totem,totem,totem&look=0&dist=1.5,2.4,5,1.9"), ("scene-lamp", "town=lamp,lamp,lamp&look=0&dist=1.5,2,3.4,2.2"), ("scene-tomb", "town=tomb,tomb,tomb&look=0&dist=2.5,3,6,0.6"), ("scene-obelisk", "town=obelisk,obelisk,obelisk&look=0&dist=3,3.5,9,3.2"), ("scene-bones", "town=bones,bones,bones&look=0&dist=5,4.5,7,0.6"), ("scene-sign", "town=sign,sign,sign&look=0&dist=1,1.8,3.6,1.6"), ("scene-rest", "town=tomb,obelisk,bones,sign,tomb,bones&cam=0,11,26,0,1,0,50"), ("scene-lantern", "town=lantern,lantern,lantern&look=0&dist=2.2,2,3.6,1.7"), ("zoo", None), ("forms", None), ("zoo-bird", "-1.4,6,1.5,-1.4,1.3,-2.5,40"),
          ("beasts-wolf", "-3.2,1.5,4.2,-4.6,0.55,0,32"), ("beasts-bear", "0.6,1.8,4.8,-0.95,0.7,0,32"), ("beasts-seal", "4.2,1.2,3.8,2.85,0.35,0,32"),
          ("foes-murloc", "-2.0,1.9,2.6,-3,1.7,0,30"), ("foes-owl", "5.5,2.2,3.0,4.5,1.8,0,30"),
+         ("forms-cat", "-5.75,1.6,4.6,-5.75,0.7,0,30"), ("forms-stag", "-1.15,1.8,5,-1.15,0.9,0,30"), ("forms-seal", "1.15,1.4,4.4,1.15,0.5,0,30"), ("forms-moonkin", "3.45,2.6,6,3.45,1.5,0,30"),
          ("near-faces", "who=MAGE,DRUID,HUNTER,PRIEST&cam=0.2,1.95,3.2,0,1.82,0,30")]
 
 
@@ -91,7 +94,7 @@ def main(out, parts):
         for name in ("figures.js", "scenery.js"):
             shutil.copy(os.path.join(APP, name), os.path.join(web, kind))
         text = (subprocess.run(["git", "show", BEFORE + ":server/app/figures.js"], capture_output=True, cwd=APP, check=True).stdout.decode("utf-8")
-                .replace('import { lerp, glowTex }', 'const PARTS = {};' + chr(10) + 'import { lerp, glowTex }') if kind == "old"
+                .replace('import { lerp, glowTex }', ('const PARTS = {};' + chr(10) if BEFORE == "ecc5287" else '') + 'import { lerp, glowTex }') if kind == "old"
                 else open(os.path.join(APP, "figures.js"), encoding="utf-8").read()).replace('"./three.module.min.js"', '"../three.module.min.js"')
         open(os.path.join(web, kind, "figures.js"), "w", encoding="utf-8").write(text)
         text = (subprocess.run(["git", "show", BEFORE_SCENE + ":server/app/scenery.js"], capture_output=True, cwd=APP, check=True).stdout.decode("utf-8") if kind == "old"

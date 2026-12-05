@@ -37,7 +37,7 @@ export function heroLook(cls) {
   })[cls] || { gear: "mail", head: "none", weapon: "sword" };
 }
 // shape-shifts and states from the combat log's auras
-export const FORMS = { "獵豹形態": "cat", "熊形態": "bear", "巨熊形態": "bear", "水棲形態": "seal", "旅行形態": "stag", "梟獸形態": "moonkin", "枭獸形態": "moonkin", "幽魂之狼": "ghostwolf" };
+export const FORMS = { "獵豹形態": "cat", "熊形態": "bear", "巨熊形態": "bear", "水棲形態": "seal", "旅行形態": "cheetah", "梟獸形態": "moonkin", "枭獸形態": "moonkin", "幽魂之狼": "ghostwolf" };
 export const VEILS = { "潛行": "stealth", "隱形術": "stealth", "次級隱形術": "stealth", "影遁": "stealth", "暗影形態": "shadow" };
 
 const G = {};
@@ -87,6 +87,7 @@ export function humanoid(o) {
   const mats = [armor, trim, skin, dark, eyeM, leather, gold, steel, wood];
   const mk = (geo, m, x, y, z, parent = body) => { const n = new THREE.Mesh(geo, m); n.position.set(x, y, z); n.castShadow = true; parent.add(n); return n; };
   const pair = f => [-1, 1].map(f);
+  if (o.moonkin) return moonkin(o, { g, root, body, armor, trim, skin, dark, eyeM, gold, mats, mk, pair });
   // legs: hip → knee
   const hips = pair(s => { const hip = new THREE.Group(); hip.position.set(0.11 * s, 0.95, 0); body.add(hip);
     mk(g.thigh, o.robe ? dark : trim, 0, 0, 0, hip);
@@ -129,6 +130,45 @@ export function humanoid(o) {
   const S = o.scale || 1; root.scale.setScalar(S);
   if (o.bulk) body.scale.set(o.bulk, 1, o.bulk);
   const rig = { root, body, torso, chest, head, neck, legs: hips, arms, robe, mats, glow, base: mats.map(m => m.color.clone()), kind: "humanoid", height: 2.0 * S };
+  rig.pose = st => humanoidPose(rig, st);
+  return rig;
+}
+// A moonkin: a humanoid's joints (so it moves and casts as one), in a barrel of feathers in tiers, a mantle of them
+// over the shoulders, shaggy thighs on taloned feet, a fringe of long feathers behind each forearm and a fist of
+// claws; the head broad, a pale disc about each eye, horns sweeping out and back and a tuft over each eye.
+function moonkin(o, { g, root, body, armor, trim, skin, dark, eyeM, gold, mats, mk, pair }) {
+  const horn = mat(0xd8cbb0, "leather"), claw = mat(0x2a2420, "leather"); mats.push(horn, claw);
+  const hips = pair(s => { const hip = new THREE.Group(); hip.position.set(0.13 * s, 0.85, 0); body.add(hip);   // short legs
+    mk(g.moonkinThigh, armor, 0, 0, 0, hip);
+    const knee = new THREE.Group(); knee.position.y = -0.36; hip.add(knee);
+    mk(g.shin, trim, 0, 0, 0, knee).scale.set(0.95, 1, 0.95); mk(g.moonkinTalon, claw, 0, 0, 0, knee);
+    return { hip, knee }; });
+  mk(g.pelvis, trim, 0, 0.88, 0);
+  const torso = new THREE.Group(); torso.position.y = 0.97; body.add(torso);
+  const chest = mk(g.moonkinChest, armor, 0, 0.38, 0, torso);
+  mk(g.moonkinBelly, skin, 0, 0.25, 0.3, torso);
+  mk(g.moonkinMantle, trim, 0, 0.6, 0, torso);
+  const neck = new THREE.Group(); neck.position.set(0, 0.5, 0.05); torso.add(neck);
+  const head = new THREE.Group(); head.position.y = 0.2; neck.add(head);
+  mk(g.moonkinHead, armor, 0, 0, 0, head);
+  mk(g.moonkinFace, skin, 0, 0, 0, head);
+  const pu = new THREE.MeshBasicMaterial({ color: 0x0a0806, transparent: true }); mats.push(pu);
+  for (const s of [-1, 1]) {
+    mk(g.eye, eyeM, 0.085 * s, 0.03, 0.215, head).scale.setScalar(2.1); mk(g.eye, pu, 0.085 * s, 0.03, 0.265, head).scale.set(1, 1, 0.5);
+    const h = mk(g.moonkinHorn, horn, 0.15 * s, 0.12, -0.03, head); h.scale.x = s;
+    const t = mk(g.moonkinTuft, dark, 0.06 * s, 0.1, 0.17, head); t.scale.x = s;
+  }
+  const b = mk(g.beak, gold, 0, -0.05, 0.23, head); b.rotation.x = Math.PI / 2 + 0.3;
+  const arms = pair(s => {
+    const sh = new THREE.Group(); sh.position.set(0.33 * s, 0.48, 0); torso.add(sh);
+    mk(g.upper, armor, 0, 0, 0, sh).scale.set(1.25, 1, 1.25);
+    const el = new THREE.Group(); el.position.y = -0.31; sh.add(el);
+    mk(g.fore, armor, 0, 0, 0, el).scale.set(1.15, 1, 1.15); mk(g.moonkinWing, trim, 0, 0, 0, el); mk(g.moonkinHand, claw, 0, 0, 0, el);
+    const hand = new THREE.Group(); hand.position.y = -0.33; el.add(hand);
+    return { sh, el, hand }; });
+  const S = o.scale || 1; root.scale.setScalar(S);
+  if (o.bulk) body.scale.set(o.bulk, 1, o.bulk);
+  const rig = { root, body, torso, chest, head, neck, legs: hips, arms, robe: null, mats, glow: null, base: mats.map(m => m.color.clone()), kind: "humanoid", height: 2.0 * S };
   rig.pose = st => humanoidPose(rig, st);
   return rig;
 }
@@ -230,10 +270,11 @@ function humanoidPose(rig, { walk = 0, phase = 0, act = null, f = 0, down = fals
 // Four legs (or eight). o: { color, shape: wolf|cat|bear|stag|seal|spider, scale, ghost }
 const SHAPES = {
   wolf: { body: [0.48, 0.42, 1.0], leg: 0.36, legR: 0.075, head: [0.32, 0.29, 0.38], snout: [0.17, 0.14, 0.24], ears: "point", tail: 0.55, neckY: 0.86 },
-  cat: { body: [0.4, 0.36, 1.08], leg: 0.34, legR: 0.068, head: [0.3, 0.26, 0.3], snout: [0.14, 0.1, 0.1], ears: "point", tail: 0.8, neckY: 0.78 },
+  cat: { body: [0.4, 0.38, 1.25], leg: 0.3, legR: 0.075, head: [0.28, 0.25, 0.28], snout: [0.14, 0.1, 0.09], ears: "cat", tail: 1, neckY: 0.74, kit: "cat" },
+  cheetah: { body: [0.36, 0.36, 1.1], leg: 0.52, legR: 0.062, head: [0.26, 0.23, 0.26], snout: [0.13, 0.1, 0.09], ears: "cat", tail: 0.95, neckY: 0.98, kit: "cat", spots: true },
   bear: { body: [0.82, 0.72, 1.25], leg: 0.36, legR: 0.13, head: [0.46, 0.4, 0.42], snout: [0.22, 0.17, 0.18], ears: "round", tail: 0.1, neckY: 1.0, hump: true },
   stag: { body: [0.44, 0.44, 1.0], leg: 0.62, legR: 0.055, head: [0.22, 0.24, 0.36], snout: [0.12, 0.12, 0.14], ears: "point", tail: 0.15, neckY: 1.28, antlers: true },
-  seal: { body: [0.55, 0.36, 1.3], leg: 0.1, legR: 0.09, head: [0.34, 0.3, 0.34], snout: [0.16, 0.12, 0.12], ears: null, tail: 0.3, neckY: 0.5, stub: true },
+  seal: { body: [0.6, 0.44, 1.5], leg: 0.1, legR: 0.09, head: [0.34, 0.3, 0.34], snout: [0.17, 0.13, 0.13], ears: null, tail: 0, neckY: 0.44, kit: "seal" },
 };
 export function beast(o) {
   if (o.shape === "spider") return spider(o);
@@ -244,25 +285,34 @@ export function beast(o) {
   const horn = new THREE.MeshStandardMaterial({ color: 0xd8cbb0, roughness: 0.6, transparent: true });
   if (o.ghost) for (const m of [fur, dark]) { m.emissive = new THREE.Color(0x4aa8ff); m.emissiveIntensity = 0.7; }
   const mk = (geo, m, x, y, z, parent = body) => { const n = new THREE.Mesh(geo, m); n.position.set(x, y, z); n.castShadow = true; parent.add(n); return n; };
-  const lh = P.leg + 0.16, [bw, bh, bl] = P.body, g = geos();      // a beast's parts are one unit big (parts.js), and sized here
-  mk(g.beastTrunk, fur, 0, lh + bh * 0.35, 0).scale.set(bw, bh, bl);
+  const lh = P.leg + 0.16, [bw, bh, bl] = P.body, g = geos(), extra = [];      // a beast's parts are one unit big (parts.js), and sized here
+  const cat = P.kit === "cat", seal = P.kit === "seal", trunkY = seal ? bh * 0.5 : lh + bh * 0.35;   // a cat's and a seal's own parts
+  mk(cat ? g.catTrunk : seal ? g.sealBody : g.beastTrunk, fur, 0, trunkY, 0).scale.set(bw, bh, bl);
+  if (P.spots) { const sm = new THREE.MeshStandardMaterial({ color: 0x2a1e12, roughness: 0.9, flatShading: true, transparent: true }); mk(g.cheetahSpots, sm, 0, trunkY, 0).scale.set(bw, bh, bl); extra.push(sm); }
   if (P.hump) mk(g.beastHump, fur, 0, lh + bh * 0.75, bl * 0.18).scale.setScalar(bh * 0.45);
-  const neck = new THREE.Group(); neck.position.set(0, P.neckY, bl / 2 + 0.02); body.add(neck);
+  const neck = new THREE.Group(); neck.position.set(0, P.neckY, seal ? bl * 0.42 : bl / 2 + 0.02); body.add(neck);
   if (P.neckY - (lh + bh * 0.35) > 0.25) { const len = P.neckY - (lh + bh * 0.35); const nk = mk(new THREE.CylinderGeometry(0.08, 0.12, len + 0.1, 8), fur, 0, -len / 2, -0.05, neck); nk.rotation.x = 0.35; }
   const [hw, hh, hl] = P.head, [sw, sh, sl] = P.snout;
-  mk(g.beastHead, fur, 0, 0.04, hl * 0.4, neck).scale.set(hw, hh, hl);
-  mk(g.beastSnout, dark, 0, -0.02, hl * 0.4 + hl / 2 + sl / 2 - 0.02, neck).scale.set(sw, sh, sl);
+  mk(cat ? g.catHead : seal ? g.sealHead : g.beastHead, fur, 0, 0.04, hl * 0.4, neck).scale.set(hw, hh, hl);
+  mk(cat ? g.catMuzzle : seal ? g.sealMuzzle : g.beastSnout, cat || seal ? fur : dark, 0, cat ? -0.03 : -0.02, hl * 0.4 + hl / 2 + sl / 2 - (cat || seal ? 0.05 : 0.02), neck).scale.set(sw, sh, sl);
+  if (cat || seal) mk(new THREE.SphereGeometry(0.03, 6, 4), dark, 0, (cat ? -0.03 : -0.02) + sh * 0.3, hl * 0.4 + hl / 2 + sl - 0.05, neck).scale.set(1.3, 0.8, 0.8);   // the nose
+  if (seal) mk(g.sealWhiskers, dark, 0, -0.04, hl * 0.4 + hl / 2 + sl * 0.6 - 0.05, neck);
   for (const s of [-1, 1]) {
     mk(new THREE.SphereGeometry(0.032, 8, 6), eyeM, hw * 0.32 * s, hh * 0.22, hl * 0.4 + hl / 2, neck);
     if (P.ears === "point") mk(g.beastEar, dark, hw * 0.3 * s, hh / 2 + 0.07, hl * 0.25, neck);
     else if (P.ears === "round") mk(g.beastEarRound, dark, hw * 0.38 * s, hh / 2 + 0.02, hl * 0.2, neck);
+    else if (P.ears === "cat") { const e = mk(g.catEar, dark, hw * 0.3 * s, hh * 0.38, hl * 0.25, neck); e.rotation.set(-0.15, 0.25 * s, -0.3 * s); e.scale.setScalar(hw / 0.32); }
     if (P.antlers) for (let k = 0; k < 3; k++) { const t = mk(g.tine, horn, (0.08 + k * 0.06) * s, hh / 2 + 0.12 + k * 0.1, hl * 0.2 - k * 0.04, neck); t.rotation.z = (-0.5 - k * 0.3) * s; t.rotation.x = -0.3; t.scale.setScalar(1.4); }
   }
-  const legs = [[-1, 1], [1, 1], [-1, -1], [1, -1]].map(([sx, sz]) => { const l = new THREE.Group(); l.position.set(bw * 0.36 * sx, lh, bl * 0.36 * sz); body.add(l); mk(P.stub ? g.beastStub : g.beastLeg, dark, 0, 0, 0, l).scale.set(P.stub ? P.legR * sx : P.legR, P.leg + P.legR * 2, P.legR); return l; });
+  const legs = [[-1, 1], [1, 1], [-1, -1], [1, -1]].map(([sx, sz]) => { const l = new THREE.Group(); body.add(l);
+    if (seal) { l.position.set(sz > 0 ? bw * 0.4 * sx : 0.07 * sx, sz > 0 ? 0.18 : 0.07, sz > 0 ? bl * 0.16 : -bl * 0.47); mk(sz > 0 ? g.sealFlipper : g.sealFlipperRear, fur, 0, 0, 0, l).scale.x = sx; return l; }   // flippers
+    l.position.set(bw * 0.36 * sx, lh, bl * 0.36 * sz); mk(P.stub ? g.beastStub : g.beastLeg, dark, 0, 0, 0, l).scale.set(P.stub ? P.legR * sx : P.legR, P.leg + P.legR * 2, P.legR); return l; });
   const tail = new THREE.Group(); tail.position.set(0, lh + bh * 0.5, -bl / 2); body.add(tail);
-  if (P.tail > 0.12) { const tl = mk(g.beastTail, dark, 0, P.tail * 0.2, -P.tail * 0.45, tail); tl.scale.y = P.tail; tl.rotation.x = -1.1; }
+  if (cat) mk(g.catTail, fur, 0, 0, 0, tail).scale.setScalar(P.tail);
+  else if (seal) {}
+  else if (P.tail > 0.12) { const tl = mk(g.beastTail, dark, 0, P.tail * 0.2, -P.tail * 0.45, tail); tl.scale.y = P.tail; tl.rotation.x = -1.1; }
   else mk(g.beastEarRound, dark, 0, 0, 0, tail);
-  const mats = [fur, dark, eyeM, horn];
+  const mats = [fur, dark, eyeM, horn, ...extra];
   if (o.ghost) for (const m of mats) m.opacity = 0.55;
   const S = o.scale || 1; root.scale.setScalar(S);
   const rig = { root, body, neck, legs, tail, mats, base: mats.map(m => m.color.clone()), kind: "beast", height: (P.neckY + hh / 2 + 0.1) * S, ghost: !!o.ghost };
@@ -274,7 +324,8 @@ export function beast(o) {
     neck.position.z = bl / 2 + 0.02 + bite * 0.25;
     tail.rotation.y = Math.sin(t * 4) * 0.4;
     body.rotation.z = Math.PI / 2 * 0.95 * dn * dir; body.position.y = down ? -0.2 * dn : Math.abs(s) * 0.05 - P.leg * 0.75 * sit;
-    if (sit && !down) legs.forEach((l, i) => { l.rotation.x = (i < 2 ? -1.35 : 1.35) * sit; });   // lying down, legs folded
+    if (seal) body.rotation.x = Math.sin(phase * 1.3) * 0.06 * walk;   // a seal heaves itself along
+    if (sit && !down && !seal) legs.forEach((l, i) => { l.rotation.x = (i < 2 ? -1.35 : 1.35) * sit; });   // lying down, legs folded
   };
   return rig;
 }
@@ -327,9 +378,9 @@ export function blob(opts) {
 
 // A shape-shifted player: the form's own body, coloured for the class.
 export function formRig(form) {
-  if (form === "moonkin") return humanoid({ armor: 0x6a5a44, trim: 0x4a3c2c, skin: 0x8a7458, hair: 0x4a3c2c, eyes: 0xffe680, gear: "none", head: "owl", bulk: 1.45, scale: 1.18 });
+  if (form === "moonkin") return humanoid({ armor: 0x6a5a44, trim: 0x4a3c2c, skin: 0xcdb894, hair: 0x4a3c2c, eyes: 0xffe680, gear: "none", head: "moonkin", moonkin: true, bulk: 1.25, scale: 1.18 });
   if (form === "ghostwolf") return beast({ color: 0x8ac8ff, shape: "wolf", ghost: true, scale: 1.15 });
-  const look = { cat: [0x3a3046, "cat", 1.1], bear: [0x5a3a24, "bear", 1.15], seal: [0x6a7a8a, "seal", 1.0], stag: [0x8a6a44, "stag", 1.05] }[form] || [0x6b5034, "wolf", 1];
+  const look = { cat: [0x3a3046, "cat", 1.1], bear: [0x5a3a24, "bear", 1.15], seal: [0x6a7a8a, "seal", 1.0], stag: [0x8a6a44, "stag", 1.05], cheetah: [0xc89a52, "cheetah", 1.0] }[form] || [0x6b5034, "wolf", 1];
   return beast({ color: look[0], shape: look[1], scale: look[2] });
 }
 

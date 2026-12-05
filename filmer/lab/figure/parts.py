@@ -288,6 +288,7 @@ PARTS["beastLeg"] = loft([(-1.0, 0.82, 1.0, 0.38), (-0.92, 0.86, 1.06, 0.3), (-0
 # a short leg set out to the side (+x; figures.js turns it about for the left), on a wide flat foot: a seal's, a turtle's, a lizard's
 PARTS["beastStub"] = loft([(-1.0, 1.3, 1.6, 0.5, 0.9), (-0.88, 1.3, 1.6, 0.5, 0.9), (-0.78, 0.8, 0.9, 0.2, 0.7), (-0.4, 0.9, 1.0, 0.0, 0.35), (0.05, 1.1, 1.2, 0, 0)], n=6, bevel=0)
 PARTS["beastTail"] = loft([(-0.5, 0.05, 0.05), (-0.1, 0.075, 0.075), (0.3, 0.06, 0.06), (0.5, 0.015, 0.015)], n=5, bevel=0)
+
 PARTS["spiderBody"] = ico(0.42)
 PARTS["spiderHead"] = ico(0.24)
 PARTS["spiderUp"] = loft([(0, 0.03, 0.03), (0.25, 0.046, 0.046), (0.5, 0.03, 0.03)], n=4, flat=False, bevel=0)
@@ -672,6 +673,87 @@ _BOARDS = [sign_board(1.95, 0.8, 0.0, False), sign_board(1.6, 0.7, 0.5, True), s
 PARTS["signPost"] = join(loft([(0, 0.085, 0.085), (2.25, 0.07, 0.07), (2.4, 0.005, 0.005)], n=4, bevel=0), *[b for b, _ in _BOARDS])
 PARTS["signLetters"] = join(*[l for _, l in _BOARDS])
 PARTS["signStones"] = join(*[lump(0.16, (0.2 * math.cos(a), 0.03, 0.2 * math.sin(a)), (1, 0.6, 1), 130 + k, 0.2) for k, a in enumerate((0.3, 2.2, 4.1))])
+
+
+# ------------------------------------------------------------------ a druid's shapes
+# a big cat's body, one unit big like beastTrunk: haunches behind, the belly tucked up, the chest deep, a ridge of shoulder blades
+_CAT = [(-0.5, 0.2, 0.22, -0.02), (-0.4, 0.4, 0.44, -0.02), (-0.24, 0.42, 0.43, -0.01), (-0.04, 0.35, 0.36, -0.06), (0.18, 0.43, 0.5, 0.04), (0.38, 0.42, 0.46, 0.0), (0.5, 0.2, 0.24, -0.02)]
+PARTS["catTrunk"] = lying(loft(_CAT, n=10, bevel=0))
+# a round head with full cheeks, the face flat; a short muzzle; short ears, rounded at the tip
+PARTS["catHead"] = lying(loft([(-0.5, 0.36, 0.38, 0.0), (-0.3, 0.52, 0.5, -0.02), (0.0, 0.56, 0.5, -0.02), (0.25, 0.52, 0.42, 0.04), (0.5, 0.34, 0.3, 0.1)], n=10, bevel=0))
+PARTS["catMuzzle"] = lying(loft([(-0.5, 0.52, 0.46), (0.05, 0.5, 0.42, 0.04), (0.35, 0.4, 0.32, 0.1), (0.5, 0.22, 0.18, 0.16)], n=8, bevel=0))
+PARTS["catEar"] = slab([(-0.055, 0), (0.055, 0), (0.04, 0.05), (0.015, 0.075), (-0.015, 0.075), (-0.04, 0.05)], 0.022)
+# a long tail hanging from the rump and curling up at its end (it goes back along -z)
+PARTS["catTail"] = moved(sweep([(0, 0), (0.12, -0.04), (0.24, -0.16), (0.34, -0.34), (0.42, -0.5), (0.52, -0.6), (0.64, -0.62), (0.74, -0.56), (0.8, -0.46)],
+                               [0.05, 0.048, 0.045, 0.042, 0.04, 0.037, 0.034, 0.03, 0.022], n=6), ry=math.pi / 2)
+
+
+def cat_spots(seed=41, n=70):
+    """A cheetah's spots on catTrunk: small dark lumps on its back and flanks, the belly left bare."""
+    import random
+    rnd, out = random.Random(seed), []
+    for _ in range(n):
+        y = rnd.uniform(-0.42, 0.42)
+        k = next(i for i in range(len(_CAT) - 1) if _CAT[i][0] <= y <= _CAT[i + 1][0])
+        a0, a1 = _CAT[k], _CAT[k + 1]
+        f = (y - a0[0]) / (a1[0] - a0[0])
+        rx, rz, cz = (a0[i] + (a1[i] - a0[i]) * f for i in (1, 2, 3))
+        a = rnd.uniform(-2.1, 2.1) + math.pi                      # round the back (the loft's -z, which lying turns up)
+        out.append(moved(ico(rnd.uniform(0.022, 0.034), 0, 0, 1, 1, 0.45), (rx * math.sin(a), y, cz + rz * math.cos(a)), ry=a))
+    return lying(join(*out))
+
+
+PARTS["cheetahSpots"] = cat_spots()
+# a seal, one unit long: fat before, tapering to the tail; a round head with no ears and a blunt muzzle
+PARTS["sealBody"] = lying(loft([(-0.5, 0.05, 0.04, -0.02), (-0.4, 0.16, 0.13, -0.02), (-0.2, 0.32, 0.28, 0.0), (0.05, 0.42, 0.38, 0.02), (0.28, 0.4, 0.36, 0.0), (0.42, 0.3, 0.3, -0.03), (0.5, 0.13, 0.14, -0.04)], n=10, bevel=0))
+PARTS["sealHead"] = lying(loft([(-0.5, 0.4, 0.4), (-0.25, 0.52, 0.5, -0.02), (0.05, 0.54, 0.5, -0.02), (0.3, 0.46, 0.42, 0.02), (0.5, 0.3, 0.28, 0.06)], n=10, bevel=0))
+PARTS["sealMuzzle"] = lying(loft([(-0.5, 0.56, 0.46), (0.1, 0.56, 0.42, 0.04), (0.38, 0.46, 0.34, 0.08), (0.5, 0.3, 0.22, 0.12)], n=8, bevel=0))
+
+
+def flipper(outline, droop, t=0.03):
+    """A flat paddle drawn in x (out) and y (forward), laid flat and drooping as it goes out (y down droop a unit)."""
+    pts, faces, _ = slab(outline, t)
+    return [(x, z - x * droop, y) for x, y, z in pts], faces, 0
+
+
+PARTS["sealFlipper"] = flipper([(0, 0.05), (0.08, 0.04), (0.18, -0.02), (0.25, -0.1), (0.24, -0.16), (0.18, -0.15), (0.1, -0.1), (0.02, -0.05)], 0.55)
+PARTS["sealFlipperRear"] = flipper([(-0.02, 0.04), (0.05, 0.03), (0.12, -0.08), (0.2, -0.2), (0.15, -0.21), (0.11, -0.25), (0.06, -0.22), (0.01, -0.24), (-0.02, -0.14)], 0.05, t=0.025)
+PARTS["sealWhiskers"] = join(*[moved(slab([(0, -0.003), (0.09, -0.003 - 0.02 * k), (0.09, 0.0 - 0.02 * k), (0, 0.003)], 0.004), (0.04, 0, 0), ry=-0.15 * k, mirror=m)
+                               for k in range(3) for m in (False, True)])
+
+
+# a moonkin: feathers in tiers, each tier flaring out to a scalloped edge over the one below
+def tiered(tiers, n=16, flare=1.06, notch=0.05):
+    """Rings from the bottom up; tiers: (y bottom, y top, rx, rz[, cz]) each, its bottom edge flared out a little and cut into feather tips."""
+    rings, edge = [], set()
+    for yb, yt, rx, rz, *c in tiers:
+        cz = c[0] if c else 0
+        rings += [(yb, rx * flare, rz * flare, cz), (yb + min(0.04, (yt - yb) * 0.35), rx, rz, cz), (yt, rx * 0.97, rz * 0.97, cz)]
+        edge.add(yb)
+    return loft(rings, n=n, bevel=0, wave=lambda k, y: (1 + notch if k % 2 else 1 - notch * 0.5) if y in edge else 1)
+
+
+# the body in the torso's measure (as chest: set 0.38 up), a barrel of a bird, the belly forward
+PARTS["moonkinChest"] = tiered([(-0.44, -0.3, 0.24, 0.22, 0.03), (-0.34, -0.1, 0.34, 0.31, 0.06), (-0.14, 0.1, 0.33, 0.29, 0.05), (0.06, 0.28, 0.27, 0.22, 0.02)], n=12, flare=1.08, notch=0.1)
+PARTS["moonkinBelly"] = ico(0.17, 0, 0, 1.2, 1.7, 0.4, sub=2)
+PARTS["moonkinMantle"] = tiered([(-0.22, -0.06, 0.38, 0.31, 0.0), (-0.09, 0.06, 0.27, 0.22, -0.01)], n=12, flare=1.1, notch=0.14)
+# the head: broad and round, a pale disc about each eye, horns sweeping out and back, a tuft over each eye
+PARTS["moonkinHead"] = loft([(-0.17, 0.1, 0.1), (-0.12, 0.19, 0.17), (-0.02, 0.235, 0.2), (0.08, 0.225, 0.19), (0.16, 0.16, 0.14, -0.01), (0.21, 0.06, 0.06, -0.02)], n=12, bevel=0)
+PARTS["moonkinFace"] = join(ico(0.1, 0.02, 0.185, 1, 0.95, 0.3, sub=1), moved(ico(0.1, 0.02, 0.185, 1, 0.95, 0.3, sub=1), (0.17, 0, 0)), bevel=0)
+PARTS["moonkinFace"] = moved(PARTS["moonkinFace"], (-0.085, 0, 0))
+PARTS["moonkinHorn"] = moved(sweep([(0, 0), (0.06, 0.04), (0.13, 0.1), (0.17, 0.19), (0.17, 0.28), (0.13, 0.36), (0.08, 0.4)],
+                                   [0.045, 0.04, 0.034, 0.027, 0.019, 0.011, 0.003], n=6), ry=0.55)
+PARTS["moonkinTuft"] = join(*[moved(turned(side([(0, 0), (-0.02, 0.05), (-0.01, 0.12), (0.01, 0.13), (0.02, 0.05)], [0.012] * 5, bevel=0), -0.9 - 0.25 * k), (0.03 * k, 0, 0.01 * k))
+                              for k in range(3)])
+# a leg: a thigh of shaggy feathers, a scaled foot of three talons forward and one behind
+PARTS["moonkinThigh"] = tiered([(-0.4, -0.2, 0.12, 0.12), (-0.22, 0.06, 0.145, 0.145)], n=10, flare=1.12, notch=0.14)
+_TOE = lying(loft([(0, 0.03, 0.025), (0.11, 0.024, 0.02, 0.004), (0.15, 0.012, 0.012, 0.016), (0.18, 0.003, 0.003, 0.04)], n=5, flat=False, bevel=0))
+PARTS["moonkinTalon"] = join(ico(0.055, -0.45, 0.02, 1.2, 0.7, 1.3, sub=1), *[moved(_TOE, (0, -0.465, 0.03), ry=a) for a in (-0.4, 0, 0.4)], moved(_TOE, (0, -0.465, -0.02), ry=math.pi))
+# a forearm's fringe of long feathers hanging behind it, and a fist of three claws
+_PLUME = side([(0, 0), (-0.04, -0.05), (-0.06, -0.18), (-0.035, -0.3), (0, -0.34), (0.015, -0.2), (0.012, -0.05)], [0.007] * 7, bevel=0)
+PARTS["moonkinWing"] = join(*[turned(_PLUME, -0.15 - 0.12 * k, (0, -0.04 - 0.07 * k, -0.04)) for k in range(4)])
+_CLAW = loft([(0, 0.018, 0.018), (0.04, 0.013, 0.013, 0.006), (0.075, 0.003, 0.003, 0.02)], n=4, flat=False, bevel=0)
+PARTS["moonkinHand"] = join(ico(0.07, -0.33, 0.0, 1, 1.1, 1.1, sub=1), *[moved(turned(_CLAW, math.pi * 0.85), (x, -0.37, 0.03)) for x in (-0.03, 0, 0.03)])
 
 
 def to_blender(p):
