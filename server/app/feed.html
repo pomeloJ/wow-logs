@@ -292,7 +292,8 @@ async function load(reset) {
   next = got.next;
   $("more").hidden = !next;
   if (reset && !only) {
-    const seen = new Map(got.posts.map(p => [p.character_id, p.name]));
+    // every character with a post (the server says), not only those on the first page
+    const seen = new Map((got.characters || got.posts.map(p => ({ id: p.character_id, name: p.name }))).map(c => [c.id, c.name]));
     const pick = $("pick");
     pick.hidden = seen.size < 2;
     pick.replaceChildren(...[["", "全部"], ...seen].map(([id, n]) => {
@@ -361,6 +362,17 @@ function studioOf(c, d) {
       tell(r.writing ? `寫 ${r.writing} 則中…` : "沒有新的。");
     }, "蒐集資料中…"));
     sec.append(el("div", { class: "go" }, go, el("span", { class: "how", text: c.waiting ? `還有 ${c.waiting} 則可以做（一次 ${d.batch} 則）` : "沒有新的可以做" }), say));
+    if (c.playing) {                        // the stretch being played is worth a post already: no need to wait for it to end
+      const p = c.playing, s = when(p.started_at);
+      const now = el("button", { type: "button", class: "soft", text: d.making ? "製作中…" : "玩到這裡，現在就寫" });
+      now.disabled = d.making;
+      now.addEventListener("click", () => run(async () => {
+        const r = await ask("POST", "/make", { character_id: c.id, playing: true });
+        tell(r.writing ? `寫 ${r.writing} 則中…` : "沒有新的。");
+      }, "蒐集資料中…"));
+      sec.append(el("div", { class: "go" }, now, el("span", { class: "how",
+        text: `正在玩的這段（${s.getHours()}:${String(s.getMinutes()).padStart(2, "0")} 起，${p.minutes ?? "?"} 分鐘）已經夠寫：${p.posts.join("、")}。之後再玩的會另算一段。` })));
+    }
   } else {
     sec.append(el("p", { class: "how", text: d.server_looks ? `玩完一段、停 ${d.gap_minutes} 分鐘後，自動寫成草稿。` : "自動在後台被關掉了。" }), say);
   }

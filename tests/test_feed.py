@@ -152,6 +152,7 @@ def test_the_server_tells_what_ended_once_and_only_to_the_person(tmp_path):
     got = web.get(top["image"], headers=READ)
     assert got.headers["content-type"] == "image/jpeg" and Image.open(io.BytesIO(got.content)).size == (1080, 1080)
     page = web.get("/api/v1/feed?limit=1", headers=READ).json()
+    assert [c["id"] for c in page["characters"]] == ["c1"] and len(page["posts"]) == 1          # who has posts at all, past this page
     assert web.get(f"/api/v1/feed?limit=5&before={page['next']}", headers=READ).json()["posts"][0]["id"] == posts[1]["id"]
 
     # the serial: a later post is written knowing the ones before it and the line the last diary ended on
@@ -311,6 +312,28 @@ def test_the_owner_makes_posts_by_hand_text_first_and_the_picture_when_asked(tmp
     assert app.state.feed_tick(pictures=False) == {"noted": 1, "made": 1}
     assert [d["title"] for c in web.get(S, headers=AUTH).json()["characters"] if c["id"] == "c4" for d in c["drafts"]] == ["濕地"]
     assert "只是上線小玩一下" in asked[-1]
+
+    # by hand, a stretch still being played can be written once it is worth it ("I stop here"); what is played
+    # after is a stretch of its own, told when it is worth a post too
+    keep, T0 = T0, now - timedelta(minutes=70)
+    try:
+        seed(lan, [(m, "MOB_KILLED", {**POS, "monster_name": "森林狼"}) for m in range(0, 31, 2)], "c5")
+        later_on = [{"event_id": f"c5b:{i}", "character_id": "c5", "event_type": "MOB_KILLED", "timestamp": at(m).isoformat(),
+                     "payload": {**POS, "monster_name": "狗頭人"}} for i, m in enumerate(range(34, 61, 2))]
+    finally:
+        T0 = keep
+    lan.put("/api/v1/admin/feed", json={"characters": ["c1", "c3", "c4", "c5"]})
+    web.put(f"{S}/mode", headers=AUTH, json={"character_id": "c5", "mode": "manual"})
+    c5 = lambda: next(c for c in web.get(S, headers=AUTH).json()["characters"] if c["id"] == "c5")
+    assert c5()["waiting"] == 0 and c5()["playing"]["posts"] == ["日記"] and c5()["playing"]["minutes"] == 30   # 40 minutes ago: not ended
+    assert web.post(f"{S}/make", headers=AUTH, json={"character_id": "c5"}).json() == {"writing": 0}      # what ended only: nothing
+    assert web.post(f"{S}/make", headers=AUTH, json={"character_id": "c5", "playing": True}).json() == {"writing": 1}
+    assert [(d["state"], d["title"]) for d in c5()["drafts"]] == [("draft", "濕地")] and c5()["playing"] is None
+    assert web.post("/api/v1/events/batch", headers=AUTH, json={"schema_version": 1, "device_id": "pc", "events": later_on[:2]}).json()["accepted"] == 2
+    assert app.state.feed_tick(pictures=False)["noted"] == 0 and c5()["drafts"][0]["ended_at"] == (now - timedelta(minutes=40)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    web.post("/api/v1/events/batch", headers=AUTH, json={"schema_version": 1, "device_id": "pc", "events": later_on[2:]})
+    web.post(f"{S}/make", headers=AUTH, json={"character_id": "c5", "playing": True})
+    assert [d["started_at"] for d in c5()["drafts"]] == [later_on[0]["timestamp"].replace("+00:00", "Z"), (now - timedelta(minutes=70)).strftime("%Y-%m-%dT%H:%M:%SZ")]
 
 
 def test_a_death_says_what_it_came_from_and_the_writer_is_not_left_to_guess():

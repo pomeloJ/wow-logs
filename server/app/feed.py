@@ -133,6 +133,7 @@ class ModeIn(BaseModel):
 
 class MakeIn(BaseModel):
     character_id: str
+    playing: bool = False             # also the stretch still being played (by hand: "I stop here")
 
 
 def _at(ts: str) -> datetime:
@@ -660,23 +661,35 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
             return []
         return [{"name": r["name"], "class": r["class"], "level": r["level"]} for r in rows if r["name"]]
 
-    def untold(conn, cid: str, now: datetime, days: float) -> List[Dict[str, Any]]:
-        """The posts of the character's stretches that ended and are not noted yet, oldest first."""
+    def untold(conn, cid: str, now: datetime, days: float, playing: bool = False) -> List[Dict[str, Any]]:
+        """The posts of the character's stretches that ended and are not noted yet, oldest first. With `playing`,
+        also those of the stretch still being played (marked `playing`): the owner says it ends here."""
         since = now - timedelta(days=days)
         rows = conn.execute("SELECT timestamp, event_type, payload_json FROM events WHERE character_id=? AND timestamp>=? AND timestamp<=? "
                             "ORDER BY timestamp, event_id", (cid, _z(since - timedelta(days=1)), _z(now))).fetchall()
         events = [(_at(r["timestamp"]), r["event_type"], json.loads(r["payload_json"])) for r in rows]
         who, out = who_is(conn, cid), []
         for part in stretches(events):
-            if part[0][0] < since or (now - max(e[0] for e in part if e[1] not in IDLE)).total_seconds() <= GAP:
-                continue                             # began before what is looked at (maybe cut), or still being played
+            active = [e[0] for e in part if e[1] not in IDLE]
+            if not active or part[0][0] < since:
+                continue                             # nothing done, or began before what is looked at (maybe cut)
+            going = (now - max(active)).total_seconds() <= GAP
+            if going and not playing:
+                continue                             # still being played
             a, b = _z(part[0][0]), _z(part[-1][0])
-            if conn.execute("SELECT 1 FROM feed_posts WHERE character_id=? AND kind='diary' AND started_at<=? AND ended_at>=?", (cid, b, a)).fetchone():
-                continue                             # told already (also when late events moved its ends a little)
+            told_to = conn.execute("SELECT MAX(ended_at) FROM feed_posts WHERE character_id=? AND kind='diary' AND started_at<=? AND ended_at>=?",
+                                   (cid, b, a)).fetchone()[0]
+            if told_to:
+                # told already; what was played on after a post made by hand before the stretch ended is a stretch
+                # of its own (a few late events only, after one that ended, come to nothing: not worth a post)
+                part = [e for e in part if e[0] > _at(told_to)]
+                if not any(e[1] not in IDLE for e in part):
+                    continue
+                a, b = _z(part[0][0]), _z(part[-1][0])
             last = conn.execute("SELECT MAX(ended_at) FROM feed_posts WHERE character_id=? AND ended_at<?", (cid, a)).fetchone()[0]
             last = max([x for x in (last, *(p["ended_at"] for p in out)) if x and x < a], default=None)
             quiet_ok = last is None or (part[0][0] - _at(last)).total_seconds() > SILENCE
-            out += [p for p in planned(part, who, quiet_ok) if not conn.execute(
+            out += [{**p, "playing": going} for p in planned(part, who, quiet_ok) if not conn.execute(
                 "SELECT 1 FROM feed_posts WHERE character_id=? AND kind=? AND started_at=?", (cid, p["kind"], p["started_at"])).fetchone()]
         return sorted(out, key=lambda p: (p["started_at"], p["kind"] != "diary"))
 
@@ -840,9 +853,10 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
         where, args = ["p.state='ready'"], []
         if mine is not None:
             if not mine:
-                return {"posts": [], "next": None}
+                return {"posts": [], "next": None, "characters": []}
             where.append(f"p.character_id IN ({','.join('?' * len(mine))})")
             args += list(mine)
+        whose, whose_args = list(where), list(args)     # every character with a post, not only those on this page
         if character_id:
             where.append("p.character_id=?")
             args.append(character_id)
@@ -852,8 +866,13 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
         with db() as conn:
             rows = conn.execute("SELECT p.*, c.name, c.full_name, c.class FROM feed_posts p LEFT JOIN characters c ON c.id=p.character_id WHERE "
                                 + " AND ".join(where) + " ORDER BY p.started_at DESC, p.kind LIMIT ?", (*args, limit + 1)).fetchall()
+            # for the buttons that show one character: everyone with a post, the most recently played first
+            who = conn.execute("SELECT p.character_id, COALESCE(c.full_name, c.name) AS name, MAX(p.started_at) AS last FROM feed_posts p "
+                               "LEFT JOIN characters c ON c.id=p.character_id WHERE " + " AND ".join(whose)
+                               + " GROUP BY p.character_id ORDER BY last DESC", whose_args).fetchall()
         posts = [shown(r) for r in rows[:limit]]
-        return {"posts": posts, "next": posts[-1]["started_at"] if len(rows) > limit else None}
+        return {"posts": posts, "next": posts[-1]["started_at"] if len(rows) > limit else None,
+                "characters": [{"id": r["character_id"], "name": r["name"]} for r in who]}
 
     def one(conn, post_id: str, mine: Optional[List[str]]):
         r = conn.execute("SELECT p.*, c.name, c.full_name, c.class FROM feed_posts p LEFT JOIN characters c ON c.id=p.character_id "
@@ -926,7 +945,14 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
         import time
         hit = counted.get(cid)
         if not hit or time.monotonic() - hit[0] > 60:
-            hit = counted[cid] = (time.monotonic(), len(untold(conn, cid, datetime.now(timezone.utc), BACK)))
+            plans = untold(conn, cid, datetime.now(timezone.utc), BACK, playing=True)
+            going = [p for p in plans if p["playing"]]
+            now_part = None
+            if going:                            # the stretch being played, already worth a post: it can be made now, by hand
+                d = next((p for p in going if p["kind"] == "diary"), going[0])
+                now_part = {"started_at": d["started_at"], "ended_at": d["ended_at"], "minutes": d["facts"].get("minutes"),
+                            "posts": [KINDS[p["kind"]] for p in going]}
+            hit = counted[cid] = (time.monotonic(), (len(plans) - len(going), now_part))
         return hit[1]
 
     def drafted(r, cfg: Dict[str, str]) -> Dict[str, Any]:
@@ -954,7 +980,7 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                                                  "AND started_at>=? ORDER BY started_at DESC LIMIT 20",
                                                  (cid, _z(datetime.now(timezone.utc) - timedelta(days=BACK))))]
                 out.append({"id": cid, "name": w.get("full_name") or w.get("name"), "mode": "manual" if cid in hand else "auto",
-                            "waiting": waiting(conn, cid), "drafts": drafts, "dropped": dropped})
+                            "waiting": waiting(conn, cid)[0], "playing": waiting(conn, cid)[1], "drafts": drafts, "dropped": dropped})
         return {"characters": out, "making": busy.locked(), "server_looks": cfg["feed_auto"] == "1",
                 "every_minutes": EVERY // 60, "gap_minutes": GAP // 60, "batch": BATCH, "back_days": BACK}
 
@@ -979,7 +1005,7 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
             now = datetime.now(timezone.utc)
             with db() as conn:
                 ids = [i for i in (note_down(conn, body.character_id, p, now, "writing")
-                                   for p in untold(conn, body.character_id, now, BACK)[-BATCH:]) if i]
+                                   for p in untold(conn, body.character_id, now, BACK, body.playing)[-BATCH:]) if i]
             counted.pop(body.character_id, None)
         except Exception:
             busy.release()
