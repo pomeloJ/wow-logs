@@ -28,11 +28,13 @@ header a { margin-left: auto; color: var(--accent); font-size: 13px; text-decora
 .viewbar { position: sticky; top: 0; z-index: 5; margin: -4px -16px 0; padding: 10px 16px 9px; padding-top: max(10px, env(safe-area-inset-top, 0px));
   background: color-mix(in srgb, var(--bg) 90%, transparent); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
   border-bottom: 2px solid var(--accent); display: flex; flex-direction: column; gap: 6px; }
-body.guest .viewbar { border-bottom-color: var(--see); background: color-mix(in srgb, var(--see-bg) 92%, transparent); }
+body.guest .viewbar { border-bottom: 1px solid var(--line); }
 .seeing { margin: 0; font-size: 12px; color: var(--accent); display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
 .seeing b { font-weight: 700; letter-spacing: .06em; }
 .seeing span { color: var(--muted); }
-body.guest .seeing { color: var(--see); }
+body.guest .seeing { color: var(--muted); }
+.viewbar .bar { flex-wrap: nowrap; }
+.viewbar .seeing { flex: 1; min-width: 0; }
 .feed-head { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; margin-top: 4px; }
 .feed-head h2 { margin: 0; font-size: 13px; font-weight: 600; color: var(--muted); letter-spacing: .12em; }
 .who-pick { display: flex; gap: 6px; flex-wrap: wrap; }
@@ -143,7 +145,13 @@ button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outlin
 .mode { display: flex; gap: 0; border: 1px solid var(--line); border-radius: 99px; overflow: hidden; align-self: flex-start; }
 .mode button { font: inherit; font-size: 13px; padding: 5px 14px; border: 0; background: var(--panel); color: var(--muted); cursor: pointer; }
 .mode button[aria-pressed="true"] { background: var(--accent); color: var(--panel); font-weight: 600; }
-#as-guest[aria-pressed="true"] { background: var(--see); }
+.edit-switch { font: inherit; font-size: 13px; display: inline-flex; align-items: center; gap: 8px; padding: 5px 12px 5px 6px; border-radius: 99px;
+  border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; }
+.edit-switch .knob { width: 30px; height: 18px; border-radius: 99px; background: var(--bg); border: 1px solid var(--line); position: relative; flex: none; transition: background .15s; }
+.edit-switch .knob::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--muted); transition: transform .15s, background .15s; }
+.edit-switch[aria-checked="true"] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.edit-switch[aria-checked="true"] .knob { background: var(--accent); border-color: var(--accent); }
+.edit-switch[aria-checked="true"] .knob::after { transform: translateX(12px); background: var(--panel); }
 [hidden] { display: none !important; }
 body.guest .add, body.guest .opener { display: none !important; }
 .bar { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
@@ -256,6 +264,7 @@ body.guest .me .own { display: none; }
 .album img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .2s; }
 .album button:hover img { transform: scale(1.06); }
 @media (max-width: 560px) {
+  .viewbar .seeing span { display: none; }
   dialog#studio-box { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; border: 0; border-radius: 0; }
   .dlg-head { padding-top: max(10px, env(safe-area-inset-top, 0px)); }
   #studio { padding: 10px 10px max(16px, env(safe-area-inset-bottom, 0px)); }
@@ -274,20 +283,17 @@ body.guest .me .own { display: none; }
 }
 </style>
 </head>
-<body>
+<body class="guest">
 <div class="page">
 <aside class="side" id="left" aria-label="角色"></aside>
 <main>
   <header><h1>冒險動態</h1><span style="color:var(--muted);font-size:13px">角色自己寫的近況，圖是 AI 畫的</span><a id="home" href="/">← 總覽</a></header>
   <div class="viewbar">
   <div class="bar">
-    <div class="mode" role="group" aria-label="檢視方式">
-      <button type="button" id="as-me" aria-pressed="true">我的（可補充）</button>
-      <button type="button" id="as-guest" aria-pressed="false">別人看到的</button>
-    </div>
+    <p class="seeing" id="seeing" role="status"><b>瀏覽中</b><span>跟別人看到的一樣</span></p>
     <button type="button" class="opener" id="open-studio" aria-haspopup="dialog" hidden>製作貼文</button>
+    <button type="button" class="edit-switch" id="edit" role="switch" aria-checked="false" hidden><span class="knob" aria-hidden="true"></span>編輯模式</button>
   </div>
-  <p class="seeing" id="seeing" role="status"><b>編輯中</b><span>你自己看的樣子：每則底下可以補充、換個重點、重寫</span></p>
   </div>
   <dialog id="studio-box" aria-labelledby="studio-title">
     <div class="dlg-head"><h2 id="studio-title">製作貼文</h2><button type="button" id="close-studio" aria-label="關閉">✕</button></div>
@@ -611,15 +617,14 @@ async function sides() {
 }
 matchMedia("(min-width: 1180px)").addEventListener("change", e => { if (e.matches) sides(); });
 // 別人看到的: the same page without what only the owner can do (the note box and its rewrite state)
+// 瀏覽 by default (what others see); the owner's 編輯模式 adds 製作貼文, the note tray under each post and the private details
 function viewAs(guest) {
   document.body.classList.toggle("guest", guest);
-  $("as-me").setAttribute("aria-pressed", String(!guest));
-  $("as-guest").setAttribute("aria-pressed", String(guest));
-  $("seeing").replaceChildren(el("b", { text: guest ? "檢視者角度" : "編輯中" }),
-    el("span", { text: guest ? "別人看你的動態時的樣子：看得到文字、圖和「本人補充」，看不到補充欄和重寫" : "你自己看的樣子：每則底下可以補充、換個重點、重寫" }));
+  $("edit").setAttribute("aria-checked", String(!guest));
+  $("seeing").replaceChildren(el("b", { text: guest ? "瀏覽中" : "編輯中" }),
+    el("span", { text: guest ? "跟別人看到的一樣" : "每則底下可以補充、換個重點、重寫；只有你看得到" }));
 }
-$("as-me").addEventListener("click", () => viewAs(false));
-$("as-guest").addEventListener("click", () => viewAs(true));
+$("edit").addEventListener("click", () => viewAs(!document.body.classList.contains("guest")));
 
 // 製作貼文: by hand, the newest untold stretches are written first as drafts; a picture is painted only when asked
 const S = "/api/v1/feed/studio";
@@ -638,7 +643,8 @@ async function ask(method, path, body) {
 async function studio() {
   clearTimeout(studioTimer);
   let d;
-  try { d = await ask("GET", ""); } catch (e) { $("open-studio").hidden = true; return; }    // not the owner: no button
+  try { d = await ask("GET", ""); } catch (e) { $("open-studio").hidden = $("edit").hidden = true; return; }    // not the owner: no button, no editing
+  $("edit").hidden = false;
   const n = d.characters.reduce((s, c) => s + c.drafts.length, 0);
   $("open-studio").hidden = !d.characters.length;
   const atWork = d.making || d.characters.some(c => c.drafts.some(x => x.working));
