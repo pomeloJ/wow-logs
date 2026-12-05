@@ -168,13 +168,23 @@ function model(d, ctx, hitsJson) {
   const hits = parseHits(hitsJson, me).filter(h => h.t >= S - 60000 && h.t <= E + 60000);
   const hasHits = hits.some(h => h.way === "out" || h.way === "in");
   // who was shape-shifted (or hidden) when: {name: [[from, to, form], ...]}
-  const forms = {}, open = {};
+  // One shape at a time: the log often has a shape's start with no end, and a new shape ends the one before
+  // (stealth and the like are worn over a shape, and kept apart). An end with no start is a shape held from
+  // before the session, only while nothing else of that one was seen.
+  const forms = {}, open = {}, formSeen = new Set();
+  const close = (who, key, t) => { const id = who + "|" + key; if (open[id] == null) return; (forms[who] = forms[who] || []).push([open[id], t, key]); delete open[id]; };
   for (const h of hits) {
     if (h.way !== "aura") continue;
     const key = FORMS[h.spell] || VEILS[h.spell], id = h.who + "|" + key;
     if (!key) continue;
-    if (h.kind === "APPLIED") { if (open[id] == null) open[id] = h.t; }
-    else if (h.kind === "REMOVED") { (forms[h.who] = forms[h.who] || []).push([open[id] ?? S - 60000, h.t, key]); delete open[id]; }
+    if (h.kind === "APPLIED") {
+      if (FORMS[h.spell]) for (const k of Object.keys(open)) { const [w, other] = k.split("|"); if (w === h.who && other !== key && !Object.values(VEILS).includes(other)) close(w, other, h.t); }
+      if (open[id] == null) open[id] = h.t;
+    } else if (h.kind === "REMOVED") {
+      if (open[id] != null) close(h.who, key, h.t);
+      else if (!formSeen.has(id)) (forms[h.who] = forms[h.who] || []).push([S - 60000, h.t, key]);
+    }
+    formSeen.add(id);
   }
   for (const [id, a] of Object.entries(open)) { const [who, key] = id.split("|"); (forms[who] = forms[who] || []).push([a, E + 60000, key]); }
 
@@ -1601,7 +1611,7 @@ export async function openReplay(d, ctx) {
   const tint = (rig, grey, opacity, veil) => rig.mats.forEach((m, k) => { m.color.copy(rig.base[k]); if (veil === "shadow") m.color.lerp(SHADOW, 0.55); if (veil === "ghost") m.color.lerp(SPIRIT, 0.85); m.color.lerp(GREY, grey);
     m.opacity = opacity * (rig.ghost ? 0.55 : 1) * (veil === "stealth" ? 0.32 : veil === "ghost" ? 0.42 : 1); });
   // the shape and veil someone has at a moment, from the combat log's auras
-  const formAt = (hr, t) => { let shape = null, veil = null; for (const [a, b, k] of M.forms[hr.name] || []) if (t >= a && t <= b) { if (k === "stealth" || k === "shadow") veil = k; else shape = k; } return { shape, veil }; };
+  const formAt = (hr, t) => { let shape = null, veil = null, from = -Infinity; for (const [a, b, k] of M.forms[hr.name] || []) if (t >= a && t <= b) { if (k === "stealth" || k === "shadow") veil = k; else if (a >= from) { shape = k; from = a; } } return { shape, veil }; };   // the shape taken last
   const meleeStand = hr => hr.formKey === "moonkin" ? false : hr.cur.kind !== "humanoid" ? true : MELEE.has(hr.cls) && hr.cls !== "DRUID";
   const meleeSpell = hr => hr.cur.kind === "beast" || ["WARRIOR", "ROGUE", "PALADIN"].includes(hr.cls);
 
