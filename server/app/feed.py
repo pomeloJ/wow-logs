@@ -979,7 +979,8 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                            for r in conn.execute("SELECT id, kind, title, started_at FROM feed_posts WHERE character_id=? AND state='dropped' "
                                                  "AND started_at>=? ORDER BY started_at DESC LIMIT 20",
                                                  (cid, _z(datetime.now(timezone.utc) - timedelta(days=BACK))))]
-                out.append({"id": cid, "name": w.get("full_name") or w.get("name"), "mode": "manual" if cid in hand else "auto",
+                out.append({"id": cid, "name": w.get("full_name") or w.get("name"), "level": w.get("level"),
+                            "class_name": CLASSES.get(w.get("class") or "", w.get("class") or ""), "mode": "manual" if cid in hand else "auto",
                             "waiting": waiting(conn, cid)[0], "playing": waiting(conn, cid)[1], "drafts": drafts, "dropped": dropped})
         return {"characters": out, "making": busy.locked(), "server_looks": cfg["feed_auto"] == "1",
                 "every_minutes": EVERY // 60, "gap_minutes": GAP // 60, "batch": BATCH, "back_days": BACK}

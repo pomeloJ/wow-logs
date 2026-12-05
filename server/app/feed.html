@@ -118,10 +118,16 @@ dialog#sure-box { width: min(360px, calc(100vw - 32px)); padding: 18px 18px 14px
 .draft .t b { color: var(--accent); font-weight: 600; margin-right: 6px; }
 .draft p { margin: 0; font-size: 14px; white-space: pre-line; }
 .draft .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
-.draft input[type=text] { flex: 1 1 12em; min-width: 0; font: inherit; font-size: 13px; padding: 4px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); }
+.draft textarea { flex: 1 1 100%; resize: vertical; min-width: 0; font: inherit; font-size: 14px; line-height: 1.5; min-height: calc(3 * 1.5em + 10px); padding: 4px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); }
 .draft small, .studio .say { font-size: 12px; color: var(--muted); }
 .draft small.bad, .studio .say.bad { color: var(--warn); }
-.draft .btns { display: flex; gap: 6px; flex-wrap: wrap; }
+.draft .btns { display: flex; gap: 6px; flex-wrap: wrap; margin-left: auto; }
+.draft .top { display: flex; align-items: center; gap: 8px; }
+.draft .top .t { flex: 1; min-width: 0; }
+.draft button.x { flex: none; width: 28px; height: 28px; padding: 0; border-radius: 50%; border: 1px solid transparent; background: none;
+  color: var(--muted); font: inherit; font-size: 14px; line-height: 1; cursor: pointer; }
+.draft button.x:hover, .draft button.x:focus-visible { color: var(--warn); border-color: var(--warn); }
+.draft button.x:disabled { opacity: .4; cursor: default; }
 .studio label.how { display: inline-flex; align-items: center; gap: 6px; }
 .dropped { border-top: 1px dashed var(--line); padding-top: 8px; font-size: 13px; }
 .dropped summary { color: var(--muted); cursor: pointer; }
@@ -138,7 +144,8 @@ dialog#sure-box { width: min(360px, calc(100vw - 32px)); padding: 18px 18px 14px
   .studio input[type=checkbox] { width: 22px; height: 22px; }
   .draft .t { font-size: 13px; padding: 4px 0; }
   .draft p { font-size: 15px; }
-  .draft input[type=text] { flex-basis: 100%; min-height: 40px; font-size: 16px; }
+  .draft textarea { font-size: 16px; }
+  .draft button.x { width: 36px; height: 36px; }
   .draft .btns { width: 100%; }
   .draft .btns button { flex: 1 1 0; padding: 4px 6px; }
   .go.bulk { position: sticky; top: -12px; z-index: 1; background: var(--panel); margin: 0 -12px; padding: 8px 12px; border-bottom: 1px solid var(--line); justify-content: space-between; }
@@ -353,7 +360,7 @@ function studioOf(c, d) {
     b.addEventListener("click", () => c.mode !== m && run(() => ask("PUT", "/mode", { character_id: c.id, mode: m }), "切換中…"));
     mode.append(b);
   }
-  sec.append(el("h2", { text: c.name || "" }), mode);
+  sec.append(el("h2", null, c.name || "", c.level || c.class_name ? el("small", { text: [c.level ? `Lv ${c.level}` : "", c.class_name || ""].filter(Boolean).join(" ") }) : null), mode);
   if (c.mode === "manual") {
     const go = el("button", { type: "button", class: "act", text: d.making ? "製作中…" : "開始製作" });
     go.disabled = d.making || !c.waiting;
@@ -412,23 +419,26 @@ function draftOf(x, run, count) {
   pick.checked = picked.has(x.id);
   pick.disabled = !ready || x.working;
   pick.addEventListener("change", () => { pick.checked ? picked.add(x.id) : picked.delete(x.id); count(); });
-  const wrap = el("div", { class: "draft" }, el("label", { class: "t" }, pick, " ", el("b", { text: x.kind_name }), `${t.getMonth() + 1}/${t.getDate()} ${part(t)} · ${x.title || ""}`));
+  const P = `/posts/${x.id}`;
+  // 捨棄 is a small ✕ in the corner (it asks first, and can be undone from 已捨棄)
+  const drop = el("button", { type: "button", class: "x", "aria-label": "捨棄草稿", title: "捨棄草稿（之後可以在「已捨棄」救回）", text: "✕" });
+  drop.disabled = x.working;
+  drop.addEventListener("click", () => sure(`${x.kind_name} · ${t.getMonth() + 1}/${t.getDate()} ${part(t)} · ${x.title || ""}`,
+    () => run(() => ask("DELETE", P), "已捨棄。在最下面的「已捨棄」可以救回。")));
+  const wrap = el("div", { class: "draft" }, el("div", { class: "top" },
+    el("label", { class: "t" }, pick, " ", el("b", { text: x.kind_name }), `${t.getMonth() + 1}/${t.getDate()} ${part(t)} · ${x.title || ""}`), drop));
   if (ready) {
     wrap.append(el("p", { text: x.caption || "" }));
     if (x.tags.length) wrap.append(el("div", { class: "tags", text: x.tags.map(g => "#" + g).join(" ") }));
   } else wrap.append(el("p", { class: "how", text: x.working ? "寫文字中…" : "還沒寫好" }));
-  const input = el("input", { type: "text", maxlength: "300", "aria-label": "補充真正的狀況", placeholder: "補充真正的狀況" });
+  const input = el("textarea", { rows: "3", maxlength: "300", "aria-label": "補充真正的狀況", placeholder: "補充真正的狀況（例如：其實是被部落守衛打死的）" });
   input.value = typing.has(x.id) ? typing.get(x.id) : (x.note || "");
   input.addEventListener("input", () => typing.set(x.id, input.value));
   const b = (text, cls, fn) => { const k = el("button", { type: "button", class: cls, text }); k.disabled = x.working; k.addEventListener("click", fn); return k; };
-  const P = `/posts/${x.id}`;
-  const drop = b("捨棄草稿", "soft bad", () => sure(`${x.kind_name} · ${t.getMonth() + 1}/${t.getDate()} ${part(t)} · ${x.title || ""}`,
-    () => run(() => ask("DELETE", P), "已捨棄。在最下面的「已捨棄」可以救回。")));
-  drop.title = "不發這則，這段也不會再自動寫；之後可以在「已捨棄」救回";
   wrap.append(el("div", { class: "row" }, input,
     el("div", { class: "btns" },
       b(ready ? "照補充重寫" : "再寫一次", "soft", () => { typing.delete(x.id); doing.set(x.id, "write"); run(() => ask("POST", P + "/write", { text: input.value }), "重寫中…"); }),
-      ready ? b("只發文字", "soft", () => run(() => ask("POST", P + "/publish").then(() => load(true)), "發出去了")) : null, drop)));
+      ready ? b("只發文字", "soft", () => run(() => ask("POST", P + "/publish").then(() => load(true)), "發出去了")) : null)));
   if (x.working) {                          // at work: the draft is covered, so it is plain that it is being made and is not touched meanwhile
     const what = !ready ? "write0" : doing.get(x.id) || "";
     const [say, hint] = { paint: ["畫圖中，畫好就自動發佈", "大約 10–30 秒"], write: ["照補充重寫中…", "大約 10–30 秒"],
