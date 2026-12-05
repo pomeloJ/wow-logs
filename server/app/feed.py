@@ -913,7 +913,21 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
         finally:
             busy.release()
 
+    def resume() -> None:
+        """Drafts a restart cut off while they were written (writing, no words yet, no error): written now, oldest first."""
+        if not busy.acquire(blocking=False):
+            return
+        try:
+            with db() as conn:
+                ids = [r["id"] for r in conn.execute("SELECT id FROM feed_posts WHERE state='writing' AND caption IS NULL AND error IS NULL "
+                                                     "AND redo=0 ORDER BY started_at")]
+            for post_id in ids:
+                make(post_id, picture=False)
+        finally:
+            busy.release()
+
     def watch() -> None:
+        threading.Thread(target=resume, daemon=True).start()
         def loop() -> None:
             import time
             while True:
