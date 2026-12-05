@@ -50,6 +50,12 @@ COST_WATER, COST_MOUNTAIN = 8.0, 40.0           # a swim; a mountain only when n
 # With a walking map (navdata.py) the ground is known: off a trail or road a yard counts 1.5 (a road is
 # taken when it adds less than half again), water 3, and blocked cells are not entered at all.
 NAV_OPEN, NAV_WATER = 1.5, 3.0
+# How much a yard off the known paths counts, by the route's preference: (on the walking map, next to a known
+# path without one, far from any without one). roads (the default) takes a detour of two or three times the
+# straight line to stay on trails and roads, balanced up to about half again, shortest the shortest passable way.
+PREFER = {"roads": (3.0, 2.0, 4.0), "balanced": (NAV_OPEN, COST_NEAR, COST_UNKNOWN), "shortest": (1.0, 1.0, 1.1)}
+PREFER_WORDS = {"roads": "只走大路：盡量走玩家走過的路與 NPC 的路，繞遠也照走", "balanced": "平衡：近路省得多才離開大路",
+                "shortest": "最短可行：走得過去就走最短的路，可能穿過山坡與野地"}
 NAV_MAX_CELLS = 900_000     # on the map's own ~8 yard cells; a longer way samples coarser cells
 ROUTE_CACHE_SECONDS = 60    # /world/route and its /image share one search for this long
 TYPES = {0: "cosmic", 1: "world", 2: "continent", 3: "zone", 4: "dungeon", 5: "micro", 6: "battleground"}
@@ -242,13 +248,16 @@ class _Resampled:
 def plan(walked: Set[Tuple[int, int]], a: Tuple[float, float], b: Tuple[float, float],
          roads: Optional[Set[Tuple[int, int]]] = None,
          ground: Optional[Callable[[float, float], int]] = None,
-         nav=None, report: Optional[Dict[str, Any]] = None, widen: float = 1.0) -> List[Tuple[float, float, str]]:
+         nav=None, report: Optional[Dict[str, Any]] = None, widen: float = 1.0,
+         prefer: str = "roads") -> List[Tuple[float, float, str]]:
     """World points from a to b, each with the ground of the leg that ends there: `trail` (players
     walked it), `road` (an NPC path), `water`, `mountain` (as the zone picture shows them) or `open`.
     With `nav` (a walking map, navdata.py) blocked cells are never entered and water and ground are
     what the map says; `report` is filled with `found` (the goal was reached) and `nav_cells` /
     `guessed_cells` (cells of the way the map knew / did not). `widen` grows the area searched round
-    the straight line, for a way round a long wall."""
+    the straight line, for a way round a long wall. `prefer` (PREFER) is how far a way goes to keep
+    to the known paths."""
+    nav_open, cost_near, cost_unknown = PREFER[prefer]
     dist = math.hypot(b[0] - a[0], b[1] - a[1])
     pad = max(300.0, dist * 0.3) * widen
     x0, x1 = min(a[0], b[0]) - pad, max(a[0], b[0]) + pad
@@ -321,7 +330,7 @@ def plan(walked: Set[Tuple[int, int]], a: Tuple[float, float], b: Tuple[float, f
             elif g == "water":
                 v = NAV_WATER if on_map(c) is not None else COST_WATER
             elif g == "open" and on_map(c) is not None:
-                v = NAV_OPEN
+                v = nav_open
             if v is not None:
                 near_cache[c] = v
                 return v
@@ -334,9 +343,9 @@ def plan(walked: Set[Tuple[int, int]], a: Tuple[float, float], b: Tuple[float, f
             elif g == "water":
                 v = COST_WATER
             elif any((c[0] + di, c[1] + dj) in known for di in (-1, 0, 1) for dj in (-1, 0, 1)):
-                v = COST_NEAR
+                v = cost_near
             else:
-                v = COST_UNKNOWN
+                v = cost_unknown
             near_cache[c] = v
         return v
 
@@ -357,7 +366,7 @@ def plan(walked: Set[Tuple[int, int]], a: Tuple[float, float], b: Tuple[float, f
             cn = cost(n)
             if cn == math.inf and n != goal:
                 continue
-            ng = g + w * (cost(c) + (cn if cn != math.inf else NAV_OPEN)) / 2
+            ng = g + w * (cost(c) + (cn if cn != math.inf else nav_open)) / 2
             if ng < best.get(n, 1e18):
                 best[n], came[n] = ng, c
                 heapq.heappush(heap, (ng + 1.2 * math.hypot(goal[0] - n[0], goal[1] - n[1]), n))
@@ -696,7 +705,7 @@ def register(app, db, world, can_read, maps_dir: str, nav: Optional["navdata.Nav
                     out += spots(c, s["source_kind"], s["source_entity"], "objective", f"drops item {o['id']}")
         return out, role
 
-    def solve(character_id, scope, from_map, from_x, from_y, to_map, to_x, to_y, npc_id, object_id, quest_id, role):
+    def solve(character_id, scope, from_map, from_x, from_y, to_map, to_x, to_y, npc_id, object_id, quest_id, role, prefer="roads"):
         if scope is not None:
             if character_id not in (None, scope):
                 raise HTTPException(403, "this link only covers one character")
@@ -783,7 +792,7 @@ def register(app, db, world, can_read, maps_dir: str, nav: Optional["navdata.Nav
                 for widen in (1.0, 2.5, 6.0):          # a long wall may need a wider search to go round
                     report.clear()
                     pts = plan(geo.walked(inst), sa[:2], sb[:2], terrain.roads(inst), terrain.ground(zones),
-                               navmap, report, widen)
+                               navmap, report, widen, prefer)
                     if report.get("found"):
                         break
                 if report.get("found"):
@@ -793,11 +802,11 @@ def register(app, db, world, can_read, maps_dir: str, nav: Optional["navdata.Nav
                 navmap = None
         if navmap is None:
             report = {}
-            pts = plan(geo.walked(inst), a, b, terrain.roads(inst), terrain.ground(zones), report=report)
-        prefer = (start["map_id"], goal["map_id"])
+            pts = plan(geo.walked(inst), a, b, terrain.roads(inst), terrain.ground(zones), report=report, prefer=prefer)
+        own_maps = (start["map_id"], goal["map_id"])
 
         def on(wx, wy):
-            return geo.where(inst, wx, wy, prefer=prefer) or ms
+            return geo.where(inst, wx, wy, prefer=own_maps) or ms
         # every point on its map, with a point added where the way crosses from one zone into the next
         placed: List[Tuple[float, float, str, Dict[str, Any], Optional[int]]] = []
         for i, (wx, wy, g) in enumerate(pts):
@@ -864,7 +873,7 @@ def register(app, db, world, can_read, maps_dir: str, nav: Optional["navdata.Nav
             method=method,
             waypoints=legs, maps=[{"map_id": m, "name": map_name(m)} for m in maps_seen],
             distance_yards=round(total), straight_yards=round(math.hypot(b[0] - a[0], b[1] - a[1])),
-            walked_share=round(share, 2), confidence=confidence,
+            walked_share=round(share, 2), confidence=confidence, prefer=prefer, prefer_note=PREFER_WORDS[prefer],
             ground_yards={k: round(v) for k, v in yards.items() if v >= 1},
             ground_legend=GROUND,
             minutes={"walking": round(total / WALK / 60, 1), "mount_60": round(total / MOUNT60 / 60, 1),
@@ -964,9 +973,13 @@ def register(app, db, world, can_read, maps_dir: str, nav: Optional["navdata.Nav
                to_map: Optional[int] = None, to_x: Optional[float] = Query(None, ge=0, le=100),
                to_y: Optional[float] = Query(None, ge=0, le=100),
                npc_id: Optional[int] = None, object_id: Optional[int] = None, quest_id: Optional[int] = None,
-               role: str = Query("auto", pattern="^(auto|start|turn_in|objective)$")):
+               role: str = Query("auto", pattern="^(auto|start|turn_in|objective)$"),
+               prefer: str = Query("roads", pattern="^(roads|balanced|shortest)$",
+                                   description="roads (default): keep to players' trails and NPC roads even when it is "
+                                               "two or three times the straight line; balanced: leave them when a short "
+                                               "cut saves half again; shortest: the shortest way that can be walked")):
         return dict(character_id=character_id, from_map=from_map, from_x=from_x, from_y=from_y, to_map=to_map,
-                    to_x=to_x, to_y=to_y, npc_id=npc_id, object_id=object_id, quest_id=quest_id, role=role)
+                    to_x=to_x, to_y=to_y, npc_id=npc_id, object_id=object_id, quest_id=quest_id, role=role, prefer=prefer)
 
     @app.get("/api/v1/world/route")
     def route(p: Dict[str, Any] = Depends(params), scope: Optional[str] = Depends(can_read),
@@ -983,6 +996,9 @@ def register(app, db, world, can_read, maps_dir: str, nav: Optional["navdata.Nav
         trail and road. `ground_yards` adds the legs up by ground. With a walking map on the server
         (`walking_map` in the answer) blocked ground is never crossed and a way it vouches for end to end is
         `verified_passable: true`; without one small cliffs are on no map and `verified_passable` is false.
+        `prefer` chooses how far the way goes to stay on known paths: `roads` (default) keeps to trails and roads
+        even at two or three times the straight line, `balanced` leaves them for a cut that saves half again,
+        `shortest` takes the shortest way that can be walked (over slopes and open ground); the answer says it.
         For a client with little room (an MCP tool, a chat), the answer is kept small: `waypoints` are thinned
         to about `max_points` (default 30; ends, zone borders and changes of ground always stay, so a client
         drawing straight lines between them follows the way), `points_total` says how many the full route has,
@@ -998,7 +1014,9 @@ def register(app, db, world, can_read, maps_dir: str, nav: Optional["navdata.Nav
             legs = cap_points(legs, max_points)
             out["max_points"] = max_points
         out["waypoints"] = [{k: v for k, v in w.items() if k != "_w"} for w in legs]
-        q = "&".join(f"{k}={v}" for k, v in p.items() if v is not None and k != "role") + f"&role={p['role']}"
+        q = "&".join(f"{k}={v}" for k, v in p.items() if v is not None and k not in ("role", "prefer")) + f"&role={p['role']}"
+        if p["prefer"] != "roads":
+            q += f"&prefer={p['prefer']}"
         out["image"] = "/api/v1/world/route/image?" + q
         return out
 
@@ -1127,6 +1145,9 @@ def register(app, db, world, can_read, maps_dir: str, nav: Optional["navdata.Nav
         if mapped:
             legend[1:] = ["checked against the walking map: green players' trails and NPC roads, orange open ground",
                           "blue dashed: swim"]
+        if r.get("prefer"):
+            legend.append({"roads": "preference: roads (keeps to trails and roads)", "balanced": "preference: balanced",
+                           "shortest": "preference: shortest passable way"}[r["prefer"]])
         if r.get("distance_yards"):
             legend.append(f"about {r['distance_yards']} yards, {r['minutes']['walking']} min on foot"
                           f" / {r['minutes']['mount_60']} min mounted")

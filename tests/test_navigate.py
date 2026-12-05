@@ -245,3 +245,14 @@ def test_route_and_its_picture_share_one_search(nav, monkeypatch):
     assert len(calls) == n                                  # neither the picture nor a smaller answer searched again
     nav.get("/api/v1/world/route?from_map=1436&from_x=41&from_y=40&to_map=1436&to_x=60&to_y=55", headers=READ)
     assert len(calls) > n
+
+
+def test_a_routes_preference_decides_how_far_it_goes_to_keep_to_paths():
+    from app.navigate import RES, plan
+    # a known path that goes round three sides of a square; the straight way across is unknown ground
+    walked = {(i, 0) for i in range(21)} | {(20, j) for j in range(41)} | {(i, 40) for i in range(21)}
+    a, b = (RES / 2, RES / 2), (RES / 2, 40 * RES + RES / 2)
+    length = lambda pts: sum(((pts[i][0] - pts[i - 1][0]) ** 2 + (pts[i][1] - pts[i - 1][1]) ** 2) ** 0.5 for i in range(1, len(pts)))  # noqa: E731
+    roads, shortest = plan(walked, a, b, prefer="roads"), plan(walked, a, b, prefer="shortest")
+    assert length(shortest) < 40 * RES * 1.1 < 1.8 * 40 * RES < length(roads)
+    assert {g for *_, g in roads[1:]} == {"trail"} and "open" in {g for *_, g in shortest[1:]}

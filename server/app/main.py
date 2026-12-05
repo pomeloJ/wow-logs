@@ -149,7 +149,8 @@ limited token ever shows chat messages. `GET /api/v1/token` says what a token is
   pixels and to yards), `/world/route` (a suggested way from the character to a point, an NPC, an object
   or a quest, with distance and time) and `/world/route/image` (the same drawn on the map). Routes keep to
   players' trails and the roads NPCs patrol and go round water and mountains as the zone maps paint them;
-  each leg says its `ground` (trail, road, open, water, mountain). Where the server has a walking map (baked
+  each leg says its `ground` (trail, road, open, water, mountain). `prefer` picks how far a route goes to stay
+  on them: `roads` (default), `balanced` or `shortest` (the shortest passable way). Where the server has a walking map (baked
   from the game client) a route keeps off what it blocks and says `verified_passable: true` with `walking_map`;
   without one small cliffs are on no map, the route is not verified and open legs are straight guesses.
   The JSON stays small for a model: about 30 `waypoints` (`max_points`, `detail=full` for all of them; ends,
