@@ -329,3 +329,14 @@ def test_a_death_says_what_it_came_from_and_the_writer_is_not_left_to_guess():
     assert "在梣谷被碎木崗哨衛兵和部落獵人打死" in told and "不要拿下面打倒的怪來當兇手" in told and "是我殺的，不是殺我的" in told
     f["deaths"][0].pop("by")
     assert "在梣谷（不知道被什麼打死）" in F.brief({"kind": "diary", "title": "梣谷", "facts": {**f, "level_to": 33, "level_from": 32}}, {"name": "亞克"})
+
+
+def test_a_character_knows_the_players_other_characters_without_taking_their_story():
+    from app import feed as F
+    t = datetime(2026, 12, 5, 6, 0, tzinfo=timezone.utc)
+    f = {**F.facts([(t, "MOB_KILLED", {"monster_name": "野狼", "zone_name": "泰達希爾"})], {"name": "起承"}), "level_to": 5, "level_from": 5}
+    alt = F.brief({"kind": "diary", "title": "泰達希爾", "facts": f}, {"name": "起承", "kin": [{"name": "亞克", "class": "DRUID", "level": 33}]})
+    assert "同一個玩家的其他角色：亞克（33 級德魯伊）。主角色是亞克，這隻是小號。" in alt and "不要寫成這隻的經歷" in alt
+    main = F.brief({"kind": "diary", "title": "泰達希爾", "facts": {**f, "level_to": 33}}, {"name": "亞克", "kin": [{"name": "起承", "level": 5}]})
+    assert "這隻是主角色。" in main
+    assert "同一個玩家" not in F.brief({"kind": "diary", "title": "泰達希爾", "facts": f}, {"name": "起承"})

@@ -34,6 +34,7 @@ import io
 import json
 import os
 import re
+import sqlite3
 import threading
 import uuid
 from collections import Counter
@@ -497,7 +498,15 @@ def brief(post: Dict[str, Any], who: Dict[str, Any], tone: str = "funny", tz: fl
 
     def order(d: Dict[str, int]) -> List[str]:
         return [n for n, _ in sorted(d.items(), key=lambda x: -x[1])]
-    lines = [f"## 角色\n{me}，{who.get('race') or ''} {CLASSES.get(who.get('class') or '', who.get('class') or '')}，這時候 {f['level_to']} 級。",
+    kin = who.get("kin") or []
+    if kin:                                  # the player's other characters: one person, each character its own story
+        main = max([{"name": me, "level": f["level_to"], "me": True}, *kin], key=lambda k: k.get("level") or 0)
+        others = "、".join(f"{k['name']}（{k.get('level') or '?'} 級{CLASSES.get(k.get('class') or '', '')}）" for k in kin)
+        kin_line = (f"\n同一個玩家的其他角色：{others}。" + ("這隻是主角色。" if main.get("me") else f"主角色是{main['name']}，這隻是小號。")
+                    + "偶爾可以順口提到（例如換小號上來透氣、本尊最近在忙什麼），但不要每篇都講；那些角色的事不是這隻做的，不要寫成這隻的經歷。")
+    else:
+        kin_line = ""
+    lines = [f"## 角色\n{me}，{who.get('race') or ''} {CLASSES.get(who.get('class') or '', who.get('class') or '')}，這時候 {f['level_to']} 級。" + kin_line,
              f"## 這則貼文\n種類：{KINDS[post['kind']]}（{post['title']}）。"
              + {"diary": "寫這一整段遊戲時間。", "dungeon": "只寫這個副本裡的事。",
                 "level": f"主題是升級：從 {f['level_from']} 級到 {f['level_to']} 級。只寫升級前後那一下：在哪裡、做了什麼就升了、當下的感覺。"
@@ -641,6 +650,16 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
         r = conn.execute("SELECT name, full_name, race, class, level FROM characters WHERE id=?", (cid,)).fetchone()
         return dict(r) if r else {"name": None}
 
+    def kin_of(conn, cid: str) -> List[Dict[str, Any]]:
+        """The player's other characters (the ones synced with the same token), highest level first."""
+        try:
+            rows = conn.execute("SELECT DISTINCT c.id, c.name, c.class, c.level FROM token_characters a JOIN token_characters b ON b.token=a.token "
+                                "JOIN characters c ON c.id=b.character_id WHERE a.character_id=? AND b.character_id!=? "
+                                "ORDER BY c.level DESC LIMIT 3", (cid, cid)).fetchall()
+        except sqlite3.OperationalError:     # no sync tokens in this database
+            return []
+        return [{"name": r["name"], "class": r["class"], "level": r["level"]} for r in rows if r["name"]]
+
     def untold(conn, cid: str, now: datetime, days: float) -> List[Dict[str, Any]]:
         """The posts of the character's stretches that ended and are not noted yet, oldest first."""
         since = now - timedelta(days=days)
@@ -702,7 +721,7 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
             row = conn.execute("SELECT * FROM feed_posts WHERE id=?", (post_id,)).fetchone()
             if row is None:
                 return
-            cfg, who = config(conn), who_is(conn, row["character_id"])
+            cfg, who = config(conn), {**who_is(conn, row["character_id"]), "kin": kin_of(conn, row["character_id"])}
             conn.execute("UPDATE feed_posts SET tries=tries+1 WHERE id=?", (post_id,))
         try:
             if not cfg["llm_key"] or not cfg["llm_model"]:
