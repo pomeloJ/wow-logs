@@ -166,7 +166,7 @@ table.cmp th .who { display: inline-flex; align-items: center; }
 .fcard b { font-size: 19px; font-variant-numeric: tabular-nums; } .fcard small { color: var(--muted); font-size: 12px; }
 .fbar { grid-column: 1 / -1; display: block; height: 5px; border-radius: 3px; background: var(--line); overflow: hidden; margin-top: 4px; }
 .fbar i { display: block; height: 100%; border-radius: 3px; }
-.fcheck { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; } .find { font: inherit; padding: 6px 9px; min-width: 0; width: 150px; }
+.fcheck { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; } .find { max-width: 220px; }
 .ftime { min-width: 700px; }
 .frow { display: grid; grid-template-columns: 170px 1fr 104px; gap: 12px; align-items: center; padding: 3px 0; }
 .frow.axis { position: sticky; top: 0; background: var(--panel); z-index: 2; padding: 0 0 4px; }
@@ -195,7 +195,7 @@ table.cmp th .who { display: inline-flex; align-items: center; }
 .fmore { margin-top: 8px; }
 .ftable { max-height: 560px; overflow: auto; } .ftable thead th { position: sticky; top: 0; background: var(--panel); z-index: 1; }
 .ftable td.fsum { background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 22%, transparent) var(--w), transparent var(--w)); font-weight: 600; }
-@media (max-width: 600px) { .frow { grid-template-columns: 116px 1fr 74px; gap: 8px; } .fkeys { padding-left: 124px; } .find { width: 120px; } }
+@media (max-width: 600px) { .frow { grid-template-columns: 116px 1fr 74px; gap: 8px; } .fkeys { padding-left: 124px; } .find { max-width: 160px; } }
 .dist svg { display: block; width: 100%; height: auto; overflow: visible; } .dist text { font-size: 10px; fill: var(--muted); font-variant-numeric: tabular-nums; }
 table.cmp td small { display: block; font-size: 11px; color: var(--muted); font-weight: 400; }
 table.cmp td.up { background: color-mix(in srgb, #3f86c9 calc(var(--tint) * 1%), transparent); }
@@ -1128,7 +1128,7 @@ function fightCard(d, P) {
   const fight = el("select", { "aria-label": "首領戰" }, ...d.encounters.map((e, i) => el("option", { value: i, text: `首領戰：${e.name}（${hm(e.timestamp)}）` })));
   const target = el("select", { "aria-label": "目標" });
   const src = el("select", { "aria-label": "來源" }, ...[["", "全部來源"], ["own", "本人"], ["pet", "寵物"]].map(([v, t]) => el("option", { value: v, text: t })));
-  const shared = el("input", { type: "checkbox" }), search = el("input", { type: "search", placeholder: "搜尋技能…", "aria-label": "搜尋技能", class: "find" });
+  const shared = el("input", { type: "checkbox" }), search = el("select", { "aria-label": "技能", class: "find" }, el("option", { value: "", text: "技能：全部" }));
   const cards = el("div", { class: "fcards" }), events = el("div"), casts = el("div"), tableBox = el("div"), info = el("div", { class: "small" });
   const chosen = new Set();
   let data = null, skills = [], asked = 0, allSkills = false, sortBy = [2, -1];
@@ -1146,12 +1146,21 @@ function fightCard(d, P) {
       const boss = d.encounters[fight.value].name, pick = was && enemies.some(e => e.name === was) ? was : !keepTarget && enemies.some(e => e.name === boss) ? boss : "";
       target.value = pick;
       if (pick !== (keepTarget ? was || "" : "")) return load(true);
-      data = t; skills = s.skills || []; draw();
+      data = t; skills = s.skills || []; spellList(); draw();
     }).catch(() => { if (mine === asked) info.textContent = "讀不到這場的逐筆紀錄。"; });
   };
-  // what passes the source, shared and search choices
-  const passes = (who, spell, pet) => chosen.has(who) && (!src.value || (src.value === "pet") === !!pet)
-    && (!search.value.trim() || spell.includes(search.value.trim()));
+  // the abilities of this fight on offer, the most damage first, then those only cast; a choice is kept while it is still there
+  const spellList = () => {
+    const was = search.value, dmg = {};
+    for (const k of skills) { const e = dmg[k.spell] = dmg[k.spell] || { total: 0, name: skillName(k) }; e.total += k.total; if (e.name !== skillName(k)) e.name = k.spell; }
+    const hit = Object.keys(dmg).sort((x, y) => dmg[y].total - dmg[x].total), cast = [...new Set(data.casts.filter(c => !c[2]).map(c => c[3]))].filter(n => !dmg[n]).sort((x, y) => x.localeCompare(y, "zh-Hant"));
+    search.replaceChildren(el("option", { value: "", text: "技能：全部" }),
+      el("optgroup", { label: "有傷害" }, ...hit.map(n => el("option", { value: n, text: `${dmg[n].name}　${short(dmg[n].total)}` }))),
+      ...(cast.length ? [el("optgroup", { label: "只有施法" }, ...cast.map(n => el("option", { value: n, text: n })))] : []));
+    search.value = hit.includes(was) || cast.includes(was) ? was : "";
+  };
+  // what passes the source, shared and ability choices
+  const passes = (who, spell, pet) => chosen.has(who) && (!src.value || (src.value === "pet") === !!pet) && (!search.value || spell === search.value);
   const draw = () => {
     const [a, b] = win(), span = Math.max(1000, b - a);
     const sums = {};
@@ -1204,10 +1213,10 @@ function fightCard(d, P) {
     events.replaceChildren(el("div", { class: "subhead", text: "技能事件時間軸" }),
       el("div", { class: "legend" }, el("span", null, el("i", { class: "fdot" }), "命中"), el("span", null, el("i", { class: "fdot crit" }), "致命"), el("span", null, el("i", { class: "fdot miss" }), "未命中、閃躲、免疫等")),
       blocks.length ? el("div", { class: "scroll-x" }, el("div", { class: "ftime" }, el("div", { class: "frow axis" }, el("span"), ruler, el("span")), ...blocks))
-        : el("div", { class: "small", text: "沒有符合的技能。" }), moreSkills);
+        : el("div", { class: "small", text: "沒有符合的技能。" }), ...(moreSkills ? [moreSkills] : []));
     // ---- casts, member by member
     const castRows = [...chosen].filter(n => names.includes(n)).map(n => {
-      const mine = data.casts.filter(c => c[1] === n && !c[2] && (!search.value.trim() || c[3].includes(search.value.trim())));
+      const mine = data.casts.filter(c => c[1] === n && !c[2] && (!search.value || c[3] === search.value));
       if (!mine.length) return null;
       const track = grid(), count = {};
       for (const c of mine) count[c[3]] = (count[c[3]] || 0) + 1;
@@ -1249,8 +1258,7 @@ function fightCard(d, P) {
       el("div", { class: "small", text: "點欄名排序，點一列看那個技能的詳細分析（上面的「技能分析」）。出手包含持續傷害與反傷，未必等於施放次數；平均與致命率以命中為分母；減免是被護甲與抗性減掉的比例。「—」是不適用或沒有資料。" }));
   };
   fight.addEventListener("change", () => load(false)); target.addEventListener("change", () => load(true));
-  for (const c of [src, shared]) c.addEventListener("change", () => data && draw());
-  search.addEventListener("input", () => data && draw());
+  for (const c of [src, shared, search]) c.addEventListener("change", () => data && draw());
   load(false);
   return el("section", { class: "card c-full fight" }, el("h2", { text: "首領戰逐筆分析" }),
     el("div", { class: "pick" }, fight, target), info, cards,
