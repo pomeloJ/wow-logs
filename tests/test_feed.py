@@ -221,7 +221,7 @@ def test_the_owner_makes_posts_by_hand_text_first_and_the_picture_when_asked(tmp
     def llm(cfg, system, user):
         asked.append(user)
         return json.dumps({"caption": "手動寫的。" if "玩家自己補充（" not in user else "照補充寫的。", "tags": ["濕地"], "image": "a bear", "hook": "",
-                           "complex": False})          # simple, every one: a dungeon's is painted by the better all the same
+                           "complex": False, "angles": ["重點放在監獄", " ", "重點放在戴恩", "重點放在雨", "多的一個"]})          # simple, every one: a dungeon's is painted by the better all the same
 
     def painter(cfg, prompt):
         painted.append((cfg["feed_image_model"], prompt))
@@ -257,6 +257,7 @@ def test_the_owner_makes_posts_by_hand_text_first_and_the_picture_when_asked(tmp
     assert web.post(S + "/make", headers=AUTH, json={"character_id": "c1"}).json() == {"writing": 4}
     got = web.get(S, headers=AUTH).json()["characters"][0]
     assert got["waiting"] == 0 and [d["state"] for d in got["drafts"]] == ["draft"] * 4 and got["drafts"][0]["caption"] == "手動寫的。"
+    assert got["drafts"][0]["angles"] == ["重點放在監獄", "重點放在戴恩", "重點放在雨"]          # three at most, blank ones left out
     assert len(asked) == 4 and not painted and web.get("/api/v1/feed", headers=AUTH).json()["posts"] == []
     one, two, three = (d["id"] for d in got["drafts"][:3])
 

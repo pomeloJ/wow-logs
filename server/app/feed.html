@@ -58,8 +58,18 @@ h3 { margin: 0; font-size: 12px; font-weight: 600; color: var(--muted); letter-s
 .said { font-size: 13px; border-left: 3px solid var(--accent); padding: 2px 0 2px 10px; }
 .said b { font-size: 11px; color: var(--muted); font-weight: 600; letter-spacing: .08em; display: block; }
 .add { border-top: 1px solid var(--line); padding: 9px 14px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.add input { flex: 1 1 12em; min-width: 0; font: inherit; font-size: 13px; padding: 5px 9px; border: 1px solid var(--line); border-radius: 6px;
-  background: var(--bg); color: var(--ink); }
+.add textarea { flex: 1 1 12em; min-width: 0; font: inherit; font-size: 13px; line-height: 1.5; padding: 5px 9px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--bg); color: var(--ink); resize: none; overflow: hidden; height: calc(1.5em + 12px); white-space: nowrap; text-overflow: ellipsis; }
+.add.open textarea { flex-basis: 100%; white-space: pre-wrap; min-height: calc(3 * 1.5em + 12px); border-color: var(--accent); }
+.add.open > button[type=submit] { margin-left: auto; order: 1; }
+.add .ideas { order: 2; }
+.add.open .ideas { order: 0; }
+.add small { order: 3; }
+.ideas { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ideas > span { font-size: 12px; color: var(--muted); }
+.add .ideas button, .ideas button { font: inherit; font-size: 12px; line-height: 1.4; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line);
+  background: none; color: var(--ink); cursor: pointer; text-align: left; }
+.add .ideas button:hover, .ideas button:hover { border-color: var(--accent); color: var(--accent); }
 .add button { font: inherit; font-size: 13px; padding: 5px 12px; border-radius: 6px; border: 1px solid var(--accent); background: none; color: var(--accent); cursor: pointer; }
 .add button:disabled { opacity: .5; cursor: default; }
 .add small { flex-basis: 100%; color: var(--muted); font-size: 12px; }
@@ -144,7 +154,8 @@ dialog#sure-box { width: min(360px, calc(100vw - 32px)); padding: 18px 18px 14px
   .studio input[type=checkbox] { width: 22px; height: 22px; }
   .draft .t { font-size: 13px; padding: 4px 0; }
   .draft p { font-size: 15px; }
-  .draft textarea { font-size: 16px; }
+  .draft textarea, .add textarea { font-size: 16px; }
+  .ideas button { padding: 7px 12px; }
   .draft button.x { width: 36px; height: 36px; }
   .draft .btns { width: 100%; }
   .draft .btns button { flex: 1 1 0; padding: 4px 6px; }
@@ -249,13 +260,32 @@ function card(p) {
   return art;
 }
 
+// a box that grows with what is in it
+function fit(box) { box.style.height = "auto"; box.style.height = box.scrollHeight + 2 + "px"; }
+
+// 換個重點: the writer's three other ways to tell the stretch; one picked is put in the box, to be sent or changed first
+function ideas(list, input) {
+  if (!list || !list.length) return null;
+  return el("div", { class: "ideas" }, el("span", { text: "換個重點：" }), ...list.map(text => {
+    const k = el("button", { type: "button", text });
+    k.addEventListener("mousedown", e => e.preventDefault());          // the box stays open
+    k.addEventListener("click", () => { input.value = text; input.dispatchEvent(new Event("input")); input.focus(); fit(input); });
+    return k;
+  }));
+}
+
 // 補一句: the owner says what really happened and the post is written again with it; the old one stays up meanwhile
 function noteForm(p, art) {
-  const input = el("input", { type: "text", maxlength: "300", id: "note-" + p.id, "aria-label": "補一句當時真正的狀況",
+  const input = el("textarea", { rows: "1", maxlength: "300", id: "note-" + p.id, "aria-label": "補一句當時真正的狀況",
     placeholder: p.note ? "改一下補充（清空就是收回）" : "補一句當時真正的狀況，AI 會照這個重寫" });
   input.value = p.note || "";
   const go = el("button", { type: "submit", text: "重寫" }), say = el("small", { role: "status" });
-  const form = el("form", { class: "add" }, input, go, say);
+  const form = el("form", { class: "add" }, input, go, ideas(p.angles, input), say);
+  // one line until clicked; then it opens, grows with what is typed, and closes again when left as it was
+  input.addEventListener("focus", () => { form.classList.add("open"); fit(input); });
+  input.addEventListener("input", () => fit(input));
+  input.addEventListener("blur", () => { if (input.value.trim() === (p.note || "")) { form.classList.remove("open"); input.style.height = ""; } });
+  input.addEventListener("keydown", e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); form.requestSubmit(); } });
   const tell = (text, bad) => { say.textContent = text; say.className = bad ? "bad" : ""; };
   const wait = () => setTimeout(async () => {
     const r = await fetch("/api/v1/feed/posts/" + p.id, { headers: auth }).catch(() => null);
@@ -435,7 +465,7 @@ function draftOf(x, run, count) {
   input.value = typing.has(x.id) ? typing.get(x.id) : (x.note || "");
   input.addEventListener("input", () => typing.set(x.id, input.value));
   const b = (text, cls, fn) => { const k = el("button", { type: "button", class: cls, text }); k.disabled = x.working; k.addEventListener("click", fn); return k; };
-  wrap.append(el("div", { class: "row" }, input,
+  wrap.append(el("div", { class: "row" }, input, ideas(x.angles, input),
     el("div", { class: "btns" },
       b(ready ? "照補充重寫" : "再寫一次", "soft", () => { typing.delete(x.id); doing.set(x.id, "write"); run(() => ask("POST", P + "/write", { text: input.value }), "重寫中…"); }),
       ready ? b("只發文字", "soft", () => run(() => ask("POST", P + "/publish").then(() => load(true)), "發出去了")) : null)));

@@ -87,7 +87,7 @@ FILE = re.compile(r"^[0-9a-f]{32}\.jpg$")
 SYSTEM = "你替一個《魔獸世界》角色經營他自己的社群動態。照使用者給的資料寫。只回傳一個 JSON 物件，不要任何其他文字，也不要用程式碼框。"
 RULES = """## 要做的事
 上面是這個角色一段遊戲時間裡實際發生的事。替他寫一則貼文，回傳：
-{{"caption": "貼文的文字", "tags": ["標籤", "標籤"], "image": "an English description of the picture", "complex": false, "hook": "給下一次的一句話"}}
+{{"caption": "貼文的文字", "tags": ["標籤", "標籤"], "image": "an English description of the picture", "complex": false, "hook": "給下一次的一句話", "angles": ["重點放在…", "重點放在…", "重點放在…"]}}
 - `caption`：用這個角色自己的口吻（第一人稱「我」），像玩家發在 IG、Threads 的近況，繁體中文、臺灣用語、口語。
   60 到 150 個字，可以分兩段（用 \\n\\n）。不要用表情符號，不要用「——」。
 - 語氣：{tone}
@@ -102,6 +102,9 @@ RULES = """## 要做的事
 - 「玩家自己補充」那一段是當事人說的真相：一定要寫進去，跟資料的推測不合時以它為準。
 - `hook`：這個角色對下一次的一句預告、嘴硬或立旗（二十個字以內，要提到這則裡的一個地方、怪或隊友），句型不要跟「用過的結尾」一樣；
   沒有好的就給空字串。
+- `angles`：三個換個重點重寫的方向，給玩家挑來當補充用。每個一句話（三十個字以內），用「重點放在」開頭，
+  各抓這段資料裡另一件值得寫的事（另一個任務、一場首領戰、一個地方、一個隊友、一次陣亡、一段飛行），
+  三個彼此不一樣，也不要跟這則 caption 的重點一樣；只能用資料裡有的事，不要編。
 - `tags`：3 到 5 個，不要加 #，每個八個字以內，可以有一個是梗。
 - `image`：一張圖的英文描述，50 到 100 個英文字。畫這一段裡最好笑、最糗或最誇張的一刻，要有一個一眼看得懂的笑點
   （誇張的表情、懸殊的體型、倒楣的瞬間、荒謬的對比），不要畫成正經的宣傳圖或全員合照。寫清楚：在哪裡、主角在做什麼、
@@ -681,7 +684,7 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                      "created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE (character_id, kind, started_at))")
         conn.execute("CREATE INDEX IF NOT EXISTS ix_feed_char_time ON feed_posts(character_id, ended_at)")
         have = {r[1] for r in conn.execute("PRAGMA table_info(feed_posts)")}
-        for col, kind in (("note", "TEXT"), ("hook", "TEXT"), ("threads", "TEXT"), ("redo", "INTEGER NOT NULL DEFAULT 0"), ("complex", "INTEGER")):
+        for col, kind in (("note", "TEXT"), ("hook", "TEXT"), ("threads", "TEXT"), ("redo", "INTEGER NOT NULL DEFAULT 0"), ("complex", "INTEGER"), ("angles", "TEXT")):
             if col not in have:                      # added after the first servers had the table
                 conn.execute(f"ALTER TABLE feed_posts ADD COLUMN {col} {kind}")
         conn.execute("UPDATE feed_posts SET redo=0 WHERE redo!=0")       # a rewrite the server stopped in the middle of
@@ -811,12 +814,14 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                 raise RuntimeError("模型的回答裡沒有 caption 或 image")
             tags = [str(t).lstrip("#＃").strip()[:16] for t in (got.get("tags") or []) if str(t).strip()][:5]
             hook = str(got.get("hook") or "").strip()[:60] or None
+            angles = [str(a).strip()[:60] for a in (got.get("angles") or []) if str(a).strip()][:3] if isinstance(got.get("angles"), list) else []
             hard = None if not isinstance(got.get("complex"), bool) else int(got["complex"])
             name = save_picture(cfg, scene, hard, row["kind"]) if picture else None
             with db() as conn:
                 old = conn.execute("SELECT image FROM feed_posts WHERE id=?", (post_id,)).fetchone()
-                conn.execute("UPDATE feed_posts SET caption=?, tags=?, image_prompt=?, image=?, hook=?, threads=?, state=?, redo=0, error=NULL, "
+                conn.execute("UPDATE feed_posts SET caption=?, tags=?, image_prompt=?, image=?, hook=?, angles=?, threads=?, state=?, redo=0, error=NULL, "
                              "complex=?, updated_at=? WHERE id=?", (caption, json.dumps(tags, ensure_ascii=False), scene, name, hook,
+                                                         json.dumps(angles, ensure_ascii=False),
                                                          json.dumps(post["threads"], ensure_ascii=False), "ready" if picture else "draft",
                                                          hard, _z(datetime.now(timezone.utc)), post_id))
             if old and old["image"] != name:
@@ -893,7 +898,7 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                 "kind_name": KINDS.get(r["kind"], r["kind"]), "title": r["title"], "started_at": r["started_at"], "ended_at": r["ended_at"],
                 "caption": r["caption"], "tags": json.loads(r["tags"] or "[]"), "image": f"/api/v1/feed/images/{r['image']}" if r["image"] else None,
                 "facts": json.loads(r["facts"]), "awards": awards(json.loads(r["facts"]), r["name"] or "", r["kind"]),
-                "threads": json.loads(r["threads"] or "[]"), "note": r["note"], "rewriting": bool(r["redo"]),
+                "threads": json.loads(r["threads"] or "[]"), "note": r["note"], "rewriting": bool(r["redo"]), "angles": json.loads(r["angles"] or "[]"),
                 "rewrite_error": r["error"] if r["note"] else None}
 
     @app.get("/api/v1/feed")
@@ -1011,7 +1016,7 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
         who = painter_for(cfg, r["complex"], r["kind"])
         return {"painter": who, "cheap": who != cfg["feed_image_model"], "id": r["id"], "kind": r["kind"], "kind_name": KINDS.get(r["kind"], r["kind"]), "title": r["title"], "started_at": r["started_at"],
                 "ended_at": r["ended_at"], "caption": r["caption"], "tags": json.loads(r["tags"] or "[]"), "state": r["state"],
-                "note": r["note"], "working": bool(r["redo"]) or (r["state"] == "writing" and busy.locked() and not r["error"]), "error": r["error"]}
+                "note": r["note"], "angles": json.loads(r["angles"] or "[]"), "working": bool(r["redo"]) or (r["state"] == "writing" and busy.locked() and not r["error"]), "error": r["error"]}
 
     @app.get("/api/v1/feed/studio")
     def studio(mine: Optional[List[str]] = Depends(writer)):
