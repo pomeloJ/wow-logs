@@ -274,6 +274,10 @@ details.boss[open] .name::after { content: "▾"; }
 .pchip.on::after { content: ""; position: absolute; left: 13px; top: 10px; width: 3px; height: 7px; border: solid var(--panel); border-width: 0 2px 2px 0; transform: rotate(45deg); }
 .pchip.some::before { background: linear-gradient(var(--accent), var(--accent)) center / 6px 2px no-repeat; border-color: var(--accent); }
 .pchip .dflt { margin-left: 5px; font-size: 10px; color: var(--accent); }
+.pchip .mic { margin-left: 5px; font-size: 11px; }
+a.pchip.told { padding-left: 10px; text-decoration: none; } a.pchip.told::before { content: none; }
+a.pchip.told.on { border-color: var(--accent); background: var(--accent-soft); } a.pchip.told.on::after { content: none; }
+.parts .phead .pnote { color: var(--accent); }
 .pchip.group { font-weight: 700; } .pchip.group small { font-weight: 400; }
 .pfoot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
 .pfoot .grow { flex: 1; min-width: 140px; font-size: 12px; color: var(--muted); }
@@ -292,7 +296,8 @@ const token = location.pathname.split("/").filter(Boolean).pop();
 // A session is cut into parts (dungeon runs, the fighting outside); `?part=` picks one, and the page
 // opens on the dungeon when none is picked ("auto"; "all" is the whole session). Every answer for the
 // page is asked for that part alone, by "~<part>" after the token, the narration and the music too: a part
-// may have its own, and the server gives the whole session's where it has none. Once the session is read
+// may have its own narration, and one without plays the picture alone (the parts told are marked in the bar);
+// the music is the whole session's where a part has none. Once the session is read
 // the address names the part shown (?part=<start>-<end>), so it can be copied and pasted elsewhere (the film
 // program) and shows the same stretch later, whatever the default becomes.
 const PART = new URLSearchParams(location.search).get("part") || "auto";
@@ -303,6 +308,9 @@ const API = BASE + "~" + encodeURIComponent(PART);
 // asked for together with the session itself instead of after it. Unused when the session has no
 // combat log; then they are small and quick.
 const early = {};
+// 旁白: the lines written for what is shown, if any (the replay plays the same without them), and what of the
+// session is told, for the parts bar
+const toldNow = fetch(API + "/narration").then(r => r.ok ? r.json() : null).catch(() => null);
 for (const part of ["research", "skills", "aggro", "auras"]) {
   early[part] = fetch(`${API}/${part}`).then(r => r.ok ? r.json() : Promise.reject(new Error("HTTP " + r.status)));
   early[part].catch(() => {});                 // a failure is handled where it is used
@@ -491,7 +499,7 @@ function openReplayHere(d, b) {
   if (b) { b.disabled = true; b.textContent = "載入中…"; }
   const link = location.origin + location.pathname + location.search + "#replay";
   // 旁白: the lines someone wrote for this session, if any (the replay plays the same without them)
-  const told = fetch(API + "/narration").then(r => r.ok ? r.json() : null).then(j => (j && j.styles) || []).catch(() => []);
+  const told = toldNow.then(j => (j && j.styles) || []);
   const sfx = fetch("/api/v1/replay/sounds").then(r => r.ok ? r.json() : null).then(j => (j && j.sounds) || {}).catch(() => ({}));
   const tunes = fetch(API + "/music").then(r => r.ok ? r.json() : null).then(j => ({ tracks: (j && j.tracks) || [], cues: (j && j.cues) || [] })).catch(() => ({ tracks: [], cues: [] }));
   return Promise.all([import("/assets/replay.js"), told, sfx, tunes])
@@ -1975,12 +1983,34 @@ function partsBar(d) {
     const view = ["#a", "#r"].includes(location.hash) ? location.hash : "";
     location.href = `${location.pathname}?part=${encodeURIComponent(one ? one.id : ids.join(","))}${view}`;
   });
+  const note = el("small", { class: "pnote" });
+  const toldRow = el("div", { class: "prow told", hidden: true });
   const box = el("nav", { class: "parts", "aria-label": "這場的段落" },
-    el("div", { class: "phead" }, el("b", { text: "段落" }), el("small", { text: "可以複選，選好按「查看所選」" })),
+    el("div", { class: "phead" }, el("b", { text: "段落" }), el("small", { text: "可以複選，選好按「查看所選」" }), note),
     strip, el("div", { class: "strip-axis" }, el("span", { text: hm(d.whole.started_at) }), el("span", { text: d.whole.ongoing ? "現在" : hm(d.whole.ended_at) })),
-    row("副本", parts.filter(p => p.kind !== "field")), row("野外", parts.filter(p => p.kind === "field")),
+    row("副本", parts.filter(p => p.kind !== "field")), row("野外", parts.filter(p => p.kind === "field")), toldRow,
     el("div", { class: "pfoot" }, sum, reset, copy, whole, go));
   paint();
+  // what has a narration: a 🎙 on each part in it, and a row of what is told (a part, or several told together), each
+  // a link to that stretch; the stretch shown without one is said to play the picture alone
+  toldNow.then(j => {
+    const list = (j && j.told) || [];
+    if (!list.length) return;
+    const keyOf = part => part == null ? "all" : part;
+    const spans = part => part == null ? null : part.split(",").map(w => w.split("-").map(Number));
+    const within = (p, ss) => { const [a, b] = span(p); return !ss || ss.some(([x, y]) => a >= x - 1 && b <= y + 1); };
+    for (const [p, c] of chips) {
+      const mine = p.kind === "dungeons" ? runsOf(p) : [p];
+      const by = list.filter(t => t.part != null && mine.every(q => within(q, spans(t.part))));
+      if (by.length) c.append(el("span", { class: "mic", text: "🎙", title: "有旁白：" + [...new Set(by.flatMap(t => t.styles))].join("、") }));
+    }
+    const name = t => t.part == null ? "整場" : leaves.filter(p => within(p, spans(t.part))).map(p => label(p)[0]).join("＋") || "這一段";
+    toldRow.append(el("span", { text: "旁白" }), el("div", null, ...list.map(t => el("a", {
+      class: "pchip told" + (keyOf(t.part) === d.part ? " on" : ""), href: `${location.pathname}?part=${encodeURIComponent(keyOf(t.part))}#replay`,
+      title: "看這一段的回放（有旁白）" }, name(t), el("small", { text: t.styles.join("、") })))));
+    toldRow.hidden = false;
+    if (!list.some(t => keyOf(t.part) === d.part)) note.textContent = "・這段沒有旁白，回放只有畫面";
+  });
   return box;
 }
 

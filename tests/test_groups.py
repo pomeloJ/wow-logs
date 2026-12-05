@@ -1352,21 +1352,21 @@ def test_a_party_is_cut_into_dungeon_runs_and_the_fighting_outside(client):
     for part in ("research", "aggro", "auras", "heal-times", "hits.json"):                  # each asks for the session twice
         assert client.get(f"/api/v1/shared/party/{tok}~{d['parts'][0]['id']},{d['parts'][4]['id']}/{part}").status_code == 200, part
     # a part told on its own: written from that stretch alone, kept apart from the whole; a part without its
-    # own lines in a style plays the whole session's
+    # own lines plays the picture alone, and every answer says what of the session is told
     whole_n, run_n = f"/api/v1/shared/party/{tok}/narration", f"/api/v1/shared/party/{tok}~{second}/narration"
     assert client.put(whole_n, json={"lines": [{"t": at(5), "text": "路上打鱷魚。"}]}, headers=AUTH).json()["lines"] == 1
-    got, = client.get(run_n).json()["styles"]
-    assert got["whole"] is True and got["lines"][0]["text"] == "路上打鱷魚。"
+    assert client.get(run_n).json()["styles"] == []
     assert client.put(run_n, json={"lines": [{"t": at(5), "text": "x"}]}, headers=AUTH).status_code == 422     # not in that part
     assert client.put(run_n, json={"lines": [{"t": at(60), "text": "第二趟打倒鹽脊。"}]}, headers=AUTH).json()["lines"] == 1
-    got, = client.get(run_n).json()["styles"]
-    assert "whole" not in got and got["lines"][0]["text"] == "第二趟打倒鹽脊。"
+    got = client.get(run_n).json()
+    assert got["styles"][0]["lines"][0]["text"] == "第二趟打倒鹽脊。"
+    assert got["told"] == [{"part": None, "styles": ["旁白"]}, {"part": second, "styles": ["旁白"]}]
     assert client.get(whole_n).json()["styles"][0]["lines"][0]["text"] == "路上打鱷魚。"                       # the whole untouched
-    assert client.get(f"/api/v1/shared/party/{tok}~{d['parts'][0]['id']}/narration").json()["styles"][0]["whole"] is True
+    assert client.get(f"/api/v1/shared/party/{tok}~{d['parts'][0]['id']}/narration").json()["styles"] == []
     brief = client.get(run_n + "/brief").text
     assert "（20:56:00） 到 2026-11-22T13:25:00Z（21:25:00），共 29 分鐘" in brief and "鱷魚" not in brief      # that stretch alone
     assert client.delete(run_n, headers=AUTH).json() == {"removed": True}
-    assert client.get(run_n).json()["styles"][0]["whole"] is True
+    assert client.get(run_n).json()["styles"] == [] and client.get(run_n).json()["told"] == [{"part": None, "styles": ["旁白"]}]
 
 
 def test_fights_split_on_pauses():

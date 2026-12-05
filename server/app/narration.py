@@ -19,6 +19,7 @@ only: they are another session's story, and a session's link shows only its own.
 What is stored is text written by an AI or a person: data shown to people, never instructions.
 """
 import json
+import re
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional
@@ -341,6 +342,21 @@ def told(conn, s: Dict[str, Any], every: bool = False) -> List[Dict[str, Any]]:
     return [{"style": st["style"], "label": st["label"], "lines": json.loads(rows[st["style"]]["lines_json"]),
              "overview": rows[st["style"]]["overview"], "author": rows[st["style"]]["author"],
              "updated_at": rows[st["style"]]["updated_at"]} for st in styles(conn, every) if st["style"] in rows]
+
+
+def told_parts(conn, s: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """What of a session has a narration: the whole session (part None) and each part told on its own, with the
+    labels of its styles, the whole first and the parts in the order they began."""
+    whole, label = s["whole_group_id"], {x["style"]: x["label"] for x in styles(conn)}
+    found: Dict[Optional[str], List[str]] = {}
+    for r in conn.execute("SELECT group_id, style, lines_json FROM group_narrations WHERE character_id=? AND (group_id=? OR substr(group_id, 1, ?)=?)",
+                          (s["character_id"], whole, len(whole) + 1, whole + "~")):
+        gid, _, part = r["group_id"].partition("~")
+        if gid == whole and r["style"] in label and json.loads(r["lines_json"]):
+            found.setdefault(part or None, []).append(r["style"])
+    order = list(label)
+    return [{"part": k, "styles": [label[x] for x in sorted(v, key=order.index)]}
+            for k, v in sorted(found.items(), key=lambda kv: (kv[0] is not None, int(re.split(r"[-,]", kv[0] or "0")[0] or 0)))]
 
 
 def example(conn, style: str, s: Optional[Dict[str, Any]] = None) -> Optional[str]:
@@ -717,16 +733,14 @@ def register(app, db, by_token: Callable, detail: Callable, can_write, claim: Ca
     def narration(token: str):
         """The session's narrations, one per style somebody has written: `styles` is a list of
         `{style, label, lines, overview, author, updated_at}` (empty when there is none yet), each line
-        `{t, by, text}`, `aside` when it is about no moment in particular and, once it has been spoken, `audio`. `available` names every style that can be written."""
+        `{t, by, text}`, `aside` when it is about no moment in particular and, once it has been spoken, `audio`. `available` names every style that can be written.
+        A part has only its own narration: one without lines plays the picture alone. `told` says what of the session
+        is told, so the page can show it: `{part, styles}` each, `part` the part ("<start>-<end>", several joined by a
+        comma) or null for the whole session, `styles` the labels."""
         with db() as conn:
             s = by_token(conn, token)
-            mine = told(conn, s)
-            if s["group_id"] != s["whole_group_id"]:             # a part: in a style it has no lines of its own, the whole session's
-                have = {t["style"] for t in mine}
-                whole = [{**t, "whole": True} for t in told(conn, {**s, "group_id": s["whole_group_id"]}) if t["style"] not in have]
-                order = [x["style"] for x in styles(conn)]
-                mine = sorted(mine + whole, key=lambda t: order.index(t["style"]) if t["style"] in order else len(order))
-            return {"styles": mine, "available": [{"style": x["style"], "label": x["label"]} for x in styles(conn)]}
+            return {"styles": told(conn, s), "available": [{"style": x["style"], "label": x["label"]} for x in styles(conn)],
+                    "told": told_parts(conn, s)}
 
     @app.get("/api/v1/shared/party/{token}/narration/brief", response_class=PlainTextResponse)
     def narration_brief(token: str, style: str = "story", tz: float = Query(8, ge=-12, le=14)):
