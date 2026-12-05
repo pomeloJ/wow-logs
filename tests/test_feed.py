@@ -146,7 +146,7 @@ def test_the_server_tells_what_ended_once_and_only_to_the_person(tmp_path):
     assert "幽默、愛自嘲" in asked[0]
 
     posts = web.get("/api/v1/feed", headers=READ).json()["posts"]
-    assert [(p["kind"], p["title"]) for p in posts] == [("diary", "濕地"), ("diary", "濕地"), ("level", "升到 31 級"), ("dungeon", "暴風城監獄")]
+    assert [(p["kind"], p["title"]) for p in posts] == [("diary", "濕地"), ("level", "升到 31 級"), ("dungeon", "暴風城監獄"), ("diary", "濕地")]   # by when the play began, newest first
     top = posts[0]
     assert top["caption"] == "今晚刷了監獄。" and top["tags"] == ["監獄", "熊坦"] and top["name"] == "亞克" and top["facts"]["fights"][0]["name"] == "拉克佐"
     got = web.get(top["image"], headers=READ)
@@ -157,7 +157,7 @@ def test_the_server_tells_what_ended_once_and_only_to_the_person(tmp_path):
     # the serial: a later post is written knowing the ones before it and the line the last diary ended on
     assert "## 連續劇" not in asked[0] and "之前的貼文（日記・濕地）：今晚刷了監獄。" in asked[-1] and "正好碰到它講的）：「下次不在濕地躺」" in asked[-1] and "用過的結尾：下次不在濕地躺" in asked[-1]
     assert "第 2 次進" not in asked[1] and "正好碰到" not in asked[1]          # a dungeon's own post does not count its stretch's diary as a time before
-    assert top["threads"] == ["上一段躺了 1 次，這次一次都沒死", "連續 2 段都泡在濕地"] and posts[1]["threads"] == []
+    assert top["threads"] == ["上一段躺了 1 次，這次一次都沒死", "連續 2 段都泡在濕地"] and posts[3]["threads"] == []
 
     # 補一句: the owner says what really happened and the post is written and painted again with it; the
     # server's read-only token and an outsider may not; a rewrite that fails leaves the post as it was
@@ -190,7 +190,7 @@ def test_the_server_tells_what_ended_once_and_only_to_the_person(tmp_path):
     assert lan.post(f"{A}/run?wait=true").json() == {"noted": 0, "made": 1} and len(painted) == painted_before + 1
     assert len(web.get("/api/v1/feed", headers=READ).json()["posts"]) == 3
     assert web.get(posts[1]["image"], headers=READ).status_code == 404           # the old picture went with the new one
-    assert top["awards"] == [] and posts[3]["awards"][0] == {"title": "火力擔當", "who": "亞克"}
+    assert top["awards"] == [] and posts[2]["awards"][0] == {"title": "火力擔當", "who": "亞克"}
 
     # the owner's page: the tone of the words and the look of the pictures are chosen there, and what was told
     # can be told anew that way (what the owner took off stays off)

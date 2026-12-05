@@ -779,8 +779,8 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
 
     @app.get("/api/v1/feed")
     def feed(mine: Optional[List[str]] = Depends(reader), character_id: Optional[str] = None,
-             before: Optional[str] = Query(None, description="`ended_at` of the last post of the page before"), limit: int = Query(20, ge=1, le=50)):
-        """冒險動態: the posts of the reader's characters, newest first. A post is `caption` (written as the
+             before: Optional[str] = Query(None, description="`started_at` of the last post of the page before"), limit: int = Query(20, ge=1, le=50)):
+        """冒險動態: the posts of the reader's characters, newest first (by when its play began). A post is `caption` (written as the
         character), `tags`, `image` (painted; fetch it with the same token) and `facts` (the numbers of that
         stretch of play). `kind`: diary (a stretch of play), dungeon (a dungeon in a long one), level."""
         where, args = ["p.state='ready'"], []
@@ -793,13 +793,13 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
             where.append("p.character_id=?")
             args.append(character_id)
         if before:
-            where.append("p.ended_at<?")
+            where.append("p.started_at<?")
             args.append(before)
         with db() as conn:
             rows = conn.execute("SELECT p.*, c.name, c.full_name, c.class FROM feed_posts p LEFT JOIN characters c ON c.id=p.character_id WHERE "
-                                + " AND ".join(where) + " ORDER BY p.ended_at DESC, p.kind LIMIT ?", (*args, limit + 1)).fetchall()
+                                + " AND ".join(where) + " ORDER BY p.started_at DESC, p.kind LIMIT ?", (*args, limit + 1)).fetchall()
         posts = [shown(r) for r in rows[:limit]]
-        return {"posts": posts, "next": posts[-1]["ended_at"] if len(rows) > limit else None}
+        return {"posts": posts, "next": posts[-1]["started_at"] if len(rows) > limit else None}
 
     def one(conn, post_id: str, mine: Optional[List[str]]):
         r = conn.execute("SELECT p.*, c.name, c.full_name, c.class FROM feed_posts p LEFT JOIN characters c ON c.id=p.character_id "
@@ -1022,7 +1022,7 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                      for r in conn.execute("SELECT id, name, full_name, level FROM characters ORDER BY updated_at DESC")]
             posts = [{**{k: r[k] for k in ("id", "character_id", "kind", "title", "started_at", "ended_at", "state", "tries", "error", "caption")},
                       "image": f"/api/v1/admin/feed/images/{r['image']}" if r["image"] else None}
-                     for r in conn.execute("SELECT * FROM feed_posts ORDER BY ended_at DESC LIMIT 100")]
+                     for r in conn.execute("SELECT * FROM feed_posts ORDER BY started_at DESC LIMIT 100")]
         return {"auto": cfg["feed_auto"] == "1", "image_model": cfg["feed_image_model"], "image_model_lite": "" if cfg["feed_image_model_lite"] == "none" else cfg["feed_image_model_lite"], "image_style": cfg["feed_image_style"],
                 "tone": cfg["feed_tone"] if cfg["feed_tone"] in TONES else "funny", "look": cfg["feed_look"] if cfg["feed_look"] in LOOKS else "comic",
                 "tones": [{"id": k, "name": v[0], "how": v[1]} for k, v in TONES.items()],
