@@ -238,14 +238,18 @@ body.guest .me .own { display: none; }
 .nums b { display: block; font: 700 18px/1.2 ui-monospace, "Cascadia Mono", Consolas, monospace; font-variant-numeric: tabular-nums; }
 .nums span { font-size: 11px; color: var(--muted); }
 .nums .up { color: var(--ok); } .nums .down { color: var(--warn); }
-.cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
-.cal span { aspect-ratio: 1; border-radius: 4px; background: var(--bg); border: 1px solid transparent; }
+.cal { display: grid; grid-template-columns: 30px repeat(7, 1fr); gap: 4px; align-items: center; }
+.cal span { aspect-ratio: 1; border-radius: 4px; background: var(--bg); border: 1px solid transparent; display: grid; place-items: center;
+  font-size: 10px; font-weight: 700; line-height: 1; color: var(--ink); overflow: hidden; white-space: nowrap; }
+.cal .l3, .cal .l2 { color: var(--bg); }
+.cal i { font-style: normal; font-size: 10px; color: var(--muted); text-align: right; padding-right: 2px; font-variant-numeric: tabular-nums; }
+.cal i.this { color: var(--accent); font-weight: 700; }
 .cal span[data-m] { cursor: pointer; }
 .cal .l1 { background: color-mix(in srgb, var(--accent) 28%, var(--bg)); }
 .cal .l2 { background: color-mix(in srgb, var(--accent) 55%, var(--bg)); }
 .cal .l3 { background: var(--accent); }
 .cal .now { border-color: var(--ink); }
-.cal-week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; font-size: 10px; color: var(--muted); text-align: center; margin-bottom: 4px; }
+.cal-week { display: grid; grid-template-columns: 30px repeat(7, 1fr); gap: 4px; font-size: 10px; color: var(--muted); text-align: center; margin-bottom: 4px; }
 .cal-say { font-size: 11px; color: var(--muted); margin-top: 8px; display: flex; justify-content: space-between; }
 .album { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
 .album button { padding: 0; border: 0; background: var(--accent-soft); aspect-ratio: 1; border-radius: 6px; overflow: hidden; cursor: pointer; }
@@ -576,20 +580,27 @@ async function sides() {
       n(String(w.levels), "升級", w.levels ? "up" : ""), n(String(w.bosses), "首領戰"), n(String(w.deaths), "躺了", w.deaths ? "down" : ""))));
   }
   if (d.days.length) {
-    // whole weeks, Sunday first, the last one this week
-    const cells = [], first = new Date(d.days[0].date + "T00:00");
-    for (let i = 0; i < first.getDay(); i++) cells.push(el("span", { style: "visibility:hidden" }));
-    const top = Math.max(60, ...d.days.map(x => x.minutes)), now = ymd(new Date());
-    for (const x of d.days) {
-      const lv = !x.minutes ? "" : x.minutes < top / 3 ? "l1" : x.minutes < top * 2 / 3 ? "l2" : "l3";
-      const k = el("span", { class: [lv, x.date === now ? "now" : ""].join(" ").trim() || null,
-        title: `${x.date.slice(5).replace("-", "/")}　${x.minutes ? "玩了" + lasted(x.minutes) : "沒玩"}`, "data-m": x.minutes ? "1" : null });
-      if (x.minutes) k.addEventListener("click", () => goTo("#day-" + x.date));
-      cells.push(k);
+    // whole weeks, Sunday first, the last one this week; each week says the date it starts on, and today and the first
+    // of a month say theirs, so it is plain where a day is
+    const first = new Date(d.days[0].date + "T00:00"), days = [...Array(first.getDay()).fill(null), ...d.days];
+    const top = Math.max(60, ...d.days.map(x => x.minutes)), now = ymd(new Date()), cells = [];
+    const md = date => `${+date.slice(5, 7)}/${+date.slice(8)}`;
+    for (let i = 0; i < days.length; i += 7) {
+      const week = days.slice(i, i + 7), start = week.find(Boolean);
+      cells.push(el("i", { class: week.some(x => x && x.date === now) ? "this" : null, text: start ? md(start.date) : "" }));
+      for (const x of week) {
+        if (!x) { cells.push(el("span", { style: "visibility:hidden" })); continue; }
+        const lv = !x.minutes ? "" : x.minutes < top / 3 ? "l1" : x.minutes < top * 2 / 3 ? "l2" : "l3";
+        const k = el("span", { class: [lv, x.date === now ? "now" : ""].join(" ").trim() || null,
+          title: `${md(x.date)}　${x.minutes ? "玩了" + lasted(x.minutes) : "沒玩"}`, "data-m": x.minutes ? "1" : null,
+          text: x.date === now ? "今" : x.date.endsWith("-01") && x !== start ? md(x.date) : null });
+        if (x.minutes) k.addEventListener("click", () => goTo("#day-" + x.date));
+        cells.push(k);
+      }
     }
     const playedDays = d.days.filter(x => x.minutes).length;
     right.append(el("div", { class: "pane" }, el("h3", { text: "遊玩日曆" }),
-      el("div", { class: "cal-week" }, ...[..."日一二三四五六"].map(t => el("span", { text: t }))), el("div", { class: "cal" }, ...cells),
+      el("div", { class: "cal-week" }, el("span"), ...[..."日一二三四五六"].map(t => el("span", { text: t }))), el("div", { class: "cal" }, ...cells),
       el("div", { class: "cal-say" }, el("span", { text: `${d.days.length} 天裡玩了 ${playedDays} 天` }), el("span", { text: "點一天看那天的貼文" }))));
   }
   if (d.album.length) right.append(el("div", { class: "pane" }, el("h3", { text: "相簿" }), el("div", { class: "album" }, ...d.album.map(x => {
