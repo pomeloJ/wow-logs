@@ -24,6 +24,10 @@ main { max-width: 552px; margin: 0 auto; padding: 20px 16px 56px; display: flex;
 header { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 header h1 { margin: 0; font-size: 22px; }
 header a { margin-left: auto; color: var(--accent); font-size: 13px; text-decoration: none; }
+/* what the owner works with, apart from the posts: a rule and room under it */
+.top { display: flex; flex-direction: column; gap: 16px; padding-bottom: 24px; border-bottom: 1px solid var(--line); }
+.feed-head { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; margin-top: 4px; }
+.feed-head h2 { margin: 0; font-size: 13px; font-weight: 600; color: var(--muted); letter-spacing: .12em; }
 .who-pick { display: flex; gap: 6px; flex-wrap: wrap; }
 .who-pick button { font: inherit; font-size: 13px; padding: 3px 12px; border-radius: 99px; border: 1px solid var(--line);
   background: var(--panel); color: var(--ink); cursor: pointer; }
@@ -166,6 +170,7 @@ dialog#sure-box { width: min(360px, calc(100vw - 32px)); padding: 18px 18px 14px
 </head>
 <body>
 <main>
+  <section class="top">
   <header><h1>冒險動態</h1><span style="color:var(--muted);font-size:13px">角色自己寫的近況，圖是 AI 畫的</span><a id="home" href="/">← 總覽</a></header>
   <div class="bar">
     <div class="mode" role="group" aria-label="檢視方式">
@@ -175,6 +180,7 @@ dialog#sure-box { width: min(360px, calc(100vw - 32px)); padding: 18px 18px 14px
     <button type="button" class="opener" id="open-studio" aria-haspopup="dialog" hidden>製作貼文</button>
   </div>
   <div class="as-guest" id="guest-say" hidden>這是別人看你的動態時的樣子：看得到文字、圖和「本人補充」，看不到補充的輸入框和重寫狀態。</div>
+  </section>
   <dialog id="studio-box" aria-labelledby="studio-title">
     <div class="dlg-head"><h2 id="studio-title">製作貼文</h2><button type="button" id="close-studio" aria-label="關閉">✕</button></div>
     <div id="studio"></div>
@@ -185,7 +191,7 @@ dialog#sure-box { width: min(360px, calc(100vw - 32px)); padding: 18px 18px 14px
     <p class="how">不會發出去，這段也不會再自動寫。之後可以在最下面的「已捨棄」救回。</p>
     <div class="sure-do"><button type="button" class="soft" id="sure-no">取消</button><button type="button" class="soft bad" id="sure-yes">捨棄</button></div>
   </dialog>
-  <div class="who-pick" id="pick" hidden></div>
+  <div class="feed-head"><h2>動態</h2><div class="who-pick" id="pick" hidden></div></div>
   <div id="list"></div>
   <button type="button" id="more" hidden>看更早的</button>
 </main>
