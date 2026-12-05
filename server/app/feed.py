@@ -922,7 +922,7 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                 "kind_name": KINDS.get(r["kind"], r["kind"]), "title": r["title"], "started_at": r["started_at"], "ended_at": r["ended_at"],
                 "caption": r["caption"], "tags": json.loads(r["tags"] or "[]"), "image": pic(r["image"]) if r["image"] else None,
                 "facts": json.loads(r["facts"]), "awards": awards(json.loads(r["facts"]), r["name"] or "", r["kind"]),
-                "threads": json.loads(r["threads"] or "[]"), "note": r["note"], "own": own,
+                "threads": json.loads(r["threads"] or "[]"), "note": r["note"] if own else None, "own": own,
                 "friend": {"name": friend["name"], "picture": friend.get("picture")} if friend else None,
                 "rewriting": bool(r["redo"]) and own, "angles": json.loads(r["angles"] or "[]") if own else [],
                 "rewrite_error": r["error"] if r["note"] and own else None}

@@ -172,7 +172,7 @@ body.public #home, body.public #edit { display: none !important; }
 .edit-switch[aria-checked="true"] .knob { background: var(--accent); border-color: var(--accent); }
 .edit-switch[aria-checked="true"] .knob::after { transform: translateX(12px); background: var(--panel); }
 [hidden] { display: none !important; }
-body.guest .add, body.guest .opener { display: none !important; }
+body.guest .add, body.guest .opener, body.guest .said.own { display: none !important; }
 .bar { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
 .opener { font: inherit; font-size: 13px; padding: 4px 14px; border-radius: 99px; border: 1px solid var(--accent); background: var(--accent); color: var(--panel); cursor: pointer; }
 dialog#studio-box { width: min(880px, calc(100vw - 48px)); min-height: min(62vh, 620px); max-height: min(88vh, 960px); padding: 0; border: 1px solid var(--line); border-radius: 14px;
@@ -433,7 +433,7 @@ function card(p) {
     }
   }
   if ((p.threads || []).length) body.append(el("div", { class: "serial" }, ...p.threads.map(t => el("span", { text: t }))));
-  if (p.note) body.append(el("div", { class: "said" }, el("b", { text: "本人補充" }), p.note));
+  if (p.note) body.append(el("div", { class: "said own" }, el("b", { text: "本人補充" }), p.note));   // the owner's alone: not in 瀏覽中
   if ((p.awards || []).length) body.append(el("div", { class: "block" }, el("h3", { text: "本場頒獎" }),
     el("div", { class: "awards" }, ...p.awards.map(a => el("span", null, el("b", { text: a.title }), a.who)))));
   // the rest of the night (what was got, where it went, who was along) folded away under one line

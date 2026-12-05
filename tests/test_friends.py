@@ -202,18 +202,28 @@ def posts_for(tmp_path, *chars):
     conn.commit()
 
 
+def noted(tmp_path, post_id, text):
+    """A 本人補充 on a post, straight into the database (no rewrite)."""
+    import sqlite3
+    conn = sqlite3.connect(tmp_path / "f.db")
+    conn.execute("UPDATE feed_posts SET note=? WHERE id=?", (text, post_id))
+    conn.commit()
+
+
 def test_friends_read_each_others_posts_in_one_feed_without_what_is_private(tmp_path):
     lan, browser = site(tmp_path)
     ming, ming_token = person(lan, browser, "s-ming", "小明", ["m1", "m2"])
     hua, hua_token = person(lan, browser, "s-hua", "小華", ["h1"])
     hua.get("/feed")                                             # the feed's table is made with the server
     posts_for(tmp_path, "m1", "h1")
+    noted(tmp_path, "p-m1", "只有我知道")
     assert [p["character_id"] for p in hua.get("/api/v1/feed").json()["posts"]] == ["h1"]
     befriend(ming, hua)
     got = hua.get("/api/v1/feed").json()
     assert [(p["character_id"], p["own"], (p["friend"] or {}).get("name")) for p in got["posts"]] == [("h1", True, None), ("m1", False, "小明")]
     theirs = got["posts"][1]
     assert theirs["angles"] == [] and got["posts"][0]["angles"] == ["重點放在狼"]
+    assert theirs["note"] is None and ming.get("/api/v1/feed?whose=mine").json()["posts"][0]["note"] == "只有我知道"   # 本人補充: the owner's alone
     assert [c["id"] for c in got["characters"]] == ["h1", "m1"] and got["characters"][1]["friend"]["name"] == "小明"
     assert [p["character_id"] for p in hua.get("/api/v1/feed?whose=friends").json()["posts"]] == ["m1"]
     assert [p["character_id"] for p in hua.get("/api/v1/feed?whose=mine").json()["posts"]] == ["h1"]
@@ -248,6 +258,7 @@ def test_a_personal_page_has_a_link_of_its_own_that_is_opened_closed_and_renewed
     hua, _ = person(lan, browser, "s-hua", "小華", ["h1"])
     ming.get("/feed")
     posts_for(tmp_path, "m1", "m2", "h1")
+    noted(tmp_path, "p-m1", "只有我知道")
     first = ming.get("/api/v1/feed/page").json()
     assert (first["open"], first["path"], first["characters"]) == (False, None, None) and [c["id"] for c in first["choices"]] == ["m1", "m2"]
     page = ming.put("/api/v1/feed/page", json={"open": True}).json()
@@ -256,7 +267,7 @@ def test_a_personal_page_has_a_link_of_its_own_that_is_opened_closed_and_renewed
     anyone.cookies.clear()
     assert anyone.get(page["path"]).status_code == 200 and "noindex" in anyone.get(page["path"]).headers["x-robots-tag"]
     got = anyone.get(f"/api/v1/feed/public/{slug}").json()
-    assert sorted(p["character_id"] for p in got["posts"]) == ["m1", "m2"] and not any(p["own"] or p["angles"] for p in got["posts"])
+    assert sorted(p["character_id"] for p in got["posts"]) == ["m1", "m2"] and not any(p["own"] or p["angles"] or p["note"] for p in got["posts"])
     side = anyone.get(f"/api/v1/feed/public/{slug}/side").json()
     assert all(c["zone"] is None and c["xp"] is None for c in side["characters"])
     # only the characters chosen; then every one again
