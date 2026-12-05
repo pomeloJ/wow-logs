@@ -327,3 +327,23 @@ def test_a_roll_is_thrown_once_each_on_ones_own_or_a_friends_post(tmp_path):
     got = next(p for p in ming.get("/api/v1/feed").json()["posts"] if p["id"] == "p-m1")["rolls"]
     assert [(r["name"], r["mine"]) for r in got] == [("小華", False), ("小明", True)] and "s-hua" not in str(got)
     assert lan.post("/api/v1/feed/posts/p-m1/roll", headers={"Authorization": f"Bearer {ming_token}"}).status_code == 401
+
+
+def test_a_character_earns_a_title_from_the_buff_its_posts_are_given_most(tmp_path):
+    lan, browser = site(tmp_path)
+    ming, _ = person(lan, browser, "s-ming", "小明", ["m1"])
+    hua, _ = person(lan, browser, "s-hua", "小華", ["h1"])
+    kai, _ = person(lan, browser, "s-kai", "阿凱", ["k1"])
+    ming.get("/feed")
+    posts_for(tmp_path, "m1", "h1", "k1")
+    befriend(ming, hua)
+    befriend(ming, kai)
+    title = lambda: next(p for p in ming.get("/api/v1/feed?whose=mine").json()["posts"] if p["id"] == "p-m1")["honor"]
+    honor = lambda: {c["id"]: c for c in ming.get("/api/v1/feed/side").json()["characters"]}["m1"]["honor"]
+    assert title() is None and honor() is None
+    ming.put("/api/v1/feed/posts/p-m1/buff", json={"buff": "fed"})
+    hua.put("/api/v1/feed/posts/p-m1/buff", json={"buff": "fed"})
+    assert title() is None and honor() == {"title": None, "buff": None, "label": None, "count": None, "total": 2}
+    kai.put("/api/v1/feed/posts/p-m1/buff", json={"buff": "fed"})                 # the third of one kind: a title
+    assert title() == "吃貨" and honor()["title"] == "吃貨" and honor()["count"] == 3
+    assert next(p for p in hua.get("/api/v1/feed").json()["posts"] if p["id"] == "p-m1")["honor"] == "吃貨"   # friends see it too

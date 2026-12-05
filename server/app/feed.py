@@ -65,6 +65,10 @@ KINDS = {"diary": "日記", "dungeon": "副本戰報", "level": "里程碑"}
 # 增益 a reader may give a post (the names of World of Warcraft's own buffs); the key is what is kept
 BUFFS = {"fortitude": "真言術：韌", "wild": "野性印記", "intellect": "秘法智慧", "kings": "王者祝福", "shout": "戰鬥怒吼",
          "windfury": "風怒圖騰", "trueshot": "強擊光環", "soulstone": "靈魂石", "fed": "進食充分"}
+# 稱號: a character's, from the buff its posts were given most, once it is given TITLE_AT times (a tie: the one first in BUFFS)
+TITLES = {"fortitude": "堅韌的", "wild": "野性的", "intellect": "睿智的", "kings": "王者", "shout": "狂吼者",
+          "windfury": "風怒的", "trueshot": "神射手", "soulstone": "不死的", "fed": "吃貨"}
+TITLE_AT = 3
 TONES = {            # key: (name, how the words are written)
     "funny": ("幽默自嘲", "幽默、愛自嘲，像在跟朋友講今晚的蠢事：挑最糗、最荒謬的一兩件事來講，有梗，結尾可以補一刀。"),
     "brag": ("誇張吹牛", "誇張到一看就知道在吹牛：把小事講成史詩，把自己講成傳說，丟臉的事也硬拗成戰術。越浮誇越好，但發生過的事不能改。"),
@@ -958,9 +962,30 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                                   list(rolls)).fetchall():
                 rolls[r["post_id"]].append({"points": r["points"], "mine": bool(me) and r["giver"] == me["sub"],
                                             "name": None if public else r["name"], "picture": None if public else r["picture"]})
+        honor = titles(conn, [p["character_id"] for p in posts])
         for p in posts:
             p["buffs"], p["can_buff"] = got[p["id"]], bool(me) and not public
+            p["honor"] = (honor.get(p["character_id"]) or {}).get("title")
             p["rolls"] = rolls[p["id"]]
+
+    def titles(conn, chars: List[str]) -> Dict[str, Dict[str, Any]]:
+        """Each character's 稱號 from the buffs its posts were given: {title, buff, label, count, total}; total alone (and
+        title None) before any buff is given TITLE_AT times. Characters given none: not in it."""
+        chars = list(dict.fromkeys(chars))
+        if not chars:
+            return {}
+        got: Dict[str, Counter] = {}
+        for r in conn.execute(f"SELECT p.character_id AS cid, b.buff, COUNT(*) AS n FROM feed_buffs b JOIN feed_posts p ON p.id=b.post_id "
+                              f"WHERE p.state='ready' AND p.character_id IN ({','.join('?' * len(chars))}) GROUP BY p.character_id, b.buff", chars):
+            if r["buff"] in BUFFS:
+                got.setdefault(r["cid"], Counter())[r["buff"]] = r["n"]
+        out = {}
+        for cid, c in got.items():
+            best = max(BUFFS, key=lambda k: (c[k], -list(BUFFS).index(k)))
+            won = c[best] >= TITLE_AT
+            out[cid] = {"title": TITLES[best] if won else None, "buff": best if won else None, "label": BUFFS[best] if won else None,
+                        "count": c[best] if won else None, "total": sum(c.values())}
+        return out
 
     def readable(mine: Optional[List[str]], friends: Dict[str, Dict[str, Any]]) -> Optional[List[str]]:
         """The characters whose posts may be read: one's own and what friends share (None: every one)."""
@@ -1060,6 +1085,10 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                     week["main"].append(m["name"])
         today = (now + shift).date()
         week["days"] = sum(1 for k, v in played.items() if v and k > (today - timedelta(days=7)).isoformat())
+        with db() as conn:
+            honor = titles(conn, [c["id"] for c in chars])
+        for c in chars:
+            c["honor"] = honor.get(c["id"])
         return {"characters": chars, "week": week, "album": album,
                 "days": [{"date": (first + timedelta(days=i)).isoformat(), "minutes": played[(first + timedelta(days=i)).isoformat()]} for i in range(days)]}
 

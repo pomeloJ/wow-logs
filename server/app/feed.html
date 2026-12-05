@@ -266,6 +266,11 @@ body.guest .me .own { display: none; }
 .mains { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
 .mains li::before { content: "◆ "; color: var(--accent); font-size: 10px; }
 .nums { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.honor { display: inline-block; font-size: 12px; font-weight: 700; color: var(--accent);
+  margin-right: 4px; vertical-align: 1px; letter-spacing: .05em; }
+.honor::before { content: "〈"; opacity: .6; } .honor::after { content: "〉"; opacity: .6; }
+.me .honor { margin: 0 0 2px; display: table; }
+.honor-how { font-size: 11px; color: var(--muted); margin-top: 2px; }
 .buffs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--line); }
 .blist { display: flex; flex-wrap: wrap; gap: 4px; }
 .bi { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 5px; font-style: normal; font-weight: 700; font-size: 13px; line-height: 1; color: #1a140c;
@@ -415,7 +420,7 @@ function card(p) {
   const f = p.facts, a = when(p.started_at), [cls, color] = CLASS[p.class] || [p.class || "", ""];
   const name = p.name || "?", kind = p.kind === "diary" && !p.image ? "text" : p.kind;
   const head = el("div", { class: "who" }, el("span", { class: "face", text: name[0] }),
-    el("div", null, el("strong", { text: name }), ` · ${f.level_to || "?"} 級 ${cls}`, p.friend ? el("span", { class: "pal", text: "好友・" + p.friend.name }) : null,
+    el("div", null, p.honor ? el("span", { class: "honor", text: p.honor }) : null, el("strong", { text: name }), ` · ${f.level_to || "?"} 級 ${cls}`, p.friend ? el("span", { class: "pal", text: "好友・" + p.friend.name }) : null,
       el("small", { text: `${part(a)} ${String(a.getHours()).padStart(2, "0")}:${String(a.getMinutes()).padStart(2, "0")} · ${p.title || ""}` })),
     el("span", { class: "kind", text: p.kind_name }));
   if (color) head.style.setProperty("--c", color);
@@ -680,7 +685,10 @@ async function sides() {
     const pct = c.xp != null && c.xp_max ? Math.round(c.xp / c.xp_max * 100) : null;
     const me = el("button", { type: "button", class: "pane me", "aria-pressed": String(only === c.id || d.characters.length === 1) },
       el("div", { class: "top" }, el("span", { class: "face", text: (c.name || "?")[0] }),
-        el("div", null, el("strong", { text: c.name || "?" }), el("small", { text: `Lv ${c.level || "?"} ${cls}` }),
+        el("div", null, c.honor && c.honor.title ? el("span", { class: "honor", text: c.honor.title }) : null, el("strong", { text: c.name || "?" }),
+          el("small", { text: `Lv ${c.level || "?"} ${cls}` }),
+          c.honor ? el("div", { class: "honor-how", text: c.honor.title ? `收到 ${c.honor.count} 個${c.honor.label}・共 ${c.honor.total} 個增益`
+            : `收到 ${c.honor.total} 個增益・同一種 3 個就有稱號` }) : null,
           c.friend ? el("div", { class: "whose", text: c.friend.name + " 的角色" }) : null)),
       pct == null ? null : el("div", { class: "own" }, el("div", { class: "xp", title: `${c.xp} / ${c.xp_max}` }, el("i", { style: `width:${pct}%` })),
         el("small", { text: `離 ${(c.level || 0) + 1} 級還有 ${100 - pct}%` })),
