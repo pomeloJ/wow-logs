@@ -84,7 +84,7 @@ def test_play_is_cut_where_it_stops_and_a_long_stretch_gives_posts_of_its_own():
     # a post says things the way a feed does: no clock, roughly how much, titles instead of figures
     me = {"name": "亞克", "race": "NightElf", "class": "DRUID"}
     told = feed.brief(long[0], me, "brag")
-    assert "晚上，整段玩了兩個半小時" in told and "多了幾銀" in told and "打倒的怪：十幾隻" in told and "傷害排名（高到低）：亞克、戴恩；亞克排第 1" in told
+    assert "晚上，整段玩了兩個半小時" in told and "多了幾銀" in told and "自己打倒的怪（是我殺的，不是殺我的）：十幾隻" in told and "傷害排名（高到低）：亞克、戴恩；亞克排第 1" in told
     assert "誇張到一看就知道在吹牛" in told and "另有一則貼文專門講：副本戰報（暴風城監獄）" in told
     assert not any(x in told for x in ("秘密", "23:", "720", "1233", "5 銀")) and "不要重講" in feed.brief(long[2], me)
     assert feed.awards(f, "亞克") == [{"title": "火力擔當", "who": "亞克"}, {"title": "人肉沙包", "who": "亞克"},
@@ -311,3 +311,21 @@ def test_the_owner_makes_posts_by_hand_text_first_and_the_picture_when_asked(tmp
     assert app.state.feed_tick(pictures=False) == {"noted": 1, "made": 1}
     assert [d["title"] for c in web.get(S, headers=AUTH).json()["characters"] if c["id"] == "c4" for d in c["drafts"]] == ["濕地"]
     assert "只是上線小玩一下" in asked[-1]
+
+
+def test_a_death_says_what_it_came_from_and_the_writer_is_not_left_to_guess():
+    from app import feed as F
+    t = datetime(2026, 12, 4, 16, 2, 47, tzinfo=timezone.utc)
+    s = lambda n: t + timedelta(seconds=n)
+    died = (t, "PLAYER_DIED", {"zone_name": "梣谷"})
+    fell = (s(-108), "GROUP_METER", {"hurt": {"環境｜摔落": 1570}})          # long before: not this death
+    hit = (s(12), "GROUP_METER", {"hurt": {"碎木崗哨衛兵｜近戰": 1156, "部落獵人｜射擊": 40, "碎木崗哨衛兵｜猛擊": 90}})
+    assert F.killed_by([fell, died, hit], t) == {"by": ["碎木崗哨衛兵", "部落獵人"]}
+    assert F.killed_by([died, (s(10), "GROUP_METER", {"hurt": {"環境｜摔落": 2000}})], t) == {"how": "摔死"}
+    assert F.killed_by([died, (s(1), "THREAT", {"mob_name": "野棘毒蜘蛛"})], t) == {"by": ["野棘毒蜘蛛"]}
+    assert F.killed_by([fell, died], t) == {}
+    f = F.facts([died, hit, (s(300), "MOB_KILLED", {"monster_name": "部落斥候", "zone_name": "梣谷"})], {"name": "亞克"})
+    told = F.brief({"kind": "diary", "title": "梣谷", "facts": {**f, "level_to": 33, "level_from": 32}}, {"name": "亞克"})
+    assert "在梣谷被碎木崗哨衛兵和部落獵人打死" in told and "不要拿下面打倒的怪來當兇手" in told and "是我殺的，不是殺我的" in told
+    f["deaths"][0].pop("by")
+    assert "在梣谷（不知道被什麼打死）" in F.brief({"kind": "diary", "title": "梣谷", "facts": {**f, "level_to": 33, "level_from": 32}}, {"name": "亞克"})

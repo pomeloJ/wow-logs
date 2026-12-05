@@ -310,6 +310,31 @@ def runs(part: List[Tuple[datetime, str, Dict[str, Any]]]) -> List[Dict[str, Any
     return out
 
 
+FALLS = {"摔落": "摔死", "火焰": "被火燒死", "溺水": "淹死", "岩漿": "掉進岩漿", "疲勞": "游太遠累死"}
+
+
+def killed_by(part: List[Tuple[datetime, str, Dict[str, Any]]], t: datetime) -> Dict[str, Any]:
+    """Who or what a death came from: the meter of the hits taken around it (it is written once a minute, so the
+    first one after the death, or one just before), the one who hit hardest and the next; `how` when it was the
+    world itself (a fall, fire). Without a meter, the enemy that was on the character then. {} when not known."""
+    near = [(u, q["hurt"]) for u, k, q in part if k == "GROUP_METER" and isinstance(q.get("hurt"), dict) and q["hurt"]
+            and -30 <= (u - t).total_seconds() <= 60]
+    if near:
+        hurt = min(near, key=lambda x: ((x[0] < t), abs((x[0] - t).total_seconds())))[1]
+        by: Counter = Counter()
+        for key, n in hurt.items():
+            if isinstance(n, (int, float)):
+                by[key.partition("｜")[0]] += n
+        top = [n for n, _ in by.most_common(2) if n]
+        if top and top[0] == "環境":
+            what = max(((k, n) for k, n in hurt.items() if k.startswith("環境｜") and isinstance(n, (int, float))), key=lambda x: x[1])[0]
+            return {"how": FALLS.get(what.partition("｜")[2], what.partition("｜")[2] or "環境傷害")}
+        if top:
+            return {"by": [n for n in top if n != "環境"][:2]}
+    mob = next((q.get("mob_name") for u, k, q in part if k == "THREAT" and q.get("mob_name") and abs((u - t).total_seconds()) <= 10), None)
+    return {"by": [mob]} if mob else {}
+
+
 def facts(part: List[Tuple[datetime, str, Dict[str, Any]]], who: Dict[str, Any]) -> Dict[str, Any]:
     """What happened in these events, counted: the numbers a post shows and a writer is told."""
     me = who.get("name") or "我"
@@ -379,6 +404,8 @@ def facts(part: List[Tuple[datetime, str, Dict[str, Any]]], who: Dict[str, Any])
             f["achievements"].append(p["name"])
         elif kind == "WEATHER_CHANGED" and p.get("weather") and p["weather"] != "clear" and not flying:
             skies.append((zone, p["weather"]))
+    for d in f["deaths"]:
+        d.update(killed_by(part, _at(d["at"])))
     seen = {x["name"]: x for x in sorted(f["loot"], key=lambda x: x["price"])}          # one of each, the dearest first
     f["loot"] = sorted(seen.values(), key=lambda x: -x["price"])[:6]
     f["dungeons"] = [{"name": r["name"], "bosses": r["bosses"], "times": r["times"],
@@ -512,9 +539,17 @@ def brief(post: Dict[str, Any], who: Dict[str, Any], tone: str = "funny", tz: fl
     if len(f.get("story") or []) >= 2:
         lines.append("事情的先後（不要講反）：" + " → ".join(f["story"]))
     if f["deaths"]:
-        lines.append(f"自己陣亡 {len(f['deaths'])} 次：" + "、".join(x["zone"] or "不明" for x in f["deaths"]))
+        def death(x: Dict[str, Any]) -> str:
+            where = x.get("zone") or "不明的地方"
+            if x.get("how"):
+                return f"在{where}{x['how']}"
+            if x.get("by"):
+                return f"在{where}被{'和'.join(x['by'])}打死"
+            return f"在{where}（不知道被什麼打死）"
+        lines.append(f"自己陣亡 {len(f['deaths'])} 次：" + "；".join(death(x) for x in f["deaths"])
+                     + "。誰打死的只照這裡寫；沒寫的就不要猜是誰，也不要拿下面打倒的怪來當兇手。")
     if f["kills"]:
-        lines.append(f"打倒的怪：{about(f['kills'])}隻，最多的是（多到少）：" + "、".join(n for n, _ in f["top_kills"]))
+        lines.append(f"自己打倒的怪（是我殺的，不是殺我的）：{about(f['kills'])}隻，最多的是（多到少）：" + "、".join(n for n, _ in f["top_kills"]))
     if f["quests"]:
         lines.append(f"完成任務 {about(len(f['quests']))} 個，例如：" + "、".join(f["quests"][:6]))
     if f["loot"]:
