@@ -65,7 +65,7 @@ FIELDS = {
     "items": {"equipment", "bags", "money"},
     "bank": {"bank"},
     "quests": {"quests", "quests_done"},
-    "character": {"stats", "professions", "reputations"},
+    "character": {"stats", "professions", "reputations", "spells"},
     "activity": {"played_total", "played_level", "played_at"},
 }
 # the kinds of event that belong to a part other than "activity"
@@ -79,6 +79,7 @@ EVENTS = {
                "PARTY_MEMBER_RELEASED", "PARTY_MEMBER_REVIVED",
                "GROUP_MEMBER_LEVEL_UP", "GROUP_METER", "GROUP_ENCOUNTER", "ENCOUNTER_END", "PARTY_LOOT", "PARTY_POSITIONS",
                "THREAT", "LOOT_ROLL"},
+    "character": {"SPELL_LEARNED"},
     "screenshots": {"MAP_SCREENSHOT"},
 }
 PLACE = ("map_id", "x", "y", "zone_name", "sub_zone")      # taken out of event payloads when location is hidden

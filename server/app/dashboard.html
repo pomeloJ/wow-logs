@@ -523,7 +523,7 @@ const CLASS = { WARRIOR: "戰士", PALADIN: "聖騎士", HUNTER: "獵人", ROGUE
 const RACE = { Human: "人類", Dwarf: "矮人", NightElf: "夜精靈", Gnome: "地精", Orc: "獸人",
   Scourge: "不死族", Tauren: "牛頭人", Troll: "食人妖", BloodElf: "血精靈", Draenei: "德萊尼" };
 const FACTION = { Alliance: "聯盟", Horde: "部落" };
-const EVENT = { LOCATION_SAMPLE: "位置", ZONE_CHANGED: "換區", WEATHER_CHANGED: "天氣", NPC_SPEECH: "台詞", LOOT_ROLL: "骰裝", PET_SUMMONED: "寵物", QUEST_PROGRESS: "任務進度", LEVEL_UP: "升級", SESSION_START: "登入",
+const EVENT = { LOCATION_SAMPLE: "位置", ZONE_CHANGED: "換區", WEATHER_CHANGED: "天氣", NPC_SPEECH: "台詞", LOOT_ROLL: "骰裝", PET_SUMMONED: "寵物", QUEST_PROGRESS: "任務進度", SPELL_LEARNED: "學會技能", LEVEL_UP: "升級", SESSION_START: "登入",
   QUEST_ACCEPTED: "接任務", QUEST_COMPLETED: "完成任務", QUEST_REMOVED: "任務移除", PLAYER_DIED: "死亡",
   ITEM_LOOTED: "拾取", MOB_KILLED: "擊殺", MAP_SCREENSHOT: "地圖截圖", MONEY_CHANGED: "金錢", XP_GAINED: "經驗",
   SKILL_UP: "技能提升", GROUP_JOINED: "組隊", GROUP_LEFT: "隊伍解散", GROUP_MEMBER_JOINED: "隊友加入", GROUP_MEMBER_LEFT: "隊友離隊",
@@ -1796,6 +1796,7 @@ function describe(e) {
   if (e.event_type === "LOOT_ROLL") return (p.item_name || "物品 #" + p.item_id) + "　" + (p.all_passed ? "都放棄" : `${p.winner} ${p.winner_roll ?? ""} 點得手`)
     + (list(p.rolls).length ? "（" + list(p.rolls).map(r => `${r.name} ${ROLL_WHY[r.choice] || r.choice || ""}${r.roll != null ? " " + r.roll : ""}`).join("、") + "）" : "");
   if (e.event_type === "PET_SUMMONED") return `${p.owner || ""}：${p.pet_name || ""}` + (p.family ? `（${p.family}）` : "");
+  if (e.event_type === "SPELL_LEARNED") return "學會 " + (p.name || "技能 #" + p.spell_id) + (p.rank ? "（" + p.rank + "）" : "");
   if (e.event_type === "QUEST_PROGRESS") return (p.quest_name || "任務 #" + p.quest_id) + "　" + (p.objective || "");
   if (e.event_type === "XP_GAINED") return "+" + p.amount + " 經驗" + at;
   if (e.event_type === "SKILL_UP") return p.text || "";
@@ -2539,6 +2540,21 @@ async function load(quiet) {
         pf.max_rank > 0 ? pbar(pf.rank / pf.max_rank, pf.rank >= pf.max_rank ? "low" : "") : null,
         el("span", { class: "num", text: `${pf.rank ?? "—"} / ${pf.max_rank ?? "—"}` }))),
       "這份快照沒有專業技能資料。");
+    // The spell book, by its tabs; passive ones dimmed. Only there once the addon (0.4.7+) has read it.
+    // The book lists every rank of a spell (回春術 等級 1 … 5): each is shown once, at its highest.
+    const rankNo = r => Number((/\d+/.exec(r || "") || [0])[0]);
+    const best = new Map();
+    for (const sp of list(d.spells)) {
+      const k = (sp.line || "其他") + "\u0000" + sp.name, had = best.get(k);
+      if (!had || rankNo(sp.rank) >= rankNo(had.rank)) best.set(k, sp);
+    }
+    const spells = [...best.values()], byLine = new Map();
+    for (const sp of spells) { const k = sp.line || "其他"; if (!byLine.has(k)) byLine.set(k, []); byLine.get(k).push(sp); }
+    const spellCard = section("c-half", "會的技能", spells.length ? spells.length + " 個" : "", [...byLine].map(([lineName, sps]) =>
+      el("li", null, el("span", { class: "num", text: lineName }),
+        el("span", { class: "grow" }, ...sps.flatMap((sp, i) => [i ? "、" : "",
+          el("span", { class: sp.passive ? "q0" : "", title: sp.passive ? "被動" : "", text: sp.name + (sp.rank ? "（" + sp.rank + "）" : "") })])))),
+      d.spells ? "法術書是空的。" : "還沒有技能資料：更新插件到 0.4.7 以上，登入後存檔一次就會出現。");
     if (profs.some(pf => pf.max_rank > 0 && pf.rank >= pf.max_rank)) {
       profCard.append(el("div", { class: "small", text: "橘色代表已達目前上限，要找訓練師學下一階才能繼續提升。" }));
     }
@@ -2782,7 +2798,7 @@ async function load(quiet) {
     const only = (part, ...nodes) => has(part) ? nodes : [];
     const layout = { home: [...only("activity", summaryCard, evCard), ...only("location", nearCard), ...only("activity", monsterCard), ...(has("items") ? only("activity", itemCard) : []),
       ...only("groups", groupCard, soloCard)], map: only("location", mapCard, fpCard), quests: only("quests", questCard, zonesCard, zoneCard),
-      items: [...only("items", equipCard, bagCard), ...only("bank", bankCard), ...only("trades", tradeCard)], char: [charCard, ...only("character", attrCard, profCard, repCard)],
+      items: [...only("items", equipCard, bagCard), ...only("bank", bankCard), ...only("trades", tradeCard)], char: [charCard, ...only("character", attrCard, profCard, spellCard, repCard)],
       album: only("screenshots", albumCard), data: [W.ok ? searchCard() : null, ...only("activity", statCard), foot] };
     const cards = [];
     for (const [name, nodes] of Object.entries(layout)) for (const n of nodes) if (n) { n.dataset.tab = name; cards.push(n); }

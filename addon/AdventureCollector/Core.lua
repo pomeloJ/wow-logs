@@ -4,7 +4,7 @@ local ADDON_NAME, ns = ...
 ADDON_NAME = ADDON_NAME or "AdventureCollector"
 ns = ns or {}
 
-local VERSION = "0.4.6"
+local VERSION = "0.4.7"
 local DEFAULTS = {
     enabled = true,
     locationEnabled = true,
@@ -324,7 +324,7 @@ end
 -- Bags, equipment, quests and professions are only rescanned after the game
 -- reports a change (dirty flag), not on every snapshot.
 local dirty = { equipment = true, bags = true, quests = true, professions = true, reputations = true, stats = true,
-                quests_done = true }
+                quests_done = true, spells = true }
 local cache = {}
 local questTitles = {}
 local scanners = {}
@@ -495,6 +495,40 @@ function scanners.professions()
             local name, _, rank, maxRank = safe(GetProfessionInfo, index)
             name = plain(name)
             if name then out[#out + 1] = { name = name, rank = plain(rank), max_rank = plain(maxRank) } end
+        end
+    end
+    return out
+end
+
+-- The spell book: what the character can cast or has always on (passive), by its tab (skill
+-- line: 一般, 武器, 防禦 …). Spells not learned yet, flyouts, pet actions and hidden or guild
+-- lines are left out. Each: id, name, rank (the book's subtext, 等級 3), line, passive.
+function scanners.spells()
+    local book = C_SpellBook
+    if type(book) ~= "table" or type(book.GetNumSpellBookSkillLines) ~= "function" then return nil end
+    local lines = plain(safe(book.GetNumSpellBookSkillLines))
+    if type(lines) ~= "number" then return nil end
+    local bank = type(Enum) == "table" and type(Enum.SpellBookSpellBank) == "table" and Enum.SpellBookSpellBank.Player or 0
+    local out = {}
+    for l = 1, lines do
+        local info = safe(book.GetSpellBookSkillLineInfo, l)
+        if type(info) == "table" and not isSecret(info) and not plain(info.shouldHide) and not plain(info.isGuild)
+            and not plain(info.offSpecID) then
+            local first, count = plain(info.itemIndexOffset), plain(info.numSpellBookItems)
+            if type(first) == "number" and type(count) == "number" then
+                for i = first + 1, first + count do
+                    local item = safe(book.GetSpellBookItemInfo, i, bank)
+                    if type(item) == "table" and not isSecret(item) and plain(item.itemType) == 1 then
+                        local id, name = plain(item.spellID) or plain(item.actionID), plain(item.name)
+                        local rank = plain(item.subName)
+                        if type(id) == "number" and type(name) == "string" then
+                            out[#out + 1] = { id = id, name = name, line = plain(info.name),
+                                rank = type(rank) == "string" and rank ~= "" and rank or nil,
+                                passive = plain(item.isPassive) and true or nil }
+                        end
+                    end
+                end
+            end
         end
     end
     return out
@@ -1000,6 +1034,20 @@ end
 function handlers.GET_ITEM_INFO_RECEIVED() dirty.equipment, dirty.bags = true, true end
 function handlers.PLAYER_EQUIPMENT_CHANGED() dirty.equipment, dirty.stats = true, true end
 function handlers.SKILL_LINES_CHANGED() dirty.professions = true end
+function handlers.SPELLS_CHANGED() dirty.spells = true end
+
+-- A spell learned (from a trainer, a book, a quest, a level): noted with its name and rank, and
+-- the spell book read again.
+function handlers.LEARNED_SPELL_IN_SKILL_LINE(spellID)
+    dirty.spells = true
+    spellID = plain(spellID)
+    if not charId or type(spellID) ~= "number" then return end
+    local S = type(C_Spell) == "table" and C_Spell or {}
+    local name = plain(safe(S.GetSpellName, spellID)) or plain((safe(GetSpellInfo, spellID)))
+    local rank = plain(safe(S.GetSpellSubtext, spellID))
+    addEvent("SPELL_LEARNED", here({ spell_id = spellID, name = name,
+        rank = type(rank) == "string" and rank ~= "" and rank or nil }))
+end
 
 local function questTitle(id)
     local title = type(C_QuestLog) == "table" and plain(safe(C_QuestLog.GetTitleForQuestID, id)) or nil

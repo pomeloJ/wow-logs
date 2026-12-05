@@ -153,3 +153,17 @@ def test_an_enchanting_trade_is_said_as_such():
     assert describe("TRADE_COMPLETED", p) == "和 白河 交易：請對方附魔我的 臂環（附魔護腕 - 初級耐力）"
     p["got"]["money"] = 50
     assert describe("TRADE_COMPLETED", p) == "和 白河 交易：給出 沒有東西，收到 50銅；請對方附魔我的 臂環（附魔護腕 - 初級耐力）"
+
+
+def test_voice_and_shares_tell_the_spells(client):
+    snapshot(client, spells=[{"id": 5176, "name": "憤怒", "line": "平衡", "rank": "等級 3"},
+                             {"id": 5177, "name": "憤怒", "line": "平衡", "rank": "等級 2"},
+                             {"id": 8921, "name": "月火術", "line": "平衡", "rank": "等級1"},
+                             {"id": 8924, "name": "月火術", "line": "平衡", "rank": "等級10"},
+                             {"id": 2382, "name": "閃避", "line": "一般", "passive": True}])
+    tok = client.post("/api/v1/characters/c1/voice-token", headers=AUTH).json()["token"]
+    text = client.get(f"/voice?t={tok}&show=skills").text
+    assert "會的技能（法術書）" in text and "- 平衡：憤怒（等級 3）、月火術（等級10）" in text and "- 一般：閃避［被動］" in text
+    from app import sections
+    assert "spells" not in sections.trim_snapshot({"spells": [], "name": "x"}, frozenset({"items"}))
+    assert "SPELL_LEARNED" in sections.hidden_events(frozenset({"items"}))

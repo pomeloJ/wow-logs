@@ -7,6 +7,7 @@ character asked about. It also opens a read-only dashboard (see can_read in main
 cannot write anything and never returns chat messages.
 """
 import json
+import re
 import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional
@@ -44,17 +45,23 @@ HELP = """# 冒險紀錄查詢說明
 - show（可用逗號合併多項，預設 overview,activity）：
   overview 角色概況、activity 活動統計、quests 任務日誌、todo 目前所在區域還沒做的任務、
   bags 背包、gear 裝備（含屬性）、compare 背包裡的裝備和身上的比較、
-  skills 專業技能、rep 聲望、stats 屬性、flights 飛行點、kills 擊殺排行、
+  skills 專業技能與會的技能（法術書）、rep 聲望、stats 屬性、flights 飛行點、kills 擊殺排行、
   loot 拾取排行、events 事件紀錄、where 目前位置、all 全部
 - range（影響 activity、kills、loot、events，預設 today）：
   today、yesterday、week、all，或 3h 這種「最近幾小時」
 - q：名稱關鍵字，篩選任務、背包、聲望、擊殺、拾取、事件
 - type：只用於 events，事件類型，例如 MOB_KILLED、ITEM_LOOTED、LEVEL_UP、
   QUEST_ACCEPTED、QUEST_COMPLETED、PLAYER_DIED、ZONE_CHANGED、SKILL_UP、WEATHER_CHANGED、
-  NPC_SPEECH（首領與 NPC 的台詞）、LOOT_ROLL（骰裝）、PET_SUMMONED、QUEST_PROGRESS
+  NPC_SPEECH（首領與 NPC 的台詞）、LOOT_ROLL（骰裝）、PET_SUMMONED、QUEST_PROGRESS、SPELL_LEARNED（學會技能）
 - limit：清單筆數上限，預設 20，最多 100
 - tz：時區與 UTC 的小時差，預設 8
 """
+
+
+def rank_number(rank) -> int:
+    """等級 3 / 等級3 -> 3; no number (種族特長, none) -> 0."""
+    m = re.search(r"\d+", rank or "")
+    return int(m.group()) if m else 0
 
 
 WEATHER = {"clear": "晴", "rain": "雨", "snow": "雪", "sandstorm": "沙塵暴", "other": "其他天氣"}
@@ -135,6 +142,8 @@ def describe(kind: str, p: Dict[str, Any]) -> str:
         return f"任務 {p.get('quest_name') or p.get('quest_id')}：{p.get('objective')}"
     if kind == "LEVEL_UP":
         return f"升到 {p.get('level')} 級"
+    if kind == "SPELL_LEARNED":
+        return f"學會 {p.get('name') or p.get('spell_id')}" + (f"（{p['rank']}）" if p.get("rank") else "")
     if kind in ("QUEST_ACCEPTED", "QUEST_COMPLETED", "QUEST_REMOVED"):
         verb = {"QUEST_ACCEPTED": "接受任務", "QUEST_COMPLETED": "完成任務", "QUEST_REMOVED": "移除任務"}[kind]
         return f"{verb} {p.get('quest_name') or p.get('quest_id')}{where}"
@@ -461,6 +470,19 @@ def register(app, db, can_write, activity: Callable, world=None, claim=lambda wr
             elif s == "skills":
                 section("專業技能", [f"- {p.get('name')} {p.get('rank')}/{p.get('max_rank')}"
                                  for p in (d.get("professions") or []) if match(p.get("name"))])
+                # the book lists every rank of a spell (回春術 等級 1 … 5): each once, at its highest
+                book, best = {}, {}
+                for sp in (d.get("spells") or []):
+                    if not match(sp.get("name")):
+                        continue
+                    key, n = (sp.get("line") or "其他", sp.get("name")), rank_number(sp.get("rank"))
+                    if key not in best or n >= rank_number(best[key].get("rank")):
+                        best[key] = sp
+                for (line, name), sp in best.items():
+                    book.setdefault(line, []).append(
+                        name + (f"（{sp['rank']}）" if sp.get("rank") else "") + ("［被動］" if sp.get("passive") else ""))
+                if d.get("spells") is not None:
+                    section("會的技能（法術書）", [f"- {line}：" + "、".join(names) for line, names in book.items()])
             elif s == "rep":
                 lines = []
                 for f in (d.get("reputations") or []):

@@ -1172,3 +1172,42 @@ def test_inside_an_inn_the_zone_is_the_map_not_the_inn():
     g.mock.map, g.mock.zone, g.mock.instance = 221, "黑澗深淵", True    # an instance keeps the game's word
     g.fire("ZONE_CHANGED_NEW_AREA")
     assert [e for e in g.events() if e["event_type"] == "ZONE_CHANGED"][-1]["payload"]["zone_name"] == "黑澗深淵"
+
+
+BOOK = r"""
+Enum = Enum or {}
+Enum.SpellBookSpellBank = { Player = 0, Pet = 1 }
+local LINES = {
+    { name = "一般", itemIndexOffset = 0, numSpellBookItems = 3, isGuild = false, shouldHide = false },
+    { name = "平衡", itemIndexOffset = 3, numSpellBookItems = 2, isGuild = false, shouldHide = false },
+    { name = "公會", itemIndexOffset = 5, numSpellBookItems = 1, isGuild = true, shouldHide = false },
+}
+local ITEMS = {
+    { itemType = 1, actionID = 6603, spellID = 6603, name = "自動攻擊", subName = "", isPassive = false },
+    { itemType = 1, actionID = 2382, spellID = 2382, name = "閃避", subName = "", isPassive = true },
+    { itemType = 4, actionID = 9, name = "傳送門", subName = "" },                        -- a flyout
+    { itemType = 1, actionID = 5176, spellID = 5176, name = "憤怒", subName = "等級 3", isPassive = false },
+    { itemType = 2, actionID = 8921, spellID = 8921, name = "月火術", subName = "等級 1" },  -- not learned yet
+    { itemType = 1, actionID = 1, spellID = 1, name = "公會技能", subName = "" },
+}
+C_SpellBook = {
+    GetNumSpellBookSkillLines = function() return #LINES end,
+    GetSpellBookSkillLineInfo = function(i) return LINES[i] end,
+    GetSpellBookItemInfo = function(i, bank) return bank == 0 and ITEMS[i] or nil end,
+}
+C_Spell = C_Spell or {}
+C_Spell.GetSpellName = function(id) return id == 8921 and "月火術" or nil end
+C_Spell.GetSpellSubtext = function(id) return id == 8921 and "等級 1" or nil end
+"""
+
+
+def test_the_spell_book_and_spells_learned():
+    g = Game()
+    g.lua.execute(BOOK)
+    g.login()
+    d = g.db.characters[CHAR].data
+    assert [(s.name, s.line, s.rank, s.passive) for s in lua_list(d.spells)] == [
+        ("自動攻擊", "一般", None, None), ("閃避", "一般", None, True), ("憤怒", "平衡", "等級 3", None)]
+    g.fire("LEARNED_SPELL_IN_SKILL_LINE", 8921, 2, False)
+    [e] = [e for e in g.events() if e["event_type"] == "SPELL_LEARNED"]
+    assert (e["payload"]["spell_id"], e["payload"]["name"], e["payload"]["rank"]) == (8921, "月火術", "等級 1")
