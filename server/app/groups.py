@@ -27,8 +27,11 @@ HIDDEN = ("LOCATION_SAMPLE", "CHAT_MESSAGE", "MAP_SCREENSHOT", "PARTY_POSITIONS"
 LOOKS = ("race", "sex")             # what a member looks like, from addon 0.4.3 on
 HIGHLIGHTS = ("LEVEL_UP", "ACHIEVEMENT_EARNED", "PLAYER_DIED", "PARTY_MEMBER_DIED", "GROUP_MEMBER_LEVEL_UP",
               "INSTANCE_ENTERED", "ENCOUNTER_END")
-SOLO_GAP = 20 * 60 * 1000          # ms without a hit after which a stretch of fighting alone is over
-SOLO_SHORTEST = 60 * 1000          # shorter than this is not worth a page
+SOLO_GAP = 60 * 60 * 1000          # ms with nothing recorded after which a stretch of playing alone is over
+SOLO_SHORTEST = 60 * 1000          # shorter than this is not worth a page (or a part)
+FIELD_GAP = 20 * 60 * 1000         # in a group session, a pause in the fighting this long starts another part
+SOLO_PART_GAP = 10 * 60 * 1000     # alone, a pause this long does
+ZONE_STAY = 10                     # minutes: alone, a part is cut where the character went on to another zone this long
 RANK_NAMES = {"elite": "精英", "rare_elite": "稀有精英", "boss": "首領", "rare": "稀有"}
 
 
@@ -128,33 +131,48 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
         return out
 
     def solo_sessions(conn, character_id: str, groups: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
-        """Stretches of fighting outside any group, oldest first, shaped like group sessions.
+        """Stretches of playing outside any group, oldest first, shaped like group sessions.
 
-        They come from the combat log's hits, dealt and taken (a buff going up alone is no
-        fight): a stretch runs for as long as no more than
-        SOLO_GAP passes between two hits, and whatever of it lies inside a group session is
-        cut away. One is named after the moment it starts, so it keeps its name (and its
+        A stretch runs for as long as no more than SOLO_GAP (an hour) passes without anything recorded:
+        a line of the combat log or any of the addon's records, positions included. Whatever of it lies
+        inside a group session is cut away, and only a stretch with fighting in it is kept (a minute or
+        more from its first record to its last with a hit, or a kill). Like a group session it is cut into
+        parts (cut() below): dungeon runs, and the fighting outside cut where it pauses ten minutes or
+        moves on to another zone. One is named after the moment it starts, so it keeps its name (and its
         link) while it grows."""
-        edges = conn.execute(
-            "SELECT ts, prev, nxt FROM (SELECT ts, LAG(ts) OVER (ORDER BY ts) prev, LEAD(ts) OVER (ORDER BY ts) nxt "
-            "FROM combat_hits WHERE character_id=? AND way IN ('out','in')) WHERE prev IS NULL OR nxt IS NULL OR ts-prev>? OR nxt-ts>?",
-            (character_id, SOLO_GAP, SOLO_GAP)).fetchall()
-        spans, start = [], None
-        for e in edges:
-            if e["prev"] is None or e["ts"] - e["prev"] > SOLO_GAP:
-                start = e["ts"]
-            if e["nxt"] is None or e["nxt"] - e["ts"] > SOLO_GAP:
-                spans.append([start if start is not None else e["ts"], e["ts"]])
-                start = None
+        def runs(sql: str, args) -> List[List[int]]:
+            out, start = [], None
+            for e in conn.execute(sql, args):
+                if e["prev"] is None or e["ts"] - e["prev"] > SOLO_GAP:
+                    start = e["ts"]
+                if e["nxt"] is None or e["nxt"] - e["ts"] > SOLO_GAP:
+                    out.append([start if start is not None else e["ts"], e["ts"]])
+                    start = None
+            return out
+        edge = "WHERE prev IS NULL OR nxt IS NULL OR ts-prev>? OR nxt-ts>?"
+        ms = "CAST(ROUND((julianday(timestamp) - 2440587.5) * 86400000) AS INTEGER)"
+        found_spans = runs("SELECT ts, prev, nxt FROM (SELECT ts, LAG(ts) OVER (ORDER BY ts) prev, LEAD(ts) OVER (ORDER BY ts) nxt "
+                           f"FROM combat_hits WHERE character_id=?) {edge}", (character_id, SOLO_GAP, SOLO_GAP))
+        found_spans += runs(f"SELECT ts, prev, nxt FROM (SELECT {ms} ts, LAG({ms}) OVER (ORDER BY timestamp) prev, "
+                            f"LEAD({ms}) OVER (ORDER BY timestamp) nxt FROM events WHERE character_id=? AND event_type<>'MAP_RECT') {edge}",
+                            (character_id, SOLO_GAP, SOLO_GAP))
+        spans: List[List[int]] = []
+        for a, b in sorted(found_spans):
+            if spans and a - spans[-1][1] <= SOLO_GAP:
+                spans[-1][1] = max(spans[-1][1], b)
+            else:
+                spans.append([a, b])
         busy = sorted((_ms(g["started_at"]), _ms(g["ended_at"]) + 999)
                       for g in (groups if groups is not None else sessions(conn, character_id)))
         newest = spans[-1][1] if spans else 0
         iso = lambda ms: datetime.fromtimestamp(ms // 1000, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")   # noqa: E731
 
         def worth(a: int, b: int) -> bool:
-            """Long enough for a page, or short but something was killed in it (seen in the
+            """Fighting in it for a page: hits a minute or more apart, or something killed (seen in the
             game: two quick kills, fifty seconds in all, and no page to look at them on)."""
-            if b - a >= SOLO_SHORTEST:
+            fought = conn.execute("SELECT MIN(ts) a, MAX(ts) b FROM combat_hits WHERE character_id=? AND way IN ('out','in') "
+                                  "AND ts BETWEEN ? AND ?", (character_id, a, b)).fetchone()
+            if fought["a"] is not None and fought["b"] - fought["a"] >= SOLO_SHORTEST:
                 return True
             return conn.execute("SELECT 1 FROM events WHERE character_id=? AND event_type='MOB_KILLED' "
                                 "AND timestamp BETWEEN ? AND ? LIMIT 1",
@@ -535,10 +553,24 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
             found = solo_sessions(conn, character_id, found)
             if group_id == "solo-latest" and found:
                 return found[-1]
+        s = pick(found, group_id)
+        if s:
+            return s
+        raise HTTPException(404, "no such group session")
+
+    def pick(found: List[Dict[str, Any]], group_id: str) -> Optional[Dict[str, Any]]:
+        """The session of that id. A stretch alone named before stretches were joined across pauses
+        ("solo-<start>", an older and shorter one) is the stretch alone that holds its start now."""
         for s in found:
             if s["group_id"] == group_id:
                 return s
-        raise HTTPException(404, "no such group session")
+        head, _, sec = group_id.partition("-")
+        if head == "solo" and sec.isdigit():
+            t = int(sec) * 1000
+            for s in found:
+                if s.get("solo") and _ms(s["started_at"]) <= t <= _ms(s["ended_at"]) + 999:
+                    return s
+        return None
 
     def owner(conn, character_id: str) -> Any:
         return conn.execute("SELECT name, level FROM characters WHERE id=?", (character_id,)).fetchone()
@@ -583,10 +615,11 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
 
     @app.get("/api/v1/characters/{character_id}/solo")
     def character_solo(character_id: str, limit: int = Query(20, ge=1, le=200), scope: Optional[str] = Depends(can_read)):
-        """The character's stretches of fighting alone, newest first (needs the combat log).
+        """The character's stretches of playing alone, newest first (needs the combat log for fighting).
 
-        Everything fought outside a group, cut into stretches wherever twenty minutes pass
-        without a hit. Each has a `group_id` that starts with `solo-`, when it ran, where, and
+        Everything played outside a group, cut into stretches wherever an hour passes with nothing
+        recorded; a stretch is kept when there was fighting in it. Each is cut into `parts` like a group
+        session (dungeon runs, and the fighting outside cut at a ten-minute pause or a new zone). Each has a `group_id` that starts with `solo-`, when it ran, where, and
         totals for kills, experience, loot and damage dealt. That `group_id` (or `solo-latest`)
         works with every `/groups/{group_id}...` endpoint: the session in full, `/fight`,
         `/skills` and `/analysis` answer for a stretch alone exactly as for a group session,
@@ -811,9 +844,9 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
     def by_token(conn, token: str) -> Dict[str, Any]:
         row = conn.execute("SELECT group_id, character_id FROM group_shares WHERE token=?", (token,)).fetchone()
         if row:
-            for s in (every if row["group_id"].startswith("solo") else sessions)(conn, row["character_id"]):
-                if s["group_id"] == row["group_id"]:
-                    return s
+            s = pick((every if row["group_id"].startswith("solo") else sessions)(conn, row["character_id"]), row["group_id"])
+            if s:
+                return s
         raise HTTPException(404, "no such group session")
 
     # ------------------------------------------------ a session in parts
@@ -953,6 +986,36 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
         return [[x + r[0] * 60000 if j else x, x + (r[1] + 1) * 60000 - 1000 if j < len(kept) - 1 else y]
                 for j, r in enumerate(kept)]
 
+    def by_zone(conn, cid: str, x: int, y: int) -> List[List[int]]:
+        """A stretch alone (ms) cut where the character went on to another zone for ZONE_STAY minutes or more,
+        minute by minute from its position samples."""
+        n = max(1, -(-(y - x) // 60000))
+        per: List[Counter] = [Counter() for _ in range(n)]
+        for r in conn.execute("SELECT timestamp, payload_json FROM events WHERE character_id=? AND event_type='LOCATION_SAMPLE' "
+                              "AND timestamp>=? AND timestamp<=?", (cid, iso_s(x // 1000), iso_s(-(-y // 1000)))):
+            z = json.loads(r["payload_json"]).get("zone_name")
+            if z:
+                per[min(n - 1, max(0, (_ms(r["timestamp"]) - x) // 60000))][z] += 1
+        zone, runs = None, []                         # [first minute, last minute, zone]
+        for i in range(n):
+            if per[i]:
+                zone = per[i].most_common(1)[0][0]
+            if runs and runs[-1][2] == zone:
+                runs[-1][1] = i
+            else:
+                runs.append([i, i, zone])
+        kept: List[List[Any]] = []
+        for r in runs:                                # a short while elsewhere belongs to the stretch before
+            if kept and (r[1] - r[0] + 1 < ZONE_STAY or kept[-1][2] == r[2] or r[2] is None):
+                kept[-1][1] = r[1]
+            else:
+                kept.append(r)
+        if len(kept) > 1 and (kept[0][1] - kept[0][0] + 1 < ZONE_STAY or kept[0][2] is None):
+            kept[1][0] = kept[0][0]
+            kept.pop(0)
+        return [[x + r[0] * 60000 if j else x, x + (r[1] + 1) * 60000 - 1000 if j < len(kept) - 1 else y]
+                for j, r in enumerate(kept)]
+
     def cut(conn, s: Dict[str, Any]) -> Dict[str, Any]:
         cid = s["character_id"]
         S, E = _ms(s["started_at"]), _ms(s["ended_at"]) + 999
@@ -1002,23 +1065,25 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
             else:
                 runs.append({**st, "entries": 1})
         # the fighting outside the runs: stretches of hits (and kills) with no long pause, cut where the members change
+        # (in a group) or the zone does (alone)
+        gap = SOLO_PART_GAP if s.get("solo") else FIELD_GAP
         spans = []
         edges = conn.execute(
             "SELECT ts, prev, nxt FROM (SELECT ts, LAG(ts) OVER (ORDER BY ts) prev, LEAD(ts) OVER (ORDER BY ts) nxt "
             "FROM combat_hits WHERE character_id=? AND ts>=? AND ts<=? AND way IN ('out','in')) "
-            "WHERE prev IS NULL OR nxt IS NULL OR ts-prev>? OR nxt-ts>?", (cid, S, E, SOLO_GAP, SOLO_GAP)).fetchall()
+            "WHERE prev IS NULL OR nxt IS NULL OR ts-prev>? OR nxt-ts>?", (cid, S, E, gap, gap)).fetchall()
         start = None
         for e in edges:
-            if e["prev"] is None or e["ts"] - e["prev"] > SOLO_GAP:
+            if e["prev"] is None or e["ts"] - e["prev"] > gap:
                 start = e["ts"]
-            if e["nxt"] is None or e["nxt"] - e["ts"] > SOLO_GAP:
+            if e["nxt"] is None or e["nxt"] - e["ts"] > gap:
                 spans.append([e["ts"] if start is None else start, e["ts"]])
                 start = None
         spans += [[t, t] for t in acts]
         spans.sort()
         merged: List[List[int]] = []
         for a, b in spans:
-            if merged and a - merged[-1][1] <= SOLO_GAP:
+            if merged and a - merged[-1][1] <= gap:
                 merged[-1][1] = max(merged[-1][1], b)
             else:
                 merged.append([a, b])
@@ -1042,7 +1107,10 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
                         outside.append([x, c])
                         x = c
                 outside.append([x, y])
-        outside = [q for x, y in outside for q in (by_company(conn, s, x, y) if y - x >= 2 * APART * 60000 else [[x, y]])]
+        if s.get("solo"):
+            outside = [q for x, y in outside for q in (by_zone(conn, cid, x, y) if y - x >= 2 * ZONE_STAY * 60000 else [[x, y]])]
+        else:
+            outside = [q for x, y in outside for q in (by_company(conn, s, x, y) if y - x >= 2 * APART * 60000 else [[x, y]])]
         field = [p for p in outside if p[1] - p[0] >= SOLO_SHORTEST or any(p[0] <= t <= p[1] for t in acts)]
 
         def zones_in(a: int, b: int) -> List[str]:
@@ -1052,6 +1120,8 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
                 z = json.loads(r["payload_json"]).get("zone_name")
                 if z:
                     seen[z] += 1
+            if not seen and b - a < 5 * 60000:          # a moment (a quest handed in): where the character was around it
+                return zones_in(a - 3 * 60000, b + 3 * 60000)
             return [z for z, _ in seen.most_common(2)]
 
         def who(a: int, b: int) -> List[str]:

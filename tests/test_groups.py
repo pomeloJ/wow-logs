@@ -414,14 +414,15 @@ def test_research_on_targets_pets_and_costs(client):
     assert next(x for x in got if x["ts"] == rows[0][1])["x"] is None        # rows from before: no position
 
 
-def test_fighting_alone_is_cut_into_sessions_with_the_same_pages_as_a_group(client):
+def test_playing_alone_is_cut_into_sessions_with_the_same_pages_as_a_group(client):
     seed(client)                                                # a group session from T0 to T0+20 min
     at = lambda minutes: int((T0 + timedelta(minutes=minutes)).timestamp() * 1000)     # noqa: E731
     hit = lambda pos, minutes, amount, crit=0: [                                       # noqa: E731
         pos, at(minutes), "out", "", 0, "x", "迪菲亞盜賊", 589, 1, "月火術", 1, "range", amount, None, -1, 0, 0, 0, crit, 0, 0, None,
         None, None, None, None, None]
     rows = [hit(1, -60, 100), hit(2, -55, 120), hit(3, -50, 300, 1),          # alone, an hour before the group
-            hit(4, -8, 50), hit(5, 5, 70), hit(6, 15, 80), hit(7, 28, 90), hit(8, 35, 110),   # into the group and out again
+            hit(4, -8, 50), hit(5, 5, 70), hit(6, 15, 80), hit(7, 28, 90), hit(8, 35, 110),   # a pause under an hour: the same
+            # stretch, on into the group and out again
             hit(9, 200, 40),                                                  # one stray hit: too short to be a session
             hit(10, 300, 60), hit(11, 300.5, 75)]                             # short, but it killed something
     assert client.post("/api/v1/combat/hits", headers=AUTH, json={"character_id": "c1", "source": "l", "rows": rows}).status_code == 200
@@ -431,7 +432,7 @@ def test_fighting_alone_is_cut_into_sessions_with_the_same_pages_as_a_group(clie
     solo = client.get("/api/v1/characters/c1/solo", headers=READ).json()["items"]
     assert [(s["started_at"][11:16], s["ended_at"][11:16], s["damage"]) for s in solo] == [
         ("17:00", "17:00", 135),                                                          # thirty seconds and a kill
-        ("12:20", "12:35", 200), ("11:52", "11:59", 50), ("11:00", "11:10", 520)]        # newest first; the group's part cut out
+        ("12:20", "12:35", 200), ("11:00", "11:59", 570)]                                # newest first; the group's part cut out
     assert all(s["group_id"].startswith("solo-") and s["members"] == [] and s["page"] == "/party/" + s["token"] for s in solo)
     assert solo[1]["zone_name"] == "西部荒野" and solo[1]["kills"] == 1               # 組隊後的怪, killed at T0+30
     # the group's own list is as before, and its numbers do not take in what was fought alone
@@ -442,15 +443,18 @@ def test_fighting_alone_is_cut_into_sessions_with_the_same_pages_as_a_group(clie
     d = client.get(f"/api/v1/shared/party/{first['token']}").json()
     assert d["solo"] is True and d["members"] == [] and d["owner"]["name"] == "小德"
     moon = d["skills"][0]
-    assert (moon["who"], moon["spell"], moon["hits"], moon["total"], moon["crit"]["n"]) == ("小德", "月火術", 3, 520, 1)
-    assert client.get(f"/api/v1/shared/party/{first['token']}/skills").json()["skills"][0]["total"] == 520
+    assert (moon["who"], moon["spell"], moon["hits"], moon["total"], moon["crit"]["n"]) == ("小德", "月火術", 4, 570, 1)
+    assert client.get(f"/api/v1/shared/party/{first['token']}/skills").json()["skills"][0]["total"] == 570
+    # in parts like a group: the fighting cut where it pauses ten minutes or more
+    assert [(p["kind"], p["started_at"][11:16], p["ended_at"][11:16]) for p in d["parts"]] == [("field", "11:00", "11:10"), ("field", "11:50", "11:52")]
+    assert d["default_part"] == "all"
     assert client.get(f"/api/v1/shared/party/{first['token']}/research").status_code == 200
     assert client.get(f"/api/v1/shared/party/{groups[0]['token']}").json()["solo"] is False
     # for tools: the same endpoints as a group session, by its id or as the newest
     base = "/api/v1/characters/c1/groups/"
     assert client.get(base + first["group_id"], headers=READ).json()["solo"] is True
     assert client.get(base + "solo-latest", headers=READ).json()["group_id"] == solo[0]["group_id"]
-    assert client.get(base + first["group_id"] + "/skills", headers=READ).json()["skills"][0]["total"] == 520
+    assert client.get(base + first["group_id"] + "/skills", headers=READ).json()["skills"][0]["total"] == 570
     assert client.get(base + first["group_id"] + "/analysis?parts=defence", headers=READ).status_code == 200
     assert client.get(base + "latest", headers=READ).json()["solo"] is False
     assert client.get(base + "solo-1", headers=READ).status_code == 404
@@ -458,7 +462,7 @@ def test_fighting_alone_is_cut_into_sessions_with_the_same_pages_as_a_group(clie
     more = [hit(10, -45, 60)]
     client.post("/api/v1/combat/hits", headers=AUTH, json={"character_id": "c1", "source": "l", "rows": more})
     again = client.get("/api/v1/characters/c1/solo", headers=READ).json()["items"][-1]
-    assert (again["token"], again["damage"], again["ended_at"][11:16]) == (first["token"], 580, "11:15")
+    assert (again["token"], again["damage"], again["ended_at"][11:16]) == (first["token"], 630, "11:59")
     # someone else's token does not get in
     assert client.get("/api/v1/characters/c1/solo").status_code == 401
     assert "/api/v1/characters/{character_id}/solo" in client.get("/openapi.json").json()["paths"]
@@ -1388,3 +1392,27 @@ def test_fights_split_on_pauses():
     assert [(f["start"], f["end"], f["damage"], f["hits"]) for f in got] == [(0, 9000, 35, 3), (30000, 31000, 41, 2)]
     assert [e["name"] for e in got[1]["enemies"]] == ["熊", "狼"]
     assert combat.fights(conn, "c", 0, 100000, limit=1)[0]["start"] == 30000
+
+
+def test_a_stretch_alone_is_cut_where_it_moves_on_to_another_zone_and_old_links_still_open(client):
+    seed(client)                                                # a group session from T0 to T0+20 min; this is ten hours on
+    T = T0 + timedelta(hours=10)
+    at = lambda minutes: int((T + timedelta(minutes=minutes)).timestamp() * 1000)      # noqa: E731
+    hit = lambda pos, minutes: [pos, at(minutes), "out", "", 0, "x", "狼", 589, 1, "月火術", 1, "range", 10, None, -1, 0, 0, 0, 0, 0, 0, None,  # noqa: E731
+                                None, None, None, None, None]
+    rows = [hit(i, m) for i, m in enumerate(list(range(0, 41)) + [55, 56, 57], 1)]      # forty minutes, a pause, three more
+    assert client.post("/api/v1/combat/hits", headers=AUTH, json={"character_id": "c1", "source": "l", "rows": rows}).status_code == 200
+    zone = lambda m: "西部荒野" if m < 20 else "暮色森林"                                  # noqa: E731
+    events = [{"event_id": f"c1:z{m}", "character_id": "c1", "event_type": "LOCATION_SAMPLE",
+               "timestamp": (T + timedelta(minutes=m, seconds=5)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+               "payload": {"map_id": 1436, "x": 50, "y": 50, "zone_name": zone(m)}} for m in range(0, 58)]
+    client.post("/api/v1/events/batch", headers=AUTH, json={"schema_version": 1, "device_id": "mac", "events": events})
+    solo = client.get("/api/v1/characters/c1/solo", headers=READ).json()["items"]
+    solo = [x for x in solo if x["started_at"] >= T.strftime("%Y-%m-%dT%H:%M:%SZ")]
+    assert len(solo) == 1
+    d = client.get(f"/api/v1/shared/party/{solo[0]['token']}").json()
+    assert [(p["started_at"][11:16], p["ended_at"][11:16], p["name"].split("、")[0]) for p in d["parts"]] == [
+        ("22:00", "22:19", "西部荒野"), ("22:20", "22:40", "暮色森林"), ("22:55", "22:57", "暮色森林")]
+    # a link made when the stretch was named after a later start opens the stretch that holds it now
+    gid = "solo-%d" % (at(55) // 1000)
+    assert client.get("/api/v1/characters/c1/groups/" + gid, headers=READ).json()["group_id"] == solo[0]["group_id"]
