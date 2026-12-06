@@ -624,7 +624,7 @@ export function tunnel(segs, rooms, seed, theme) {
     if (kind) lastKind = kind;
     return kind ? { kind, f0: 5 / g.l, f1: 1 - 5 / g.l, hw: SEC[kind][0], hh: SEC[kind][1] } : null;
   });
-  const floorB = builder(), ceilB = builder(), wallB = builder(), rockB = builder();
+  const floorB = builder(), ceilB = builder(), wallB = builder(), rockB = builder(), gutterB = builder(), GUT = theme.gutter ? 1.25 : 0;
   const posts = [], beams = [], torches = [], props = [], flags = [], lights = [], columns = [], spikes = [], rails = [], railPosts = [], glowAt = [];
   let run = 0;
   for (let k = 0; k < pts.length - 1; k++) {
@@ -638,6 +638,11 @@ export function tunnel(segs, rooms, seed, theme) {
         const l0 = at(L, f0), l1 = at(L, f1), r0 = at(R, f0), r1 = at(R, f1), u0 = (run + l * f0) / 3, u1 = (run + l * f1) / 3;
         if (!(open && sec.kind === "bridge")) floorB.quad([l0[0], 0, l0[1]], [l1[0], 0, l1[1]], [r1[0], 0, r1[1]], [r0[0], 0, r0[1]], [0, u0, 0, u1, W / 3, u1, W / 3, u0]);
         if (open || inRoom((l0[0] + r1[0]) / 2, (l0[1] + r1[1]) / 2, 1)) continue;      // left out where it opens up
+        if (GUT) for (const [e0, e1, o0, o1] of [[l0, l1, r0, r1], [r1, r0, l1, l0]]) {     // a gutter by each wall, its kerb towards the walk
+          const k = GUT / W, i0 = [lerp(e0[0], o0[0], k), lerp(e0[1], o0[1], k)], i1 = [lerp(e1[0], o1[0], k), lerp(e1[1], o1[1], k)];
+          gutterB.quad([e0[0], 0.03, e0[1]], [e1[0], 0.03, e1[1]], [i1[0], 0.03, i1[1]], [i0[0], 0.03, i0[1]], [0, 0, 1, 0, 1, 1, 0, 1]);
+          wallB.quad([i0[0], 0, i0[1]], [i1[0], 0, i1[1]], [i1[0], 0.2, i1[1]], [i0[0], 0.2, i0[1]], [u0, 0, u1, 0, u1, 0.07, u0, 0.07]);
+        }
         ceilB.quad([l0[0], H, l0[1]], [r0[0], H, r0[1]], [r1[0], H, r1[1]], [l1[0], H, l1[1]], [0, u0, W / 3, u0, W / 3, u1, 0, u1]);
         wallB.quad([l0[0], 0, l0[1]], [l1[0], 0, l1[1]], [l1[0], H, l1[1]], [l0[0], H, l0[1]], [u0, 0, u1, 0, u1, H / 3, u0, H / 3]);
         wallB.quad([r1[0], 0, r1[1]], [r0[0], 0, r0[1]], [r0[0], H, r0[1]], [r1[0], H, r1[1]], [u1, 0, u0, 0, u0, H / 3, u1, H / 3]);
@@ -687,20 +692,22 @@ export function tunnel(segs, rooms, seed, theme) {
   const rocks = new THREE.Mesh(rockB.geo(), new THREE.MeshStandardMaterial({ map: flagTex(seed + 5), color: tint(theme.wall).multiplyScalar(0.8), roughness: 1, side: THREE.DoubleSide }));
   const roof = new THREE.Mesh(ceilB.geo(), new THREE.MeshStandardMaterial({ map: ceil, color: tint(theme.roof), roughness: 1, side: THREE.DoubleSide }));
   group.add(floor, walls, rocks, roof);
+  if (GUT) group.add(new THREE.Mesh(gutterB.geo(), new THREE.MeshStandardMaterial({ color: theme.gutter, emissive: theme.gutter, emissiveIntensity: 0.25, roughness: 0.08, metalness: 0.55, side: THREE.DoubleSide })));
   const xs = pts.map(p => p.x), zs = pts.map(p => p.z), bx = [Math.min(...xs) - 20, Math.max(...xs) + 20], bz = [Math.min(...zs) - 20, Math.max(...zs) + 20];
   const sheet = (y, m) => { const n = new THREE.Mesh(new THREE.PlaneGeometry(bx[1] - bx[0], bz[1] - bz[0]), m); n.rotation.x = -Math.PI / 2; n.position.set((bx[0] + bx[1]) / 2, y, (bz[0] + bz[1]) / 2); group.add(n); return n; };
   if (theme.water) sheet(0.17, new THREE.MeshStandardMaterial({ color: theme.water, transparent: true, opacity: 0.55, roughness: 0.06, metalness: 0.5, depthWrite: false }));
   if (theme.molten) sheet(0.04, new THREE.MeshBasicMaterial({ color: theme.molten, transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, depthWrite: false }));
   // supports, torches and things along the walls of the plain tunnel
   const wood = new THREE.MeshStandardMaterial({ map: woodTex(seed), roughness: 0.9 }), pillar = new THREE.MeshStandardMaterial({ map: brick, color: tint(theme.wall).multiplyScalar(1.15), roughness: 0.9 });
-  const total = run;
+  const total = run, outflows = [];
   for (let s = 2; s < total - 1; s += 5) {
     const p = along(s); if (inRoom(p.x, p.z, 2) || p.sec) continue;
     const step = Math.round(s / 5), clear = !inRoom(p.x, p.z, 9);   // nothing stands in the way of the view into a boss hall
     if (clear) { posts.push([p.x - p.dz * (W / 2 - 0.35), p.z + p.dx * (W / 2 - 0.35), p.ang], [p.x + p.dz * (W / 2 - 0.35), p.z - p.dx * (W / 2 - 0.35), p.ang]); beams.push([p.x, p.z, p.ang]); }
     if (step % 2 === 0) { const side = Math.round(s / 10) % 2 ? 1 : -1; torches.push(new THREE.Vector3(p.x - p.dz * side * (W / 2 - 0.45), 3.4, p.z + p.dx * side * (W / 2 - 0.45))); }
     else if (theme.banner) { const side = step % 4 === 1 ? 1 : -1; flags.push([p.x - p.dz * side * (W / 2 - 0.5), p.z + p.dx * side * (W / 2 - 0.5), p.ang + Math.PI / 2, 1]); }
-    if (r() < 0.62) { const side = r() < 0.5 ? 1 : -1, off = 1.2 + r() * 2.5; props.push([p.x - p.dz * side * (W / 2 - 1.1) + p.dx * off, p.z + p.dx * side * (W / 2 - 1.1) + p.dz * off, theme.props[Math.floor(r() * theme.props.length)], r() * 6, 0.8 + r() * 0.5]); }
+    if (r() < 0.62) { const side = r() < 0.5 ? 1 : -1, off = 1.2 + r() * 2.5, inset = W / 2 - 1.1 - GUT * 0.75; props.push([p.x - p.dz * side * inset + p.dx * off, p.z + p.dx * side * inset + p.dz * off, theme.props[Math.floor(r() * theme.props.length)], r() * 6, 0.8 + r() * 0.5]); }
+    if (GUT && step % 2 === 1) { const side = step % 4 === 1 ? -1 : 1; outflows.push([p.x - p.dz * side * (W / 2 - 0.2), p.z + p.dx * side * (W / 2 - 0.2), p.ang + (side > 0 ? 0 : Math.PI)]); }
   }
   const im = (geo, mat, list, place) => { if (!list.length) return null; const m = new THREE.InstancedMesh(geo, mat, list.length); const M = new THREE.Matrix4(), q = new THREE.Quaternion(), S = new THREE.Vector3(1, 1, 1), P = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
     list.forEach((it, i) => { const [x, y, z, a, sx, sy, sz] = place(it); q.setFromAxisAngle(up, a); M.compose(P.set(x, y, z), q, S.set(sx || 1, sy || 1, sz || 1)); m.setMatrixAt(i, M); }); m.castShadow = true; m.receiveShadow = true; group.add(m); return m; };
@@ -712,6 +719,12 @@ export function tunnel(segs, rooms, seed, theme) {
     im(new THREE.BoxGeometry(1.2, 0.4, 1.2), pillar, posts, ([x, z, a]) => [x, 0.2, z, a]);
   } else if (theme.supports === "rib") {
     im(new THREE.TorusGeometry(W / 2 - 0.25, 0.3, 6, 16, Math.PI), pillar, beams, ([x, z, a]) => [x, 0, z, a, 1, (H - 0.1) / (W / 2 - 0.25), 1.3]);
+  }
+  if (outflows.length) {                                          // a pipe out of the wall, a thin fall of water into the gutter below
+    const iron = new THREE.MeshStandardMaterial({ color: 0x4a524a, metalness: 0.6, roughness: 0.5 });
+    im(new THREE.CylinderGeometry(0.28, 0.28, 0.7, 10).rotateZ(Math.PI / 2), iron, outflows, ([x, z, a]) => [x, 1.1, z, a]);       // turned by a, its x points away from the wall
+    im(new THREE.PlaneGeometry(0.3, 1.05), new THREE.MeshStandardMaterial({ color: 0x9fd0b0, emissive: theme.gutter, emissiveIntensity: 0.4, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false }),
+      outflows, ([x, z, a]) => [x + Math.cos(a) * 0.45, 0.55, z - Math.sin(a) * 0.45, a]);
   }
   im(new THREE.CylinderGeometry(0.7, 0.85, 1, 10), pillar, columns, ([x, z, a, h]) => [x, h / 2, z, a, 1, h, 1]);
   im(new THREE.BoxGeometry(2, 0.5, 2), pillar, columns, ([x, z, a]) => [x, 0.25, z, a]);
@@ -751,16 +764,21 @@ export function tunnel(segs, rooms, seed, theme) {
     const rune = new THREE.Mesh(new THREE.RingGeometry(5.4, 5.9, 64), new THREE.MeshBasicMaterial({ color: theme.rune, transparent: true, opacity: 0.6, side: THREE.DoubleSide }));
     rune.rotation.x = -Math.PI / 2; rune.position.set(c.x, theme.water ? 0.2 : 0.05, c.z); group.add(rune); (group.userData.runes = group.userData.runes || []).push(rune);
     // around the hall, but not on the side the party comes in from: that is where the camera looks in
-    const ringOf = (n, rad, each) => { for (let k = 0; k < n; k++) { const a = k / n * Math.PI * 2 + 0.26; if (Math.cos(a) * -dx + Math.sin(a) * -dz > 0) continue; each(c.x + Math.cos(a) * rad, c.z + Math.sin(a) * rad, a, k); } };
+    // nor on the way through: the way goes on out of the hall, and nothing may stand in it
+    const onWay = (x, z) => segs.some(g => segDist(x, z, [g.a.x, g.a.z], [g.b.x, g.b.z]) < W / 2 + 1.5);
+    const ringOf = (n, rad, each) => { for (let k = 0; k < n; k++) { const a = k / n * Math.PI * 2 + 0.26, x = c.x + Math.cos(a) * rad, z = c.z + Math.sin(a) * rad;
+      if (Math.cos(a) * -dx + Math.sin(a) * -dz > 0 || onWay(x, z)) continue; each(x, z, a, k); } };
     const pil = (x, z, h = 11) => { const p = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 1, h, 8), pillar); p.position.set(x, h / 2, z); p.castShadow = true; group.add(p); };
     if (kind === 0) { ringOf(12, 14.5, (x, z) => pil(x, z)); ringOf(4, 9, (x, z) => brazier(x, z, theme.hall)); }
     else if (kind === 1) {                                         // a throne behind the boss, great fires beside it
       ringOf(6, 14.5, (x, z) => pil(x, z, 13));
-      const bx0 = c.x + dx * 9.5, bz0 = c.z + dz * 9.5, ang = Math.atan2(dx, dz);
+      // the throne to one side of the way, facing across it (straight ahead it would stand where the way goes on)
+      const side = onWay(c.x + dz * 9.5, c.z - dx * 9.5) ? -1 : 1, tx = dz * side, tz = -dx * side;
+      const bx0 = c.x + tx * 9.5, bz0 = c.z + tz * 9.5, ang = Math.atan2(tx, tz);
       const seat = new THREE.Mesh(new THREE.BoxGeometry(4.4, 1.2, 3), pillar); seat.position.set(bx0, 0.6, bz0); seat.rotation.y = ang; seat.castShadow = true; group.add(seat);
-      const back = new THREE.Mesh(new THREE.BoxGeometry(3.4, 7, 0.8), pillar); back.position.set(bx0 + dx * 1.2, 3.5, bz0 + dz * 1.2); back.rotation.y = ang; back.castShadow = true; group.add(back);
-      const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.6, 0), new THREE.MeshBasicMaterial({ color: theme.hall })); gem.position.set(bx0 + dx * 0.7, 7.4, bz0 + dz * 0.7); group.add(gem); flame(gem.position.x, 7.4, gem.position.z, theme.hall, 3);
-      for (const s of [1, -1]) brazier(bx0 - dz * 4.6 * s - dx * 1.5, bz0 + dx * 4.6 * s - dz * 1.5, theme.hall, 1.5);
+      const back = new THREE.Mesh(new THREE.BoxGeometry(3.4, 7, 0.8), pillar); back.position.set(bx0 + tx * 1.2, 3.5, bz0 + tz * 1.2); back.rotation.y = ang; back.castShadow = true; group.add(back);
+      const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.6, 0), new THREE.MeshBasicMaterial({ color: theme.hall })); gem.position.set(bx0 + tx * 0.7, 7.4, bz0 + tz * 0.7); group.add(gem); flame(gem.position.x, 7.4, gem.position.z, theme.hall, 3);
+      for (const s of [1, -1]) { const fx = bx0 - tz * 4.6 * s - tx * 1.5, fz = bz0 + tx * 4.6 * s - tz * 1.5; if (!onWay(fx, fz)) brazier(fx, fz, theme.hall, 1.5); }
       const cloth = new THREE.MeshStandardMaterial({ color: theme.banner || theme.hall, roughness: 1, side: THREE.DoubleSide });
       ringOf(6, 12.6, (x, z, a) => { const f = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 4.4), cloth); f.position.set(x, 6, z); f.rotation.y = -a + Math.PI / 2; group.add(f); });
     } else {                                                       // a grotto: tall crystals around a glowing pool
