@@ -27,6 +27,7 @@ HIDDEN = ("LOCATION_SAMPLE", "CHAT_MESSAGE", "MAP_SCREENSHOT", "PARTY_POSITIONS"
 LOOKS = ("race", "sex")             # what a member looks like, from addon 0.4.3 on
 HIGHLIGHTS = ("LEVEL_UP", "ACHIEVEMENT_EARNED", "PLAYER_DIED", "PARTY_MEMBER_DIED", "GROUP_MEMBER_LEVEL_UP",
               "INSTANCE_ENTERED", "ENCOUNTER_END")
+LOGIN_LEAVE = 10                   # s: a group said to be left this soon after a log-in was left before it
 SOLO_GAP = 60 * 60 * 1000          # ms with nothing recorded after which a stretch of playing alone is over
 SOLO_SHORTEST = 60 * 1000          # shorter than this is not worth a page (or a part)
 FIELD_GAP = 20 * 60 * 1000         # in a group session, a pause in the fighting this long starts another part
@@ -58,15 +59,19 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
 
     def sessions(conn, character_id: str) -> List[Dict[str, Any]]:
         rows = conn.execute(
-            "SELECT event_type, timestamp, payload_json FROM events WHERE character_id=? AND "
+            "SELECT event_type, timestamp, payload_json, device_id FROM events WHERE character_id=? AND "
             "event_type IN ('GROUP_JOINED','GROUP_MEMBER_JOINED','GROUP_MEMBER_LEFT','GROUP_MEMBER_LEVEL_UP',"
-            "'GROUP_LEFT','PET_SUMMONED') "
+            "'GROUP_LEFT','PET_SUMMONED','SESSION_START') "
             "ORDER BY timestamp, event_id", (character_id,)).fetchall()
         last = conn.execute("SELECT MAX(timestamp) t FROM events WHERE character_id=?",
                             (character_id,)).fetchone()["t"]
         out: List[Dict[str, Any]] = []
         by_id: Dict[str, Dict[str, Any]] = {}
+        login: Dict[Any, str] = {}                    # computer -> its latest log-in
         for r in rows:
+            if r["event_type"] == "SESSION_START":
+                login[r["device_id"]] = r["timestamp"]
+                continue
             p = json.loads(r["payload_json"])
             gid = p.get("group_id")
             if not isinstance(gid, str):
@@ -75,7 +80,7 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
                 if gid in by_id:
                     continue
                 s = {"group_id": gid, "character_id": character_id, "started_at": r["timestamp"],
-                     "ended_at": None, "ongoing": True, "raid": bool(p.get("raid")),
+                     "ended_at": None, "ongoing": True, "raid": bool(p.get("raid")), "_device": r["device_id"],
                      "leader": bool(p.get("leader")), "zone_name": p.get("zone_name"),
                      "members": {}}
                 for m in p.get("members") or []:
@@ -120,15 +125,37 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
                     s["members"][p["owner"]]["pet"] = pet
             elif r["event_type"] == "GROUP_LEFT":
                 s["ended_at"], s["ongoing"] = r["timestamp"], False
+                at = login.get(r["device_id"])
+                if at and 0 <= (_dt(r["timestamp"]) - _dt(at)).total_seconds() <= LOGIN_LEAVE:
+                    s["_login"] = at                  # told at the next log-in on that computer: the group ended before
+
+        def played_before(device: Any, t: Optional[str]) -> Optional[str]:
+            """The newest record from that computer before t (or at all): when it was last played."""
+            q = "SELECT MAX(timestamp) t FROM events WHERE character_id=? AND device_id IS ?" + (" AND timestamp<?" if t else "")
+            return conn.execute(q, (character_id, device) + ((t,) if t else ())).fetchone()["t"]
         for k, s in enumerate(out):
-            if s["ongoing"]:
-                # No end recorded: it runs until the next session starts, or the newest data.
-                nxt = out[k + 1]["started_at"] if k + 1 < len(out) else None
-                s["ended_at"] = nxt or last or s["started_at"]
-                s["ongoing"] = nxt is None
+            nxt = out[k + 1]["started_at"] if k + 1 < len(out) else None
+            device = s.pop("_device", None)
+            if s.pop("_login", None):
+                # The addon remembers its group across log-outs and tells it left only when it next logs in on
+                # that computer, maybe days later (a character played on two computers): it ended when that
+                # computer was last played before
+                s["ended_at"] = max(s["started_at"], played_before(device, login_of(conn, character_id, device, s["ended_at"])) or s["started_at"])
+            elif s["ongoing"]:
+                # No end recorded: it runs until the next session starts, or that computer's newest record
+                s["ended_at"] = nxt or played_before(device, None) or last or s["started_at"]
+                s["ongoing"] = nxt is None and s["ended_at"] == last
+            if nxt and s["ended_at"] > nxt:          # never over the next one
+                s["ended_at"] = max(s["started_at"], nxt)
             s["members"] = list(s["members"].values())
             s["duration"] = int((_dt(s["ended_at"]) - _dt(s["started_at"])).total_seconds())
         return out
+
+    def login_of(conn, character_id: str, device: Any, left: str) -> str:
+        """The log-in on that computer just before a group left was told."""
+        row = conn.execute("SELECT MAX(timestamp) t FROM events WHERE character_id=? AND device_id IS ? AND event_type='SESSION_START' "
+                           "AND timestamp<=?", (character_id, device, left)).fetchone()
+        return row["t"] or left
 
     def solo_sessions(conn, character_id: str, groups: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
         """Stretches of playing outside any group, oldest first, shaped like group sessions.

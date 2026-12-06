@@ -1416,3 +1416,25 @@ def test_a_stretch_alone_is_cut_where_it_moves_on_to_another_zone_and_old_links_
     # a link made when the stretch was named after a later start opens the stretch that holds it now
     gid = "solo-%d" % (at(55) // 1000)
     assert client.get("/api/v1/characters/c1/groups/" + gid, headers=READ).json()["group_id"] == solo[0]["group_id"]
+
+
+def test_a_group_told_left_only_at_the_next_log_in_ended_when_that_computer_was_last_played(client):
+    """One character on two computers: the addon on the first remembers its group, and says it left only
+    when it next logs in there, days later. Meanwhile the character fought alone on the other one."""
+    T = T0 + timedelta(days=30)
+    iso = lambda **d: (T + timedelta(**d)).strftime("%Y-%m-%dT%H:%M:%SZ")          # noqa: E731
+    ev = lambda n, kind, payload, **d: {"event_id": f"pc:{n}", "character_id": "c1", "event_type": kind,  # noqa: E731
+                                        "timestamp": iso(**d), "payload": payload}
+    gid = "pc:g1"
+    first = [ev(1, "SESSION_START", {}, minutes=-1), ev(2, "GROUP_JOINED", {"group_id": gid, "members": [{"name": "波波"}]}),
+             *[ev(10 + m, "PARTY_POSITIONS", {"group_id": gid, "map_id": 1436, "members": {"波波": {"x": 40, "y": 50}}}, minutes=m)
+               for m in range(5, 35, 5)],
+             ev(50, "SESSION_START", {}, days=3), ev(51, "GROUP_LEFT", {"group_id": gid}, days=3, seconds=1)]
+    assert client.post("/api/v1/events/batch", headers=AUTH, json={"schema_version": 1, "device_id": "pc", "events": first}).status_code == 200
+    hit = lambda pos, minutes: [pos, int((T + timedelta(days=1, minutes=minutes)).timestamp() * 1000), "out", "", 0, "x", "狼", 589,  # noqa: E731
+                                1, "月火術", 1, "range", 10, None, -1, 0, 0, 0, 0, 0, 0, None, None, None, None, None, None]
+    client.post("/api/v1/combat/hits", headers=AUTH, json={"character_id": "c1", "source": "other", "rows": [hit(1, 0), hit(2, 5)]})
+    group = next(g for g in client.get("/api/v1/groups?character_id=c1", headers=READ).json()["items"] if g["group_id"] == gid)
+    assert (group["started_at"], group["ended_at"], group["ongoing"]) == (iso(), iso(minutes=30), False)
+    solo = client.get("/api/v1/characters/c1/solo", headers=READ).json()["items"]
+    assert any(s["started_at"] == iso(days=1) for s in solo)                       # no longer taken for the group's
