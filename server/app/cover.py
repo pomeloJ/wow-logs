@@ -11,7 +11,8 @@ The highlight is one of four kinds, picked from what the session has:
   nemesis  今晚的苦主: the monster felled most (8 or more), else the enemy that hit the party hardest
   oneshot  every boss down on the first try (3 or more), or one taken after wipes
   levelup  who went up a level
-and taken in turn: a character's covers do not show the same kind twice running when another fits. The
+and taken in turn: a character's covers do not show the same kind twice running when another fits (a part
+of a session is not turned against the session itself or its other parts). The
 kind a finished session got is kept (cover_picks), so its picture does not change on a later look.
 The 3D replay is never on it."""
 
@@ -389,8 +390,10 @@ def register(app, db, told: Dict[str, Callable], maps_dir: str, shots, folder: s
                 parts = [p for p in parts if any(a <= _at(p["started_at"]).timestamp() < b for a, b in s["windows"])]
             cands = candidates(d, parts)
             row = conn.execute("SELECT kind FROM cover_picks WHERE group_id=?", (s["group_id"],)).fetchone()
-            prev = conn.execute("SELECT kind FROM cover_picks WHERE character_id=? AND started_at<? "
-                                "ORDER BY started_at DESC LIMIT 1", (s["character_id"], s["started_at"])).fetchone()
+            whole = s.get("whole_group_id") or s["group_id"]      # the session's own covers (whole, parts) are not "the previous one"
+            prev = conn.execute("SELECT kind FROM cover_picks WHERE character_id=? AND started_at<? AND group_id<>? "
+                                "AND group_id NOT LIKE ? ORDER BY started_at DESC LIMIT 1",
+                                (s["character_id"], s["started_at"], whole, whole.replace("%", "") + "~%")).fetchone()
             pick = choose(cands, prev["kind"] if prev else None, row["kind"] if row else None)
             if pick and not s.get("ongoing") and (not row or row["kind"] != pick["kind"]):
                 conn.execute("INSERT OR REPLACE INTO cover_picks (group_id, character_id, started_at, kind) "
