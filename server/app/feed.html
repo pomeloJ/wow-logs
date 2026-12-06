@@ -113,22 +113,34 @@ article.k-level .kind { color: var(--ok); border-color: var(--ok); }
 .more summary::before { content: "▸"; color: var(--accent); transition: transform .15s; }
 .more[open] summary::before { transform: rotate(90deg); }
 .more > div { display: flex; flex-direction: column; gap: 10px; padding-top: 10px; }
-/* 一晚: the posts of one stretch (its diary, a dungeon, the level) are one card, a tab each; swiped on a phone */
-.night { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
-.night > .panes > article { border: 0; border-radius: 0; }
-.night > .panes > article[hidden] { display: none; }
-.night > .panes > article.in-l { animation: in-l .22s ease-out; } .night > .panes > article.in-r { animation: in-r .22s ease-out; }
-@keyframes in-l { from { opacity: .3; transform: translateX(-24px); } } @keyframes in-r { from { opacity: .3; transform: translateX(24px); } }
-@media (prefers-reduced-motion: reduce) { .night > .panes > article.in-l, .night > .panes > article.in-r { animation: none; } }
-.tabs { display: flex; gap: 4px; padding: 8px 10px 0; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+/* 一晚: the posts of one stretch (its diary, a dungeon, the level) are one card that slides sideways like a carousel:
+   the next one shows a strip at the right edge, the finger moves it (native scrolling, snapping to each), dots say where */
+.night { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; position: relative; }
+.panes { display: flex; gap: 8px; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory;
+  overscroll-behavior-x: contain; scrollbar-width: none; background: var(--bg); align-items: flex-start; transition: height .25s ease; }
+.panes::-webkit-scrollbar { display: none; }
+.panes > article { flex: 0 0 calc(100% - 38px); min-width: 0; scroll-snap-align: start; scroll-snap-stop: always; border: 0; border-radius: 0;
+  border-right: 1px solid var(--line); border-left: 1px solid var(--line); }
+.panes > article:first-child { border-left: 0; } .panes > article:last-child { border-right: 0; }
+@media (prefers-reduced-motion: reduce) { .panes { scroll-behavior: auto; transition: none; } }
+.tabs { display: flex; gap: 4px; padding: 8px 10px 0; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; align-items: flex-end; }
 .tabs button { font: inherit; font-size: 13px; padding: 6px 12px 7px; border: 0; background: none; color: var(--muted); cursor: pointer;
   border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; display: inline-flex; gap: 6px; align-items: baseline; }
 .tabs button b { font-weight: 600; }
 .tabs button small { font-size: 11px; opacity: .8; }
 .tabs button[aria-selected="true"] { color: var(--t, var(--accent)); border-bottom-color: var(--t, var(--accent)); }
 .tabs button.k-dungeon { --t: var(--warn); } .tabs button.k-level { --t: var(--ok); }
-.tabs .swipe { margin-left: auto; align-self: center; font-size: 11px; color: var(--muted); white-space: nowrap; padding-left: 8px; }
-@media (hover: hover) { .tabs .swipe { display: none; } }
+.tabs .count { margin-left: auto; align-self: center; font: 600 11px/1 ui-monospace, "Cascadia Mono", Consolas, monospace; color: var(--muted);
+  background: var(--bg); border-radius: 99px; padding: 4px 8px; white-space: nowrap; }
+.dots { display: flex; justify-content: center; gap: 6px; padding: 8px 0 10px; border-top: 1px solid var(--line); }
+.dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--line); transition: transform .2s, background .2s; }
+.dots i.on { background: var(--accent); transform: scale(1.35); }
+/* on a computer: arrows at the sides */
+.night .go { position: absolute; top: 45%; z-index: 3; width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--line); cursor: pointer;
+  background: color-mix(in srgb, var(--panel) 88%, transparent); color: var(--ink); font-size: 18px; line-height: 1; display: none;
+  box-shadow: 0 2px 6px rgba(0,0,0,.2); backdrop-filter: blur(4px); }
+.night .go.prev { left: 8px; } .night .go.next { right: 8px; }
+@media (hover: hover) { .night:hover .go:not([disabled]) { display: grid; place-items: center; } }
 /* 亮點: each diary shows the one thing its night is about, in a shape of its own, instead of the same four numbers */
 .line { font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 2px 12px; }
 .line .up { color: var(--ok); } .line .down { color: var(--warn); }
@@ -695,41 +707,64 @@ function place(p, art) {
     const first = n.posts.find(x => x[1] !== art)[1];
     n.tabs = el("div", { class: "tabs", role: "tablist" });
     n.panes = el("div", { class: "panes" });
-    n.box = el("section", { class: "night", "aria-label": "這一晚的貼文" }, n.tabs, n.panes);
+    n.dots = el("div", { class: "dots", "aria-hidden": "true" });
+    n.prev = el("button", { type: "button", class: "go prev", text: "‹", "aria-label": "上一則" });
+    n.next = el("button", { type: "button", class: "go next", text: "›", "aria-label": "下一則" });
+    n.prev.addEventListener("click", () => show(n, n.at - 1));
+    n.next.addEventListener("click", () => show(n, n.at + 1));
+    n.box = el("section", { class: "night", "aria-label": "這一晚的貼文" }, n.tabs, n.panes, n.dots, n.prev, n.next);
     first.replaceWith(n.box);
-    let x0 = null, y0 = 0;
-    n.panes.addEventListener("touchstart", e => { const t = e.touches[0]; x0 = t.clientX; y0 = t.clientY; }, { passive: true });
-    n.panes.addEventListener("touchend", e => {
-      if (x0 === null) return;
-      const t = e.changedTouches[0], dx = t.clientX - x0, dy = t.clientY - y0;
-      x0 = null;
-      if (Math.abs(dx) > 50 && Math.abs(dx) > 1.5 * Math.abs(dy)) { n.chosen = true; show(n, n.at + (dx < 0 ? 1 : -1)); }
-    }, { passive: true });
+    // where the finger left it: the card most in view is the one now; the card's height follows it
+    n.panes.addEventListener("scroll", () => { const i = slot(n); if (i !== n.at) mark(n, i); }, { passive: true });
+    n.grow = new ResizeObserver(() => fitNight(n));
+    addEventListener("resize", () => show(n, n.at, true));
   }
-  const was = n.chosen && n.box.querySelector(".panes > article:not([hidden])");       // the diary first, unless one was picked
+  const now = n.chosen && n.panes.children[n.at];
   n.panes.replaceChildren(...n.posts.map(x => x[1]));
+  n.grow.disconnect();
+  n.posts.forEach(x => n.grow.observe(x[1]));
   n.tabs.replaceChildren(...n.posts.map(([q], i) => {
     const [a, b] = tabName(q), t = el("button", { type: "button", role: "tab", class: "k-" + q.kind }, el("b", { text: a }), b ? el("small", { text: b }) : null);
-    t.addEventListener("click", () => { n.chosen = true; show(n, i); });
+    t.addEventListener("click", () => show(n, i));
     return t;
-  }), el("span", { class: "swipe", text: "← 左右滑 →" }));
-  show(n, was ? n.posts.findIndex(x => x[1] === was) : 0, true);
+  }), el("span", { class: "count" }));
+  n.dots.replaceChildren(...n.posts.map(() => el("i")));
+  const at = now ? n.posts.findIndex(x => x[1] === now) : 0;      // the diary first, unless one was looked at
+  setTimeout(() => show(n, at < 0 ? 0 : at, true));
+  mark(n, at < 0 ? 0 : at);
   return null;
+}
+function slot(n) {
+  const w = n.panes.children[0]?.offsetWidth || 1;
+  return Math.max(0, Math.min(n.posts.length - 1, Math.round(n.panes.scrollLeft / (w + 8))));
+}
+function mark(n, i) {
+  if (n.at !== undefined && n.at !== i) n.chosen = true;
+  n.at = i;
+  [...n.tabs.querySelectorAll("button")].forEach((t, j) => t.setAttribute("aria-selected", String(j === i)));
+  [...n.dots.children].forEach((d, j) => d.classList.toggle("on", j === i));
+  n.tabs.querySelector(".count").textContent = `${i + 1} / ${n.posts.length}`;
+  n.prev.disabled = i === 0;
+  n.next.disabled = i === n.posts.length - 1;
+  fitNight(n);
+}
+function fitNight(n) {                          // as tall as the card in view, not the tallest of them
+  const a = n.posts[n.at]?.[1];
+  if (a) n.panes.style.height = a.offsetHeight + "px";
+}
+function show(n, i, quiet) {
+  if (i < 0 || i >= n.posts.length) return;
+  const a = n.posts[i][1];
+  n.panes.scrollTo({ left: a.offsetLeft - n.panes.offsetLeft - n.panes.clientLeft, behavior: quiet ? "auto" : "smooth" });
+  if (!quiet) n.chosen = true;
+  mark(n, i);
 }
 function swap(old, art) {                      // a post written again: in its place, in its night's card too
   for (const n of nights.values()) {
     const x = n.posts.find(v => v[1] === old);
-    if (x) { x[1] = art; art.hidden = old.hidden; }
+    if (x) { x[1] = art; n.grow.unobserve(old); n.grow.observe(art); }
   }
   old.replaceWith(art);
-}
-function show(n, i, quiet) {
-  if (i < 0 || i >= n.posts.length) return;
-  const from = n.at;
-  n.at = i;
-  n.posts.forEach(([, a], j) => { a.hidden = j !== i; a.classList.remove("in-l", "in-r"); });
-  if (!quiet && from !== undefined && from !== i) n.posts[i][1].classList.add(i > from ? "in-r" : "in-l");
-  [...n.tabs.children].forEach((t, j) => t.getAttribute && t.setAttribute("aria-selected", String(j === i)));
 }
 
 // a day of play: its date, then its posts; how long it was played, from its diaries (each covers a whole stretch)
