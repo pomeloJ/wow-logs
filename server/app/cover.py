@@ -33,7 +33,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse, Response
 
-VERSION = "1"                                 # bump when cover.html changes how a cover looks
+VERSION = "2"                                 # bump when cover.html changes how a cover looks
 SIZES = {"og": (1200, 630), "tall": (1080, 1350)}
 KINDS = ("faster", "nemesis", "oneshot", "levelup")
 NUM = "零一兩三四五六七八九十"
