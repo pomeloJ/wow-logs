@@ -412,20 +412,17 @@ def test_each_person_switches_their_own_characters_posts_on_and_off(tmp_path):
     ming, _ = person(lan, browser, "s-ming", "小明", ["m1", "m2"])
     hua, hua_token = person(lan, browser, "s-hua", "小華", ["h1"])
     S = "/api/v1/feed/studio"
-    # nobody's characters are told at first: each sees their own, as 不產生, and only their own
-    assert [(c["id"], c["mode"]) for c in ming.get(S).json()["characters"]] == [("m1", "off"), ("m2", "off")]
-    assert [(c["id"], c["mode"]) for c in hua.get(S).json()["characters"]] == [("h1", "off")]
-    # switched on by its owner, by hand or left to the server; another's never
-    assert [(c["id"], c["mode"]) for c in ming.put(S + "/mode", json={"character_id": "m2", "mode": "manual"}).json()["characters"]] \
-        == [("m2", "manual"), ("m1", "off")]
-    assert hua.put(S + "/mode", json={"character_id": "m1", "mode": "auto"}).status_code == 404
+    # a person's characters start 手動產生 (nothing is written till asked); each sees only their own
+    assert [(c["id"], c["mode"]) for c in ming.get(S).json()["characters"]] == [("m1", "manual"), ("m2", "manual")]
+    assert [(c["id"], c["mode"]) for c in hua.get(S).json()["characters"]] == [("h1", "manual")]
+    # switched by its owner, off or left to the server; another's never
+    assert [(c["id"], c["mode"]) for c in ming.put(S + "/mode", json={"character_id": "m1", "mode": "off"}).json()["characters"]]         == [("m2", "manual"), ("m1", "off")]
+    assert [(c["id"], c["mode"]) for c in ming.get(S).json()["characters"]] == [("m2", "manual"), ("m1", "off")]   # off stays off
+    assert hua.put(S + "/mode", json={"character_id": "m2", "mode": "auto"}).status_code == 404
     assert lan.put(S + "/mode", headers={"Authorization": f"Bearer {hua_token}"}, json={"character_id": "h1", "mode": "auto"}).status_code == 200
     on = lan.get("/api/v1/admin/feed").json()
     assert sorted(c["id"] for c in on["characters"] if c["on"]) == ["h1", "m2"]
     # the server's own token sees what is told
     assert [(c["id"], c["mode"]) for c in lan.get(S, headers={"Authorization": f"Bearer {TOKEN}"}).json()["characters"]] == [("h1", "auto"), ("m2", "manual")]
-    # and switched off again: told no more, and no longer by hand either
-    assert [(c["id"], c["mode"]) for c in ming.put(S + "/mode", json={"character_id": "m2", "mode": "off"}).json()["characters"]] \
-        == [("m1", "off"), ("m2", "off")]
-    on = lan.get("/api/v1/admin/feed").json()
-    assert [c["id"] for c in on["characters"] if c["on"]] == ["h1"]
+    # and switched on again
+    assert [(c["id"], c["mode"]) for c in ming.put(S + "/mode", json={"character_id": "m1", "mode": "manual"}).json()["characters"]]         == [("m1", "manual"), ("m2", "manual")]

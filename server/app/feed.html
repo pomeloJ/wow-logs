@@ -1282,7 +1282,7 @@ function studioOf(c, d) {
   }
   sec.append(el("h2", null, c.name || "", c.level || c.class_name ? el("small", { text: [c.level ? `Lv ${c.level}` : "", c.class_name || ""].filter(Boolean).join(" ") }) : null), mode);
   if (c.mode === "off") {                   // not told yet: each person switches their own characters on here
-    sec.append(el("p", { class: "how", text: "這隻角色還沒有產生貼文。選「手動產生」就能在這裡把最近幾天玩的寫成草稿，看過再畫圖發出去；「自動產生」是玩完一段就自動寫成草稿。" }), say);
+    sec.append(el("p", { class: "how", text: "這隻角色目前不產生貼文。選「手動產生」就能在這裡把最近幾天玩的寫成草稿，看過再畫圖發出去；「自動產生」是玩完一段就自動寫成草稿。" }), say);
     return sec;
   }
   if (c.mode === "manual") {

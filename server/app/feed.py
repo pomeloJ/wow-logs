@@ -86,7 +86,7 @@ LOOKS = {            # key: (name, what the painter is told before the scene)
 NO_TEXT = (" The picture fills the whole square: no border, no frame, no panel edges. No text, no letters, no speech bubbles, no UI, no watermark,"
            " no labels, tags or signs with writing on anything. No blood, no gore, no severed heads or body parts.")
 DEFAULTS = {"feed_characters": "[]", "feed_auto": "1", "feed_image_model": "nano-banana-2", "feed_tone": "funny", "feed_look": "comic",
-            "feed_image_style": "", "feed_manual": "[]", "feed_image_model_lite": "Nano-Banana-2-Lite"}
+            "feed_image_style": "", "feed_manual": "[]", "feed_off": "[]", "feed_image_model_lite": "Nano-Banana-2-Lite"}
 # feed_image_style: the owner's own words for the painter, instead of a look; feed_image_model_lite: the cheaper painter, for a
 # simple scene (empty: every picture from feed_image_model); feed_manual: the characters whose posts
 # are made only when their owner says so (text first as a draft, the picture when asked), not by the server's looks
@@ -783,6 +783,10 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
     def by_hand(cfg: Dict[str, str]) -> List[str]:
         return told(cfg, "feed_manual")
 
+    def put(conn, key: str, ids) -> None:
+        conn.execute("INSERT INTO narration_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                     (key, json.dumps(sorted(ids))))
+
     def who_is(conn, cid: str) -> Dict[str, Any]:
         r = conn.execute("SELECT name, full_name, race, class, level FROM characters WHERE id=?", (cid,)).fetchone()
         return dict(r) if r else {"name": None}
@@ -1387,6 +1391,12 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
         back office)."""
         with db() as conn:
             cfg = config(conn)
+            if mine is not None:                 # a person's characters start 手動產生 (nothing is spent till they ask), unless switched off
+                new = [c for c in mine if c not in told(cfg) and c not in told(cfg, "feed_off")]
+                if new:
+                    put(conn, "feed_characters", set(told(cfg)) | set(new))
+                    put(conn, "feed_manual", set(by_hand(cfg)) | set(new))
+                    cfg = config(conn)
             hand, on, out = set(by_hand(cfg)), told(cfg), []
             for cid in (on if mine is None else sorted(mine, key=lambda c: (c not in on, c))):
                 w = who_is(conn, cid)
@@ -1416,11 +1426,9 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
             cfg = config(conn)
             if mine is not None and cid not in mine or mine is None and not conn.execute("SELECT 1 FROM characters WHERE id=?", (cid,)).fetchone():
                 raise HTTPException(404, "動態沒有替這個角色寫")
-            def keep(key: str, ids) -> None:
-                conn.execute("INSERT INTO narration_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                             (key, json.dumps(sorted(ids))))
-            keep("feed_characters", set(told(cfg)) - {cid} | (set() if body.mode == "off" else {cid}))
-            keep("feed_manual", set(by_hand(cfg)) - {cid} | ({cid} if body.mode == "manual" else set()))
+            put(conn, "feed_characters", set(told(cfg)) - {cid} | (set() if body.mode == "off" else {cid}))
+            put(conn, "feed_manual", set(by_hand(cfg)) - {cid} | ({cid} if body.mode == "manual" else set()))
+            put(conn, "feed_off", set(told(cfg, "feed_off")) - {cid} | ({cid} if body.mode == "off" else set()))
         counted.pop(cid, None)
         return studio(mine)
 
