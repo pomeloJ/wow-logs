@@ -16,6 +16,7 @@ kind a finished session got is kept (cover_picks), so its picture does not chang
 The 3D replay is never on it."""
 
 import hashlib
+import io
 import json
 import os
 import shutil
@@ -326,15 +327,22 @@ def photograph(chrome: str, html_text: str, w: int, h: int, timeout: float = 40)
                "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-dev-shm-usage",
                "--disable-crash-reporter",
                "--force-device-scale-factor=1", f"--user-data-dir={os.path.join(tmp, 'profile')}",
-               f"--window-size={w},{h}", "--virtual-time-budget=4000", f"--screenshot={out}", Path(src).as_uri()]
+               f"--window-size={w},{h + 200}", "--virtual-time-budget=4000", f"--screenshot={out}", Path(src).as_uri()]
         # the service's user has no home of its own; without one Chrome dies before it draws
         env = {**os.environ, "HOME": tmp, "XDG_CONFIG_HOME": os.path.join(tmp, ".config"),
                "XDG_CACHE_HOME": os.path.join(tmp, ".cache")}
         subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout, check=False, env=env)
         if not os.path.isfile(out):
             raise RuntimeError("chrome made no picture")
-        with open(out, "rb") as fh:
-            return fh.read()
+        # Chrome's page is shorter than its window (by 80 px or so on Linux), so the window is made taller
+        # and the picture cut back to the cover
+        from PIL import Image
+        with Image.open(out) as im:
+            if im.size != (w, h):
+                im = im.crop((0, 0, w, h))
+            buf = io.BytesIO()
+            im.save(buf, "PNG", optimize=True)
+        return buf.getvalue()
 
 
 def register(app, db, told: Dict[str, Callable], maps_dir: str, shots, folder: str, tz: float = 8,
