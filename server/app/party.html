@@ -10,10 +10,10 @@
 <title>冒險紀錄</title>
 <style>
 :root { --bg: #f4f1ea; --panel: #fffdf8; --ink: #2a2520; --muted: #7a7065; --line: #e2dbcd;
-  --accent: #b5651d; --accent-soft: #f0dcc4; --ok: #3d7a4a; --mark-mix: 74%; --mark-with: #2a2010; --alt-with: #000; --alt-ink: #fff; --tray: #e9e2d3; --tray-line: #d3c8b3; }
+  --accent: #b5651d; --accent-soft: #f0dcc4; --ok: #3d7a4a; --mark-mix: 74%; --mark-with: #2a2010; --alt-with: #000; --alt-ink: #fff; --tray: #e2e8ef; --tray-line: #b4c2d2; --tray-head: #cfdae6; --tray-chip: #f7f9fc; --tray-ink: #3c5068; }
 @media (prefers-color-scheme: dark) {
   :root { --bg: #17140f; --panel: #211d17; --ink: #ece5d8; --muted: #9c9182; --line: #3a332a;
-          --accent: #e0964a; --accent-soft: #4a3520; --ok: #7fc08a; --mark-mix: 100%; --mark-with: #000; --alt-with: #fff; --alt-ink: #1c1710; --tray: #0f0d0a; --tray-line: #4a4033; }
+          --accent: #e0964a; --accent-soft: #4a3520; --ok: #7fc08a; --mark-mix: 100%; --mark-with: #000; --alt-with: #fff; --alt-ink: #1c1710; --tray: #121a23; --tray-line: #2f3e50; --tray-head: #1b2633; --tray-chip: #1f2b39; --tray-ink: #9fb6cf; }
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--ink);
@@ -255,12 +255,13 @@ details.boss[open] .name::after { content: "▾"; }
   .skill { grid-template-columns: 1fr; } .donut svg { width: 140px; height: 140px; } .who-btn { padding: 7px 12px; }
 }
 /* the parts box is where the page is filtered, not something to read: a recessed tray, chips raised out of it, its buttons on a band of their own */
-.parts { margin: 0 0 12px; padding: 12px 14px 0; border: 1px dashed var(--tray-line); border-left: 4px solid var(--accent); border-radius: 12px; background: var(--tray);
-  box-shadow: inset 0 2px 6px rgb(0 0 0 / .18); overflow: hidden; }
-.parts .phead .tag { flex: none; align-self: center; padding: 1px 8px; border-radius: 99px; font-size: 11px; font-weight: 700; letter-spacing: .08em; color: var(--accent); border: 1px solid var(--accent); }
-.parts .phead { display: flex; align-items: baseline; gap: 8px; margin-bottom: 8px; }
-.parts .phead b { font-size: 14px; } .parts .phead small { color: var(--muted); font-size: 12px; }
-.strip { position: relative; height: 26px; border-radius: 6px; background: var(--panel); overflow: hidden; }
+.parts { margin: 18px 0 20px; padding: 0 14px; border: 1px solid var(--tray-line); border-radius: 12px; background: var(--tray);
+  box-shadow: inset 0 2px 8px rgb(0 0 0 / .22), 0 0 0 4px color-mix(in srgb, var(--tray-line) 35%, transparent); overflow: hidden; }
+.parts .phead .tag { flex: none; align-self: center; padding: 1px 8px; border-radius: 99px; font-size: 11px; font-weight: 700; letter-spacing: .08em; color: var(--tray); background: var(--tray-ink); }
+.parts .phead { display: flex; align-items: baseline; gap: 8px; margin: 0 -14px 12px; padding: 8px 14px; background: var(--tray-head); border-bottom: 1px solid var(--tray-line); }
+.parts .phead b { font-size: 14px; color: var(--tray-ink); } .parts .phead small { color: var(--tray-ink); opacity: .8; font-size: 12px; }
+.parts .strip-axis, .parts .prow > span { color: var(--tray-ink); }
+.strip { position: relative; height: 26px; border-radius: 6px; background: var(--tray-chip); overflow: hidden; }
 .strip button { position: absolute; top: 0; bottom: 0; min-width: 4px; padding: 0; border: 0; border-right: 2px solid var(--tray); cursor: pointer; background: var(--muted); opacity: .28; }
 .strip button.dungeon { background: var(--accent); }
 .strip button.on { opacity: 1; }
@@ -269,7 +270,7 @@ details.boss[open] .name::after { content: "▾"; }
 .prow { display: flex; gap: 8px; align-items: flex-start; margin-top: 6px; }
 .prow > span { flex: none; width: 34px; padding-top: 8px; font-size: 12px; color: var(--muted); }
 .prow > div { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; min-width: 0; }
-.pchip { font: inherit; text-align: left; padding: 6px 10px 6px 28px; position: relative; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); color: var(--ink); cursor: pointer; font-size: 13px; line-height: 1.3; box-shadow: 0 1px 2px rgb(0 0 0 / .15); }
+.pchip { font: inherit; text-align: left; padding: 6px 10px 6px 28px; position: relative; border: 1px solid var(--tray-line); border-radius: 9px; background: var(--tray-chip); color: var(--ink); cursor: pointer; font-size: 13px; line-height: 1.3; box-shadow: 0 1px 2px rgb(0 0 0 / .15); }
 .pchip small { display: block; color: var(--muted); font-size: 11px; }
 .pchip::before { content: ""; position: absolute; left: 9px; top: 9px; width: 12px; height: 12px; border-radius: 3px; border: 1.5px solid var(--muted); box-sizing: border-box; }
 .pchip.on { border-color: var(--accent); background: var(--accent-soft); }
@@ -284,9 +285,10 @@ details.boss[open] .name::after { content: "▾"; }
 .toldv a:hover { border-color: var(--accent); }
 .parts .phead .pnote { color: var(--accent); }
 .pchip.group { font-weight: 700; } .pchip.group small { font-weight: 400; }
-.pfoot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px -14px 0; padding: 10px 14px; border-top: 1px solid var(--tray-line); background: color-mix(in srgb, var(--tray) 60%, var(--panel)); }
+.pfoot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px -14px 0; padding: 10px 14px; border-top: 1px solid var(--tray-line); background: var(--tray-head); }
+.pfoot .grow { color: var(--tray-ink) !important; }
 .pfoot .grow { flex: 1; min-width: 140px; font-size: 12px; color: var(--muted); }
-.pfoot button, .pfoot a { font: inherit; font-size: 13px; padding: 6px 14px; border-radius: 99px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; text-decoration: none; }
+.pfoot button, .pfoot a { font: inherit; font-size: 13px; padding: 6px 14px; border-radius: 99px; border: 1px solid var(--tray-line); background: var(--tray-chip); color: var(--ink); cursor: pointer; text-decoration: none; }
 .pfoot button.go { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 700; }
 .pfoot button:disabled { opacity: .45; cursor: default; }
 .chip.away { opacity: .6; border-style: dashed; }
@@ -2023,7 +2025,7 @@ function partsBar(d) {
   });
   const note = el("small", { class: "pnote" });
   const box = el("nav", { class: "parts", "aria-label": "這場的段落" },
-    el("div", { class: "phead" }, el("span", { class: "tag", text: "篩選" }), el("b", { text: "段落" }), el("small", { text: "可以複選，選好按「查看所選」" }), note),
+    el("div", { class: "phead" }, el("span", { class: "tag", text: "⏷ 篩選" }), el("b", { text: "段落" }), el("small", { text: "可以複選，選好按「查看所選」" }), note),
     strip, el("div", { class: "strip-axis" }, el("span", { text: hm(d.whole.started_at) }), el("span", { text: d.whole.ongoing ? "現在" : hm(d.whole.ended_at) })),
     row("副本", parts.filter(p => p.kind !== "field")), row("野外", parts.filter(p => p.kind === "field")),
     el("div", { class: "pfoot" }, sum, reset, copy, whole, go));
