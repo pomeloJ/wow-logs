@@ -416,3 +416,23 @@ def test_a_character_knows_the_players_other_characters_without_taking_their_sto
     main = F.brief({"kind": "diary", "title": "泰達希爾", "facts": {**f, "level_to": 33}}, {"name": "亞克", "kin": [{"name": "起承", "level": 5}]})
     assert "這隻是主角色。" in main
     assert "同一個玩家" not in F.brief({"kind": "diary", "title": "泰達希爾", "facts": f}, {"name": "起承"})
+
+
+def test_where_the_money_went_and_what_was_learned_are_told():
+    from app import feed
+    DN = {"map_id": 1457, "x": 34.7, "y": 7.4, "zone_name": "達納蘇斯"}
+    rows = [(0, "MOB_KILLED", {**POS, "monster_name": "骷髏", "player_level": 33}),
+            (5, "MONEY_CHANGED", {**POS, "total": 100000, "delta": 5000, "reason": "quest"}),
+            (10, "MONEY_CHANGED", {**POS, "total": 99700, "delta": -300, "reason": "flight"}),
+            (20, "MONEY_CHANGED", {**DN, "total": 93400, "delta": -6300, "reason": "trainer"}),
+            (20, "SPELL_LEARNED", {**DN, "name": "回春術", "rank": "等級 6"}),
+            (21, "MONEY_CHANGED", {**DN, "total": 80800, "delta": -12600, "reason": "trainer"}),
+            (21, "SPELL_LEARNED", {**DN, "name": "月火術", "rank": "等級 6"}),
+            (30, "QUEST_COMPLETED", {**POS, "quest_name": "發現歷史"})]
+    f = feed.facts([(at(m), t, p) for m, t, p in rows], {"name": "亞克"})
+    assert f["spent"][0] == {"for": "找訓練師學技能", "copper": 18900, "times": 2, "where": "達納蘇斯"}
+    assert f["spent"][1]["for"] == "飛行費" and f["learned"] == ["回春術（等級 6）", "月火術（等級 6）"]
+    assert "在達納蘇斯找訓練師學技能" in f["story"]
+    text = feed.brief({"kind": "diary", "facts": f, "title": "濕地"}, {"name": "亞克", "level": 33})
+    assert "找訓練師學技能（在達納蘇斯）花了一金多" in text and "飛行費" not in text      # three silver is not worth a line
+    assert "新學到的技能：回春術（等級 6）、月火術（等級 6）" in text

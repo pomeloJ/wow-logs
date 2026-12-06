@@ -173,6 +173,10 @@ def coins(copper: int) -> str:
     return " ".join(x for x in (f"{g} 金" if g else "", f"{s} 銀" if s else "", f"{c} 銅" if c and not g else "") if x) or "0"
 
 
+SPENT = {"trainer": "找訓練師學技能", "flight": "飛行費", "repair": "修裝備", "buy": "跟商人買東西", "mail": "寄信",
+         "auction": "拍賣場", "quest": "任務", "trade": "交易"}
+
+
 def rough(copper: int) -> str:
     """Money the way it is said in passing: 23612 -> 兩金多, 7146 -> 七十幾銀, 500 -> 幾銀."""
     n = abs(int(copper))
@@ -377,6 +381,8 @@ def facts(part: List[Tuple[datetime, str, Dict[str, Any]]], who: Dict[str, Any])
     pushed: Counter = Counter()                           # how many times each quest moved on
     last_kill: Optional[Tuple[datetime, str]] = None
     flights: List[Dict[str, str]] = []
+    spent: Dict[str, Dict[str, Any]] = {}         # where the money went: by what for, and where most of it
+    learned: List[str] = []
     story: List[str] = []                # the turns of the stretch in the order they came
     here: Optional[str] = None           # where the character is, and the dungeon it is inside
     inside: Optional[str] = None
@@ -429,6 +435,18 @@ def facts(part: List[Tuple[datetime, str, Dict[str, Any]]], who: Dict[str, Any])
             if not money:
                 money.append(p["total"] - (p.get("delta") or 0))        # what there was before the first change
             money.append(p["total"])
+            d = p.get("delta")
+            if isinstance(d, int) and d < 0:
+                why = SPENT.get(p.get("reason") or "", "其他")
+                x = spent.setdefault(why, {"for": why, "copper": 0, "times": 0, "where": Counter()})
+                x["copper"] -= d
+                x["times"] += 1
+                x["where"][inside or zone or here or ""] -= d
+                if why == "找訓練師學技能" and f"在{zone or here or '城裡'}找訓練師學技能" not in story:
+                    story.append(f"在{zone or here or '城裡'}找訓練師學技能")
+        elif kind == "SPELL_LEARNED" and (p.get("name") or p.get("spell_name")):
+            n = p.get("name") or p.get("spell_name")
+            learned.append(f"{n}（{p['rank']}）" if p.get("rank") else n)
         elif kind == "GROUP_ENCOUNTER" and p.get("name"):
             def named(d: Any) -> Dict[str, int]:
                 return {(k or me): int(v) for k, v in (d or {}).items() if isinstance(v, (int, float))}
@@ -458,6 +476,10 @@ def facts(part: List[Tuple[datetime, str, Dict[str, Any]]], who: Dict[str, Any])
         if q:
             x["for"] = q
     f["flights"] = flights[:4]
+    f["spent"] = [{"for": x["for"], "copper": x["copper"], "times": x["times"],
+                   "where": next((w for w, _ in x["where"].most_common(1) if w), None)}
+                  for x in sorted(spent.values(), key=lambda x: -x["copper"])]
+    f["learned"] = learned[:8]
     # the quest the stretch was spent on most: handed in (a chain, again and again) and pushed on
     worked = Counter({q: 2 * n for q, n in Counter(f["quests"]).items()})
     worked.update(pushed)
@@ -657,6 +679,12 @@ def brief(post: Dict[str, Any], who: Dict[str, Any], tone: str = "funny", tz: fl
         lines.append("成就：" + "、".join(f["achievements"]))
     if abs(f["money"]) >= 100:
         lines.append(f"身上的錢{'多' if f['money'] > 0 else '少'}了{rough(f['money'])}")
+    big = [x for x in f.get("spent") or [] if x["copper"] >= 1000]
+    if big:
+        lines.append("錢花在哪（照實寫，不要把花錢算到別的事頭上）：" + "、".join(
+            f"{x['for']}" + (f"（在{x['where']}）" if x.get("where") else "") + f"花了{rough(x['copper'])}" for x in big[:3]))
+    if f.get("learned"):
+        lines.append("新學到的技能：" + "、".join(f["learned"]))
     if post.get("threads") or post.get("recent") or post.get("last_hook"):
         lines.append("## 連續劇（跟之前的貼文接得上的地方）")
         lines += [f"- {x}" for x in post.get("threads") or []]
