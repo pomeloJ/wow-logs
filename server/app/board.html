@@ -13,6 +13,8 @@
   --bg: #f4f2ee; --card: #ffffff; --ink: #1d1c1a; --muted: #6b675f; --line: #e2ddd3; --accent: #b4562b;
   --accent-soft: #f6e5da; --pin: #9a6b00; --shade: rgba(10, 10, 12, .92); --ok: #2f7d4f; --warn: #b4562b;
 }
+/* the browser draws its own parts (scrollbars, form fields) in the page's light or dark, and the scrollbar takes the page's colors */
+:root { color-scheme: light dark; scrollbar-color: color-mix(in srgb, var(--muted) 55%, transparent) transparent; }
 @media (prefers-color-scheme: dark) {
   :root { --bg: #15161a; --card: #1f2126; --ink: #ecebe7; --muted: #9a9890; --line: #2e3037; --accent: #e08a5a;
     --accent-soft: #3a2a22; --pin: #e2b54a; --ok: #6cc28f; }

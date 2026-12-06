@@ -11,6 +11,8 @@
 <style>
 :root { --bg: #f4f1ea; --panel: #fffdf8; --ink: #2a2520; --muted: #7a7065; --line: #e2dbcd;
   --accent: #b5651d; --accent-soft: #f0dcc4; --ok: #3d7a4a; --mark-mix: 74%; --mark-with: #2a2010; --alt-with: #000; --alt-ink: #fff; --tray: #e2e8ef; --tray-line: #b4c2d2; --tray-head: #cfdae6; --tray-chip: #f7f9fc; --tray-ink: #3c5068; }
+/* the browser draws its own parts (scrollbars, form fields) in the page's light or dark, and the scrollbar takes the page's colors */
+:root { color-scheme: light dark; scrollbar-color: color-mix(in srgb, var(--muted) 55%, transparent) transparent; }
 @media (prefers-color-scheme: dark) {
   :root { --bg: #17140f; --panel: #211d17; --ink: #ece5d8; --muted: #9c9182; --line: #3a332a;
           --accent: #e0964a; --accent-soft: #4a3520; --ok: #7fc08a; --mark-mix: 100%; --mark-with: #000; --alt-with: #fff; --alt-ink: #1c1710; --tray: #121a23; --tray-line: #2f3e50; --tray-head: #1b2633; --tray-chip: #1f2b39; --tray-ink: #9fb6cf; }

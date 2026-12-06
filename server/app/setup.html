@@ -10,6 +10,8 @@
 <title>下載 AdventureSync</title>
 <style>
 :root { --bg: #f4f1ea; --panel: #fffdf8; --ink: #2a2520; --muted: #7a7065; --line: #e2dbcd; --accent: #b5651d; --accent-ink: #fff; --accent-soft: #f0dcc4; }
+/* the browser draws its own parts (scrollbars, form fields) in the page's light or dark, and the scrollbar takes the page's colors */
+:root { color-scheme: light dark; scrollbar-color: color-mix(in srgb, var(--muted) 55%, transparent) transparent; }
 @media (prefers-color-scheme: dark) {
   :root { --bg: #17140f; --panel: #211d17; --ink: #ece5d8; --muted: #9c9182; --line: #3a332a; --accent: #e0964a; --accent-ink: #1c1710; --accent-soft: #4a3520; }
 }
