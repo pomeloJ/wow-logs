@@ -200,6 +200,58 @@ article.sky-dusk .who { background: linear-gradient(100deg, color-mix(in srgb, #
 .ach small { font-size: 11px; letter-spacing: .2em; color: #ffd100; font-weight: 700; }
 .ach strong { font-size: 15px; color: #fff; }
 .ach em { font-style: normal; font-size: 12px; color: #e8d9a0; }
+/* 今晚的苦主: a wanted poster for what was felled the most */
+.wanted { align-self: center; width: min(240px, 100%); padding: 12px 16px 14px; text-align: center; color: #3a2410; transform: rotate(-1.5deg);
+  background: radial-gradient(circle at 30% 20%, #f3e2b8, #dcc08a 70%, #c9a66a); border: 1px solid #a8844c;
+  box-shadow: 0 3px 10px rgba(0,0,0,.25), inset 0 0 22px rgba(110,70,20,.25); display: flex; flex-direction: column; gap: 4px; position: relative; }
+.wanted::before { content: ""; position: absolute; top: 6px; left: 50%; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #d55, #811); box-shadow: 0 1px 2px rgba(0,0,0,.4); }
+.wanted b { font: 900 26px/1 Georgia, "Times New Roman", serif; letter-spacing: .14em; margin-top: 6px; }
+.wanted .wt { font-size: 11px; letter-spacing: .3em; font-weight: 700; }
+.wanted .mug { margin: 4px auto; width: 64px; height: 64px; border-radius: 6px; display: grid; place-items: center; font: 800 28px/1 Georgia, serif;
+  background: #e9d4a4; border: 2px solid #7a5a2c; color: #5a3a14; }
+.wanted strong { font-size: 16px; }
+.wanted span { font-size: 12px; }
+/* the night's way, drawn over the zone's map as it was walked */
+.walk { position: relative; border-radius: 10px; overflow: hidden; border: 1px solid var(--line); background: #1c1a16; aspect-ratio: 3 / 2; cursor: pointer; }
+.walk svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.walk .path { fill: none; stroke: #ffd36b; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; filter: drop-shadow(0 0 3px rgba(0,0,0,.8)); }
+.walk .ghost { fill: none; stroke: rgba(255,255,255,.18); stroke-width: 2; stroke-dasharray: 3 5; }
+.walk .dot { fill: #fff; stroke: #b5651d; stroke-width: 2.5; }
+.walk .from { fill: #7fc08a; stroke: #fff; stroke-width: 2; }
+.walk .cap { position: absolute; left: 10px; bottom: 8px; font-size: 12px; color: #fff; text-shadow: 0 1px 3px #000; display: flex; gap: 8px; align-items: center; }
+.walk .cap small { opacity: .8; }
+.walk.loading::after { content: "地圖載入中…"; position: absolute; inset: 0; display: grid; place-items: center; color: #aaa; font-size: 12px; }
+/* /roll: the dice tumble for a moment before the number lands */
+.roll.rolling { border-color: var(--accent); color: var(--ink); }
+.roll.rolling .die { display: inline-block; animation: die-spin .45s linear infinite; margin-right: 4px; }
+.roll.rolling strong { display: inline-block; min-width: 2.2ch; text-align: right; color: var(--accent); }
+.roll.landed strong { animation: die-land .5s cubic-bezier(.2, 1.6, .4, 1); display: inline-block; }
+@keyframes die-spin { to { transform: rotate(360deg); } }
+@keyframes die-land { 0% { transform: scale(2.2); } 100% { transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) { .roll.rolling .die, .roll.landed strong { animation: none; } }
+/* 里程碑: in a night's card it stands in the middle of the space, a celebration: rays behind the number, sparks rising */
+.panes > article.k-level > .lvl { margin-top: auto; }
+.panes > article.k-level > .body { flex: 0 0 auto; margin-bottom: auto; }
+.panes > article.k-level > .lvl { flex-direction: column; text-align: center; padding: 22px 14px 18px; gap: 10px; }
+.panes > article.k-level .lvl-t { align-items: center; }
+.panes > article.k-level .lvl img { width: 132px; height: 132px; }
+.panes > article.k-level .lvl-n b { font-size: 64px; }
+.lvl { position: relative; overflow: hidden; isolation: isolate; }
+.lvl::before { content: ""; position: absolute; left: 50%; top: 50%; width: 420px; height: 420px; margin: -210px 0 0 -210px; z-index: -1; opacity: .35;
+  background: repeating-conic-gradient(from 0deg, color-mix(in srgb, #ffd36b 70%, transparent) 0 8deg, transparent 8deg 24deg);
+  -webkit-mask-image: radial-gradient(circle, #000 15%, transparent 65%); mask-image: radial-gradient(circle, #000 15%, transparent 65%);
+  animation: rays 24s linear infinite; }
+article.k-level:not(.night *) .lvl::before { left: 50px; }
+.lvl::after { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background-image: radial-gradient(2px 2px at 20% 80%, #ffe9a6 50%, transparent 55%), radial-gradient(1.5px 1.5px at 70% 90%, #fff 50%, transparent 55%),
+    radial-gradient(2px 2px at 45% 100%, #ffd36b 50%, transparent 55%), radial-gradient(1.5px 1.5px at 85% 75%, #ffe9a6 50%, transparent 55%);
+  background-size: 100% 100%; animation: sparks 3.2s linear infinite; }
+.lvl-n b { background: linear-gradient(180deg, #fff6cf, #ffd36b 45%, #c88a1a); -webkit-background-clip: text; background-clip: text; color: transparent;
+  filter: drop-shadow(0 2px 0 rgba(0,0,0,.25)); }
+@keyframes rays { to { transform: rotate(360deg); } }
+@keyframes sparks { 0% { transform: translateY(0); opacity: 0; } 15% { opacity: 1; } 100% { transform: translateY(-70%); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .lvl::before, .lvl::after { animation: none; } }
 /* 亮點: each diary shows the one thing its night is about, in a shape of its own, instead of the same four numbers */
 .line { font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 2px 12px; }
 .line .up { color: var(--ok); } .line .down { color: var(--warn); }
@@ -557,13 +609,13 @@ const lasted = m => m < 50 ? `${Math.max(5, Math.round(m / 5) * 5)} 分鐘` : `�
 // the quest it was spent on, the way travelled. One a post, not the same kind as the post before it when another fits.
 const QUALITY = { 0: "#9d9d9d", 1: "#e6e6e6", 2: "#1eff00", 3: "#0070dd", 4: "#a335ee", 5: "#ff8000" };
 const QNAME = { 2: "優秀", 3: "精良", 4: "史詩", 5: "傳說" };
-let lastHl = null;
+let lastHl = null, recentHl = [];
 function exact(c) {
   const n = Math.abs(c), g = Math.floor(n / 10000), s = Math.floor(n / 100) % 100, k = n % 100;
   return [g && g + " 金", s && s + " 銀", !g && k && k + " 銅"].filter(Boolean).join(" ") || "0";
 }
 function highlights(p) {
-  const f = p.facts, out = [];
+  const f = p.facts, out = [], lastBefore = lastHl;
   if ((f.achievements || []).length) out.push(["ach", () => achBanner(f)]);
   if (f.deaths.length) out.push(["rip", () => {
     const d = f.deaths[f.deaths.length - 1], by = d.how || (d.by || []).join("、");
@@ -577,6 +629,7 @@ function highlights(p) {
         return el("div", { class: "spell" }, el("i", { text: m[1][0] }), el("span", null, m[1], m[2] ? el("small", { text: m[2] }) : null)); })),
       fee ? el("div", { class: "cost", text: `${fee.where ? "在" + fee.where + "，" : ""}學費 ${exact(fee.copper)}` }) : null);
   }]);
+  if (!PUB && p.kind === "diary" && f.minutes >= 40 && !recentHl.slice(-2).includes("map")) out.push(["map", () => walk(p, () => { const alt = out.find(([k]) => k !== "map" && k !== lastBefore); return alt ? alt[1]() : null; })]);          // now and then, not two diaries in a row
   const best = [...f.loot].filter(x => (x.quality ?? 0) >= 3).sort((a, b) => (b.quality - a.quality) || (b.price - a.price));
   if (best.length) out.push(["tip", () => {
     const x = best[0], rest = f.loot.filter(y => y !== x && (y.quality ?? 0) >= 2).slice(0, 3);
@@ -603,6 +656,9 @@ function highlights(p) {
       m.goals.length ? el("ul", null, ...m.goals.map(g => el("li", { text: g.goal + (g.need ? ` ${g.have ?? 0}/${g.need}` : "") }))) : null,
       m.rewards.length ? el("div", { class: "got" }, "獎勵：", el("b", { text: m.rewards.join("、") })) : null);
   }]);
+  const prey = (f.top_kills || [])[0];
+  if (prey && prey[1] >= 8) out.push(["wanted", () => el("div", { class: "wanted" }, el("span", { class: "wt", text: "懸賞" }), el("b", { text: "WANTED" }),
+    el("span", { class: "mug", text: prey[0][0] }), el("strong", { text: prey[0] }), el("span", { text: `今晚的苦主・被打倒了${prey[1] >= 20 ? "一大群" : "一整串"}` }))]);
   if (f.party.length) out.push(["party", () => el("div", { class: "block" }, el("span", { class: "hl-h", text: "同行的隊伍" }), partyFrames(p))]);
   if (f.zones.length >= 3 && (f.flights || []).length) out.push(["trip", () => {
     const fly = new Set((f.flights || []).map(x => x.from + ">" + x.to)), zs = f.zones.slice(0, 6);
@@ -649,6 +705,53 @@ const ROLE_AWARDS = new Set(["火力擔當", "人肉沙包", "救命恩人"]);
 function achBanner(f) {
   return el("div", { class: "block" }, ...f.achievements.slice(0, 2).map(n => el("div", { class: "ach" }, el("span", { class: "shield", text: "★" }),
     el("div", null, el("small", { text: "成就達成" }), el("strong", { text: n })))));
+}
+// the night's way over the zone's map: fetched when the card comes near, drawn as it was walked (a tap draws it again);
+// a night with too little way, or a zone without a map, keeps no box
+const seenSoon = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { seenSoon.unobserve(e.target); e.target.load(); } }), { rootMargin: "300px" });
+function walk(p, instead) {
+  const box = el("div", { class: "walk loading", role: "img", "aria-label": "這一晚走過的路線" });
+  const wrap = el("div", { class: "block" }, el("span", { class: "hl-h", text: "走過的路" }), box);
+  box.load = async () => {
+    const r = await fetch(`/api/v1/feed/posts/${p.id}/track`, { headers: auth }).catch(() => null);
+    const giveUp = () => { const alt = instead && instead(); if (alt) wrap.replaceWith(alt); else wrap.remove(); };
+    if (!r || !r.ok) return giveUp();
+    const t = await r.json();
+    const m = await fetch(`/api/v1/feed/maps/${t.map_id}`, { headers: auth }).catch(() => null);
+    if (!m || !m.ok) return giveUp();
+    const src = URL.createObjectURL(await m.blob());
+    // the window onto the map: where the way is, with a margin, 3:2 like the box, inside the map
+    const xs = t.points.map(q => q[0]), ys = t.points.map(q => q[1]);
+    const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2;
+    let vw = Math.min(100, Math.max(24, (Math.max(...xs) - Math.min(...xs)) * 1.5, (Math.max(...ys) - Math.min(...ys)) * 1.5 * 1.5)), vh = vw / 1.5;
+    const vx = Math.max(0, Math.min(100 - vw, cx - vw / 2)), vy = Math.max(0, Math.min(100 - vh, cy - vh / 2));
+    const NS = "http://www.w3.org/2000/svg", svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("viewBox", `${vx} ${vy} ${vw} ${vh}`); svg.setAttribute("preserveAspectRatio", "xMidYMid slice");
+    const mk = (tag, a) => { const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); svg.append(e); return e; };
+    mk("image", { href: src, x: 0, y: 0, width: 100, height: 100, preserveAspectRatio: "none", style: "filter: saturate(.8) brightness(.85)" });
+    // a jump (a flight, the hearthstone) is not walked: the line lifts there
+    const d = t.points.map((q, i) => (i && Math.hypot(q[0] - t.points[i - 1][0], q[1] - t.points[i - 1][1]) < 12 ? "L" : "M") + q.join(" ")).join(" "), r0 = vw * 0.014;
+    mk("path", { class: "ghost", d, "vector-effect": "non-scaling-stroke" });
+    const line = mk("path", { class: "path", d, "vector-effect": "non-scaling-stroke" });
+    mk("circle", { class: "from", cx: t.points[0][0], cy: t.points[0][1], r: r0, "vector-effect": "non-scaling-stroke" });
+    const dot = mk("circle", { class: "dot", r: r0 * 1.2, cx: t.points[0][0], cy: t.points[0][1], "vector-effect": "non-scaling-stroke" });
+    box.classList.remove("loading");
+    box.append(svg, el("div", { class: "cap" }, el("b", { text: t.zone || "" }), el("small", { text: "點一下再走一次" })));
+    const go = () => {
+      const len = line.getTotalLength(), T = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 2600, t0 = performance.now();
+      line.style.strokeDasharray = len; 
+      const step = now => {
+        const k = T ? Math.min(1, (now - t0) / T) : 1, e = 1 - Math.pow(1 - k, 2), q = line.getPointAtLength(len * e);
+        line.style.strokeDashoffset = len * (1 - e); dot.setAttribute("cx", q.x); dot.setAttribute("cy", q.y);
+        if (k < 1) requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    };
+    new IntersectionObserver((es, o) => { if (es[0].isIntersecting) { o.disconnect(); go(); } }, { threshold: .6 }).observe(box);
+    box.addEventListener("click", go);
+  };
+  seenSoon.observe(box);
+  return wrap;
 }
 // 時段 and 天氣: when the night was played gives the post's sky; what fell then falls over its picture
 const SKY = h => h < 5 ? "night" : h < 11 ? "dawn" : h < 17 ? "day" : h < 21 ? "dusk" : "night";
@@ -698,6 +801,7 @@ function card(p) {
     const hl = highlights(p), pick = hl.find(([k]) => k !== lastHl) || hl[0];
     if (pick) {
       lastHl = pick[0];
+      recentHl.push(pick[0]);
       body.append(pick[1](), statLine(f));
     } else if (kind !== "text") {
       lastHl = null;
@@ -761,8 +865,22 @@ function buffRow(p) {
       const dice = el("button", { type: "button", class: "bgive roll-btn", text: "🎲 /roll" });
       dice.addEventListener("click", async () => {
         dice.disabled = true;
+        // the dice tumble about two seconds, the numbers flicking by and slowing, then the server's throw lands
+        const num = el("strong", { text: "--" }), chip = el("span", { class: "roll rolling mine" }, el("span", { class: "die", text: "🎲" }), "你 擲出 ", num);
+        dice.replaceWith(chip);
+        const still = matchMedia("(prefers-reduced-motion: reduce)").matches, t0 = performance.now();
+        let gap = 50, live = true;
+        const flick = () => { if (!live) return; num.textContent = String(1 + Math.floor(Math.random() * 100)); gap *= 1.12; setTimeout(flick, gap); };
+        if (!still) flick();
         const r = await fetch(`/api/v1/feed/posts/${p.id}/roll`, { method: "POST", headers: auth }).catch(() => null);
-        if (r && r.ok) { const d = await r.json(); p.rolls = d.rolls; draw(); } else { dice.disabled = false; dice.textContent = "沒擲成，再試一次"; }
+        await new Promise(ok => setTimeout(ok, Math.max(0, (still ? 0 : 2000) - (performance.now() - t0))));
+        live = false;
+        if (r && r.ok) {
+          const d = await r.json(), me = d.rolls.find(x => x.mine);
+          num.textContent = me ? String(me.points) : "?";
+          chip.classList.replace("rolling", "landed");
+          setTimeout(() => { p.rolls = d.rolls; draw(); }, 900);
+        } else { chip.replaceWith(dice); dice.disabled = false; dice.textContent = "沒擲成，再試一次"; }
       });
       kids.push(dice);
     }
@@ -938,7 +1056,7 @@ function noteForm(p, art) {
 }
 
 async function load(reset) {
-  if (reset) { list.replaceChildren(); next = null; today = null; nights.clear(); lastHl = null; }
+  if (reset) { list.replaceChildren(); next = null; today = null; nights.clear(); lastHl = null; recentHl = []; }
   const q = new URLSearchParams({ limit: "10" });
   if (next) q.set("before", next);
   if (only.startsWith("@")) q.set("whose", only.slice(1)); else if (only) q.set("character_id", only);

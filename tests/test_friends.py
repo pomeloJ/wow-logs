@@ -380,3 +380,28 @@ def test_a_night_comes_as_one_and_what_was_got_has_its_quality(tmp_path):
     conn.execute("UPDATE feed_posts SET state='draft' WHERE id='d'")
     conn.commit()
     assert [(p["id"], p["night"]) for p in ming.get("/api/v1/feed?limit=5").json()["posts"]] == [("u", "u"), ("x", "x"), ("old", "old")]
+
+
+def test_a_post_gives_the_way_walked_in_its_main_zone_over_the_map(tmp_path):
+    import json, sqlite3
+    lan, browser = site(tmp_path)
+    ming, token = person(lan, browser, "s-ming", "小明", ["m1"])
+    stranger, _ = person(lan, browser, "s-zz", "路人", ["z1"])
+    ming.get("/feed")
+    conn = sqlite3.connect(tmp_path / "f.db")
+    conn.execute("INSERT INTO feed_posts (id, character_id, kind, started_at, ended_at, title, facts, caption, tags, state, created_at, updated_at) "
+                 "VALUES ('d','m1','diary','2026-12-01T10:00:00Z','2026-12-01T12:00:00Z','梣谷','{}','…','[]','ready','x','x')")
+    pts = [(1440, 20 + i, 30 + i / 2) for i in range(400)] + [(1439, 50, 50)] * 5 + [(1440, 90, 90)]
+    for i, (m, x, y) in enumerate(pts):
+        conn.execute("INSERT INTO events (event_id, character_id, event_type, timestamp, payload_json, received_at) VALUES (?,?,?,?,?,?)",
+                     (f"e{i}", "m1", "LOCATION_SAMPLE", f"2026-12-01T10:{i // 60 % 60:02d}:{i % 60:02d}Z",
+                      json.dumps({"map_id": m, "x": x, "y": y, "zone_name": "梣谷" if m == 1440 else "黑海岸"}), "x"))
+    conn.commit()
+    assert ming.get("/api/v1/feed/posts/d/track").status_code == 404           # no map of the zone on the server
+    (tmp_path / "maps").mkdir(exist_ok=True)
+    (tmp_path / "maps" / "1440.jpg").write_bytes(b"\xff\xd8\xff fake")
+    t = ming.get("/api/v1/feed/posts/d/track").json()
+    assert t["map_id"] == 1440 and t["zone"] == "梣谷" and len(t["points"]) <= 161
+    assert t["points"][0] == [20, 30] and t["points"][-1] == [90, 90]
+    assert ming.get("/api/v1/feed/maps/1440").content.startswith(b"\xff\xd8\xff")
+    assert stranger.get("/api/v1/feed/posts/d/track").status_code == 404        # not theirs to read

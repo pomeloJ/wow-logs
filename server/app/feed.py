@@ -176,6 +176,7 @@ def coins(copper: int) -> str:
     return " ".join(x for x in (f"{g} 金" if g else "", f"{s} 銀" if s else "", f"{c} 銅" if c and not g else "") if x) or "0"
 
 
+TRACK = 160             # how many points of a post's way are drawn at most
 SPILL = 4               # how many posts a page of the feed may run over its limit, so as not to end inside a night
 SPENT = {"trainer": "找訓練師學技能", "flight": "飛行費", "repair": "修裝備", "buy": "跟商人買東西", "mail": "寄信",
          "auction": "拍賣場", "quest": "任務", "trade": "交易"}
@@ -1223,6 +1224,46 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
             out = shown(one(conn, post_id, readable(mine, pals)), pals)
             with_buffs(conn, [out], me)
             return out
+
+    maps = os.path.join(os.path.dirname(folder), "maps")
+
+    @app.get("/api/v1/feed/posts/{post_id}/track")
+    def track(post_id: str, mine: Optional[List[str]] = Depends(reader), pals: Dict[str, Dict[str, Any]] = Depends(friends)):
+        """The way walked in the stretch's main zone, for the page to draw over the zone's map: {map_id, zone, points
+        [[x, y], ...] (0 to 100, in order, at most TRACK of them)}; 404 when there is no map of it or too little way."""
+        with db() as conn:
+            r = one(conn, post_id, readable(mine, pals))
+            rows = conn.execute("SELECT timestamp, payload_json FROM events WHERE character_id=? AND timestamp>=? AND timestamp<=? "
+                                "AND event_type='LOCATION_SAMPLE' ORDER BY timestamp, event_id",
+                                (r["character_id"], r["started_at"], r["ended_at"])).fetchall()
+        return way(rows)
+
+    def way(rows) -> Dict[str, Any]:
+        at: Dict[int, List[List[float]]] = {}
+        names: Dict[int, str] = {}
+        for row in rows:
+            q = json.loads(row["payload_json"])
+            m, x, y = q.get("map_id"), q.get("x"), q.get("y")
+            if isinstance(m, int) and isinstance(x, (int, float)) and isinstance(y, (int, float)) and 0 <= x <= 100 and 0 <= y <= 100:
+                at.setdefault(m, []).append([round(x, 1), round(y, 1)])
+                names[m] = q.get("zone_name") or names.get(m)
+        for m, pts in sorted(at.items(), key=lambda kv: -len(kv[1])):
+            if not os.path.isfile(os.path.join(maps, f"{m}.jpg")):
+                continue
+            xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+            if len(pts) < 8 or max(max(xs) - min(xs), max(ys) - min(ys)) < 4:
+                break                                    # the main zone stood still: nothing worth drawing
+            step = max(1, -(-len(pts) // TRACK))
+            return {"map_id": m, "zone": names.get(m), "points": pts[::step] + ([pts[-1]] if (len(pts) - 1) % step else [])}
+        raise HTTPException(404, "no way to draw")
+
+    @app.get("/api/v1/feed/maps/{map_id}")
+    def zone_map(map_id: int, mine: Optional[List[str]] = Depends(reader)):
+        """A zone's map (the game's own, as the server has it), under the way drawn on a post."""
+        path = os.path.join(maps, f"{map_id}.jpg")
+        if not os.path.isfile(path):
+            raise HTTPException(404, "no such map")
+        return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
 
     @app.post("/api/v1/feed/posts/{post_id}/roll")
     def roll(post_id: str, mine: Optional[List[str]] = Depends(reader), pals: Dict[str, Dict[str, Any]] = Depends(friends), me=Depends(giver)):
