@@ -405,3 +405,27 @@ def test_a_post_gives_the_way_walked_in_its_main_zone_over_the_map(tmp_path):
     assert t["points"][0] == [20, 30] and t["points"][-1] == [90, 90]
     assert ming.get("/api/v1/feed/maps/1440").content.startswith(b"\xff\xd8\xff")
     assert stranger.get("/api/v1/feed/posts/d/track").status_code == 404        # not theirs to read
+
+
+def test_each_person_switches_their_own_characters_posts_on_and_off(tmp_path):
+    lan, browser = site(tmp_path)
+    ming, _ = person(lan, browser, "s-ming", "小明", ["m1", "m2"])
+    hua, hua_token = person(lan, browser, "s-hua", "小華", ["h1"])
+    S = "/api/v1/feed/studio"
+    # nobody's characters are told at first: each sees their own, as 不產生, and only their own
+    assert [(c["id"], c["mode"]) for c in ming.get(S).json()["characters"]] == [("m1", "off"), ("m2", "off")]
+    assert [(c["id"], c["mode"]) for c in hua.get(S).json()["characters"]] == [("h1", "off")]
+    # switched on by its owner, by hand or left to the server; another's never
+    assert [(c["id"], c["mode"]) for c in ming.put(S + "/mode", json={"character_id": "m2", "mode": "manual"}).json()["characters"]] \
+        == [("m2", "manual"), ("m1", "off")]
+    assert hua.put(S + "/mode", json={"character_id": "m1", "mode": "auto"}).status_code == 404
+    assert lan.put(S + "/mode", headers={"Authorization": f"Bearer {hua_token}"}, json={"character_id": "h1", "mode": "auto"}).status_code == 200
+    on = lan.get("/api/v1/admin/feed").json()
+    assert sorted(c["id"] for c in on["characters"] if c["on"]) == ["h1", "m2"]
+    # the server's own token sees what is told
+    assert [(c["id"], c["mode"]) for c in lan.get(S, headers={"Authorization": f"Bearer {TOKEN}"}).json()["characters"]] == [("h1", "auto"), ("m2", "manual")]
+    # and switched off again: told no more, and no longer by hand either
+    assert [(c["id"], c["mode"]) for c in ming.put(S + "/mode", json={"character_id": "m2", "mode": "off"}).json()["characters"]] \
+        == [("m1", "off"), ("m2", "off")]
+    on = lan.get("/api/v1/admin/feed").json()
+    assert [c["id"] for c in on["characters"] if c["on"]] == ["h1"]

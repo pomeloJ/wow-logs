@@ -1275,12 +1275,16 @@ function studioOf(c, d) {
   const tell = (t, bad) => { say.textContent = t; say.className = "say" + (bad ? " bad" : ""); };
   const run = async (work, text) => { try { tell(text); await work(); await studio(); } catch (e) { tell(e.message, true); } };
   const mode = el("div", { class: "mode", role: "group", "aria-label": "產生方式" });
-  for (const [m, n] of [["manual", "手動產生"], ["auto", "自動產生"]]) {
+  for (const [m, n] of [["off", "不產生"], ["manual", "手動產生"], ["auto", "自動產生"]]) {
     const b = el("button", { type: "button", text: n, "aria-pressed": String(c.mode === m) });
     b.addEventListener("click", () => c.mode !== m && run(() => ask("PUT", "/mode", { character_id: c.id, mode: m }), "切換中…"));
     mode.append(b);
   }
   sec.append(el("h2", null, c.name || "", c.level || c.class_name ? el("small", { text: [c.level ? `Lv ${c.level}` : "", c.class_name || ""].filter(Boolean).join(" ") }) : null), mode);
+  if (c.mode === "off") {                   // not told yet: each person switches their own characters on here
+    sec.append(el("p", { class: "how", text: "這隻角色還沒有產生貼文。選「手動產生」就能在這裡把最近幾天玩的寫成草稿，看過再畫圖發出去；「自動產生」是玩完一段就自動寫成草稿。" }), say);
+    return sec;
+  }
   if (c.mode === "manual") {
     const go = el("button", { type: "button", class: "act", text: d.making ? "製作中…" : "開始製作" });
     go.disabled = d.making || !c.waiting;

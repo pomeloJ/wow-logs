@@ -153,7 +153,7 @@ class NoteIn(BaseModel):
 
 class ModeIn(BaseModel):
     character_id: str
-    mode: str = Field(pattern="^(auto|manual)$")
+    mode: str = Field(pattern="^(auto|manual|off)$")
 
 
 class MakeIn(BaseModel):
@@ -1380,16 +1380,21 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
 
     @app.get("/api/v1/feed/studio")
     def studio(mine: Optional[List[str]] = Depends(writer)):
-        """製作貼文: for each of the owner's characters the feed is told of, whether its posts are made by the
-        server (`auto`) or by hand (`manual`), how many could be made now (`waiting`, of the last BACK days) and
-        the drafts: written, not up yet, the picture painted only when asked."""
+        """製作貼文: for each of the owner's characters, whether its posts are made by the server (`auto`), by hand
+        (`manual`) or not at all (`off`: the feed is not told of it; each person switches their own on here), how many
+        could be made now (`waiting`, of the last BACK days) and the drafts: written, not up yet, the picture painted
+        only when asked. The server's own token sees the characters the feed is told of (the rest are turned on in the
+        back office)."""
         with db() as conn:
             cfg = config(conn)
-            hand, out = set(by_hand(cfg)), []
-            for cid in told(cfg):
-                if mine is not None and cid not in mine:
-                    continue
+            hand, on, out = set(by_hand(cfg)), told(cfg), []
+            for cid in (on if mine is None else sorted(mine, key=lambda c: (c not in on, c))):
                 w = who_is(conn, cid)
+                if cid not in on:
+                    out.append({"id": cid, "name": w.get("full_name") or w.get("name"), "level": w.get("level"),
+                                "class_name": CLASSES.get(w.get("class") or "", w.get("class") or ""), "mode": "off",
+                                "waiting": 0, "playing": None, "drafts": [], "dropped": []})
+                    continue
                 drafts = [drafted(r, cfg) for r in conn.execute("SELECT * FROM feed_posts WHERE character_id=? AND state IN ('writing','draft') "
                                                            "ORDER BY started_at DESC", (cid,))]
                 dropped = [{"id": r["id"], "kind_name": KINDS.get(r["kind"], r["kind"]), "title": r["title"], "started_at": r["started_at"]}
@@ -1404,12 +1409,19 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
 
     @app.put("/api/v1/feed/studio/mode")
     def studio_mode(body: ModeIn, mine: Optional[List[str]] = Depends(writer)):
-        """自動: the server writes and paints a stretch once it has ended; 手動: only 開始製作 does, text first."""
+        """自動: the server writes a stretch once it has ended; 手動: only 開始製作 does, text first; 不產生: the feed is
+        not told of the character (its posts already up stay up). A person switches only their own characters on."""
+        cid = body.character_id
         with db() as conn:
-            cfg = owned(conn, body.character_id, mine)
-            hand = set(by_hand(cfg)) - {body.character_id} | ({body.character_id} if body.mode == "manual" else set())
-            conn.execute("INSERT INTO narration_settings (key, value) VALUES ('feed_manual', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                         (json.dumps(sorted(hand)),))
+            cfg = config(conn)
+            if mine is not None and cid not in mine or mine is None and not conn.execute("SELECT 1 FROM characters WHERE id=?", (cid,)).fetchone():
+                raise HTTPException(404, "動態沒有替這個角色寫")
+            def keep(key: str, ids) -> None:
+                conn.execute("INSERT INTO narration_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                             (key, json.dumps(sorted(ids))))
+            keep("feed_characters", set(told(cfg)) - {cid} | (set() if body.mode == "off" else {cid}))
+            keep("feed_manual", set(by_hand(cfg)) - {cid} | ({cid} if body.mode == "manual" else set()))
+        counted.pop(cid, None)
         return studio(mine)
 
     @app.post("/api/v1/feed/studio/make")
