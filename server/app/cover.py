@@ -28,6 +28,7 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 from html import escape
 from pathlib import Path
+from urllib.parse import quote
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from fastapi import HTTPException, Request
@@ -365,16 +366,27 @@ def register(app, db, told: Dict[str, Callable], maps_dir: str, shots, folder: s
         host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
         return f"{proto.split(',')[0].strip()}://{host}"
 
-    def gather(token: str, base: str) -> Dict[str, Any]:
-        """The cover's facts, the picture behind it and its key; a minute's memory, longer once finished."""
-        token = token.partition("~")[0]
-        hit = memo.get(token)
+    def chosen(token: str, part: Optional[str]) -> Tuple[str, str]:
+        """The link's token and the part of the session it shows ("" for the whole): ?part= as the party page
+        takes it (one part, or several joined by commas), or "~<part>" after the token."""
+        token, _, inline = token.partition("~")
+        part = (part or inline or "").strip()
+        return token, "" if part in ("", "all") else part
+
+    def gather(token: str, base: str, part: Optional[str] = None) -> Dict[str, Any]:
+        """The cover's facts, the picture behind it and its key; a minute's memory, longer once finished.
+        With a part, only that part of the session: its runs, its fights, its time."""
+        token, part = chosen(token, part)
+        mkey = f"{token}~{part}"
+        hit = memo.get(mkey)
         if hit and time.time() - hit[0] < (600 if not hit[1]["ongoing"] else 60) and hit[1]["base"] == base:
             return hit[1]
         with db() as conn:
-            s = told["by_token"](conn, token)
+            s = told["by_token"](conn, f"{token}~{part}" if part else token)
             d = told["detail"](conn, s)
             parts = (s.get("parts_info") or {}).get("items") or []
+            if s.get("windows"):                 # only the runs inside the part shown
+                parts = [p for p in parts if any(a <= _at(p["started_at"]).timestamp() < b for a, b in s["windows"])]
             cands = candidates(d, parts)
             row = conn.execute("SELECT kind FROM cover_picks WHERE group_id=?", (s["group_id"],)).fetchone()
             prev = conn.execute("SELECT kind FROM cover_picks WHERE character_id=? AND started_at<? "
@@ -383,6 +395,7 @@ def register(app, db, told: Dict[str, Callable], maps_dir: str, shots, folder: s
             if pick and not s.get("ongoing") and (not row or row["kind"] != pick["kind"]):
                 conn.execute("INSERT OR REPLACE INTO cover_picks (group_id, character_id, started_at, kind) "
                              "VALUES (?,?,?,?)", (s["group_id"], s["character_id"], s["started_at"], pick["kind"]))
+        link = f"{base}/party/{token}" + (f"?part={quote(part, safe=',-')}" if part else "")
         f = facts(d, parts, pick or fallback(d), f"{base}/party/{token}", tz)
         shot = backdrop_shot(d, parts)
         if shot:
@@ -394,10 +407,11 @@ def register(app, db, told: Dict[str, Callable], maps_dir: str, shots, folder: s
             bg = None
         f["bg_kind"] = bg["kind"] if bg else None
         key = hashlib.sha1((VERSION + json.dumps(f, ensure_ascii=False, sort_keys=True)).encode()).hexdigest()[:12]
-        out = {"facts": f, "bg": bg, "key": key, "ongoing": bool(s.get("ongoing")), "base": base,
+        out = {"facts": f, "bg": bg, "key": key, "ongoing": bool(s.get("ongoing")), "base": base, "url": link,
+               "part": part, "tag": hashlib.sha1(part.encode()).hexdigest()[:8] if part else "all",
                "title": f"{f['title']}・{'・'.join(f['result'])}" if f["result"] else f["title"],
                "description": f"{f['when']} {f['hours']}・" + "、".join(p["name"] for p in f["party"])}
-        memo[token] = (time.time(), out)
+        memo[mkey] = (time.time(), out)
         return out
 
     def backdrop_shot(d: Dict[str, Any], parts: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
@@ -413,21 +427,21 @@ def register(app, db, told: Dict[str, Callable], maps_dir: str, shots, folder: s
                                       (x.get("width") or 0) >= (x.get("height") or 0)))
 
     @app.get("/party/{token}/cover.html", include_in_schema=False)
-    def cover_html(token: str, request: Request, size: str = "og"):
+    def cover_html(token: str, request: Request, size: str = "og", part: Optional[str] = None):
         if size not in SIZES:
             raise HTTPException(404, "no such size")
-        g = gather(token, base_of(request))
+        g = gather(token, base_of(request), part)
         return HTMLResponse(page(g["facts"], size, g["bg"]["url"] if g["bg"] else None),
                             headers={"Cache-Control": "no-cache", "X-Robots-Tag": "noindex"})
 
     @app.get("/party/{token}/cover.png", include_in_schema=False)
-    def cover_png(token: str, request: Request, size: str = "og"):
+    def cover_png(token: str, request: Request, size: str = "og", part: Optional[str] = None):
         if size not in SIZES:
             raise HTTPException(404, "no such size")
         if not chrome:
             raise HTTPException(503, "no browser on the server to draw covers")
-        g = gather(token, base_of(request))
-        base = token.partition("~")[0]
+        g = gather(token, base_of(request), part)
+        base = f"{chosen(token, part)[0]}-{g['tag']}"
         path = os.path.join(folder, f"{base}-{size}-{g['key']}.png")
         if not os.path.isfile(path):
             with lock:
@@ -455,16 +469,17 @@ def register(app, db, told: Dict[str, Callable], maps_dir: str, shots, folder: s
     def head(token: str, request: Request) -> str:
         """The <meta> lines of a party page: its title, a line of who and when, and the cover."""
         base = base_of(request)
-        g = gather(token, base)
-        t = token.partition("~")[0]
+        g = gather(token, base, request.query_params.get("part"))
+        t = chosen(token, None)[0]
+        img = f"{base}/party/{t}/cover.png?" + (f"part={quote(g['part'], safe=',-')}&" if g["part"] else "") + f"v={g['key']}"
         lines = [f'<meta property="og:type" content="website">',
                  f'<meta property="og:site_name" content="冒險紀錄">',
                  f'<meta property="og:title" content="{escape(g["title"])}">',
                  f'<meta property="og:description" content="{escape(g["description"])}">',
-                 f'<meta property="og:url" content="{escape(base)}/party/{escape(t)}">']
+                 f'<meta property="og:url" content="{escape(g["url"])}">']
         if chrome:
             w, h = SIZES["og"]
-            lines += [f'<meta property="og:image" content="{escape(base)}/party/{escape(t)}/cover.png?v={g["key"]}">',
+            lines += [f'<meta property="og:image" content="{escape(img)}">',
                       f'<meta property="og:image:width" content="{w}">', f'<meta property="og:image:height" content="{h}">',
                       '<meta name="twitter:card" content="summary_large_image">']
         return "\n".join(lines)

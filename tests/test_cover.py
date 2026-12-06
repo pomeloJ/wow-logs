@@ -129,3 +129,14 @@ def test_party_page_preview_and_the_picture(make_client, monkeypatch):
     client.get(f"/party/{tok}/cover.png")
     assert len(shots) == 1                                      # kept until the facts change
     assert client.get(f"/party/{tok}/cover.png?size=huge").status_code == 404
+    # a part of the session, as the party page's ?part= names it: its own cover, title and link
+    from test_groups import T0
+    t0 = int(T0.timestamp())
+    part = f"{t0}-{t0 + 300}"
+    page = client.get(f"/party/{tok}?part={part}", headers={"host": "hub.example"}).text
+    assert f'og:url" content="http://hub.example/party/{tok}?part={part}"' in page
+    assert f"/party/{tok}/cover.png?part={part}&amp;v=" in page
+    assert '"hours": "20:00 – 20:05"' in client.get(f"/party/{tok}/cover.html?part={part}").text
+    assert client.get(f"/party/{tok}/cover.png?part={part}").content == r.content and len(shots) == 2
+    client.get(f"/party/{tok}/cover.png")
+    assert len(shots) == 2                                      # the whole session's cover is still kept
