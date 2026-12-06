@@ -66,7 +66,8 @@ def test_group_list_and_share_page(client):
     assert [e["type"] for e in d["timeline"]][:3] == ["GROUP_JOINED", "GROUP_MEMBER_JOINED", "MOB_KILLED"]
 
     page = client.get(f"/party/{tok}")
-    assert page.status_code == 200 and "text/html" in page.headers["content-type"] and "小德" not in page.text
+    assert page.status_code == 200 and "text/html" in page.headers["content-type"]
+    assert 'property="og:title"' in page.text and "秘密" not in page.text     # the link's preview lines, never chat
     assert client.get("/api/v1/shared/party/wrongwrong12").status_code == 404
     assert client.get(f"/api/v1/shared/party/{tok}/map/1436").status_code == 404      # no image uploaded
     # the party link opens nothing else

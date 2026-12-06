@@ -1066,6 +1066,9 @@ def create_app(
     from . import lore
     kept = lore.register(app, db, can_read, can_write, owner_only, lore_fetch)       # 背景知識, shared by the whole server
     told = groups.register(app, db, can_read, activity, maps_dir, world, shots, can_write, claim)
+    from . import cover                  # 封面戰報: a party link's preview picture
+    told["page_head"].update(cover.register(app, db, told, maps_dir, shots,
+                                            os.path.join(os.path.dirname(os.path.abspath(db_path)), "covers")))
     from . import studio                 # 旁白後台 (BETA): the owner writes and speaks narrations from /admin/narration
     studio.register(app, db, told, world, os.path.join(os.path.dirname(os.path.abspath(db_path)), "narration-audio"),
                     narration_llm, narration_tts, kept, narration_sfx)

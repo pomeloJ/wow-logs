@@ -6,6 +6,7 @@ was killed and looted, the route) to anyone holding the link. The link exposes n
 outside the session's time window and never any chat.
 """
 import json
+import logging
 import os
 import secrets
 import sqlite3
@@ -13,10 +14,12 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional
 
-from fastapi import Depends, HTTPException, Query
-from fastapi.responses import FileResponse, Response
+from fastapi import Depends, HTTPException, Query, Request
+from fastapi.responses import FileResponse, HTMLResponse, Response
 
 from . import combat
+
+log = logging.getLogger(__name__)
 
 ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"
 # Older addon versions recorded every roll for group loot as a pick-up, named after the roll
@@ -1604,11 +1607,28 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
         return FileResponse(os.path.join(os.path.dirname(__file__), path), media_type="text/javascript",
                             headers={"Cache-Control": cache})
 
+    page_head: Dict[str, Callable] = {}           # cover.py puts its <meta> lines here (the link's preview)
+
     @app.get("/party/{token}", include_in_schema=False)
-    def party_page(token: str):
-        # Static page with no data in it; it reads the token from its own address.
-        return FileResponse(os.path.join(os.path.dirname(__file__), "party.html"), media_type="text/html",
-                            headers={"Cache-Control": "no-cache", "X-Robots-Tag": "noindex"})
+    def party_page(token: str, request: Request):
+        # The page reads its data from its own address; only the lines a chat app reads for the link's
+        # preview (title, who and when, the cover picture) are put in here.
+        path = os.path.join(os.path.dirname(__file__), "party.html")
+        heads = {"Cache-Control": "no-cache", "X-Robots-Tag": "noindex"}
+        if "head" in page_head:
+            try:
+                extra = page_head["head"](token, request)
+            except HTTPException:
+                extra = ""
+            except Exception:                    # the page itself never fails for want of a preview
+                log.exception("cover preview for a party page")
+                extra = ""
+            with open(path, encoding="utf-8") as fh:
+                text = fh.read()
+            return HTMLResponse(text.replace("<title>冒險紀錄</title>", "<title>冒險紀錄</title>\n" + extra, 1) if extra else text,
+                                headers=heads)
+        return FileResponse(path, media_type="text/html", headers=heads)
 
     # for the narration back office: a session or a part of it, by its link's token (see told_by)
-    return {"sessions": sessions, "brief": brief, "by_token": told_by, "detail": told_detail, "parts": parts_of}
+    return {"sessions": sessions, "brief": brief, "by_token": told_by, "detail": told_detail, "parts": parts_of,
+            "page_head": page_head}

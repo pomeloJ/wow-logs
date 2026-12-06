@@ -1,0 +1,131 @@
+"""封面戰報: what a party session's cover shows, which highlight it picks, and that kinds take turns."""
+from conftest import READ_TOKEN
+from test_groups import seed
+
+from app import cover
+
+READ = {"Authorization": f"Bearer {READ_TOKEN}"}
+
+
+def run(n, start, minutes, bosses, fail=()):
+    end = f"2026-12-05T{start[:2]}:{int(start[3:]) + minutes:02d}:00Z" if int(start[3:]) + minutes < 60 \
+        else f"2026-12-05T{int(start[:2]) + 1:02d}:{int(start[3:]) + minutes - 60:02d}:00Z"
+    return {"kind": "dungeon", "name": "達拉然城", "run": n, "started_at": f"2026-12-05T{start}:00Z", "ended_at": end,
+            "duration": minutes * 60, "bosses": [{"name": b, "success": b not in fail} for b in bosses]}
+
+
+def session(**over):
+    d = {"started_at": "2026-12-05T15:36:00Z", "ended_at": "2026-12-05T19:01:00Z", "duration": 12300,
+         "owner": {"name": "亞克", "class": "DRUID", "level": 35},
+         "members": [{"name": "戴恩", "class": "DRUID", "level": 36}, {"name": "霍克艾", "class": "HUNTER", "level": 34},
+                     {"name": "有事", "class": "MAGE", "level": 38}],
+         "meter": {"members": [{"name": "霍克艾", "damage": 3000, "healing": 0, "taken": 60},
+                               {"name": "有事", "damage": 2500, "healing": 0, "taken": 120},
+                               {"name": "亞克", "damage": 1400, "healing": 10, "taken": 1300},
+                               {"name": "戴恩", "damage": 200, "healing": 1500, "taken": 110}],
+                   "threats": [{"enemy": "殘渣", "spell": "近戰", "amount": 900}, {"enemy": "哨兵", "spell": "近戰", "amount": 500}]},
+         "encounters": [], "highlights": [], "top_monsters": [], "quests_completed": 3,
+         "quests": [{"name": "甲"}, {"name": "乙"}, {"name": "丙"}], "zones": ["奧特蘭克山脈"],
+         "maps": [{"map_id": 1416, "name": "奧特蘭克山脈", "has_image": True,
+                   "points": [["2026-12-05T16:00:00Z", 20.0, 80.0], ["2026-12-05T16:05:00Z", 14.0, 62.0]]}],
+         "stats": {"fights": 20, "combat_seconds": 900}}
+    d.update(over)
+    return d
+
+
+BOSSES = ["墓地騎士", "秘法異象", "魔化古樹"]
+
+
+def boss_fights(runs, fail=None):
+    out = []
+    for r in runs:
+        for i, b in enumerate(x["name"] for x in r["bosses"]):
+            t = f"{r['started_at'][:14]}{int(r['started_at'][14:16]) + i + 1:02d}:00Z"
+            if fail == (r["run"], b):
+                out.append({"name": b, "success": False, "timestamp": t})
+            out.append({"name": b, "success": True, "timestamp": t})
+    return out
+
+
+def test_roles_are_a_tank_a_healer_and_the_damage():
+    roles = cover.roles_of(session()["meter"]["members"])
+    assert roles == {"亞克": "坦", "戴恩": "補", "霍克艾": "火力", "有事": "火力"}
+    # party frames: tank, healer, then the rest in the group's order
+    assert [(p["name"], p["role"]) for p in cover.party_of(session())] == \
+        [("亞克", "坦"), ("戴恩", "補"), ("霍克艾", "火力"), ("有事", "火力")]
+
+
+def test_a_faster_second_run_and_a_clean_sweep():
+    parts = [run(1, "16:07", 50, BOSSES), run(2, "16:58", 37, BOSSES)]
+    d = session(encounters=boss_fights(parts))
+    c = cover.candidates(d, parts)
+    kinds = [x["kind"] for x in c]
+    assert kinds[0] == "faster" and "oneshot" in kinds and "nemesis" in kinds
+    fast = c[0]
+    assert (fast["label"], fast["big"]) == ("第二趟快了", "13 分")
+    assert [(r["time"], r["best"]) for r in fast["runs"]] == [("50:00", False), ("37:00", True)]
+    sweep = next(x for x in c if x["kind"] == "oneshot")
+    assert sweep["big"] == "3 個首領" and sweep["note"].startswith("兩趟都")
+    f = cover.facts(d, parts, fast, "https://x.example/party/abc")
+    assert (f["title"], f["kicker"], f["result"]) == ("達拉然城", "奧特蘭克山脈・地城", ["兩趟", "6 / 6 首領", "零滅團"])
+    assert (f["when"], f["hours"], f["link"]) == ("2026.12.05 週六", "23:36 – 03:01", "x.example/party/abc")
+    assert f["pick"]["note"] == "首領全數一次過，副本內沒有人倒下。"
+    assert f["place"]["map_id"] == 1416 and f["foot"] == "3 小時 25 分・3 個任務"
+
+
+def test_a_boss_taken_after_wipes_and_the_nemesis():
+    parts = [run(1, "16:07", 50, BOSSES)]
+    d = session(encounters=boss_fights(parts, fail=(1, "魔化古樹")),
+                top_monsters=[{"name": "骷髏", "count": 12}])
+    c = {x["kind"]: x for x in cover.candidates(d, parts)}
+    assert (c["oneshot"]["label"], c["oneshot"]["big"]) == ("滅了 1 次，終於拿下", "魔化古樹")
+    assert (c["nemesis"]["label"], c["nemesis"]["big"]) == ("今晚的苦主", "骷髏")
+    assert "faster" not in c
+    assert cover.facts(d, parts, c["oneshot"], "http://h/party/t")["result"] == ["一趟", "3 / 3 首領", "滅團 1 次"]
+
+
+def test_level_ups_and_a_night_outside():
+    d = session(highlights=[{"type": "LEVEL_UP", "level": 34, "timestamp": "2026-12-05T17:35:00Z"},
+                            {"type": "GROUP_MEMBER_LEVEL_UP", "name": "霍克艾", "level": 35, "timestamp": "2026-12-05T17:36:00Z"}],
+                meter={"members": [], "threats": []})
+    c = cover.candidates(d, [])
+    assert [x["kind"] for x in c] == ["levelup"]
+    assert c[0]["big"] == "兩人升了一級" and [(w["name"], w["level"]) for w in c[0]["who"]] == [("亞克", 34), ("霍克艾", 35)]
+    f = cover.facts(d, [], c[0], "http://h/party/t")
+    assert (f["title"], f["kicker"]) == ("奧特蘭克山脈", "野外")
+    assert f["party"][0]["level"] == 34                       # the level reached that night, not today's
+    assert f["foot"] == "3 小時 25 分・3 個任務・2 人升級"
+    # nothing to pick: what the night did plainly
+    assert cover.fallback(session())["big"] == "交了 3 個任務"
+
+
+def test_kinds_take_turns_and_a_kept_pick_stays():
+    c = [{"kind": "faster", "score": 5}, {"kind": "levelup", "score": 3}]
+    assert cover.choose(c, None)["kind"] == "faster"
+    assert cover.choose(c, "faster")["kind"] == "levelup"          # not the same kind twice running
+    assert cover.choose(c[:1], "faster")["kind"] == "faster"       # unless nothing else fits
+    assert cover.choose(c, "faster", kept="faster")["kind"] == "faster"
+    assert cover.choose([], None) is None
+
+
+def test_party_page_preview_and_the_picture(make_client, monkeypatch):
+    monkeypatch.setenv("AH_CHROME", "chrome-for-the-test")
+    client = make_client()
+    seed(client)
+    tok = client.get("/api/v1/groups?character_id=c1", headers=READ).json()["items"][0]["token"]
+    shots = []
+
+    def fake(chrome, html_text, w, h):
+        shots.append((w, h, html_text))
+        return b"\x89PNG fake"
+    monkeypatch.setattr(cover, "photograph", fake)
+    page = client.get(f"/party/{tok}", headers={"x-forwarded-proto": "https", "host": "hub.example"})
+    assert 'property="og:title"' in page.text and "https://hub.example/party/" + tok in page.text
+    html = client.get(f"/party/{tok}/cover.html?size=tall").text
+    assert "小德" in html and "/*COVER*/" not in html and "3D" not in html
+    assert f"/party/{tok}/cover.png?v=" in page.text and "summary_large_image" in page.text
+    r = client.get(f"/party/{tok}/cover.png")
+    assert r.content == b"\x89PNG fake" and shots[0][:2] == (1200, 630)
+    client.get(f"/party/{tok}/cover.png")
+    assert len(shots) == 1                                      # kept until the facts change
+    assert client.get(f"/party/{tok}/cover.png?size=huge").status_code == 404

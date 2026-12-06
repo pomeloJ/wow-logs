@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<title>封面戰報</title>
+<!-- 封面戰報: drawn by cover.py, which puts the session's facts where COVER is and photographs the page.
+     Two shapes: og (1200x630, a link's preview) and tall (1080x1350). -->
+<style>
+* { box-sizing: border-box; }
+html, body { margin: 0; background: #120e1c; }
+body { --serif: "Noto Serif CJK TC", "Noto Serif TC", "Source Han Serif TC", "Noto Serif CJK JP", serif;
+  font-family: "Noto Sans CJK TC", "Noto Sans TC", "Source Han Sans TC", "PingFang TC", "Microsoft JhengHei", "WenQuanYi Zen Hei", sans-serif;
+  color: #efe6d2; }
+.cv { position: relative; overflow: hidden; background: #120e1c; }
+.bg { position: absolute; inset: 0; background-repeat: no-repeat; filter: saturate(.55) brightness(.62) hue-rotate(-18deg); }
+.bg.shot { filter: saturate(.85) brightness(.7); background-size: cover; background-position: center; }
+.shade { position: absolute; inset: 0; }
+.frame { position: absolute; border: 2px solid rgba(232,200,115,.5); border-radius: 4px; pointer-events: none; }
+.in { position: relative; height: 100%; display: flex; flex-direction: column; }
+.top { display: flex; justify-content: space-between; align-items: center; letter-spacing: .12em; color: #d9cba6; }
+.kicker { letter-spacing: .3em; color: #b9a6e8; }
+h1 { margin: 0; font-family: var(--serif); font-weight: 900; line-height: 1; color: #f1d58a; letter-spacing: .04em;
+  text-shadow: 0 4px 24px rgba(0,0,0,.6); white-space: nowrap; }
+.result { display: flex; flex-wrap: wrap; gap: 0 14px; align-items: center; font-weight: 700; color: #fff7e2; }
+.result i { font-style: normal; color: #8f7fb8; font-weight: 400; }
+.label { letter-spacing: .2em; color: #a99bc9; }
+.frames { display: flex; flex-direction: column; }
+.fr { display: flex; align-items: center; background: rgba(0,0,0,.45); border: 1px solid #3d3456; border-radius: 6px; }
+.fr .bar { border-radius: 2px; flex-shrink: 0; }
+.fr .nm { font-weight: 700; flex-grow: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fr .lv { color: #d9cba6; }
+.chip { border-radius: 4px; white-space: nowrap; }
+.r-坦 { background: #2b4a7a; color: #dce8ff; } .r-補 { background: #2d6146; color: #ddf5e6; } .r-火力 { background: #6e2f2f; color: #ffe1dc; }
+.card { border-radius: 8px; display: flex; flex-direction: column; }
+.card.gold { background: #2a2014; border: 2px solid #b8913f; box-shadow: inset 0 0 0 1px #4d3b1c; }
+.card.lvl { background: linear-gradient(180deg, #4a3612, #2a1e0a); border: 2px solid #e8c873; }
+.card.wanted { background: #e2cc9c; border: 3px solid #6d4f22; box-shadow: inset 0 0 50px rgba(100,60,20,.35); color: #3b2410; align-items: center; text-align: center; }
+.card.plain { background: #1f1a2c; border: 2px solid #4a4062; }
+.card .k { color: #e8c873; } .card.wanted .k { color: #6a1d12; font-family: var(--serif); font-weight: 900; letter-spacing: .3em; }
+.card .big { font-family: var(--serif); font-weight: 900; line-height: 1.1; color: #fff3cf; }
+.card.wanted .big { color: #3b2410; }
+.card .note { color: #cdbf9e; line-height: 1.5; } .card.wanted .note { color: #5a3d18; }
+.runs { display: flex; flex-direction: column; }
+.run { display: flex; align-items: center; color: #d9cba6; } .run.best { color: #fff3cf; }
+.run .rb { border-radius: 3px; background: #6b5a3a; } .run.best .rb { background: #e8c873; }
+.who { display: flex; flex-wrap: wrap; gap: 4px 14px; color: #e6d6ad; }
+.foot { display: flex; justify-content: space-between; align-items: center; color: #a99bc9; border-top: 1px solid #3d3456; }
+.foot b { color: #e8c873; font-weight: 400; }
+</style>
+</head>
+<body>
+<div id="cv" class="cv"></div>
+<script>
+(() => {
+const C = /*COVER*/null;
+const COLORS = { DRUID: "#ff7c0a", HUNTER: "#aad372", MAGE: "#3fc7eb", PALADIN: "#f48cba", PRIEST: "#f4f4f4", ROGUE: "#fff468",
+  SHAMAN: "#3d9cff", WARLOCK: "#8f90f0", WARRIOR: "#c69b6d", DEATHKNIGHT: "#e0465e", MONK: "#00ff98", DEMONHUNTER: "#c060e8", EVOKER: "#33b39a" };
+const el = (tag, css, text, cls) => { const e = document.createElement(tag); if (css) e.style.cssText = css; if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+const tall = C.size === "tall", S = tall ? 1 : 0.6;        // one set of sizes, scaled for the short shape
+const px = n => Math.round(n * S) + "px";
+const cv = document.getElementById("cv");
+cv.style.width = C.w + "px"; cv.style.height = C.h + "px";
+
+// the picture behind: a screenshot, or the zone's map around where the night was spent
+if (C.bg) {
+  const bg = el("div", null, null, "bg" + (C.bg_kind === "shot" ? " shot" : ""));
+  bg.style.backgroundImage = `url("${C.bg}")`;
+  if (C.bg_kind !== "shot") {
+    const img = new Image();
+    img.onload = () => {
+      const boxW = C.w, boxH = C.h;
+      const k = Math.max(boxW / img.width, boxH / img.height) * (tall ? 1.9 : 1.5);
+      const iw = img.width * k, ih = img.height * k, fx = (C.place ? C.place.x : 50) / 100 * iw, fy = (C.place ? C.place.y : 50) / 100 * ih;
+      const want = tall ? [0.55, 0.3] : [0.36, 0.42];
+      const x = Math.min(0, Math.max(boxW - iw, want[0] * C.w - fx)), y = Math.min(0, Math.max(boxH - ih, want[1] * C.h - fy));
+      bg.style.backgroundSize = `${iw}px ${ih}px`; bg.style.backgroundPosition = `${x}px ${y}px`;
+    };
+    img.src = C.bg;
+  }
+  cv.append(bg);
+}
+cv.append(el("div", tall
+  ? "background: linear-gradient(180deg, rgba(18,14,28,.55) 0%, rgba(18,14,28,.1) 30%, rgba(18,14,28,.75) 56%, #120e1c 66%)"
+  : "background: linear-gradient(90deg, rgba(18,14,28,.35) 0%, rgba(18,14,28,.5) 40%, rgba(18,14,28,.93) 58%, #120e1c 70%), linear-gradient(0deg, rgba(18,14,28,.85) 0%, transparent 35%)", null, "shade"));
+cv.append(el("div", `inset: ${tall ? 36 : 16}px`, null, "frame"));
+
+const result = () => {
+  const r = el("div", `font-size: ${px(34)}`, null, "result");
+  C.result.forEach((t, i) => { if (i) r.append(el("i", null, "·")); r.append(el("span", null, t)); });
+  return r;
+};
+const titleSize = () => { const n = [...C.title].length, base = n <= 4 ? 168 : n <= 6 ? 128 : n <= 8 ? 100 : 80; return px(base); };
+
+function frames() {
+  const box = el("div", `gap: ${px(10)}`, null, "frames");
+  for (const p of C.party) {
+    const col = COLORS[p.class] || "#d9cba6";
+    const f = el("div", `gap: ${px(14)}; padding: ${px(12)} ${px(16)}`, null, "fr");
+    f.append(el("span", `width: ${px(8)}; height: ${px(40)}; background: ${col}`, null, "bar"),
+      el("span", `font-size: ${px(30)}; color: ${col}`, p.name, "nm"),
+      el("span", `font-size: ${px(22)}`, p.level ?? "", "lv"));
+    if (p.role) f.append(el("span", `font-size: ${px(22)}; padding: ${px(2)} ${px(10)}`, p.role, "chip r-" + p.role));
+    box.append(f);
+  }
+  if (C.more) box.append(el("div", `font-size: ${px(22)}; color: #a99bc9; padding-left: ${px(6)}`, `還有 ${C.more} 人`));
+  return box;
+}
+
+function card() {
+  const h = C.pick, kind = h.kind;
+  const style = kind === "levelup" ? "lvl" : kind === "nemesis" ? "wanted" : kind === "summary" ? "plain" : "gold";
+  const c = el("div", `padding: ${px(22)} ${px(24)}; gap: ${px(12)}`, null, "card " + style);
+  if (kind === "nemesis") c.append(el("div", `font-size: ${px(44)}`, "通緝", "k"), el("div", "width: 100%; height: 2px; background: #6d4f22"));
+  c.append(el("div", `font-size: ${px(kind === "levelup" ? 20 : 24)}; letter-spacing: ${kind === "levelup" ? ".3em" : "0"}`, h.label, kind === "nemesis" ? "note" : "k"));
+  const n = [...(h.big || "")].length;
+  c.append(el("div", `font-size: ${px(n <= 7 ? 64 : n <= 10 ? 48 : 38)}`, h.big, "big"));
+  if (kind === "faster" && h.runs) {
+    const most = Math.max(...h.runs.map(r => r.seconds)), runs = el("div", `gap: ${px(8)}; margin-top: ${px(4)}`, null, "runs");
+    for (const r of h.runs) {
+      const row = el("div", `gap: ${px(12)}; font-size: ${px(20)}`, null, "run" + (r.best ? " best" : ""));
+      row.append(el("span", `width: ${px(70)}`, r.label), el("span", `height: ${px(14)}; width: ${px(250 * r.seconds / most)}`, null, "rb"), el("span", null, r.time));
+      runs.append(row);
+    }
+    c.append(runs);
+  }
+  if (kind === "levelup" && h.who) {
+    const w = el("div", `font-size: ${px(24)}`, null, "who");
+    for (const p of h.who) w.append(el("span", `color: ${COLORS[p.class] || "#e6d6ad"}`, `${p.name} ${p.level}`));
+    c.append(w);
+  }
+  if (h.note) c.append(el("div", `font-size: ${px(20)}`, h.note, "note"));
+  return c;
+}
+
+const head = el("div", `font-size: ${px(24)}`, null, "top");
+head.append(el("span", null, "PARTY 戰報"), el("span", null, `${C.when}・${C.hours}`));
+const foot = el("div", `font-size: ${px(22)}; padding-top: ${px(20)}`, null, "foot");
+foot.append(el("span", null, C.foot), el("b", null, C.link));
+const heading = el("div", `display: flex; flex-direction: column; gap: ${px(16)}`);
+heading.append(el("div", `font-size: ${px(26)}`, C.kicker, "kicker"), el("h1", `font-size: ${titleSize()}`, C.title), result());
+
+const inner = el("div", null, null, "in");
+if (tall) {
+  inner.style.padding = "72px 80px 64px";
+  heading.style.marginTop = "230px";
+  const cols = el("div", "margin-top: 52px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px; align-items: start");
+  const a = el("div", "display: flex; flex-direction: column; gap: 10px"), b = el("div", "display: flex; flex-direction: column; gap: 10px");
+  a.append(el("div", "font-size: 22px", "隊伍", "label"), frames());
+  b.append(el("div", "font-size: 22px", "今晚亮點", "label"), card());
+  cols.append(a, b);
+  foot.style.marginTop = "auto";
+  inner.append(head, heading, cols, foot);
+} else {
+  inner.style.padding = "40px 44px 34px";
+  const row = el("div", "flex-grow: 1; display: flex; gap: 40px; min-height: 0; margin-top: 18px");
+  const left = el("div", "flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; padding-bottom: 8px");
+  left.append(heading);
+  const right = el("div", "width: 430px; flex-shrink: 0; display: flex; flex-direction: column; gap: 12px; justify-content: flex-end");
+  right.append(card(), frames());
+  row.append(left, right);
+  foot.style.marginTop = "14px";
+  inner.append(head, row, foot);
+}
+cv.append(inner);
+})();
+</script>
+</body>
+</html>
