@@ -60,6 +60,46 @@ const DUNGEON_BY_NAME = [
   [/修道院|教堂|大教堂|聖/, "cathedral"], [/通靈|斯坦索姆|納克薩|墓|陵|亡/, "crypt"], [/黑石|熔火|怒焰|火|熔/, "lava"], [/諾姆瑞根|諾莫瑞根|機|工廠/, "tech"],
   [/剃刀|荊棘/, "thorn"], [/奧達曼|祖爾法拉克|厄運|遺跡|廢墟/, "ruins"], [/神廟|神殿|祖爾/, "temple"],
 ];
+// A long run (see replay.js) changes, part way, to a look of the same family: deeper in, the same place
+// a little different. Some have their own; the rest turn their colours a little, their supports and their things.
+const LATER = {
+  sewer: { wall: 0xaaa6ba, floor: 0xb0acba, roof: 0x8c88a2, rock: false, fog: 0x08060c, hemi: [0xd8c8ff, 0x120c1a, 0.4], torch: 0xffc070,      // up into the castle above
+    supports: "column", gutter: null, props: ["urn", "crate", "barrel", "bones"], air: AIR.motes },
+  mine: { wall: 0x9aa0aa, floor: 0xa0a4ac, roof: 0x8a909a, rock: true, fog: 0x06080c, hemi: [0xb8d8ff, 0x0c1018, 0.34], hall: 0x5ac8ff, rune: 0x6ae0ff, glow: 0x6ae0ff,   // into the crystal seam
+    props: ["crystal", "rubble", "barrel", "crystal"], air: AIR.motes },
+  cave: { wall: 0x8a90b8, floor: 0x8a94b0, roof: 0x6a6a9a, fog: 0x06061a, hemi: [0xb8b8ff, 0x0c0c1a, 0.4], torch: 0x9a8aff, hall: 0xa07aff, rune: 0x9a7aff, glow: 0x8a9aff,
+    props: ["crystal", "mushroom", "crystal", "rubble"], air: AIR.wisps },
+  castle: { wall: 0x8e8c8a, floor: 0x8e8c8e, roof: 0x6c6a6c, fog: 0x0a0604, hemi: [0xffc8a0, 0x1a100a, 0.34], torch: 0xff9a40, banner: 0x7a2a2a,      // down into its dungeons
+    supports: "rib", props: ["bones", "rubble", "crate", "bones"], air: AIR.dust },
+  crypt: { wall: 0x9a8aa0, floor: 0x948a9a, roof: 0x6a5a72, fog: 0x08050c, hemi: [0xd8b8ff, 0x100a14, 0.32], torch: 0xb07aff, hall: 0xc08aff, rune: 0xb07aff, glow: 0xb07aff,
+    supports: "column", props: ["coffin", "urn", "bones", "coffin"] },
+};
+const rgbOf = c => [(c >> 16) & 255, (c >> 8) & 255, c & 255].map(v => v / 255);
+const hexOf = ([r, g, b]) => (Math.round(r * 255) << 16) | (Math.round(g * 255) << 8) | Math.round(b * 255);
+const mix = (a, b, k) => hexOf(rgbOf(a).map((v, i) => v + (rgbOf(b)[i] - v) * k));
+const dim = (a, k) => hexOf(rgbOf(a).map(v => Math.min(1, v * k)));
+function turn(c, by) {                                             // the hue turned round by a fraction of the circle
+  const [r, g, b] = rgbOf(c), mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn;
+  if (!d) return c;
+  const s = d / (1 - Math.abs(2 * l - 1)); let h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  h = ((h / 6 + by) % 1 + 1) % 1;
+  const f = n => { const k = (n + h * 12) % 12; return l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k - 3, 9 - k, 1)); };
+  return hexOf([f(0), f(8), f(4)]);
+}
+function shifted(look, i) {
+  const by = i % 2 ? 0.07 : -0.07, glow = turn(look.glow, by);
+  return { ...look, glow, hall: turn(look.hall, by), rune: turn(look.rune, by), torch: turn(look.torch, by / 2),
+    wall: mix(dim(look.wall, 0.88), glow, 0.12), floor: dim(look.floor, 0.9), roof: mix(dim(look.roof, 0.88), glow, 0.1), fog: mix(look.fog, glow, 0.08),
+    hemi: [mix(look.hemi[0], glow, 0.2), look.hemi[1], look.hemi[2]], banner: look.banner && turn(look.banner, by),
+    supports: { rib: "column", column: "rib" }[look.supports] || look.supports, props: [...look.props.slice(1), look.props[0], look.rock ? "crystal" : "urn"] };
+}
+// n looks for a run in n parts
+export function dungeonActs(look, n) {
+  const out = [look];
+  for (let i = 1; i < n; i++) out.push(i === 1 && LATER[look.key] ? { ...look, ...LATER[look.key] } : shifted(look, i));
+  return out;
+}
+
 export { AIR };
 export function dungeonTheme(name) {
   const n = name || "";

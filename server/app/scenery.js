@@ -601,7 +601,10 @@ export function grass(T, time) {
 // looks (see themes.js). The middle of a long stretch may open into a hall, a cavern or a bridge over a
 // pit, and boss halls come in three kinds, so two runs do not look alike.
 // Returns { group, lights: [{p, color, power}], inside, roofAt, W, H, inRoom }.
-export function tunnel(segs, rooms, seed, theme) {
+// theme: one look, or a look for each part of a long run, the parts cut at the distances in cuts
+// (moved to a plain stretch of tunnel, clear of boss halls, with a doorway where the next part begins)
+export function tunnel(segs, rooms, seed, theme, cuts = []) {
+  const looks = [].concat(theme);
   const W = 9, H = 6.2, r = rng(seed), group = new THREE.Group();
   const pts = [segs[0].a, ...segs.map(s => s.b)];
   // left and right edges with mitred corners, so the walls meet
@@ -624,8 +627,27 @@ export function tunnel(segs, rooms, seed, theme) {
     if (kind) lastKind = kind;
     return kind ? { kind, f0: 5 / g.l, f1: 1 - 5 / g.l, hw: SEC[kind][0], hh: SEC[kind][1] } : null;
   });
+  const total = segs.reduce((a, g) => a + g.l, 0), lights = [], flames = [];
+  // where each part begins: a piece edge of a plain stretch, 21 yards or more from a boss hall
+  const okAt = s => { const p = along(s); return !p.sec && !inRoom(p.x, p.z, 8); };
+  const snap = s => { const g = segs.find(x => s >= x.s && s < x.s + x.l) || segs[segs.length - 1], sec = secs[segs.indexOf(g)], cs = sec ? [0, sec.f0, sec.f1, 1] : [0, 1];
+    let best = g.s; for (let c = 0; c < cs.length - 1; c++) { const n = Math.max(1, Math.ceil(g.l * (cs[c + 1] - cs[c]) / 3)); for (let p = 0; p <= n; p++) { const v = g.s + g.l * lerp(cs[c], cs[c + 1], p / n); if (Math.abs(v - s) < Math.abs(best - s)) best = v; } }
+    return best; };
+  const starts = [0];
+  for (const want of cuts.slice(0, looks.length - 1)) {
+    let got = null;
+    for (let d = 0; d < 90 && got == null; d++) for (const v of [want + d, want - d]) { const sv = snap(v); if (sv > starts[starts.length - 1] + 30 && sv < total - 25 && okAt(sv)) { got = sv; break; } }
+    if (got != null) starts.push(got);
+  }
+  const acts = starts.map((s0, i) => ({ s0, s1: i + 1 < starts.length ? starts[i + 1] : Infinity, look: looks[i] }));
+  const sOf = c => c.s != null ? c.s : segs.reduce((b, g) => { const dx = g.b.x - g.a.x, dz = g.b.z - g.a.z, f = clamp(((c.x - g.a.x) * dx + (c.z - g.a.z) * dz) / (g.l * g.l), 0, 1), d = Math.hypot(c.x - g.a.x - dx * f, c.z - g.a.z - dz * f); return d < b.d ? { d, s: g.s + g.l * f } : b; }, { d: Infinity, s: 0 }).s;
+  acts.forEach((a, i) => part(a.look, a.s0, a.s1, i, i ? rng(seed + i * 7919) : r));
+  group.userData.flames = flames;
+
+  function part(theme, s0, s1, ai, r) {
+  const inR = s => s >= s0 && s < s1, tseed = seed + ai * 7919;
   const floorB = builder(), ceilB = builder(), wallB = builder(), rockB = builder(), gutterB = builder(), GUT = theme.gutter ? 1.25 : 0;
-  const posts = [], beams = [], torches = [], props = [], flags = [], lights = [], columns = [], spikes = [], rails = [], railPosts = [], glowAt = [];
+  const posts = [], beams = [], torches = [], props = [], flags = [], columns = [], spikes = [], rails = [], railPosts = [], glowAt = [];
   let run = 0;
   for (let k = 0; k < pts.length - 1; k++) {
     const l = segs[k].l, sec = secs[k];
@@ -636,6 +658,7 @@ export function tunnel(segs, rooms, seed, theme) {
       for (let p = 0; p < n; p++) {
         const f0 = lerp(cuts[c], cuts[c + 1], p / n), f1 = lerp(cuts[c], cuts[c + 1], (p + 1) / n);
         const l0 = at(L, f0), l1 = at(L, f1), r0 = at(R, f0), r1 = at(R, f1), u0 = (run + l * f0) / 3, u1 = (run + l * f1) / 3;
+        if (!inR(run + l * (f0 + f1) / 2)) continue;
         if (!(open && sec.kind === "bridge")) floorB.quad([l0[0], 0, l0[1]], [l1[0], 0, l1[1]], [r1[0], 0, r1[1]], [r0[0], 0, r0[1]], [0, u0, 0, u1, W / 3, u1, W / 3, u0]);
         if (open || inRoom((l0[0] + r1[0]) / 2, (l0[1] + r1[1]) / 2, 1)) continue;      // left out where it opens up
         if (GUT) for (const [e0, e1, o0, o1] of [[l0, l1, r0, r1], [r1, r0, l1, l0]]) {     // a gutter by each wall, its kerb towards the walk
@@ -648,7 +671,7 @@ export function tunnel(segs, rooms, seed, theme) {
         wallB.quad([r1[0], 0, r1[1]], [r0[0], 0, r0[1]], [r0[0], H, r0[1]], [r1[0], H, r1[1]], [u1, 0, u0, 0, u0, H / 3, u1, H / 3]);
       }
     }
-    if (sec) {                                                     // the wider room around the middle
+    if (sec && inR(run + l * (sec.f0 + sec.f1) / 2)) {            // the wider room around the middle
       const g = segs[k], d = norm(g.b.x - g.a.x, g.b.z - g.a.z), nL = [-d[1], d[0]], out = sec.hw - W / 2, B = sec.kind === "hall" ? wallB : rockB, hh = sec.hh;
       const l0 = at(L, sec.f0), l1 = at(L, sec.f1), r0 = at(R, sec.f0), r1 = at(R, sec.f1);
       const L0 = [l0[0] + nL[0] * out, l0[1] + nL[1] * out], L1 = [l1[0] + nL[0] * out, l1[1] + nL[1] * out], R0 = [r0[0] - nL[0] * out, r0[1] - nL[1] * out], R1 = [r1[0] - nL[0] * out, r1[1] - nL[1] * out];
@@ -686,27 +709,32 @@ export function tunnel(segs, rooms, seed, theme) {
     run += l;
   }
   const tint = hex => new THREE.Color(hex).multiplyScalar(2);       // over the dark stone textures
-  const stone = flagTex(seed), brick = theme.rock ? flagTex(seed + 5) : brickTex(seed, 62), ceil = theme.rock ? flagTex(seed + 9) : brickTex(seed + 3, 38);
+  const stone = flagTex(tseed), brick = theme.rock ? flagTex(tseed + 5) : brickTex(tseed, 62), ceil = theme.rock ? flagTex(tseed + 9) : brickTex(tseed + 3, 38);
   const floor = new THREE.Mesh(floorB.geo(), new THREE.MeshStandardMaterial({ map: stone, color: tint(theme.floor), roughness: 0.95 })); floor.receiveShadow = true;
   const walls = new THREE.Mesh(wallB.geo(), new THREE.MeshStandardMaterial({ map: brick, color: tint(theme.wall), roughness: 0.95, side: THREE.DoubleSide })); walls.receiveShadow = true;
-  const rocks = new THREE.Mesh(rockB.geo(), new THREE.MeshStandardMaterial({ map: flagTex(seed + 5), color: tint(theme.wall).multiplyScalar(0.8), roughness: 1, side: THREE.DoubleSide }));
+  const rocks = new THREE.Mesh(rockB.geo(), new THREE.MeshStandardMaterial({ map: flagTex(tseed + 5), color: tint(theme.wall).multiplyScalar(0.8), roughness: 1, side: THREE.DoubleSide }));
   const roof = new THREE.Mesh(ceilB.geo(), new THREE.MeshStandardMaterial({ map: ceil, color: tint(theme.roof), roughness: 1, side: THREE.DoubleSide }));
   group.add(floor, walls, rocks, roof);
   if (GUT) group.add(new THREE.Mesh(gutterB.geo(), new THREE.MeshStandardMaterial({ color: theme.gutter, emissive: theme.gutter, emissiveIntensity: 0.25, roughness: 0.08, metalness: 0.55, side: THREE.DoubleSide })));
   const xs = pts.map(p => p.x), zs = pts.map(p => p.z), bx = [Math.min(...xs) - 20, Math.max(...xs) + 20], bz = [Math.min(...zs) - 20, Math.max(...zs) + 20];
   const sheet = (y, m) => { const n = new THREE.Mesh(new THREE.PlaneGeometry(bx[1] - bx[0], bz[1] - bz[0]), m); n.rotation.x = -Math.PI / 2; n.position.set((bx[0] + bx[1]) / 2, y, (bz[0] + bz[1]) / 2); group.add(n); return n; };
-  if (theme.water) sheet(0.17, new THREE.MeshStandardMaterial({ color: theme.water, transparent: true, opacity: 0.55, roughness: 0.06, metalness: 0.5, depthWrite: false }));
-  if (theme.molten) sheet(0.04, new THREE.MeshBasicMaterial({ color: theme.molten, transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, depthWrite: false }));
+  if (!ai && theme.water) sheet(0.17, new THREE.MeshStandardMaterial({ color: theme.water, transparent: true, opacity: 0.55, roughness: 0.06, metalness: 0.5, depthWrite: false }));
+  if (!ai && theme.molten) sheet(0.04, new THREE.MeshBasicMaterial({ color: theme.molten, transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, depthWrite: false }));
   // supports, torches and things along the walls of the plain tunnel
   const wood = new THREE.MeshStandardMaterial({ map: woodTex(seed), roughness: 0.9 }), pillar = new THREE.MeshStandardMaterial({ map: brick, color: tint(theme.wall).multiplyScalar(1.15), roughness: 0.9 });
-  const total = run, outflows = [];
+  const outflows = [];
+  // on the inside of a bend a thing against one wall stands in the way of the next stretch: left out there
+  const byWall = (x, z) => segs.every(g => segDist(x, z, [g.a.x, g.a.z], [g.b.x, g.b.z]) > W / 2 - 1.4);
   for (let s = 2; s < total - 1; s += 5) {
+    if (!inR(s)) continue;
     const p = along(s); if (inRoom(p.x, p.z, 2) || p.sec) continue;
     const step = Math.round(s / 5), clear = !inRoom(p.x, p.z, 9);   // nothing stands in the way of the view into a boss hall
-    if (clear) { posts.push([p.x - p.dz * (W / 2 - 0.35), p.z + p.dx * (W / 2 - 0.35), p.ang], [p.x + p.dz * (W / 2 - 0.35), p.z - p.dx * (W / 2 - 0.35), p.ang]); beams.push([p.x, p.z, p.ang]); }
-    if (step % 2 === 0) { const side = Math.round(s / 10) % 2 ? 1 : -1; torches.push(new THREE.Vector3(p.x - p.dz * side * (W / 2 - 0.45), 3.4, p.z + p.dx * side * (W / 2 - 0.45))); }
-    else if (theme.banner) { const side = step % 4 === 1 ? 1 : -1; flags.push([p.x - p.dz * side * (W / 2 - 0.5), p.z + p.dx * side * (W / 2 - 0.5), p.ang + Math.PI / 2, 1]); }
-    if (r() < 0.62) { const side = r() < 0.5 ? 1 : -1, off = 1.2 + r() * 2.5, inset = W / 2 - 1.1 - GUT * 0.75; props.push([p.x - p.dz * side * inset + p.dx * off, p.z + p.dx * side * inset + p.dz * off, theme.props[Math.floor(r() * theme.props.length)], r() * 6, 0.8 + r() * 0.5]); }
+    const pl = [p.x - p.dz * (W / 2 - 0.35), p.z + p.dx * (W / 2 - 0.35)], pr = [p.x + p.dz * (W / 2 - 0.35), p.z - p.dx * (W / 2 - 0.35)], both = byWall(...pl) && byWall(...pr);
+    if (clear && both) { posts.push([...pl, p.ang], [...pr, p.ang]); beams.push([p.x, p.z, p.ang]); }
+    if (step % 2 === 0) { const side = Math.round(s / 10) % 2 ? 1 : -1, x = p.x - p.dz * side * (W / 2 - 0.45), z = p.z + p.dx * side * (W / 2 - 0.45); if (byWall(x, z)) torches.push(new THREE.Vector3(x, 3.4, z)); }
+    else if (theme.banner) { const side = step % 4 === 1 ? 1 : -1, x = p.x - p.dz * side * (W / 2 - 0.5), z = p.z + p.dx * side * (W / 2 - 0.5); if (byWall(x, z)) flags.push([x, z, p.ang + Math.PI / 2, 1]); }
+    if (r() < 0.62) { const side = r() < 0.5 ? 1 : -1, off = 1.2 + r() * 2.5, inset = W / 2 - 1.1 - GUT * 0.75, kind = theme.props[Math.floor(r() * theme.props.length)], a = r() * 6, sc = 0.8 + r() * 0.5, x = p.x - p.dz * side * inset + p.dx * off, z = p.z + p.dx * side * inset + p.dz * off;
+      if (segs.every(g => segDist(x, z, [g.a.x, g.a.z], [g.b.x, g.b.z]) > W / 2 - 2.2 - GUT * 0.75)) props.push([x, z, kind, a, sc]); }
     if (GUT && step % 2 === 1) { const side = step % 4 === 1 ? -1 : 1; outflows.push([p.x - p.dz * side * (W / 2 - 0.2), p.z + p.dx * side * (W / 2 - 0.2), p.ang + (side > 0 ? 0 : Math.PI)]); }
   }
   const im = (geo, mat, list, place) => { if (!list.length) return null; const m = new THREE.InstancedMesh(geo, mat, list.length); const M = new THREE.Matrix4(), q = new THREE.Quaternion(), S = new THREE.Vector3(1, 1, 1), P = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
@@ -748,7 +776,7 @@ export function tunnel(segs, rooms, seed, theme) {
     thorn: () => [mergeGeos(Array.from({ length: 5 }, (_, k) => new THREE.ConeGeometry(0.1, 1.6 + (k % 2) * 0.7, 5).translate(0, 0.8, 0).rotateZ((k % 2 ? 1 : -1) * (0.3 + k * 0.12)).rotateY(k * 1.3))), { color: 0x4a3420, roughness: 0.9, flatShading: true }],
     pipe: () => [mergeGeos([new THREE.CylinderGeometry(0.2, 0.2, H, 8).translate(0, H / 2, 0), new THREE.TorusGeometry(0.27, 0.06, 5, 12).rotateX(Math.PI / 2).translate(0, 1.2, 0), new THREE.TorusGeometry(0.27, 0.06, 5, 12).rotateX(Math.PI / 2).translate(0, 3.6, 0)]), { color: 0x7a8a7a, metalness: 0.7, roughness: 0.4 }],
   };
-  const flameTex = glowTex(), flames = [];
+  const flameTex = glowTex();
   const flame = (x, y, z, color, size) => { const f = new THREE.Sprite(new THREE.SpriteMaterial({ map: flameTex, color, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false })); f.position.set(x, y, z); f.scale.setScalar(size); f.userData.ph = r() * 6; group.add(f); flames.push(f); return f; };
   const bracket = new THREE.MeshStandardMaterial({ color: 0x2b2b2b, metalness: 0.6, roughness: 0.5 });
   const brazier = (x, z, color, size = 1) => {
@@ -758,6 +786,7 @@ export function tunnel(segs, rooms, seed, theme) {
   };
   // boss halls: a ring of pillars, a throne room, or a grotto with a glowing pool
   rooms.forEach((c, i) => {
+    if (!inR(sOf(c))) return;
     const kind = (hash(seed + ":" + i) >>> 3) % 3, dx = c.dx || 0, dz = c.dz == null ? 1 : c.dz;
     const fl = new THREE.Mesh(new THREE.CircleGeometry(14, 48), new THREE.MeshStandardMaterial({ map: stone, color: tint(theme.floor), roughness: 0.95 }));
     fl.rotation.x = -Math.PI / 2; fl.position.set(c.x, 0.02, c.z); fl.receiveShadow = true; group.add(fl);
@@ -797,9 +826,10 @@ export function tunnel(segs, rooms, seed, theme) {
   }
   if (theme.rails) {                                               // rails down the middle
     const sleepers = [], irons = [];
-    for (let s = 0.5; s < total; s += 1.1) { const p = along(s); if (!inRoom(p.x, p.z)) sleepers.push([p.x, p.z, p.ang]); }
+    for (let s = 0.5; s < total; s += 1.1) { const p = along(s); if (inR(s) && !inRoom(p.x, p.z)) sleepers.push([p.x, p.z, p.ang]); }
     for (let k = 0; k < segs.length; k++) { const g = segs[k], ang = Math.atan2(g.b.x - g.a.x, g.b.z - g.a.z), dx = (g.b.x - g.a.x) / g.l, dz = (g.b.z - g.a.z) / g.l;
-      for (const side of [-0.55, 0.55]) irons.push([(g.a.x + g.b.x) / 2 - dz * side, (g.a.z + g.b.z) / 2 + dx * side, ang, g.l]); }
+      const a0 = Math.max(g.s, s0), a1 = Math.min(g.s + g.l, s1), m = ((a0 + a1) / 2 - g.s) / g.l; if (a1 <= a0) continue;
+      for (const side of [-0.55, 0.55]) irons.push([lerp(g.a.x, g.b.x, m) - dz * side, lerp(g.a.z, g.b.z, m) + dx * side, ang, a1 - a0]); }
     im(new THREE.BoxGeometry(1.7, 0.08, 0.28), wood, sleepers, ([x, z, a]) => [x, 0.04, z, a]);
     im(new THREE.BoxGeometry(0.08, 0.1, 1), new THREE.MeshStandardMaterial({ color: 0x8b8b8b, metalness: 0.7, roughness: 0.4 }), irons, ([x, z, a, l]) => [x, 0.12, z, a, 1, 1, l]);
   }
@@ -808,13 +838,22 @@ export function tunnel(segs, rooms, seed, theme) {
     flame(t.x, 3.55, t.z, theme.torch, 1.1); lights.push({ p: t, color: theme.torch, power: 18 });
   }
   for (const [x, y, z, size, power] of glowAt) { flame(x, y, z, theme.glow, size); lights.push({ p: new THREE.Vector3(x, Math.max(1.5, y), z), color: theme.glow, power }); }
+  if (s0 > 0) {                                                   // a doorway where this part begins, its piers against the walls
+    const p = along(s0), frame = [];
+    for (const side of [1, -1]) frame.push([new THREE.BoxGeometry(1.1, H, 1.5), p.x - p.dz * side * (W / 2 - 0.5), H / 2, p.z + p.dx * side * (W / 2 - 0.5), p.ang]);
+    frame.push([new THREE.BoxGeometry(1.5, 1, W), p.x, H - 0.5, p.z, p.ang + Math.PI / 2]);
+    for (const [geo, x, y, z, a] of frame) { const m = new THREE.Mesh(geo, pillar); m.position.set(x, y, z); m.rotation.y = a; m.castShadow = true; group.add(m); }
+    for (const side of [1, -1]) { const x = p.x - p.dz * side * (W / 2 - 1.2) - p.dx * 0.9, z = p.z + p.dx * side * (W / 2 - 1.2) - p.dz * 0.9; flame(x, 3.6, z, theme.torch, 1.3); lights.push({ p: new THREE.Vector3(x, 3.6, z), color: theme.torch, power: 20 }); }
+  }
+  if (s0 > 0) return;
   // the way in: a swirling gate behind where the party starts, and the wall it stands against
   { const b0 = builder(); b0.quad([R[0][0], 0, R[0][1]], [L[0][0], 0, L[0][1]], [L[0][0], H, L[0][1]], [R[0][0], H, R[0][1]], [0, 0, W / 3, 0, W / 3, H / 3, 0, H / 3]); group.add(new THREE.Mesh(b0.geo(), walls.material)); }
   const p0 = along(0.5), gate = new THREE.Group(); gate.position.set(p0.x, 2.6, p0.z); gate.rotation.y = p0.ang;
   gate.add(new THREE.Mesh(new THREE.TorusGeometry(2.5, 0.28, 8, 30), pillar));
   const swirl = new THREE.Mesh(new THREE.CircleGeometry(2.4, 30), new THREE.MeshBasicMaterial({ color: theme.glow, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, depthWrite: false }));
   gate.add(swirl); group.add(gate); flame(p0.x + p0.dx * 0.4, 2.6, p0.z + p0.dz * 0.4, theme.glow, 4.5); lights.push({ p: new THREE.Vector3(p0.x + p0.dx * 2, 2.6, p0.z + p0.dz * 2), color: theme.glow, power: 22 });
-  group.userData.flames = flames; group.userData.swirl = swirl;
+  group.userData.swirl = swirl;
+  }
   // where a point is along the way: the stretch, how far from its middle line, and the wider room there if any
   const where = (x, z) => {
     let best = null;
@@ -825,7 +864,7 @@ export function tunnel(segs, rooms, seed, theme) {
   const inside = (x, z) => { if (rooms.some(c => Math.hypot(x - c.x, z - c.z) < 12)) return 0; const w = where(x, z); return w.sec ? w.d * (W / 2 - 0.8) / (w.sec.hw - 1.2) : w.d; };
   const roofAt = (x, z) => { if (inRoom(x, z, -2)) return 60; const w = where(x, z); return w.sec ? w.sec.hh : H; };
   const roomAt = (x, z) => rooms.find(c => Math.hypot(x - c.x, z - c.z) < 13.5) || null;
-  return { group, lights, inside, roofAt, roomAt, W, H, inRoom };
+  return { group, lights, inside, roofAt, roomAt, W, H, inRoom, acts };
 
   function along(s) { const k = Math.max(0, segs.findIndex(x => s >= x.s && s < x.s + x.l)), g = s >= total ? segs[segs.length - 1] : segs[k]; const f = clamp((s - g.s) / g.l, 0, 1), dx = (g.b.x - g.a.x) / g.l, dz = (g.b.z - g.a.z) / g.l, sc = secs[segs.indexOf(g)];
     return { x: lerp(g.a.x, g.b.x, f), z: lerp(g.a.z, g.b.z, f), dx, dz, ang: Math.atan2(dx, dz), sec: !!(sc && f > sc.f0 - 0.5 / g.l && f < sc.f1 + 0.5 / g.l) }; }

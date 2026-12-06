@@ -925,7 +925,7 @@ export async function openReplay(d, ctx) {
       }
       return m._spot;
     };
-    w.rooms = mobs.filter(m => m.boss).map(m => w.pathAt(w.progress(m.spawn) + 8));
+    w.rooms = mobs.filter(m => m.boss).map(m => { const s = w.progress(m.spawn) + 8; return { ...w.pathAt(s), s }; });
     return w;
   }
 
@@ -1001,8 +1001,11 @@ export async function openReplay(d, ctx) {
       Object.assign(w, walkway(sc, r));
       const look = sc.look;
       if (chase && sc.theme === "dungeon" && !look.open) {
-        const tn = S.tunnel(w.segs, w.rooms, seed, look);
-        group.add(tn.group); w.tunnel = tn; w.lights = tn.lights; w.flames = tn.group.userData.flames; w.air = look.air;
+        // a long run does not stay the same all the way: from half way (a third, two thirds when longer still) a look of the same family
+        const n = sc.dur >= 480 ? 3 : sc.dur >= 240 ? 2 : 1, cuts = [];
+        for (let k = 1; k < n; k++) cuts.push(w.progress(M.realOf(sc, sc.off + sc.dur * k / n)));
+        const tn = S.tunnel(w.segs, w.rooms, seed, TH.dungeonActs(look, n), cuts);
+        group.add(tn.group); w.tunnel = tn; w.acts = tn.acts.length > 1 ? tn.acts : null; w.act = 0; w.lights = tn.lights; w.flames = tn.group.userData.flames; w.air = look.air;
         scene.fog = new THREE.Fog(look.fog, 10, look.far); scene.background = new THREE.Color(look.fog);
         hemi.color.set(look.hemi[0]); hemi.groundColor.set(look.hemi[1]); hemi.intensity = look.hemi[2]; sun.intensity = 0; sun.castShadow = false;
         torch.intensity = 26; torch.distance = 18; torch.color.set(look.torch).lerp(new THREE.Color(0xffffff), 0.45);
@@ -1683,6 +1686,14 @@ export async function openReplay(d, ctx) {
       windTime.value = now / 1000;
       if (world.grass) world.grass.update(cam.target.x, cam.target.z);
     } else if (!world.tunnel) { motes.material.color.set(flatMote); motes.material.opacity = 0.6; }
+    else if (world.acts) {                                         // a run in parts: its fog, light and air follow the part the party is in
+      const s = world.progress(t), A = world.acts; let i = A.findIndex(a => s < a.s1); if (i < 0) i = A.length - 1;
+      const lk = A[i].look, k = first ? 1 : Math.min(1, dt * 1.2);
+      scene.fog.color.lerp(V3c.set(lk.fog), k); scene.background.copy(scene.fog.color); scene.fog.far = lerp(scene.fog.far, lk.far, k);
+      hemi.color.lerp(V3c.set(lk.hemi[0]), k); hemi.groundColor.lerp(V3c.set(lk.hemi[1]), k); hemi.intensity = lerp(hemi.intensity, lk.hemi[2], k);
+      torch.color.lerp(V3c.set(lk.torch).lerp(new THREE.Color(0xffffff), 0.45), k);
+      world.air = lk.air; world.act = i;
+    }
     // what drifts in the air here: dust, bubbles, snow, embers…
     const air = world.air;
     if (air) { motes.material.color.set(air.color); motes.material.opacity = air.opacity; }
