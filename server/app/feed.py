@@ -186,7 +186,7 @@ def rough(copper: int) -> str:
     if n >= 10000:
         return f"{digit[n // 10000]}金多" if n % 10000 >= 1500 else f"{digit[n // 10000]}金"
     if n >= 1000:
-        return f"{'零一二三四五六七八九'[n // 1000]}十幾銀"
+        return "十幾銀" if n < 2000 else f"{'零一二三四五六七八九'[n // 1000]}十幾銀"
     return "幾銀" if n >= 100 else "幾個銅板"
 
 

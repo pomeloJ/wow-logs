@@ -106,7 +106,7 @@ def test_play_is_cut_where_it_stops_and_a_long_stretch_gives_posts_of_its_own():
                                      "## 玩家自己補充（當事人說的真相）\n是我自己拉錯怪"))
     assert "## 連續劇" not in told and "## 玩家自己補充" not in told
     assert [feed.about(n) for n in (7, 13, 25, 42, 60, 137, 192)] == ["7", "十幾", "二十幾", "四十幾", "六十", "一百多", "快兩百"]
-    assert feed.rough(2294) == "二十幾銀"
+    assert feed.rough(2294) == "二十幾銀" and feed.rough(1908) == "十幾銀"
     assert [feed.rough(n) for n in (23612, 7146, 30100)] == ["兩金多", "七十幾銀", "三金"] and feed.lasted(212) == "三個半小時"
 
 
