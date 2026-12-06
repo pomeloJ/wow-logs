@@ -83,7 +83,8 @@ LOOKS = {            # key: (name, what the painter is told before the scene)
                          "into the lens in the foreground while the chaos of the scene goes on behind; goofy, candid, bright colors."),
     "painting": ("奇幻插畫", "Square 1:1 painterly fantasy MMORPG illustration, cinematic lighting, like a snapshot posted to a social feed."),
 }
-NO_TEXT = " The picture fills the whole square: no border, no frame, no panel edges. No text, no letters, no speech bubbles, no UI, no watermark."
+NO_TEXT = (" The picture fills the whole square: no border, no frame, no panel edges. No text, no letters, no speech bubbles, no UI, no watermark,"
+           " no labels, tags or signs with writing on anything. No blood, no gore, no severed heads or body parts.")
 DEFAULTS = {"feed_characters": "[]", "feed_auto": "1", "feed_image_model": "nano-banana-2", "feed_tone": "funny", "feed_look": "comic",
             "feed_image_style": "", "feed_manual": "[]", "feed_image_model_lite": "Nano-Banana-2-Lite"}
 # feed_image_style: the owner's own words for the painter, instead of a look; feed_image_model_lite: the cheaper painter, for a
@@ -118,6 +119,8 @@ RULES = """## 要做的事
   （誇張的表情、懸殊的體型、倒楣的瞬間、荒謬的對比），不要畫成正經的宣傳圖或全員合照。寫清楚：在哪裡、主角在做什麼、
   笑點是什麼、身邊有誰（最多兩三個）。主角的種族和職業照資料；德魯伊戰鬥時是熊或豹的形態。
   不要寫畫風，不要要求任何文字或對話框出現在圖裡，不要寫角色或玩家的名字。
+  不要畫血、傷口、斷肢或砍下的頭：任務要的頭顱、屍體這類東西，畫成綁起來的布袋、包裹或戰利品袋。
+  不要用會被畫成招牌、標籤、字條的字眼（courier、delivery、label、sign、note、poster、FRAGILE 這類），也不要讓東西上寫著字。
 - `complex`：這張圖難不難畫。三個以上要看得清楚的角色、混亂的群戰、細節很多的場景、或笑點要靠細微的動作和表情才看得懂：true；
   一兩個角色、一個簡單的動作或對比：false。
 """
