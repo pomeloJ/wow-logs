@@ -730,19 +730,39 @@ function walk(p, instead) {
     const mk = (tag, a) => { const e = document.createElementNS(NS, tag); for (const k in a) e.setAttribute(k, a[k]); svg.append(e); return e; };
     mk("image", { href: src, x: 0, y: 0, width: 100, height: 100, preserveAspectRatio: "none", style: "filter: saturate(.8) brightness(.85)" });
     // a jump (a flight, the hearthstone) is not walked: the line lifts there
-    const d = t.points.map((q, i) => (i && Math.hypot(q[0] - t.points[i - 1][0], q[1] - t.points[i - 1][1]) < 12 ? "L" : "M") + q.join(" ")).join(" "), r0 = vw * 0.014;
-    mk("path", { class: "ghost", d, "vector-effect": "non-scaling-stroke" });
-    const line = mk("path", { class: "path", d, "vector-effect": "non-scaling-stroke" });
-    mk("circle", { class: "from", cx: t.points[0][0], cy: t.points[0][1], r: r0, "vector-effect": "non-scaling-stroke" });
-    const dot = mk("circle", { class: "dot", r: r0 * 1.2, cx: t.points[0][0], cy: t.points[0][1], "vector-effect": "non-scaling-stroke" });
+    // the way in pieces: a jump (a flight, the hearthstone) is not walked, the line lifts there. Each piece is its own
+    // line, drawn one after another (one path of several pieces would have them all drawn at once)
+    const pieces = [];
+    t.points.forEach((q, i) => {
+      if (!i || Math.hypot(q[0] - t.points[i - 1][0], q[1] - t.points[i - 1][1]) >= 12) pieces.push([]);
+      pieces[pieces.length - 1].push(q);
+    });
+    const ways = pieces.filter(x => x.length > 1).map(x => "M" + x.map(q => q.join(" ")).join(" L"));
+    const r0 = vw * 0.014;
+    for (const d of ways) mk("path", { class: "ghost", d, "vector-effect": "non-scaling-stroke" });
+    const lines = ways.map(d => mk("path", { class: "path", d, "vector-effect": "non-scaling-stroke" }));
+    const start = (pieces.find(x => x.length > 1) || pieces[0])[0];
+    mk("circle", { class: "from", cx: start[0], cy: start[1], r: r0, "vector-effect": "non-scaling-stroke" });
+    const dot = mk("circle", { class: "dot", r: r0 * 1.2, cx: start[0], cy: start[1], "vector-effect": "non-scaling-stroke" });
     box.classList.remove("loading");
     box.append(svg, el("div", { class: "cap" }, el("b", { text: t.zone || "" }), el("small", { text: "點一下再走一次" })));
+    let run = 0;
     const go = () => {
-      const len = line.getTotalLength(), T = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 2600, t0 = performance.now();
-      line.style.strokeDasharray = len; 
+      if (!lines.length) return;
+      const lens = lines.map(l => l.getTotalLength()), total = lens.reduce((a, b) => a + b, 0) || 1, mine = ++run;
+      const T = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 2600, t0 = performance.now();
+      lines.forEach((l, i) => { l.style.strokeDasharray = `${lens[i]} ${lens[i]}`; l.style.strokeDashoffset = lens[i]; });
       const step = now => {
-        const k = T ? Math.min(1, (now - t0) / T) : 1, e = 1 - Math.pow(1 - k, 2), q = line.getPointAtLength(len * e);
-        line.style.strokeDashoffset = len * (1 - e); dot.setAttribute("cx", q.x); dot.setAttribute("cy", q.y);
+        if (mine !== run) return;                     // tapped again: the newer drawing goes on
+        const k = T ? Math.min(1, (now - t0) / T) : 1, e = 1 - Math.pow(1 - k, 2);
+        let left = total * e, q = null;
+        lines.forEach((l, i) => {
+          const done = Math.max(0, Math.min(lens[i], left));
+          l.style.strokeDashoffset = lens[i] - done;
+          if (done > 0 || !q) q = l.getPointAtLength(done);
+          left -= lens[i];
+        });
+        if (q) { dot.setAttribute("cx", q.x); dot.setAttribute("cy", q.y); }
         if (k < 1) requestAnimationFrame(step);
       };
       requestAnimationFrame(step);
