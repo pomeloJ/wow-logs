@@ -141,6 +141,38 @@ article.k-level .kind { color: var(--ok); border-color: var(--ok); }
   box-shadow: 0 2px 6px rgba(0,0,0,.2); backdrop-filter: blur(4px); }
 .night .go.prev { left: 8px; } .night .go.next { right: 8px; }
 @media (hover: hover) { .night:hover .go:not([disabled]) { display: grid; place-items: center; } }
+/* 時段: the post's top takes the sky of when it was played (a moon at night, the sun by day) */
+.who { position: relative; }
+article.sky-night .who { background: linear-gradient(100deg, color-mix(in srgb, #3a56a8 55%, var(--panel)), var(--panel) 80%); }
+article.sky-dawn .who { background: linear-gradient(100deg, color-mix(in srgb, #8ec5e8 45%, var(--panel)), var(--panel) 80%); }
+article.sky-day .who { background: linear-gradient(100deg, color-mix(in srgb, #f0b04a 45%, var(--panel)), var(--panel) 80%); }
+article.sky-dusk .who { background: linear-gradient(100deg, color-mix(in srgb, #b45a9c 48%, var(--panel)), var(--panel) 80%); }
+.sky { display: inline-block; width: 11px; height: 11px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+.sky.night { box-shadow: inset -3px -1px 0 0 #f3e7b0; transform: rotate(-20deg); }
+.sky.dawn { background: #ffd98a; box-shadow: 0 0 0 2px color-mix(in srgb, #ffd98a 35%, transparent); }
+.sky.day { background: #ffb02e; box-shadow: 0 0 4px 0 #ffb02e; width: 9px; height: 9px; vertical-align: 0; }
+.sky.dusk { background: linear-gradient(#ff8a5c 55%, transparent 56%); border-radius: 50% 50% 0 0; height: 7px; vertical-align: 1px; }
+.wxt { margin-left: 6px; }
+/* 天氣: the snow, rain or sand of the night falls over its picture */
+.wx { position: relative; overflow: hidden; display: block; }
+.wx > img { display: block; }
+.wx::before, .wx::after { content: ""; position: absolute; left: -300px; right: -300px; top: -100%; height: 200%; pointer-events: none; will-change: transform; }
+.wx.snow::before { background-image: radial-gradient(2.5px 2.5px at 18px 22px, #fff 50%, transparent 55%), radial-gradient(2px 2px at 70px 64px, #fff 50%, transparent 55%),
+  radial-gradient(1.5px 1.5px at 110px 12px, #fff 50%, transparent 55%), radial-gradient(2px 2px at 44px 96px, #fff 50%, transparent 55%);
+  background-size: 130px 120px; opacity: .75; animation: wx-fall-a 6s linear infinite; }
+.wx.snow::after { background-image: radial-gradient(4px 4px at 30px 40px, #fff 50%, transparent 55%), radial-gradient(3px 3px at 150px 130px, #fff 50%, transparent 55%);
+  background-size: 210px 190px; opacity: .6; animation: wx-fall-b 7s linear infinite; filter: blur(.6px); }
+.wx.rain::before { background-image: radial-gradient(1.3px 11px at 8px 14px, rgba(215,230,255,.85) 55%, transparent 62%), radial-gradient(1.3px 11px at 37px 70px, rgba(215,230,255,.85) 55%, transparent 62%), radial-gradient(1.3px 11px at 61px 30px, rgba(215,230,255,.85) 55%, transparent 62%), radial-gradient(1.3px 11px at 84px 96px, rgba(215,230,255,.85) 55%, transparent 62%), radial-gradient(1.3px 11px at 22px 104px, rgba(215,230,255,.85) 55%, transparent 62%);
+  background-size: 96px 118px; transform-origin: center; animation: wx-rain .8s linear infinite; }
+.wx.rain::after { background: linear-gradient(rgba(40,60,90,.18), rgba(40,60,90,.05)); top: 0; height: 100%; animation: none; }
+.wx.storm::before { background: repeating-linear-gradient(100deg, transparent 0 40px, rgba(214,170,110,.18) 40px 90px, transparent 90px 160px);
+  top: 0; height: 100%; left: -100%; right: 0; width: 200%; animation: wx-blow 3s linear infinite; }
+.wx.storm::after { background: linear-gradient(rgba(190,140,80,.22), rgba(190,140,80,.12)); top: 0; height: 100%; animation: none; }
+@keyframes wx-fall-a { from { transform: translate(0, 0); } to { transform: translate(-130px, 240px); } }
+@keyframes wx-fall-b { from { transform: translate(0, 0); } to { transform: translate(210px, 380px); } }
+@keyframes wx-rain { from { transform: rotate(8deg) translateY(0); } to { transform: rotate(8deg) translateY(118px); } }
+@keyframes wx-blow { from { transform: translateX(0); } to { transform: translateX(160px); } }
+@media (prefers-reduced-motion: reduce) { .wx::before, .wx::after { animation: none !important; } }
 /* 亮點: each diary shows the one thing its night is about, in a shape of its own, instead of the same four numbers */
 .line { font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 2px 12px; }
 .line .up { color: var(--ok); } .line .down { color: var(--warn); }
@@ -562,6 +594,13 @@ function statLine(f) {
     f.money ? el("span", { class: f.money > 0 ? "up" : "down", text: (f.money > 0 ? "+" : "−") + coins(f.money) }) : null);
 }
 
+// 時段 and 天氣: when the night was played gives the post's sky; what fell then falls over its picture
+const SKY = h => h < 5 ? "night" : h < 11 ? "dawn" : h < 17 ? "day" : h < 21 ? "dusk" : "night";
+const WX = { snow: "下雪", rain: "下雨", storm: "沙暴" };
+function weathered(p, img) {
+  const w = p.facts.weather;
+  return WX[w] ? el("div", { class: "wx " + w }, img) : img;
+}
 // one post; each kind has a shape of its own: 日記 a picture post (a quiet one, or one without a picture, its words only),
 // 里程碑 a banner with the level, 副本戰報 a report of the run (bosses, who went)
 function card(p) {
@@ -569,10 +608,12 @@ function card(p) {
   const name = p.name || "?", kind = p.kind === "diary" && !p.image ? "text" : p.kind;
   const head = el("div", { class: "who" }, el("span", { class: "face", text: name[0] }),
     el("div", null, p.honor ? el("span", { class: "honor", text: p.honor }) : null, el("strong", { text: name }), ` · ${f.level_to || "?"} 級 ${cls}`, p.friend ? el("span", { class: "pal", text: "好友・" + p.friend.name }) : null,
-      el("small", { text: `${part(a)} ${String(a.getHours()).padStart(2, "0")}:${String(a.getMinutes()).padStart(2, "0")} · ${p.title || ""}` })),
+      el("small", null, el("i", { class: "sky " + SKY(a.getHours()), "aria-hidden": "true" }),
+        `${part(a)} ${String(a.getHours()).padStart(2, "0")}:${String(a.getMinutes()).padStart(2, "0")} · ${p.title || ""}`,
+        p.kind !== "dungeon" && WX[f.weather] ? el("span", { class: "wxt", text: "· " + WX[f.weather] }) : null)),
     el("span", { class: "kind", text: p.kind_name }));
   if (color) head.style.setProperty("--c", color);
-  const art = el("article", { class: "k-" + kind + (p.friend ? " friend" : ""), id: "post-" + p.id }, head);
+  const art = el("article", { class: "k-" + kind + " sky-" + SKY(a.getHours()) + (p.friend ? " friend" : ""), id: "post-" + p.id }, head);
   const body = el("div", { class: "body" });
   const words = () => {
     body.append(el("p", { text: p.caption || "" }));
@@ -600,7 +641,7 @@ function card(p) {
     words();
     body.append(report);
   } else {
-    if (p.image) art.append(picture(p, "pic"));
+    if (p.image) art.append(weathered(p, picture(p, "pic")));
     words();
     const hl = highlights(p), pick = hl.find(([k]) => k !== lastHl) || hl[0];
     if (pick) {
