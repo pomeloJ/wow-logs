@@ -176,6 +176,7 @@ def coins(copper: int) -> str:
     return " ".join(x for x in (f"{g} 金" if g else "", f"{s} 銀" if s else "", f"{c} 銅" if c and not g else "") if x) or "0"
 
 
+SPILL = 4               # how many posts a page of the feed may run over its limit, so as not to end inside a night
 SPENT = {"trainer": "找訓練師學技能", "flight": "飛行費", "repair": "修裝備", "buy": "跟商人買東西", "mail": "寄信",
          "auction": "拍賣場", "quest": "任務", "trade": "交易"}
 
@@ -461,7 +462,7 @@ def facts(part: List[Tuple[datetime, str, Dict[str, Any]]], who: Dict[str, Any])
                     old = party.get(m["name"], {})
                     party[m["name"]] = {"name": m["name"], "class": m.get("class") or old.get("class"), "level": m.get("level") or old.get("level")}
         elif kind == "ITEM_LOOTED" and p.get("item_name") and ((p.get("quality") or 0) >= 2 or (p.get("sell_price") or 0) >= 1000):
-            got = {"name": p["item_name"], "price": p.get("sell_price") or 0, "at": t}
+            got = {"name": p["item_name"], "price": p.get("sell_price") or 0, "quality": p.get("quality"), "at": t}
             f["loot"].append(got)
         elif kind == "TRADE_COMPLETED" and p.get("with"):
             got = [i.get("name") for i in (p.get("got") or {}).get("items") or [] if i.get("name")]
@@ -1054,6 +1055,38 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
             return ["p.state='ready'"], []
         return ["p.state='ready'", f"p.character_id IN ({','.join('?' * len(seen)) or 'NULL'})"], list(seen)
 
+    def graded(conn, posts: List[Dict[str, Any]]) -> None:
+        """What was got, with its quality (精良, 史詩…) where the post does not have it: the loot event does not say,
+        the items worn or in the bags (the characters' snapshots) do, by name."""
+        if not any(x.get("quality") is None for p in posts for x in p["facts"].get("loot") or []):
+            return
+        known: Dict[str, int] = {}
+        for (raw,) in conn.execute("SELECT payload_json FROM character_snapshots"):
+            try:
+                d = json.loads(raw)
+            except ValueError:
+                continue
+            d = d.get("data", d) if isinstance(d, dict) else {}
+            bags = d.get("bags") if isinstance(d.get("bags"), dict) else {}
+            for e in (d.get("equipment") or []) + (bags.get("items") or []):
+                if isinstance(e, dict) and e.get("name") and isinstance(e.get("quality"), int):
+                    known[e["name"]] = e["quality"]
+        for p in posts:
+            for x in p["facts"].get("loot") or []:
+                if x.get("quality") is None and x.get("name") in known:
+                    x["quality"] = known[x["name"]]
+
+    def night_of(conn, rows) -> Dict[str, str]:
+        """Each post's night: the id of the diary of the stretch it is part of (a diary's own id), shown together
+        as one card. A dungeon or a level whose diary is not up is a night of its own."""
+        out: Dict[str, str] = {}
+        for r in rows:
+            d = None if r["kind"] == "diary" else conn.execute(
+                "SELECT id FROM feed_posts WHERE character_id=? AND kind='diary' AND state='ready' AND started_at<=? AND ended_at>=? "
+                "ORDER BY started_at DESC LIMIT 1", (r["character_id"], r["started_at"], r["started_at"])).fetchone()
+            out[r["id"]] = d["id"] if d else r["id"]
+        return out
+
     def listing(seen: Optional[List[str]], friends: Dict[str, Dict[str, Any]], character_id: Optional[str], before: Optional[str],
                 limit: int, whose: Optional[str], pic: Callable[[str], str] = url_of, public: bool = False,
                 me: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -1071,14 +1104,20 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
             args.append(before)
         with db() as conn:
             rows = conn.execute("SELECT p.*, c.name, c.full_name, c.class FROM feed_posts p LEFT JOIN characters c ON c.id=p.character_id WHERE "
-                                + " AND ".join(where) + " ORDER BY p.started_at DESC, p.kind LIMIT ?", (*args, limit + 1)).fetchall()
+                                + " AND ".join(where) + " ORDER BY p.started_at DESC, p.kind LIMIT ?", (*args, limit + 1 + SPILL)).fetchall()
             # for the buttons that show one character: everyone with a post, the most recently played first
             who = conn.execute("SELECT p.character_id, COALESCE(c.full_name, c.name) AS name, MAX(p.started_at) AS last FROM feed_posts p "
                                "LEFT JOIN characters c ON c.id=p.character_id WHERE " + " AND ".join(whole)
                                + " GROUP BY p.character_id ORDER BY last DESC", whole_args).fetchall()
-            posts = [shown(r, friends, pic, public) for r in rows[:limit]]
+            nights = night_of(conn, rows)
+            # a page does not end inside a night: the diary a dungeon or a level of its stretch goes with comes along
+            cut = min(limit, len(rows))
+            while cut < len(rows) and cut < limit + SPILL and nights[rows[cut - 1]["id"]] not in {r["id"] for r in rows[:cut]}:
+                cut += 1
+            posts = [{**shown(r, friends, pic, public), "night": nights[r["id"]]} for r in rows[:cut]]
+            graded(conn, posts)
             with_buffs(conn, posts, me, public)
-        return {"posts": posts, "next": posts[-1]["started_at"] if len(rows) > limit else None,
+        return {"posts": posts, "next": posts[-1]["started_at"] if len(rows) > cut else None,
                 "characters": [{"id": r["character_id"], "name": r["name"],
                                 "friend": {k: friends[r["character_id"]].get(k) for k in ("name", "picture")} if r["character_id"] in friends else None}
                                for r in who]}

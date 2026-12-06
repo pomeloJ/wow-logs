@@ -113,6 +113,74 @@ article.k-level .kind { color: var(--ok); border-color: var(--ok); }
 .more summary::before { content: "▸"; color: var(--accent); transition: transform .15s; }
 .more[open] summary::before { transform: rotate(90deg); }
 .more > div { display: flex; flex-direction: column; gap: 10px; padding-top: 10px; }
+/* 一晚: the posts of one stretch (its diary, a dungeon, the level) are one card, a tab each; swiped on a phone */
+.night { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.night > .panes > article { border: 0; border-radius: 0; }
+.night > .panes > article[hidden] { display: none; }
+.night > .panes > article.in-l { animation: in-l .22s ease-out; } .night > .panes > article.in-r { animation: in-r .22s ease-out; }
+@keyframes in-l { from { opacity: .3; transform: translateX(-24px); } } @keyframes in-r { from { opacity: .3; transform: translateX(24px); } }
+@media (prefers-reduced-motion: reduce) { .night > .panes > article.in-l, .night > .panes > article.in-r { animation: none; } }
+.tabs { display: flex; gap: 4px; padding: 8px 10px 0; border-bottom: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+.tabs button { font: inherit; font-size: 13px; padding: 6px 12px 7px; border: 0; background: none; color: var(--muted); cursor: pointer;
+  border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; display: inline-flex; gap: 6px; align-items: baseline; }
+.tabs button b { font-weight: 600; }
+.tabs button small { font-size: 11px; opacity: .8; }
+.tabs button[aria-selected="true"] { color: var(--t, var(--accent)); border-bottom-color: var(--t, var(--accent)); }
+.tabs button.k-dungeon { --t: var(--warn); } .tabs button.k-level { --t: var(--ok); }
+.tabs .swipe { margin-left: auto; align-self: center; font-size: 11px; color: var(--muted); white-space: nowrap; padding-left: 8px; }
+@media (hover: hover) { .tabs .swipe { display: none; } }
+/* 亮點: each diary shows the one thing its night is about, in a shape of its own, instead of the same four numbers */
+.line { font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 2px 12px; }
+.line .up { color: var(--ok); } .line .down { color: var(--warn); }
+.hl-h { font-size: 11px; font-weight: 700; letter-spacing: .12em; color: var(--muted); }
+/* an item's tooltip, the way the game draws it */
+.tip { align-self: flex-start; max-width: 100%; background: linear-gradient(#10131f, #070910); color: #fff; border: 1px solid #5c6170;
+  box-shadow: inset 0 0 0 1px #000, 0 2px 8px rgba(0,0,0,.25); border-radius: 6px; padding: 8px 12px 9px; font-size: 13px; line-height: 1.45;
+  display: flex; gap: 10px; align-items: flex-start; }
+.tip .ico { width: 36px; height: 36px; flex: none; border-radius: 4px; border: 2px solid var(--q); display: grid; place-items: center;
+  background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--q) 45%, #222), #111); color: #fff; font-weight: 700; font-size: 15px; }
+.tip strong { color: var(--q); font-size: 14px; display: block; }
+.tip .q { color: #ffd100; } .tip .s { color: #c8c8c8; font-size: 12px; } .tip .also { color: #9d9d9d; font-size: 12px; }
+.tip .also b { font-weight: 400; color: var(--q2, #9d9d9d); }
+/* a gravestone */
+.rip { align-self: flex-start; min-width: 200px; max-width: 100%; text-align: center; padding: 16px 22px 12px; border-radius: 80px 80px 8px 8px;
+  background: linear-gradient(#8b8f96, #5e626a); color: #f3f1ec; border: 2px solid #4a4d53; box-shadow: inset 0 -6px 0 rgba(0,0,0,.15);
+  display: flex; flex-direction: column; gap: 2px; }
+.rip b { font: 800 20px/1.1 Georgia, "Times New Roman", serif; letter-spacing: .2em; }
+.rip span { font-size: 13px; } .rip small { font-size: 11px; opacity: .8; }
+/* the spellbook: what the trainer taught */
+.book { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, var(--see) 8%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--see) 35%, var(--line)); }
+.spells { display: flex; flex-wrap: wrap; gap: 10px; }
+.spell { display: flex; align-items: center; gap: 8px; font-size: 13px; min-width: 0; }
+.spell i { width: 34px; height: 34px; border-radius: 6px; flex: none; display: grid; place-items: center; font-style: normal; font-weight: 700; color: #fff;
+  background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--see) 70%, #fff), color-mix(in srgb, var(--see) 60%, #000));
+  border: 1px solid color-mix(in srgb, var(--see) 50%, #000); box-shadow: inset 0 0 0 1px rgba(255,255,255,.25); }
+.spell span { line-height: 1.25; } .spell small { display: block; color: var(--muted); font-size: 11px; }
+.book .cost { font-size: 12px; color: var(--muted); }
+/* the night's way as a line of stops; a flight is a dashed leg */
+.trip { display: flex; flex-direction: column; gap: 8px; }
+.stops { display: flex; align-items: flex-start; overflow-x: auto; padding-bottom: 2px; scrollbar-width: thin; }
+.stop { flex: 1 0 64px; display: flex; flex-direction: column; align-items: center; gap: 4px; position: relative; font-size: 11px; text-align: center; min-width: 64px; }
+.stop::before { content: ""; position: absolute; top: 6px; right: 50%; width: 100%; border-top: 3px solid var(--accent); z-index: 0; }
+.stop.fly::before { border-top-style: dashed; border-top-color: var(--see); }
+.stop:first-child::before { display: none; }
+.stop i { width: 15px; height: 15px; border-radius: 50%; background: var(--panel); border: 3px solid var(--accent); position: relative; z-index: 1; }
+.stop:first-child i, .stop:last-child i { background: var(--accent); }
+.stop.fly em { position: absolute; top: -13px; right: calc(100% - 12px); font-style: normal; font-size: 15px; line-height: 1; color: var(--see); z-index: 2; }
+.stop span { line-height: 1.25; padding: 0 2px; }
+/* the quest log page */
+.quest { padding: 12px 14px; border-radius: 6px; color: #3b2a14; border: 1px solid #c9a96b;
+  background: linear-gradient(135deg, #f6e7c1, #ead3a0); box-shadow: inset 0 0 18px rgba(120,80,20,.18); display: flex; flex-direction: column; gap: 4px; }
+.quest strong { font: 700 16px/1.3 Georgia, "PingFang TC", "Noto Serif TC", serif; color: #6b3d0a; }
+.quest .times { font-size: 12px; color: #7d5a2a; }
+.quest ul { margin: 2px 0 0; padding-left: 18px; font-size: 13px; }
+.quest .got { font-size: 12px; } .quest .got b { color: #1d6e00; font-weight: 600; }
+/* a big sum */
+.purse { display: flex; align-items: center; gap: 14px; padding: 10px 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); }
+.purse b { font: 800 30px/1 ui-monospace, "Cascadia Mono", Consolas, monospace; }
+.purse div { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--muted); min-width: 0; }
+.purse div strong { color: var(--ink); font-size: 13px; font-weight: 600; }
 /* 只有文字: no picture, the words are the post */
 article.k-text .body > p { font-size: 17px; line-height: 1.7; border-left: 3px solid var(--accent); padding-left: 12px; }
 /* 里程碑: a banner, the level the thing seen first */
@@ -414,6 +482,74 @@ function picture(p, cls) {
 }
 const lasted = m => m < 50 ? `${Math.max(5, Math.round(m / 5) * 5)} 分鐘` : `約 ${Math.round(m / 30) / 2} 小時`;
 
+// 亮點: what this night is about, drawn as the game would: a death, what a trainer taught, the best item got, a big sum,
+// the quest it was spent on, the way travelled. One a post, not the same kind as the post before it when another fits.
+const QUALITY = { 0: "#9d9d9d", 1: "#e6e6e6", 2: "#1eff00", 3: "#0070dd", 4: "#a335ee", 5: "#ff8000" };
+const QNAME = { 2: "優秀", 3: "精良", 4: "史詩", 5: "傳說" };
+let lastHl = null;
+function exact(c) {
+  const n = Math.abs(c), g = Math.floor(n / 10000), s = Math.floor(n / 100) % 100, k = n % 100;
+  return [g && g + " 金", s && s + " 銀", !g && k && k + " 銅"].filter(Boolean).join(" ") || "0";
+}
+function highlights(p) {
+  const f = p.facts, out = [];
+  if (f.deaths.length) out.push(["rip", () => {
+    const d = f.deaths[f.deaths.length - 1], by = d.how || (d.by || []).join("、");
+    return el("div", { class: "rip" }, el("b", { text: "R.I.P." }), el("span", { text: `倒在${d.zone || "某處"}` }),
+      by ? el("small", { text: (d.how ? "" : "兇手：") + by }) : null, f.deaths.length > 1 ? el("small", { text: `這一晚躺了 ${f.deaths.length} 次` }) : null);
+  }]);
+  if ((f.learned || []).length) out.push(["book", () => {
+    const fee = (f.spent || []).find(x => x.for === "找訓練師學技能");
+    return el("div", { class: "book" }, el("span", { class: "hl-h", text: "新學到的技能" }),
+      el("div", { class: "spells" }, ...f.learned.map(n => { const m = n.match(/^(.*?)（(.*)）$/) || [null, n, ""];
+        return el("div", { class: "spell" }, el("i", { text: m[1][0] }), el("span", null, m[1], m[2] ? el("small", { text: m[2] }) : null)); })),
+      fee ? el("div", { class: "cost", text: `${fee.where ? "在" + fee.where + "，" : ""}學費 ${exact(fee.copper)}` }) : null);
+  }]);
+  const best = [...f.loot].filter(x => (x.quality ?? 0) >= 3).sort((a, b) => (b.quality - a.quality) || (b.price - a.price));
+  if (best.length) out.push(["tip", () => {
+    const x = best[0], rest = f.loot.filter(y => y !== x && (y.quality ?? 0) >= 2).slice(0, 3);
+    const t = el("div", { class: "tip" }, el("span", { class: "ico", text: x.name[0] }),
+      el("div", null, el("strong", { text: x.name }), el("div", { class: "s", text: QNAME[x.quality] || "" }),
+        x.for ? el("div", { class: "q", text: `任務獎勵：${x.for}` }) : null,
+        x.price ? el("div", { class: "s", text: `售價 ${exact(x.price)}` }) : null,
+        rest.length ? el("div", { class: "also" }, "也拿到 ", ...rest.flatMap((y, i) => {
+          const b = el("b", { text: `[${y.name}]` }); b.style.setProperty("--q2", QUALITY[y.quality] || "#9d9d9d");
+          return i ? ["、", b] : [b]; })) : null));
+    t.style.setProperty("--q", QUALITY[x.quality]);
+    return el("div", { class: "block" }, el("span", { class: "hl-h", text: "這一晚的戰利品" }), t);
+  }]);
+  if (Math.abs(f.money) >= 10000) out.push(["purse", () => {
+    const spent = (f.spent || []).filter(x => x.copper >= 1000).slice(0, 2);
+    return el("div", { class: "purse" }, el("b", { class: f.money > 0 ? "up" : "down", text: (f.money > 0 ? "+" : "−") + exact(f.money) }),
+      el("div", null, el("strong", { text: f.money > 0 ? "這一晚賺進" : "這一晚荷包少了" }),
+        spent.length ? spent.map(x => `${x.for} ${exact(x.copper)}`).join(" · ") : null));
+  }]);
+  if (f.main_quest) out.push(["quest", () => {
+    const m = f.main_quest;
+    return el("div", { class: "quest" }, el("span", { class: "hl-h", text: "任務日誌" }), el("strong", { text: m.name }),
+      m.times > 1 ? el("span", { class: "times", text: `一連串交了 ${m.times} 次` }) : null,
+      m.goals.length ? el("ul", null, ...m.goals.map(g => el("li", { text: g.goal + (g.need ? ` ${g.have ?? 0}/${g.need}` : "") }))) : null,
+      m.rewards.length ? el("div", { class: "got" }, "獎勵：", el("b", { text: m.rewards.join("、") })) : null);
+  }]);
+  if (f.zones.length >= 3 && (f.flights || []).length) out.push(["trip", () => {
+    const fly = new Set((f.flights || []).map(x => x.from + ">" + x.to)), zs = f.zones.slice(0, 6);
+    return el("div", { class: "trip" }, el("span", { class: "hl-h", text: `足跡 · 飛了 ${f.flights.length} 趟` }),
+      el("div", { class: "stops" }, ...zs.map((z, i) => {
+        const air = i > 0 && fly.has(zs[i - 1] + ">" + z);
+        return el("div", { class: "stop" + (air ? " fly" : "") }, air ? el("em", { text: "✈", "aria-label": "飛行" }) : null, el("i"), el("span", { text: z }));
+      })));
+  }]);
+  return out;
+}
+function statLine(f) {
+  return el("div", { class: "line" },
+    el("span", { class: f.level_from !== f.level_to ? "up" : "", text: f.level_from !== f.level_to ? `${f.level_from}→${f.level_to} 級` : `${f.level_to ?? "?"} 級` }),
+    f.quests.length ? el("span", { text: `任務 ${f.quests.length}` }) : null,
+    f.kills ? el("span", { text: `擊殺 ${lots(f.kills)}` }) : null,
+    f.deaths.length ? el("span", { class: "down", text: `陣亡 ${f.deaths.length}` }) : null,
+    f.money ? el("span", { class: f.money > 0 ? "up" : "down", text: (f.money > 0 ? "+" : "−") + coins(f.money) }) : null);
+}
+
 // one post; each kind has a shape of its own: 日記 a picture post (a quiet one, or one without a picture, its words only),
 // 里程碑 a banner with the level, 副本戰報 a report of the run (bosses, who went)
 function card(p) {
@@ -454,7 +590,12 @@ function card(p) {
   } else {
     if (p.image) art.append(picture(p, "pic"));
     words();
-    if (kind !== "text") {
+    const hl = highlights(p), pick = hl.find(([k]) => k !== lastHl) || hl[0];
+    if (pick) {
+      lastHl = pick[0];
+      body.append(pick[1](), statLine(f));
+    } else if (kind !== "text") {
+      lastHl = null;
       const stats = el("div", { class: "stats" });
       stats.append(f.level_from !== f.level_to ? stat(`${f.level_from}→${f.level_to}`, "等級", "up") : stat(String(f.level_to ?? "?"), "等級"));
       stats.append(f.fights.length ? stat(String(f.fights.length), "首領戰") : stat(lots(f.kills), "擊殺"));
@@ -538,6 +679,59 @@ function buffRow(p) {
   return row;
 }
 
+// 一晚: a dungeon or a level of a stretch whose diary is up goes in the diary's card, a tab each (the diary first),
+// so one night is one card, not three in a row. A night of one post stays a plain post.
+const NIGHT_ORDER = { diary: 0, dungeon: 1, level: 2 };
+const nights = new Map();
+function tabName(p) {
+  return p.kind === "level" ? ["里程碑", `${p.facts.level_to} 級`] : p.kind === "dungeon" ? ["副本", p.title || ""] : ["日記", ""];
+}
+function place(p, art) {
+  const key = p.night || p.id, n = nights.get(key);
+  if (!n) { nights.set(key, { posts: [[p, art]], box: null }); return art; }
+  n.posts.push([p, art]);
+  n.posts.sort((a, b) => (NIGHT_ORDER[a[0].kind] - NIGHT_ORDER[b[0].kind]) || a[0].started_at.localeCompare(b[0].started_at));
+  if (!n.box) {
+    const first = n.posts.find(x => x[1] !== art)[1];
+    n.tabs = el("div", { class: "tabs", role: "tablist" });
+    n.panes = el("div", { class: "panes" });
+    n.box = el("section", { class: "night", "aria-label": "這一晚的貼文" }, n.tabs, n.panes);
+    first.replaceWith(n.box);
+    let x0 = null, y0 = 0;
+    n.panes.addEventListener("touchstart", e => { const t = e.touches[0]; x0 = t.clientX; y0 = t.clientY; }, { passive: true });
+    n.panes.addEventListener("touchend", e => {
+      if (x0 === null) return;
+      const t = e.changedTouches[0], dx = t.clientX - x0, dy = t.clientY - y0;
+      x0 = null;
+      if (Math.abs(dx) > 50 && Math.abs(dx) > 1.5 * Math.abs(dy)) { n.chosen = true; show(n, n.at + (dx < 0 ? 1 : -1)); }
+    }, { passive: true });
+  }
+  const was = n.chosen && n.box.querySelector(".panes > article:not([hidden])");       // the diary first, unless one was picked
+  n.panes.replaceChildren(...n.posts.map(x => x[1]));
+  n.tabs.replaceChildren(...n.posts.map(([q], i) => {
+    const [a, b] = tabName(q), t = el("button", { type: "button", role: "tab", class: "k-" + q.kind }, el("b", { text: a }), b ? el("small", { text: b }) : null);
+    t.addEventListener("click", () => { n.chosen = true; show(n, i); });
+    return t;
+  }), el("span", { class: "swipe", text: "← 左右滑 →" }));
+  show(n, was ? n.posts.findIndex(x => x[1] === was) : 0, true);
+  return null;
+}
+function swap(old, art) {                      // a post written again: in its place, in its night's card too
+  for (const n of nights.values()) {
+    const x = n.posts.find(v => v[1] === old);
+    if (x) { x[1] = art; art.hidden = old.hidden; }
+  }
+  old.replaceWith(art);
+}
+function show(n, i, quiet) {
+  if (i < 0 || i >= n.posts.length) return;
+  const from = n.at;
+  n.at = i;
+  n.posts.forEach(([, a], j) => { a.hidden = j !== i; a.classList.remove("in-l", "in-r"); });
+  if (!quiet && from !== undefined && from !== i) n.posts[i][1].classList.add(i > from ? "in-r" : "in-l");
+  [...n.tabs.children].forEach((t, j) => t.getAttribute && t.setAttribute("aria-selected", String(j === i)));
+}
+
 // a day of play: its date, then its posts; how long it was played, from its diaries (each covers a whole stretch)
 let today = null;
 const ymd = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -591,7 +785,7 @@ function noteForm(p, art) {
     const now = await r.json();
     if (now.rewriting) return wait();
     if (now.rewrite_error) { go.disabled = input.disabled = false; return tell("重寫失敗，貼文維持原樣：" + now.rewrite_error, true); }
-    art.replaceWith(card(now));
+    swap(art, card(now));
   }, 4000);
   const busy = () => { go.disabled = input.disabled = true; tell("重寫中，大概半分鐘…"); wait(); };
   if (p.rewriting) busy();
@@ -610,7 +804,7 @@ function noteForm(p, art) {
 }
 
 async function load(reset) {
-  if (reset) { list.replaceChildren(); next = null; today = null; }
+  if (reset) { list.replaceChildren(); next = null; today = null; nights.clear(); lastHl = null; }
   const q = new URLSearchParams({ limit: "10" });
   if (next) q.set("before", next);
   if (only.startsWith("@")) q.set("whose", only.slice(1)); else if (only) q.set("character_id", only);
@@ -622,7 +816,11 @@ async function load(reset) {
     return;
   }
   const got = await r.json();
-  for (const p of got.posts) { const h = dayHead(p); if (h) list.append(h); list.append(card(p)); counted(p); }
+  for (const p of got.posts) {
+    const art = place(p, card(p));
+    if (art) { const h = dayHead(p); if (h) list.append(h); list.append(art); }
+    counted(p);
+  }
   if (!list.childNodes.length) list.append(el("div", { class: "empty", text: "還沒有發出去的貼文。" }));
   next = got.next;
   $("more").hidden = !next;
@@ -662,7 +860,13 @@ const hours = sec => { const h = Math.round(sec / 3600); return h >= 48 ? `${Mat
 // a day or a post further down: the pages before it are fetched until it is there
 async function goTo(sel) {
   for (let i = 0; i < 12 && !document.querySelector(sel) && next; i++) await load(false);
-  const x = document.querySelector(sel);
+  let x = document.querySelector(sel);
+  const box = x && x.closest(".night");
+  if (box) {                                            // a post in a night's card: its tab is opened, the card scrolled to
+    const n = [...nights.values()].find(v => v.box === box);
+    show(n, n.posts.findIndex(v => v[1] === x));
+    x = box;
+  }
   if (x) x.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 async function sides() {

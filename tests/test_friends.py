@@ -347,3 +347,36 @@ def test_a_character_earns_a_title_from_the_buff_its_posts_are_given_most(tmp_pa
     kai.put("/api/v1/feed/posts/p-m1/buff", json={"buff": "fed"})                 # the third of one kind: a title
     assert title() == "吃貨" and honor()["title"] == "吃貨" and honor()["count"] == 3
     assert next(p for p in hua.get("/api/v1/feed").json()["posts"] if p["id"] == "p-m1")["honor"] == "吃貨"   # friends see it too
+
+
+def test_a_night_comes_as_one_and_what_was_got_has_its_quality(tmp_path):
+    """The posts of one stretch (its diary, a dungeon in it, the level) carry the diary's id as their night, and a page
+    does not end inside a night; the loot is graded by the items the characters hold."""
+    import json, sqlite3
+    from datetime import datetime, timezone
+    from app import feed as F
+    lan, browser = site(tmp_path)
+    ming, token = person(lan, browser, "s-ming", "小明", ["m1"])
+    r = ming.put("/api/v1/characters/m1/snapshot", headers={"Authorization": f"Bearer {token}"}, json={
+        "captured_at": "2026-12-02T10:00:00+08:00", "device_id": "pc", "data": {"name": "m1", "class": "DRUID", "level": 34,
+        "equipment": [{"item_id": 5614, "name": "大天使之擊", "quality": 3}], "bags": {"items": [{"item_id": 1, "name": "亞麻布", "quality": 1}]}}})
+    assert r.status_code == 200
+    ming.get("/feed")
+    conn = sqlite3.connect(tmp_path / "f.db")
+    t = lambda h: datetime(2026, 12, 1, h, tzinfo=timezone.utc).isoformat().replace("+00:00", "Z")     # noqa: E731
+    f = F.facts([(datetime(2026, 12, 1, 10, tzinfo=timezone.utc), "MOB_KILLED", {"monster_name": "狼", "zone_name": "梣谷", "player_level": 33})], {"name": "m1"})
+    f["loot"] = [{"name": "大天使之擊", "price": 6147, "for": "奧薩拉克斯之塔"}, {"name": "怪東西", "price": 1200}]
+    for pid, kind, a, b in [("old", "diary", t(6), t(8)), ("d", "diary", t(10), t(14)), ("x", "dungeon", t(11), t(12)), ("u", "level", t(13), t(13))]:
+        conn.execute("INSERT INTO feed_posts (id, character_id, kind, started_at, ended_at, title, facts, caption, tags, state, created_at, updated_at) "
+                     "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", (pid, "m1", kind, a, b, kind, json.dumps(f), "…", "[]", "ready", a, a))
+    conn.commit()
+    got = ming.get("/api/v1/feed?limit=2").json()
+    assert [(p["id"], p["night"]) for p in got["posts"]] == [("u", "d"), ("x", "d"), ("d", "d")]        # ran over by one, to the diary
+    assert got["next"] == t(10)
+    rest = ming.get("/api/v1/feed", params={"limit": 2, "before": got["next"]}).json()
+    assert [(p["id"], p["night"]) for p in rest["posts"]] == [("old", "old")] and rest["next"] is None
+    assert [(x["name"], x.get("quality")) for x in got["posts"][2]["facts"]["loot"]] == [("大天使之擊", 3), ("怪東西", None)]
+    # a dungeon whose diary is not up is a night of its own
+    conn.execute("UPDATE feed_posts SET state='draft' WHERE id='d'")
+    conn.commit()
+    assert [(p["id"], p["night"]) for p in ming.get("/api/v1/feed?limit=5").json()["posts"]] == [("u", "u"), ("x", "x"), ("old", "old")]
