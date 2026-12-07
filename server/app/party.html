@@ -73,6 +73,39 @@ select { font: inherit; color: var(--ink); background: var(--panel); border: 1px
 .cover-bar .seg button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .cover-bar a.dl { margin-left: auto; font-size: 13px; padding: 7px 14px; border-radius: 8px; border: 1px solid var(--accent); color: var(--accent); text-decoration: none; font-weight: 600; }
 .cover-bar a.dl:hover { background: var(--accent-soft); }
+/* the page's head as a cover: the place behind, the night's title and its highlight on it (always dark, like the picture) */
+.banner { position: relative; overflow: hidden; margin: -16px -16px 14px; min-height: 230px; padding: 18px 20px 20px;
+  display: flex; flex-direction: column; justify-content: flex-end; gap: 8px; color: #efe6d2;
+  background: radial-gradient(600px 260px at 0% 0%, #3a2a55, transparent 70%), #120e1c; }
+.banner .bgi { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity .5s; }
+.banner .bgi.on { opacity: 1; }
+.banner .bgi.map { filter: saturate(.55) brightness(.62) hue-rotate(-18deg); }
+.banner .bgi.shot { filter: saturate(.85) brightness(.7); }
+.banner::after { content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(0deg, rgba(18,14,28,.92) 0%, rgba(18,14,28,.45) 55%, rgba(18,14,28,.15) 100%); }
+.banner > :not(.bgi) { position: relative; z-index: 1; }
+.banner .kick { font-size: 12px; letter-spacing: .3em; color: #b9a6e8; }
+.banner h1 { font-family: "Noto Serif CJK TC", "Noto Serif TC", "Source Han Serif TC", serif; font-weight: 900; font-size: 40px; color: #f1d58a;
+  letter-spacing: .03em; text-shadow: 0 3px 18px rgba(0,0,0,.6); }
+.banner h1 small { font-family: inherit; font-size: 15px; font-weight: 600; color: #d9cba6; margin-left: 10px; letter-spacing: .1em; text-shadow: none; }
+.banner .res { display: flex; flex-wrap: wrap; gap: 0 10px; font-weight: 700; color: #fff7e2; font-size: 15px; }
+.banner .res i { font-style: normal; color: #8f7fb8; font-weight: 400; }
+.banner .pickb { align-self: flex-start; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-top: 4px;
+  background: rgba(42,32,20,.88); border: 1px solid #b8913f; border-radius: 8px; padding: 6px 12px; max-width: 100%; }
+.banner .pickb span { font-size: 12px; color: #e8c873; letter-spacing: .1em; }
+.banner .pickb b { font-family: "Noto Serif CJK TC", "Noto Serif TC", serif; font-size: 20px; font-weight: 900; color: #fff3cf; }
+.banner .pickb.wanted { background: rgba(226,204,156,.94); border-color: #6d4f22; } .banner .pickb.wanted span { color: #6a1d12; } .banner .pickb.wanted b { color: #3b2410; }
+.banner .pickb.lvl { border-color: #e8c873; background: rgba(74,54,18,.9); }
+.banner .share { position: absolute; top: 14px; right: 14px; z-index: 2; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+  color: #f1d58a; background: rgba(18,14,28,.6); border: 1px solid rgba(232,200,115,.55); border-radius: 99px; padding: 6px 14px; min-height: 34px; }
+.banner .share:hover { background: rgba(18,14,28,.85); }
+.banner .live { margin-left: 10px; }
+@media (max-width: 820px) { .banner { min-height: 190px; margin: -16px -16px 12px; } .banner h1 { font-size: 30px; } .banner .pickb b { font-size: 17px; } }
+dialog.cover-dlg { width: min(760px, calc(100vw - 24px)); max-height: calc(100vh - 24px); border: 1px solid var(--line); border-radius: 12px;
+  background: var(--panel); color: var(--ink); padding: 16px; }
+dialog.cover-dlg::backdrop { background: rgba(0,0,0,.6); }
+dialog.cover-dlg .x { font: inherit; font-size: 13px; cursor: pointer; border: 1px solid var(--line); background: transparent; color: var(--ink); border-radius: 8px; padding: 7px 12px; min-height: 36px; }
+dialog.cover-dlg .cover-pic { margin: 0 auto; }
 .cover-pic { position: relative; border-radius: 8px; overflow: hidden; background: #120e1c; margin: 0 auto; }
 .cover-pic img { display: block; width: 100%; height: 100%; }
 .cover-pic .wait { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #a99bc9; font-size: 13px; }
@@ -476,8 +509,56 @@ function lightbox(items, index, srcOf, captionOf) {
   show(index);
 }
 
-// 封面戰報: the cover the server draws of the part shown (the picture in this link's preview), wide or tall,
-// to look at and to save. Drawn on first asking, which takes a few seconds; kept after that.
+// The page's head as a cover, like a profile's: the place of the night behind (a screenshot, or the zone's map
+// around where it was spent), the title, how it went and the cover's highlight on it; the facts are the
+// cover picture's own (cover.json), so the head and the picture never tell it differently.
+function banner(d, title, label) {
+  const ban = el("div", { class: "banner" });
+  const kick = el("div", { class: "kick" }), res = el("div", { class: "res" }), pick = el("div", { class: "pickb", hidden: true });
+  const h1 = el("h1", null, title, el("small", { text: label }), d.ongoing ? el("span", { class: "live", text: "進行中" }) : null);
+  const share = el("button", { type: "button", class: "share", text: "分享封面" });
+  share.addEventListener("click", () => coverDialog(d));
+  ban.append(share, kick, h1, res, pick);
+  const q = d.part && d.part !== "all" ? `?part=${d.part}` : "";
+  fetch(`/party/${encodeURIComponent(token)}/cover.json${q}`).then(r => r.ok ? r.json() : null).then(c => {
+    if (!c) return;
+    kick.textContent = c.kicker || "";
+    (c.result || []).forEach((t, i) => { if (i) res.append(el("i", { text: "·" })); res.append(el("span", { text: t })); });
+    const h = c.pick;
+    if (h && h.big) {
+      pick.className = "pickb" + (h.kind === "nemesis" ? " wanted" : h.kind === "levelup" ? " lvl" : "");
+      pick.replaceChildren(el("span", { text: h.label }), el("b", { text: h.big }));
+      if (h.note) pick.title = h.note;
+      pick.hidden = false;
+    }
+    if (c.bg) {
+      const img = el("img", { class: "bgi " + (c.bg_kind === "shot" ? "shot" : "map"), alt: "", src: c.bg });
+      if (c.bg_kind !== "shot" && c.place) {          // the map, closer in, around where the night was spent
+        const x = Math.max(0, Math.min(100, c.place.x)), y = Math.max(0, Math.min(100, c.place.y));
+        img.style.objectPosition = `${x}% ${y}%`; img.style.transformOrigin = `${x}% ${y}%`; img.style.transform = "scale(1.6)";
+      }
+      img.addEventListener("load", () => img.classList.add("on"));
+      ban.prepend(img);
+    }
+  }).catch(() => { /* the plain head is fine */ });
+  return ban;
+}
+
+// 封面戰報 to share: the picture the server draws of the part shown (this link's preview), wide or tall, to look
+// at and to save; opened from the head. Drawn on first asking, which takes a few seconds; kept after that.
+function coverDialog(d) {
+  const dlg = el("dialog", { class: "cover-dlg", "aria-label": "分享封面" });
+  const close = el("button", { type: "button", class: "x", text: "關閉" });
+  close.addEventListener("click", () => dlg.close());
+  dlg.addEventListener("click", e => { if (e.target === dlg) dlg.close(); });
+  dlg.addEventListener("close", () => dlg.remove());
+  const body = coverCard(d);
+  body.querySelector(".cover-bar").append(close);
+  dlg.append(...body.childNodes);
+  document.body.append(dlg);
+  dlg.showModal();
+}
+
 function coverCard(d) {
   const SIZES = { og: ["橫式", "連結預覽的樣子", "1200 / 630", "100%"], tall: ["直式", "適合發到社群", "1080 / 1350", "420px"] };
   const src = size => `/party/${encodeURIComponent(token)}/cover.png?` + (d.part && d.part !== "all" ? `part=${d.part}&` : "") + `size=${size}`;
@@ -2099,7 +2180,7 @@ function render(d) {
   const member = (m, me) => el("span", { class: "chip" + (m.left ? " left" : "") + (m.away ? " away" : "") }, (() => { const i = el("i"); if (COLOR[m.class]) i.style.background = COLOR[m.class]; return i; })(),
     N(m.name), el("small", { text: [m.level ? m.level + " 級" : null, CLASS[m.class] || m.class, me ? "紀錄者" : null, m.away ? "不在附近" : null].filter(Boolean).join(" ") }));
   const hero = el("section", { class: "card hero" },
-    el("h1", null, where + "　" + (d.solo ? "單人練功" : d.raid ? "團隊" : `${names.length} 人小隊`), d.ongoing ? el("span", { class: "live", text: "進行中" }) : null),
+    banner(d, where, d.solo ? "單人練功" : d.raid ? "團隊" : `${names.length} 人小隊`),
     el("div", { class: "sub", text: `${day(d.started_at)}　${hm(d.started_at)} – ${d.ongoing ? "現在" : hm(d.ended_at)}　共 ${dur(d.duration)}` }),
     el("div", { class: "chips" }, member(d.owner, true), ...d.members.map(m => member(m, false))));
   const partBar = partsBar(d);
@@ -2168,7 +2249,7 @@ function render(d) {
     rows.length ? el("div", { class: "heal-filter" }, el("label", null, keyOnly, "只看重要事件"), evNote) : null, list, evFold);
   // Every card gets a short name; the names become a row of jump links that stays on screen.
   // Cards belong to one of three views; each view has its own row of jump links.
-  const parts = [["封面", coverCard(d), "o"], ["成果", tiles, "o"],["稱號", d.solo ? null : awardsCard(d, P), "o"], ["傷害", raceCard(d, P), "o"], ["統計", meterCard(d, P), "o"], ["首領", bossCard(d, P), "o"],
+  const parts = [["成果", tiles, "o"],["稱號", d.solo ? null : awardsCard(d, P), "o"], ["傷害", raceCard(d, P), "o"], ["統計", meterCard(d, P), "o"], ["首領", bossCard(d, P), "o"],
     ["敵人", threatCard(d), "o"], ["節奏", paceCard(d), "o"], ["經驗", xpCard(d), "o"], ["精華", hlCard, "o"], ["補刀", killCard, "o"], ["怪物", monsterCard, "o"], ["傷害", dmgCard, "o"], ["治療", healCard, "o"],
     ["相簿", albumCard(d), "o"], ["地圖", mapCard(d), "o"], ["經過", evCard, "o"], ["戰利品", lootCard, "o"], ["任務", questCard, "o"],
     ["技能", kitCard(d, P), "a"], ["分析", skillCard(d, P), "a"], ["比較", matrixCard(d, P), "a"], ["對比", versusCard(d, P), "a"], ["逐筆", fightCard(d, P), "a"], ["時間軸", dpsCard(d, P), "a"], ["寵物", petCard(d, P), "a"]].filter(([, card]) => card);

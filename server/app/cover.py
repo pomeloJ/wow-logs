@@ -33,7 +33,7 @@ from urllib.parse import quote
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from fastapi import HTTPException, Request
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 
 VERSION = "3"                                 # bump when cover.html changes how a cover looks
 SIZES = {"og": (1200, 630), "tall": (1080, 1350)}
@@ -435,6 +435,13 @@ def register(app, db, told: Dict[str, Callable], maps_dir: str, shots, folder: s
             raise HTTPException(404, "no such size")
         g = gather(token, base_of(request), part)
         return HTMLResponse(page(g["facts"], size, g["bg"]["url"] if g["bg"] else None),
+                            headers={"Cache-Control": "no-cache", "X-Robots-Tag": "noindex"})
+
+    @app.get("/party/{token}/cover.json", include_in_schema=False)
+    def cover_json(token: str, request: Request, part: Optional[str] = None):
+        """What the party page's banner shows: the cover's facts and the picture behind them."""
+        g = gather(token, base_of(request), part)
+        return JSONResponse({**g["facts"], "bg": g["bg"]["url"] if g["bg"] else None, "key": g["key"]},
                             headers={"Cache-Control": "no-cache", "X-Robots-Tag": "noindex"})
 
     @app.get("/party/{token}/cover.png", include_in_schema=False)

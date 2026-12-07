@@ -129,6 +129,8 @@ def test_party_page_preview_and_the_picture(make_client, monkeypatch):
     client.get(f"/party/{tok}/cover.png")
     assert len(shots) == 1                                      # kept until the facts change
     assert client.get(f"/party/{tok}/cover.png?size=huge").status_code == 404
+    head = client.get(f"/party/{tok}/cover.json").json()        # the page's head: the picture's own facts
+    assert head["title"] and head["pick"]["big"] and head["key"] and len(shots) == 1
     # a part of the session, as the party page's ?part= names it: its own cover, title and link
     from test_groups import T0
     t0 = int(T0.timestamp())
