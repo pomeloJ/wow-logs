@@ -601,6 +601,8 @@ body.guest .me .own { display: none; }
 .album button { padding: 0; border: 0; background: var(--accent-soft); aspect-ratio: 1; border-radius: 6px; overflow: hidden; cursor: pointer; }
 .album img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .2s; }
 .album button:hover img { transform: scale(1.06); }
+.album button { position: relative; }
+.album .shot-mark { position: absolute; right: 3px; bottom: 3px; font-size: 11px; line-height: 1; padding: 2px 3px; border-radius: 4px; background: rgba(0,0,0,.6); }
 @media (max-width: 560px) {
   .viewbar .seeing span { display: none; }
   dialog#studio-box { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; border: 0; border-radius: 0; }
@@ -1537,7 +1539,8 @@ async function sides() {
       el("div", { class: "cal-say" }, el("span", { text: `${d.days.length} 天裡玩了 ${playedDays} 天` }), el("span", { text: "點一天看那天的貼文" }))));
   }
   if (d.album.length) right.append(el("div", { class: "pane" }, el("h3", { text: "相簿" }), el("div", { class: "album" }, ...d.album.map(x => {
-    const b = el("button", { type: "button", title: x.title || "" }, picture(x, ""));
+    const b = el("button", { type: "button", class: x.shot ? "shot" : null, title: (x.shot ? "遊戲截圖・" : "") + (x.title || "") },
+      picture(x, ""), x.shot ? el("span", { class: "shot-mark", text: "📷", "aria-hidden": "true" }) : null);
     b.addEventListener("click", () => goTo("#post-" + x.id));
     return b;
   }))));

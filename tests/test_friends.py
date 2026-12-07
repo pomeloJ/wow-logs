@@ -497,6 +497,9 @@ def test_game_screenshots_go_with_ones_own_post_as_copies_of_its_own(tmp_path):
     mine = hua.get("/api/v1/feed/posts/p-h1").json()["shots"]
     assert [x["taken_at"] for x in mine] == ["2026-12-01T10:58:00Z", "2026-12-01T11:05:00Z"]
     assert hua.get(mine[0]["image"]).content == jpeg and hua.get(mine[0]["thumb"]).content == thumb
+    album = hua.get("/api/v1/feed/side").json()["album"]                                  # 相簿: the screenshots too, newest first
+    assert [(x["id"], x["shot"], x["started_at"]) for x in album] == [("p-h1", True, "2026-12-01T11:05:00Z"), ("p-h1", True, "2026-12-01T10:58:00Z")]
+    assert hua.get(album[0]["image"]).content == thumb
     pal = next(p for p in ming.get("/api/v1/feed").json()["posts"] if p["id"] == "p-h1")["shots"]
     assert ming.get(pal[1]["image"]).content == jpeg                                      # a friend reads it as the post
     assert lan.delete("/api/v1/screenshots/h-b", headers={"Authorization": f"Bearer {hua_token}"}).status_code == 200

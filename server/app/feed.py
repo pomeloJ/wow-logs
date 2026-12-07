@@ -1258,9 +1258,15 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
             begin = datetime(first.year, first.month, first.day, tzinfo=timezone.utc) - shift
             rows = conn.execute("SELECT kind, started_at, facts FROM feed_posts p WHERE " + " AND ".join(where) + " AND p.started_at>=?",
                                 (*args, _z(begin))).fetchall()
-            album = [{"id": r["id"], "kind": r["kind"], "title": r["title"], "started_at": r["started_at"], "image": pic(r["image"])}
-                     for r in conn.execute("SELECT id, kind, title, image, started_at FROM feed_posts p WHERE " + " AND ".join(where)
-                                           + " AND p.image IS NOT NULL ORDER BY p.started_at DESC LIMIT 9", args).fetchall()]
+            # 相簿: the latest pictures, the painted ones and the game screenshots put with posts (`shot`), newest first
+            album = []
+            for r in conn.execute("SELECT id, kind, title, image, shots, started_at FROM feed_posts p WHERE " + " AND ".join(where)
+                                  + " AND (p.image IS NOT NULL OR p.shots IS NOT NULL) ORDER BY p.started_at DESC LIMIT 12", args).fetchall():
+                if r["image"]:
+                    album.append({"id": r["id"], "kind": r["kind"], "title": r["title"], "started_at": r["started_at"], "image": pic(r["image"]), "shot": False})
+                album += [{"id": r["id"], "kind": r["kind"], "title": r["title"], "started_at": x["taken_at"], "image": pic(x.get("thumb") or x["file"]),
+                           "shot": True} for x in shots_of(r)]
+            album = sorted(album, key=lambda x: x["started_at"], reverse=True)[:9]
         played: Counter = Counter()
         week = {"posts": 0, "minutes": 0, "days": 0, "kills": 0, "quests": 0, "deaths": 0, "bosses": 0, "levels": 0, "money": 0, "main": []}
         since = now - timedelta(days=7)
