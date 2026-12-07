@@ -190,11 +190,11 @@ article.k-level .kind { color: var(--ok); border-color: var(--ok); }
    screen's middle (sticky; the card clips, it does not scroll, so they can), never left up at the top of a long post */
 .go-rail { position: absolute; inset: var(--go-top, 45%) 0 48px 0; pointer-events: none; z-index: 3; }
 .go-stick { position: sticky; top: 50vh; height: 0; }
-.night .go { position: absolute; top: -17px; pointer-events: auto; width: 34px; height: 34px; border-radius: 50%; border: 0; cursor: pointer;
+.night .go, #shot-view .go { position: absolute; top: -17px; pointer-events: auto; width: 34px; height: 34px; border-radius: 50%; border: 0; cursor: pointer;
   background: rgba(255,255,255,.92); color: #1a1a1a; font-size: 20px; font-weight: 700; line-height: 1; display: none;
   box-shadow: 0 0 0 1px rgba(0,0,0,.15), 0 2px 8px rgba(0,0,0,.5); }
-.night .go:hover { background: #fff; }
-.night .go.prev { left: 8px; } .night .go.next { right: 8px; }
+.night .go:hover, #shot-view .go:hover { background: #fff; }
+.night .go.prev, #shot-view .go.prev { left: 8px; } .night .go.next, #shot-view .go.next { right: 8px; }
 @media (hover: hover) { .night:hover .go:not([disabled]) { display: grid; place-items: center; } }
 /* 時段: the post's top takes the sky of when it was played (a moon at night, the sun by day) */
 .who { position: relative; }
@@ -460,13 +460,23 @@ dialog#sure-box { width: min(360px, calc(100vw - 32px)); padding: 18px 18px 14px
 .shots.n1 button, .shots.n3 button:first-child { aspect-ratio: 16 / 9; }
 .shots img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .shots .lab { display: block; font-size: 12px; color: var(--muted); margin-top: 4px; }
-dialog#shot-view { padding: 0; border: 0; background: #000; max-width: min(1200px, 96vw); max-height: 94vh; border-radius: 10px; overflow: hidden; }
-dialog#shot-view::backdrop { background: rgba(0,0,0,.8); }
-dialog#shot-view img { display: block; max-width: min(1200px, 96vw); max-height: calc(94vh - 44px); object-fit: contain; margin: 0 auto; }
+/* the picture viewer: arrows where a post's are, zoomed by wheel, double tap, pinch or ＋/－, dragged about when zoomed */
+dialog#shot-view { padding: 0; border: 0; background: #000; width: min(1400px, 96vw); height: 94vh; max-width: none; max-height: none;
+  border-radius: 10px; overflow: hidden; display: none; flex-direction: column; }
+dialog#shot-view[open] { display: flex; }
+dialog#shot-view::backdrop { background: rgba(0,0,0,.85); }
+.sv-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; display: grid; place-items: center; touch-action: none; cursor: zoom-in; }
+.sv-stage.zoomed { cursor: grab; } .sv-stage.dragging { cursor: grabbing; }
+.sv-stage img { max-width: 100%; max-height: 100%; display: block; transform-origin: center; user-select: none; -webkit-user-drag: none; }
+.sv-stage img.ease { transition: transform .18s ease-out; }
+#shot-view .go { top: calc(50% - 17px); display: grid; place-items: center; z-index: 2; }
+#shot-view .go[hidden] { display: none; }
 .sv-bar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; color: #ddd; font-size: 13px; }
-.sv-bar span { flex: 1; text-align: center; }
-.sv-bar button { font: inherit; font-size: 18px; width: 32px; height: 32px; border-radius: 50%; border: 0; background: rgba(255,255,255,.14); color: #fff; cursor: pointer; }
-.sv-bar button[hidden] { display: none; }
+.sv-bar .sv-say { flex: 1; min-width: 0; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sv-bar button { font: inherit; font-size: 16px; min-width: 32px; height: 32px; padding: 0 6px; border-radius: 16px; border: 0; background: rgba(255,255,255,.14); color: #fff; cursor: pointer; }
+.sv-bar button:hover { background: rgba(255,255,255,.26); }
+.sv-bar .sv-pct { font-size: 12px; min-width: 52px; }
+.sv-zoom { display: flex; gap: 4px; }
 /* 改文字 */
 .cap-edit { display: flex; flex-direction: column; gap: 6px; flex-basis: 100%; order: 4; }
 .cap-edit > button { align-self: flex-start; }
@@ -671,7 +681,7 @@ dialog#album-view::backdrop { background: rgba(0,0,0,.65); }
     <div id="page"></div>
   </dialog>
   <dialog id="album-view" aria-label="相簿"><div class="av-head"><h3></h3><button type="button" class="av-close" aria-label="關閉">✕</button></div><div class="av-body"><div class="album"></div><p class="how" hidden></p><button type="button" id="av-more" hidden>載入更多</button></div></dialog>
-  <dialog id="shot-view" aria-label="遊戲截圖"><img alt="遊戲截圖"><div class="sv-bar"><button type="button" class="sv-prev" aria-label="上一張">‹</button><span></span><button type="button" class="sv-next" aria-label="下一張">›</button><button type="button" class="sv-close" aria-label="關閉">✕</button></div></dialog>
+  <dialog id="shot-view" aria-label="看大圖"><div class="sv-stage"><img alt=""><button type="button" class="go prev" aria-label="上一張">‹</button><button type="button" class="go next" aria-label="下一張">›</button></div><div class="sv-bar"><span class="sv-zoom"><button type="button" class="sv-out" aria-label="縮小">－</button><button type="button" class="sv-pct" title="回到原大小">100%</button><button type="button" class="sv-in" aria-label="放大">＋</button></span><span class="sv-say"></span><button type="button" class="sv-close" aria-label="關閉">✕</button></div></dialog>
   <dialog id="sure-box" aria-labelledby="sure-title">
     <h2 id="sure-title">捨棄這則草稿？</h2>
     <p id="sure-what"></p>
@@ -740,24 +750,94 @@ function shotStrip(p) {
   });
   return el("div", { class: `shots n${n}` }, grid, el("span", { class: "lab", text: `📷 遊戲截圖 ${p.shots.length} 張` }));
 }
-let svList = [], svAt = 0;
+// the picture viewer: `list` of {image, taken_at, title?}, the i-th shown; ‹ › (or ← →, or a swipe) to the others
+let svList = [], svAt = 0, sv = { s: 1, x: 0, y: 0 };
 function viewShot(list, i) {
   svList = list; svAt = i;
   const box = $("shot-view"), img = box.querySelector("img"), x = list[i], t = when(x.taken_at);
   img.removeAttribute("src");
+  img.alt = x.title || "遊戲截圖";
+  svZoom(1, 0, 0, false);
   if (TOKEN) fetch(x.image, { headers: auth }).then(r => r.ok ? r.blob() : null).then(b => { if (b && svList[svAt] === x) img.src = URL.createObjectURL(b); });
   else img.src = x.image;
-  box.querySelector(".sv-bar span").textContent = `${t.getMonth() + 1}/${t.getDate()} ${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}` + (list.length > 1 ? `　${i + 1} / ${list.length}` : "");
-  box.querySelector(".sv-prev").hidden = box.querySelector(".sv-next").hidden = list.length < 2;
+  box.querySelector(".sv-say").textContent = `${t.getMonth() + 1}/${t.getDate()} ${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`
+    + (x.title ? `・${x.title}` : "") + (list.length > 1 ? `　${i + 1} / ${list.length}` : "");
+  box.querySelector(".go.prev").hidden = box.querySelector(".go.next").hidden = list.length < 2;
   if (!box.open) box.showModal();
 }
+// zoomed to `s` (1 to 6), moved by x, y (kept so the picture is not dragged off), `ease` for a smooth step
+function svZoom(s, x, y, ease = true) {
+  const box = $("shot-view"), stage = box.querySelector(".sv-stage"), img = stage.querySelector("img");
+  s = Math.min(6, Math.max(1, s));
+  const mx = Math.max(0, (img.clientWidth * s - stage.clientWidth) / 2), my = Math.max(0, (img.clientHeight * s - stage.clientHeight) / 2);
+  sv = { s, x: s === 1 ? 0 : Math.min(mx, Math.max(-mx, x)), y: s === 1 ? 0 : Math.min(my, Math.max(-my, y)) };
+  img.classList.toggle("ease", ease);
+  img.style.transform = `translate(${sv.x}px, ${sv.y}px) scale(${sv.s})`;
+  stage.classList.toggle("zoomed", s > 1);
+  box.querySelector(".sv-pct").textContent = Math.round(s * 100) + "%";
+}
+// zoomed to `s` about a point (px, py: from the stage's middle), the point staying where it is
+function svAbout(s, px, py, ease) {
+  s = Math.min(6, Math.max(1, s));
+  svZoom(s, px - (px - sv.x) * s / sv.s, py - (py - sv.y) * s / sv.s, ease);
+}
 {
-  const box = $("shot-view"), step = d => viewShot(svList, (svAt + d + svList.length) % svList.length);
-  box.querySelector(".sv-prev").addEventListener("click", () => step(-1));
-  box.querySelector(".sv-next").addEventListener("click", () => step(1));
+  const box = $("shot-view"), stage = box.querySelector(".sv-stage"), step = d => viewShot(svList, (svAt + d + svList.length) % svList.length);
+  const mid = e => { const r = stage.getBoundingClientRect(); return [e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2]; };
+  box.querySelector(".go.prev").addEventListener("click", () => step(-1));
+  box.querySelector(".go.next").addEventListener("click", () => step(1));
   box.querySelector(".sv-close").addEventListener("click", () => box.close());
-  box.addEventListener("click", e => { if (e.target === box) box.close(); });
-  box.addEventListener("keydown", e => { if (svList.length > 1 && (e.key === "ArrowLeft" || e.key === "ArrowRight")) step(e.key === "ArrowLeft" ? -1 : 1); });
+  box.querySelector(".sv-in").addEventListener("click", () => svAbout(sv.s * 1.5, 0, 0, true));
+  box.querySelector(".sv-out").addEventListener("click", () => svAbout(sv.s / 1.5, 0, 0, true));
+  box.querySelector(".sv-pct").addEventListener("click", () => svZoom(1, 0, 0));
+  box.addEventListener("keydown", e => {
+    if (svList.length > 1 && (e.key === "ArrowLeft" || e.key === "ArrowRight")) step(e.key === "ArrowLeft" ? -1 : 1);
+    else if (e.key === "+" || e.key === "=") svAbout(sv.s * 1.5, 0, 0, true);
+    else if (e.key === "-") svAbout(sv.s / 1.5, 0, 0, true);
+    else if (e.key === "0") svZoom(1, 0, 0);
+  });
+  stage.addEventListener("wheel", e => { e.preventDefault(); const [px, py] = mid(e); svAbout(sv.s * Math.exp(-e.deltaY * 0.0015), px, py, false); }, { passive: false });
+  // a finger or the mouse: dragged when zoomed, swiped to the next when not; two fingers pinch; a double tap zooms in (or back)
+  const on = new Map();
+  let start = null, lastTap = 0;
+  stage.addEventListener("pointerdown", e => {
+    if (e.target.closest(".go")) return;
+    stage.setPointerCapture(e.pointerId);
+    on.set(e.pointerId, [e.clientX, e.clientY]);
+    const ps = [...on.values()];
+    start = ps.length === 2
+      ? { pinch: Math.hypot(ps[0][0] - ps[1][0], ps[0][1] - ps[1][1]), s: sv.s, at: mid({ clientX: (ps[0][0] + ps[1][0]) / 2, clientY: (ps[0][1] + ps[1][1]) / 2 }) }
+      : { cx: e.clientX, cy: e.clientY, x: sv.x, y: sv.y, moved: false };
+  });
+  stage.addEventListener("pointermove", e => {
+    if (!on.has(e.pointerId) || !start) return;
+    on.set(e.pointerId, [e.clientX, e.clientY]);
+    const ps = [...on.values()];
+    if (start.pinch && ps.length === 2) {
+      svAbout(start.s * Math.hypot(ps[0][0] - ps[1][0], ps[0][1] - ps[1][1]) / start.pinch, start.at[0], start.at[1], false);
+    } else if (!start.pinch) {
+      const dx = e.clientX - start.cx, dy = e.clientY - start.cy;
+      if (Math.abs(dx) + Math.abs(dy) > 6) start.moved = true;
+      if (sv.s > 1 && start.moved) { stage.classList.add("dragging"); svZoom(sv.s, start.x + dx, start.y + dy, false); }
+    }
+  });
+  const up = e => {
+    if (!on.has(e.pointerId)) return;
+    on.delete(e.pointerId);
+    stage.classList.remove("dragging");
+    if (start && !start.pinch && e.type === "pointerup") {
+      const dx = e.clientX - start.cx, dy = e.clientY - start.cy;
+      if (!start.moved) {
+        const now = Date.now();
+        if (now - lastTap < 320) { const [px, py] = mid(e); sv.s > 1 ? svZoom(1, 0, 0) : svAbout(2.5, px, py, true); lastTap = 0; }
+        else lastTap = now;
+      } else if (sv.s === 1 && svList.length > 1 && Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) step(dx < 0 ? 1 : -1);
+    }
+    start = null;
+    if (on.size === 1) { const [cx, cy] = [...on.values()][0]; start = { cx, cy, x: sv.x, y: sv.y, moved: true }; }   // pinch over: the finger left drags on
+  };
+  stage.addEventListener("pointerup", up);
+  stage.addEventListener("pointercancel", up);
 }
 // 附上截圖: the character's screenshots of when the post was played (or the nearest), up to four ticked and kept with it
 function shotPicker(id, chosen, saved) {
@@ -1572,12 +1652,12 @@ async function sides() {
     const whose = chosen ? chosen.name : pals.length ? "我的角色" : "";
     if (all) all.addEventListener("click", () => openAlbum(whose));
     right.append(el("div", { class: "pane" }, el("div", { class: "pane-head" }, el("h3", { text: "相簿" }), all),
-      el("div", { class: "album" }, ...d.album.map(x => albumPic(x, false)))));
+      el("div", { class: "album" }, ...d.album.map(x => albumPic(x, false, d.album)))));
   }
 }
 // one picture of the 相簿: tapped, its post (the large album closed first); a post too far back (not within three
 // more pages) is not gone to, the picture is shown big instead, over the album
-function albumPic(x, large) {
+function albumPic(x, large, list) {
   const t = when(x.started_at);
   const b = el("button", { type: "button", class: x.shot ? "shot" : null, title: (x.shot ? "遊戲截圖・" : "") + (x.title || "") },
     picture(x, ""), x.shot ? el("span", { class: "shot-mark", text: "📷", "aria-hidden": "true" }) : null,
@@ -1590,12 +1670,12 @@ function albumPic(x, large) {
       b.classList.remove("busy");
     }
     if (document.querySelector(sel)) { box.close(); goTo(sel, 0); }
-    else viewShot([{ image: x.full || x.image, taken_at: x.started_at }], 0);
+    else viewShot(list.map(v => ({ image: v.full || v.image, taken_at: v.started_at, title: (v.shot ? "📷 " : "") + (v.title || "") })), list.indexOf(x));
   });
   return b;
 }
 // 相簿・看全部: every picture of the character chosen (or one's own), newest first, 載入更多 for the older
-let avNext = null, avFor = 0;
+let avNext = null, avFor = 0, avAll = [];
 async function albumPage() {
   const box = $("album-view"), grid = box.querySelector(".album"), more = $("av-more"), say = box.querySelector(".how"), mine = ++avFor;
   more.disabled = true;
@@ -1607,7 +1687,8 @@ async function albumPage() {
   more.disabled = false;
   if (!r || !r.ok) { say.hidden = false; say.textContent = "載入失敗，請再試一次"; return; }
   const d = await r.json();
-  grid.append(...d.album.map(x => albumPic(x, true)));
+  avAll.push(...d.album);
+  grid.append(...d.album.map(x => albumPic(x, true, avAll)));
   avNext = d.next;
   more.hidden = !avNext;
   const n = grid.children.length;
@@ -1621,6 +1702,7 @@ function openAlbum(whose) {
   box.querySelector(".how").hidden = true;
   $("av-more").hidden = true;
   avNext = null;
+  avAll = [];
   box.showModal();
   box.querySelector(".av-body").scrollTop = 0;
   albumPage();
