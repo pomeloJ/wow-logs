@@ -97,7 +97,29 @@ h3 { margin: 0; font-size: 12px; font-weight: 600; color: var(--muted); letter-s
    post are a tray of their own in a color of their own (teal: not the accent, not the friends' blue) */
 body:not(.guest) article.mine:not(.panes > article), body:not(.guest) .night:has(> .panes > article.mine) {
   border: 1.5px dashed var(--edit); }
-.add { border-top: 1.5px dashed var(--edit); padding: 10px 14px 12px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+/* the 編輯區 is two: 直接編輯 above (one's own hands, no AI: plain, a solid edge) and 交給 AI 重寫 below (teal, a dashed edge) */
+.edit-zone { border-top: 1.5px dashed var(--edit); padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 10px;
+  background: color-mix(in srgb, var(--edit) 5%, var(--bg)); --accent: var(--edit); }
+body.guest .edit-zone { display: none !important; }
+.ed-self { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.ed-h { font-size: 11px; font-weight: 700; letter-spacing: .1em; color: var(--ink); display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.ed-h span { font-weight: 400; letter-spacing: 0; color: var(--muted); }
+.ed-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; }
+.ed-row .shot-pick { flex-basis: auto; order: 0; }
+.ed-row .shot-pick:has(> :nth-child(2)) { flex-basis: 100%; }
+.ed-self button, .inplace button { font: inherit; font-size: 13px; padding: 5px 12px; border-radius: 6px; border: 1px solid var(--line); background: none; color: var(--ink); cursor: pointer; }
+.ed-self button:hover, .inplace button:hover { border-color: var(--ink); }
+.ed-self button[aria-pressed="true"] { border-color: var(--ink); background: var(--bg); }
+.inplace button.save { border-color: var(--ink); background: var(--ink); color: var(--panel); font-weight: 600; }
+/* 改文字 in place: the post's own words become the box they are typed in */
+.inplace { display: flex; flex-direction: column; gap: 6px; padding: 8px; margin: -8px; border: 1.5px solid var(--ink); border-radius: 8px; background: var(--bg); }
+.inplace .hint { font-size: 11px; font-weight: 700; letter-spacing: .1em; color: var(--muted); }
+.inplace textarea, .inplace input { font: inherit; line-height: 1.6; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--ink);
+  width: 100%; box-sizing: border-box; }
+.inplace textarea { resize: vertical; min-height: 8em; white-space: pre-wrap; overflow-wrap: anywhere; }
+.inplace input { font-size: 13px; color: var(--accent); }
+.inplace small { font-size: 12px; color: var(--warn); }
+.add { border: 1.5px dashed var(--edit); border-radius: 10px; padding: 10px 12px 12px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
   background: color-mix(in srgb, var(--edit) 14%, var(--bg)); --accent: var(--edit); }
 .add .tray { order: -1; flex-basis: 100%; font-size: 11px; font-weight: 700; letter-spacing: .1em; color: var(--edit); display: flex; gap: 8px; align-items: baseline; }
 .add .tray span { font-weight: 400; letter-spacing: 0; color: var(--muted); }
@@ -1226,17 +1248,35 @@ function restyler(p, art) {
 }
 // 改文字: the post's words (and tags) changed by hand, as typed; no rewrite, the picture stays
 function captionEditor(p, art) {
-  const box = el("div", { class: "cap-edit" });
-  const open = el("button", { type: "button", class: "soft", text: "✎ 改文字" });
-  box.append(open);
+  // in place: the post's own words (and tags) turn into the boxes they are typed in, where they stand in the post
+  const open = el("button", { type: "button", text: "✎ 改文字", "aria-pressed": "false" });
+  let box = null, hidden = [];
+  const shut = () => {
+    if (box) box.remove();
+    box = null;
+    hidden.forEach(x => { x.style.display = ""; });
+    hidden = [];
+    open.setAttribute("aria-pressed", "false");
+    open.textContent = "✎ 改文字";
+  };
   open.addEventListener("click", () => {
-    if (box.children.length > 1) { while (box.children.length > 1) box.lastChild.remove(); return; }
+    if (box) return shut();
+    const body = art.querySelector(".body"), cap = body && body.querySelector(":scope > p.cap");
+    if (!cap) return;
     const text = el("textarea", { rows: "6", maxlength: "1200", "aria-label": "貼文的文字" });
     text.value = p.caption || "";
     const tags = el("input", { type: "text", "aria-label": "標籤", placeholder: "標籤，用空白分開（最多 5 個）", value: p.tags.map(t => "#" + t).join(" ") });
     const say = el("small", { role: "status" });
-    const save = el("button", { type: "button", text: "儲存" }), cancel = el("button", { type: "button", class: "soft", text: "取消" });
-    cancel.addEventListener("click", () => { while (box.children.length > 1) box.lastChild.remove(); });
+    const save = el("button", { type: "button", class: "save", text: "儲存" }), cancel = el("button", { type: "button", text: "取消" });
+    cancel.addEventListener("click", shut);
+    box = el("div", { class: "inplace" }, el("span", { class: "hint", text: "✎ 直接改文字・存了就是這樣，不經過 AI" }), text, tags,
+      el("div", { class: "cap-do" }, cancel, save), say);
+    hidden = [cap, body.querySelector(":scope > .cap-more"), body.querySelector(":scope > .tags")].filter(Boolean);
+    hidden.forEach(x => { x.style.display = "none"; });
+    cap.before(box);
+    open.setAttribute("aria-pressed", "true");
+    open.textContent = "✎ 改文字中…（再按一次取消）";
+    box.scrollIntoView({ block: "center", behavior: "smooth" });
     save.addEventListener("click", async () => {
       if (!text.value.trim()) { say.textContent = "文字不能是空的。"; return; }
       save.disabled = true;
@@ -1246,25 +1286,28 @@ function captionEditor(p, art) {
       save.disabled = false;
       say.textContent = !r ? "連不上伺服器。" : r.status === 409 ? "這一則還在重寫，等一下再改。" : `沒有存到（${r.status}）。`;
     });
-    box.append(text, tags, el("div", { class: "cap-do" }, cancel, save), say);
     fit(text);
     text.addEventListener("input", () => fit(text));
-    text.focus();
+    text.focus({ preventScroll: true });
   });
-  return box;
+  return open;
 }
 function noteForm(p, art) {
   const input = el("textarea", { rows: "1", maxlength: "300", id: "note-" + p.id, "aria-label": "補一句當時真正的狀況",
     placeholder: p.note ? "改一下補充（清空就是收回）" : "補一句當時真正的狀況，AI 會照這個重寫" });
   input.value = p.note || "";
   const go = el("button", { type: "submit", text: "重寫" }), say = el("small", { role: "status" });
-  const form = el("form", { class: "add" }, el("div", { class: "tray" }, "✎ 編輯區", el("span", { text: "只有你看得到，不會出現在貼文裡" })),
+  const form = el("form", { class: "add" }, el("div", { class: "tray" }, "✦ 交給 AI 重寫", el("span", { text: "會花一次 AI 額度，大約半分鐘" })),
     input, go, ideas(p.angles, input), say);
-  form.append(captionEditor(p, art), restyler(p, art));
-  form.append(shotPicker(p.id, (p.shots || []).map(x => x), async () => {
-    const r = await fetch("/api/v1/feed/posts/" + p.id, { headers: auth }).catch(() => null);
-    if (r && r.ok) swap(art, card(await r.json()));
-  }));
+  form.append(restyler(p, art));
+  // 直接編輯 (one's own hands, no AI) above; 交給 AI 重寫 below: plainly two
+  const self = el("div", { class: "ed-self" },
+    el("div", { class: "ed-h" }, "✎ 直接編輯", el("span", { text: "不經過 AI，存了就是你改的樣子・只有你看得到這區" })),
+    el("div", { class: "ed-row" }, captionEditor(p, art), shotPicker(p.id, (p.shots || []).map(x => x), async () => {
+      const r = await fetch("/api/v1/feed/posts/" + p.id, { headers: auth }).catch(() => null);
+      if (r && r.ok) swap(art, card(await r.json()));
+    })));
+  const zone = el("div", { class: "edit-zone" }, self, form);
   // one line until clicked; then it opens, grows with what is typed, and closes again when left as it was
   input.addEventListener("focus", () => { form.classList.add("open"); fit(input); });
   input.addEventListener("input", () => fit(input));
@@ -1292,7 +1335,7 @@ function noteForm(p, art) {
     go.disabled = false;
     tell(!r ? "連不上伺服器。" : r.status === 403 ? "這個權杖只能看，不能補充（登入或用自己的同步權杖）。" : r.status === 409 ? "這一則還在重寫。" : `沒有送出（${r.status}）。`, true);
   });
-  return form;
+  return zone;
 }
 
 async function load(reset) {
