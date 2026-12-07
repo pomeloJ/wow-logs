@@ -100,6 +100,25 @@ select { font: inherit; color: var(--ink); background: var(--panel); border: 1px
   color: #f1d58a; background: rgba(18,14,28,.6); border: 1px solid rgba(232,200,115,.55); border-radius: 99px; padding: 6px 14px; min-height: 34px; }
 .banner .share:hover { background: rgba(18,14,28,.85); }
 .banner .live { margin-left: 10px; }
+.banner .bmain, .banner .bside { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.banner .bframes { display: none; }
+/* wide screens: the shape of the shared picture, the title on the left, the highlight and the party on the right */
+@media (min-width: 821px) {
+  .banner { flex-direction: row; align-items: flex-end; gap: 32px; min-height: 330px; padding: 64px 28px 24px; }
+  .banner::after { background: linear-gradient(90deg, rgba(18,14,28,.25) 0%, rgba(18,14,28,.45) 45%, rgba(18,14,28,.88) 68%, rgba(18,14,28,.94) 100%),
+    linear-gradient(0deg, rgba(18,14,28,.85) 0%, transparent 45%); }
+  .banner .bmain { flex: 1 1 0; } .banner h1 { font-size: 46px; } .banner .res { font-size: 17px; }
+  .banner .bside { width: 290px; flex-shrink: 0; }
+  .banner .pickb { align-self: stretch; flex-direction: column; gap: 2px; padding: 10px 14px; margin: 0; }
+  .banner .pickb b { font-size: 26px; }
+  .banner .bframes { display: flex; flex-direction: column; gap: 5px; }
+  .banner .bfr { display: flex; align-items: center; gap: 9px; background: rgba(0,0,0,.45); border: 1px solid #3d3456; border-radius: 6px; padding: 5px 10px; font-size: 14px; }
+  .banner .bfr i { width: 4px; height: 20px; border-radius: 2px; flex-shrink: 0; }
+  .banner .bfr b { flex-grow: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .banner .bfr small { color: #d9cba6; font-size: 12px; }
+  .banner .bfr em { font-style: normal; font-size: 12px; color: #fff; border-radius: 4px; padding: 0 7px; }
+  .banner .bmore { font-size: 12px; color: #a99bc9; padding-left: 4px; }
+}
 @media (max-width: 820px) { .banner { min-height: 190px; margin: -16px -16px 12px; } .banner h1 { font-size: 30px; } .banner .pickb b { font-size: 17px; } }
 dialog.cover-dlg { width: min(760px, calc(100vw - 24px)); max-height: calc(100vh - 24px); border: 1px solid var(--line); border-radius: 12px;
   background: var(--panel); color: var(--ink); padding: 16px; }
@@ -518,7 +537,8 @@ function banner(d, title, label) {
   const h1 = el("h1", null, title, el("small", { text: label }), d.ongoing ? el("span", { class: "live", text: "進行中" }) : null);
   const share = el("button", { type: "button", class: "share", text: "分享封面" });
   share.addEventListener("click", () => coverDialog(d));
-  ban.append(share, kick, h1, res, pick);
+  const main = el("div", { class: "bmain" }, kick, h1, res), frames = el("div", { class: "bframes" }), side = el("div", { class: "bside" }, pick, frames);
+  ban.append(share, main, side);
   const q = d.part && d.part !== "all" ? `?part=${d.part}` : "";
   fetch(`/party/${encodeURIComponent(token)}/cover.json${q}`).then(r => r.ok ? r.json() : null).then(c => {
     if (!c) return;
@@ -531,6 +551,14 @@ function banner(d, title, label) {
       if (h.note) pick.title = h.note;
       pick.hidden = false;
     }
+    const ROLE = { 坦: "#2b4a7a", 補: "#2d6146", 火力: "#6e2f2f" };
+    for (const m of c.party || []) {                 // the party as the picture shows it: tank, healer, the rest (wide screens)
+      const col = COLOR[m.class] || "#d9cba6", bar = el("i"), role = m.role ? el("em", { text: m.role }) : null;
+      bar.style.background = col; if (role) role.style.background = ROLE[m.role];
+      const nm = el("b", { text: N(m.name) }); nm.style.color = col;
+      frames.append(el("div", { class: "bfr" }, bar, nm, el("small", { text: m.level ?? "" }), role));
+    }
+    if (c.more) frames.append(el("div", { class: "bmore", text: `還有 ${c.more} 人` }));
     if (c.bg) {
       const img = el("img", { class: "bgi " + (c.bg_kind === "shot" ? "shot" : "map"), alt: "", src: c.bg });
       if (c.bg_kind !== "shot" && c.place) {          // the map, closer in, around where the night was spent

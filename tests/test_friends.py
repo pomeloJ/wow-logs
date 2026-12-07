@@ -465,3 +465,45 @@ def test_a_person_edits_only_their_own_posts_even_a_friends_they_can_read(tmp_pa
     assert conn.execute("SELECT note FROM feed_posts WHERE id='p-m1'").fetchone()[0] is None
     # one's own: changed
     assert hua.post(S + "/posts/draft-h1/publish").json() == {"state": "ready"}
+
+
+def test_game_screenshots_go_with_ones_own_post_as_copies_of_its_own(tmp_path):
+    lan, browser = site(tmp_path)
+    ming, ming_token = person(lan, browser, "s-ming", "小明", ["m1"])
+    hua, hua_token = person(lan, browser, "s-hua", "小華", ["h1"])
+    befriend(ming, hua)
+    hua.get("/feed")
+    posts_for(tmp_path, "m1", "h1")                               # p-h1 is played at 11:00
+    jpeg, thumb = b"\xff\xd8\xff\xe0" + b"1" * 200, b"\xff\xd8\xff\xe0" + b"2" * 50
+
+    def shot(token, sid, cid, at):
+        h = {"Authorization": f"Bearer {token}"}
+        assert lan.put(f"/api/v1/screenshots/{sid}", content=jpeg, headers=h, params={"character_id": cid, "taken_at": at}).status_code == 200
+        assert lan.put(f"/api/v1/screenshots/{sid}/thumb", content=thumb, headers=h).status_code == 200
+    shot(hua_token, "h-a", "h1", "2026-12-01T11:05:00+00:00")
+    shot(hua_token, "h-b", "h1", "2026-12-01T10:58:00+00:00")
+    shot(hua_token, "h-far", "h1", "2026-12-01T20:00:00+00:00")
+    shot(ming_token, "m-a", "m1", "2026-12-01T11:01:00+00:00")
+    S = "/api/v1/feed/studio/posts"
+    # offered: one's own character's, taken while the post was played; the far one only when none was
+    got = hua.get(f"{S}/p-h1/shots").json()
+    assert [(x["id"], x["during"]) for x in got["items"]] == [("h-b", True), ("h-a", True)] and got["chosen"] == [] and got["max"] == 4
+    assert hua.get(got["items"][0]["thumb"]).content == thumb and ming.get(got["items"][0]["thumb"]).status_code == 404
+    assert hua.get(f"{S}/p-m1/shots").status_code == 404                                  # a friend's post: not to change
+    assert hua.put(f"{S}/p-h1/shots", json={"shots": ["m-a"]}).status_code == 404         # nor another's screenshot
+    assert hua.put(f"{S}/p-h1/shots", json={"shots": ["h-a", "h-b", "h-far", "h-a", "x", "y"]}).status_code == 422
+    # put with it in the order taken; read by whoever reads the post, and kept when the screenshot itself is gone
+    assert hua.put(f"{S}/p-h1/shots", json={"shots": ["h-a", "h-b"]}).json() == {"chosen": ["h-b", "h-a"]}
+    mine = hua.get("/api/v1/feed/posts/p-h1").json()["shots"]
+    assert [x["taken_at"] for x in mine] == ["2026-12-01T10:58:00Z", "2026-12-01T11:05:00Z"]
+    assert hua.get(mine[0]["image"]).content == jpeg and hua.get(mine[0]["thumb"]).content == thumb
+    pal = next(p for p in ming.get("/api/v1/feed").json()["posts"] if p["id"] == "p-h1")["shots"]
+    assert ming.get(pal[1]["image"]).content == jpeg                                      # a friend reads it as the post
+    assert lan.delete("/api/v1/screenshots/h-b", headers={"Authorization": f"Bearer {hua_token}"}).status_code == 200
+    assert hua.get(mine[0]["image"]).content == jpeg
+    assert hua.get(f"{S}/p-h1/shots").json()["chosen"] == ["h-b", "h-a"]
+    # one taken off is deleted; the rest stay
+    assert hua.put(f"{S}/p-h1/shots", json={"shots": ["h-a"]}).json() == {"chosen": ["h-a"]}
+    assert hua.get(mine[0]["image"]).status_code == 404 and hua.get(mine[1]["image"]).content == jpeg
+    assert hua.put(f"{S}/p-h1/shots", json={"shots": []}).json() == {"chosen": []}
+    assert hua.get("/api/v1/feed/posts/p-h1").json()["shots"] == [] and hua.get(mine[1]["image"]).status_code == 404

@@ -35,6 +35,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import sqlite3
 import threading
 import uuid
@@ -149,6 +150,13 @@ class BuffIn(BaseModel):
 
 class NoteIn(BaseModel):
     text: str = Field(max_length=300)
+
+
+SHOTS_MAX, SHOTS_NEAR = 4, 12          # screenshots with a post at most; offered when none was taken while it was played
+
+
+class ShotsIn(BaseModel):
+    shots: List[str] = Field(default_factory=list, max_length=SHOTS_MAX)
 
 
 class ModeIn(BaseModel):
@@ -733,10 +741,12 @@ def as_jpeg(data: bytes, side: int = 1080) -> bytes:
 
 def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = None, painter: Optional[Callable] = None,
              writer: Optional[Callable] = None, wait_for_rewrites: bool = False, friends: Optional[Callable] = None,
-             owner: Optional[Callable] = None, giver: Optional[Callable] = None) -> Callable:
+             owner: Optional[Callable] = None, giver: Optional[Callable] = None,
+             shot_path: Optional[Callable] = None) -> Callable:
     """`reader`: a dependency giving the characters a request may read the feed of (None: every one); `writer`:
     the same for the one who may add a word to their posts; `friends`: a dependency giving the friends' characters a
     request may read too, each with whose it is ({} by default); `owner`: whose 個人頁 a writer's is (the person's key).
+    `shot_path`: where a game screenshot's file is (shots.py), for the ones its owner puts with a post.
     `wait_for_rewrites`: a note's rewrite is done before
     the answer (tests).
     Returns `tick`, one look for stretches to tell (the server takes it by itself every few minutes)."""
@@ -765,7 +775,7 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
         conn.execute("CREATE TABLE IF NOT EXISTS feed_rolls (post_id TEXT NOT NULL, giver TEXT NOT NULL, points INTEGER NOT NULL, name TEXT, "
                      "picture TEXT, created_at TEXT NOT NULL, PRIMARY KEY (post_id, giver))")
         have = {r[1] for r in conn.execute("PRAGMA table_info(feed_posts)")}
-        for col, kind in (("note", "TEXT"), ("hook", "TEXT"), ("threads", "TEXT"), ("redo", "INTEGER NOT NULL DEFAULT 0"), ("complex", "INTEGER"), ("angles", "TEXT")):
+        for col, kind in (("note", "TEXT"), ("hook", "TEXT"), ("threads", "TEXT"), ("redo", "INTEGER NOT NULL DEFAULT 0"), ("complex", "INTEGER"), ("angles", "TEXT"), ("shots", "TEXT")):
             if col not in have:                      # added after the first servers had the table
                 conn.execute(f"ALTER TABLE feed_posts ADD COLUMN {col} {kind}")
         conn.execute("UPDATE feed_posts SET redo=0 WHERE redo!=0")       # a rewrite the server stopped in the middle of
@@ -1008,7 +1018,14 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                 "threads": json.loads(r["threads"] or "[]"), "note": r["note"] if own else None, "own": own,
                 "friend": {"name": friend["name"], "picture": friend.get("picture")} if friend else None,
                 "rewriting": bool(r["redo"]) and own, "angles": json.loads(r["angles"] or "[]") if own else [],
-                "rewrite_error": r["error"] if r["note"] and own else None}
+                "rewrite_error": r["error"] if r["note"] and own else None,
+                "shots": [{"image": pic(x["file"]), "thumb": pic(x.get("thumb") or x["file"]), "taken_at": x["taken_at"]} for x in shots_of(r)]}
+
+    def shots_of(r) -> List[Dict[str, Any]]:
+        try:
+            return [x for x in json.loads(r["shots"] or "[]") if isinstance(x, dict) and FILE.match(x.get("file") or "")]
+        except (ValueError, IndexError, KeyError):
+            return []
 
     def with_buffs(conn, posts: List[Dict[str, Any]], me: Optional[Dict[str, Any]], public: bool = False) -> None:
         """Each post's buffs (增益), first given first: which, from whom (on a 個人頁, from no one named) and whether it is
@@ -1334,7 +1351,8 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
         if not FILE.match(name):
             raise HTTPException(404, "no such picture")
         with db() as conn:
-            row = conn.execute("SELECT character_id FROM feed_posts WHERE image=?", (name,)).fetchone()
+            row = conn.execute("SELECT character_id FROM feed_posts WHERE image=?", (name,)).fetchone() \
+                or conn.execute("SELECT character_id FROM feed_posts WHERE state='ready' AND shots LIKE ?", (f'%"{name}"%',)).fetchone()
         path = os.path.join(folder, name)
         if row is None or (seen is not None and row["character_id"] not in seen) or not os.path.isfile(path):
             raise HTTPException(404, "no such picture")
@@ -1380,7 +1398,8 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
         who = painter_for(cfg, r["complex"], r["kind"])
         return {"painter": who, "cheap": who != cfg["feed_image_model"], "id": r["id"], "kind": r["kind"], "kind_name": KINDS.get(r["kind"], r["kind"]), "title": r["title"], "started_at": r["started_at"],
                 "ended_at": r["ended_at"], "caption": r["caption"], "tags": json.loads(r["tags"] or "[]"), "state": r["state"],
-                "note": r["note"], "angles": json.loads(r["angles"] or "[]"), "working": bool(r["redo"]) or (r["state"] == "writing" and busy.locked() and not r["error"]), "error": r["error"]}
+                "note": r["note"], "angles": json.loads(r["angles"] or "[]"), "working": bool(r["redo"]) or (r["state"] == "writing" and busy.locked() and not r["error"]), "error": r["error"],
+                "shots": [x["shot"] for x in shots_of(r)]}
 
     @app.get("/api/v1/feed/studio")
     def studio(mine: Optional[List[str]] = Depends(writer)):
@@ -1502,6 +1521,82 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                 raise HTTPException(409, "這一則還在處理")
             conn.execute("UPDATE feed_posts SET state='dropped', updated_at=? WHERE id=?", (_z(datetime.now(timezone.utc)), post_id))
         return {"state": "dropped"}
+
+    # ------------------------------------------------------------------ 附上截圖: game screenshots put with a post by its owner
+    def mine_post(conn, post_id: str, mine: Optional[List[str]]):
+        r = conn.execute("SELECT * FROM feed_posts WHERE id=? AND state IN ('writing','draft','ready')", (post_id,)).fetchone()
+        if r is None or (mine is not None and r["character_id"] not in mine):
+            raise HTTPException(404, "no such post")
+        return r
+
+    @app.get("/api/v1/feed/studio/posts/{post_id}/shots")
+    def shots_for(post_id: str, mine: Optional[List[str]] = Depends(writer)):
+        """The screenshots that may go with a post: the character's taken while it was played (`during`), or else the ones
+        nearest to it (a day before or after, SHOTS_NEAR at most); and which are with it now (`chosen`, of SHOTS_MAX)."""
+        with db() as conn:
+            r = mine_post(conn, post_id, mine)
+            start, end = _at(r["started_at"]), _at(r["ended_at"])
+            rows = conn.execute("SELECT id, taken_at FROM screenshots WHERE character_id=? AND taken_at>=? AND taken_at<=? ORDER BY taken_at",
+                                (r["character_id"], _z(start - timedelta(minutes=15)), _z(end + timedelta(minutes=15)))).fetchall() \
+                if conn.execute("SELECT 1 FROM sqlite_master WHERE name='screenshots'").fetchone() else []
+            during = {x["id"] for x in rows}
+            if not rows and conn.execute("SELECT 1 FROM sqlite_master WHERE name='screenshots'").fetchone():
+                near = conn.execute("SELECT id, taken_at FROM screenshots WHERE character_id=? AND taken_at>=? AND taken_at<=?",
+                                    (r["character_id"], _z(start - timedelta(days=1)), _z(end + timedelta(days=1)))).fetchall()
+                mid = start + (end - start) / 2
+                rows = sorted(sorted(near, key=lambda x: abs((_at(x["taken_at"]) - mid).total_seconds()))[:SHOTS_NEAR], key=lambda x: x["taken_at"])
+            chosen = [x["shot"] for x in shots_of(r)]
+        return {"items": [{"id": x["id"], "taken_at": x["taken_at"], "during": x["id"] in during,
+                           "thumb": f"/api/v1/feed/studio/shots/{x['id']}"} for x in rows if shot_path and os.path.isfile(shot_path(x["id"]))],
+                "chosen": chosen, "max": SHOTS_MAX}
+
+    @app.get("/api/v1/feed/studio/shots/{shot_id}")
+    def shot_image(shot_id: str, mine: Optional[List[str]] = Depends(writer)):
+        """A screenshot of one's own characters, small (to choose from)."""
+        if not re.match(r"^[A-Za-z0-9_-]{1,80}$", shot_id) or not shot_path:
+            raise HTTPException(404, "no such screenshot")
+        with db() as conn:
+            row = conn.execute("SELECT character_id FROM screenshots WHERE id=?", (shot_id,)).fetchone()
+        path = next((x for x in (shot_path(shot_id, True), shot_path(shot_id)) if os.path.isfile(x)), None)
+        if row is None or (mine is not None and row["character_id"] not in mine) or path is None:
+            raise HTTPException(404, "no such screenshot")
+        return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+
+    @app.put("/api/v1/feed/studio/posts/{post_id}/shots")
+    def shots_put(post_id: str, body: ShotsIn, mine: Optional[List[str]] = Depends(writer)):
+        """The screenshots that go with a post (in the order they were taken; none: taken off). Each is copied to the
+        post's own pictures, so it stays when the game's screenshots are thinned out later; one taken off is deleted."""
+        with db() as conn:
+            r = mine_post(conn, post_id, mine)
+            have = {x["shot"]: x for x in shots_of(r)}
+            want = list(dict.fromkeys(body.shots))
+            rows = {x["id"]: x for x in conn.execute(f"SELECT id, character_id, taken_at FROM screenshots WHERE id IN ({','.join('?' * len(want))})",
+                                                     want)} if want else {}
+            if any(i not in have and (i not in rows or rows[i]["character_id"] != r["character_id"]) for i in want):
+                raise HTTPException(404, "no such screenshot")
+            out, made = [], []
+            for i in want:
+                if i in have:
+                    out.append(have[i])
+                    continue
+                if not shot_path or not os.path.isfile(shot_path(i)):
+                    raise HTTPException(404, "no such screenshot")
+                x = {"shot": i, "taken_at": rows[i]["taken_at"], "file": uuid.uuid4().hex + ".jpg"}
+                shutil.copyfile(shot_path(i), os.path.join(folder, x["file"]))
+                made.append(x["file"])
+                if os.path.isfile(shot_path(i, True)):
+                    x["thumb"] = uuid.uuid4().hex + ".jpg"
+                    shutil.copyfile(shot_path(i, True), os.path.join(folder, x["thumb"]))
+                    made.append(x["thumb"])
+                out.append(x)
+            out.sort(key=lambda x: x["taken_at"])
+            conn.execute("UPDATE feed_posts SET shots=? WHERE id=?", (json.dumps(out) if out else None, post_id))
+        for x in have.values():
+            if x["shot"] not in want:
+                for name in (x["file"], x.get("thumb")):
+                    if name and os.path.isfile(os.path.join(folder, name)):
+                        os.remove(os.path.join(folder, name))
+        return {"chosen": [x["shot"] for x in out]}
 
     @app.post("/api/v1/feed/studio/posts/{post_id}/restore")
     def studio_restore(post_id: str, mine: Optional[List[str]] = Depends(writer)):
