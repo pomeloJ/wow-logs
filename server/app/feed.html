@@ -1744,7 +1744,11 @@ function noteForm(p, art) {
     if (!r || !r.ok) return wait();
     const now = await r.json();
     if (now.rewriting) return wait();
-    if (now.rewrite_error) { unbusy(); go.disabled = input.disabled = false; return tell("重寫失敗，貼文維持原樣：" + now.rewrite_error, true); }
+    if (now.rewrite_error) {
+      unbusy(); go.disabled = input.disabled = false;
+      alertNote("AI 重寫失敗，貼文維持原樣，可以再試一次");          // said out loud too: the edit zone may be folded away
+      return tell("重寫失敗，貼文維持原樣：" + now.rewrite_error, true);
+    }
     swap(art, card(now));
   }, 4000);
   let unbusy = () => {};

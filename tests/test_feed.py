@@ -235,10 +235,13 @@ def test_the_owner_makes_posts_by_hand_text_first_and_the_picture_when_asked(tmp
     from PIL import Image
     from app import feed
     from app.main import create_app
-    asked, painted = [], []
+    asked, painted, cut = [], [], [1]
 
     def llm(cfg, system, user):
         asked.append(user)
+        if "其實是我拉錯怪" in user and cut:                  # once, an answer cut off halfway: asked again
+            cut.pop()
+            return '{"caption":"今天的濕地像在'
         return json.dumps({"caption": "手動寫的。" if "玩家自己補充（" not in user else "照補充寫的。", "tags": ["濕地"], "image": "a bear", "hook": "",
                            "complex": False, "angles": ["重點放在監獄", " ", "重點放在戴恩", "重點放在雨", "多的一個"]})          # simple, every one: a dungeon's is painted by the better all the same
 
@@ -282,7 +285,7 @@ def test_the_owner_makes_posts_by_hand_text_first_and_the_picture_when_asked(tmp
 
     # a word from the owner rewrites the text only; the picture is painted when asked, and then it is up
     web.post(f"{S}/posts/{one}/write", headers=AUTH, json={"text": "其實是我拉錯怪"})
-    assert web.get(S, headers=AUTH).json()["characters"][0]["drafts"][0]["caption"] == "照補充寫的。" and not painted
+    assert web.get(S, headers=AUTH).json()["characters"][0]["drafts"][0]["caption"] == "照補充寫的。" and not painted and not cut
     assert web.post(f"{S}/posts/{one}/paint", headers=READ).status_code == 403
     # a scene the writer called simple is painted by the cheaper painter, a busy one by the better (the draft says which)
     d = web.get(S, headers=AUTH).json()["characters"][0]["drafts"]

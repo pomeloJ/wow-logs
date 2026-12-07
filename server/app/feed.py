@@ -787,7 +787,7 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
     `wait_for_rewrites`: a note's rewrite is done before
     the answer (tests).
     Returns `tick`, one look for stretches to tell (the server takes it by itself every few minutes)."""
-    from .studio import chat, parse
+    from .studio import Unreadable, chat, parse
     llm, painter, writer = llm or chat, painter or paint, writer or reader
     friends = friends or (lambda: {})
     owner = owner or (lambda: "*")
@@ -976,7 +976,13 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
             last = next((r["hook"] for r in diaries[:1] if r["hook"]), None) if row["kind"] == "diary" else None
             post["last_hook"] = last if last and any(n and n in last for n in names) else None
             post["hooks"] = [r["hook"] for r in past[:4] if r["hook"]]
-            got = parse(llm(cfg, SYSTEM, brief(post, who, cfg["feed_tone"])), None)
+            for again in (False, True):              # an answer that cannot be read (cut off, mostly) is asked for once more
+                try:
+                    got = parse(llm(cfg, SYSTEM, brief(post, who, cfg["feed_tone"])), None)
+                    break
+                except Unreadable:
+                    if again:
+                        raise
             caption, scene = str(got.get("caption") or "").strip()[:1200], str(got.get("image") or "").strip()[:1500]
             if not caption or not scene:
                 raise RuntimeError("模型的回答裡沒有 caption 或 image")
