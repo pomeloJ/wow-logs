@@ -1563,7 +1563,7 @@ function show(n, i, quiet) {
 function swap(old, art) {                      // a post written again: in its place, in its night's card too
   for (const n of nights.values()) {
     const x = n.posts.find(v => v[1] === old);
-    if (x) { x[1] = art; n.grow.unobserve(old); n.grow.observe(art); }
+    if (x) { x[1] = art; if (n.grow) { n.grow.unobserve(old); n.grow.observe(art); } }      // a night of one post has no card (nor its watcher)
   }
   old.replaceWith(art);
 }
