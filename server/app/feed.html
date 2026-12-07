@@ -452,11 +452,14 @@ dialog#sure-box { width: min(360px, calc(100vw - 32px)); padding: 18px 18px 14px
 .studio button.bad { color: var(--warn); border-color: var(--warn); }
 .studio button:disabled { opacity: .5; cursor: default; }
 /* 遊戲截圖: what the player took in the game, put with the post by its owner; a row of small ones, opened big */
-.shots { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: 2px 0 4px; align-items: center; }
-.shots::-webkit-scrollbar { display: none; }
-.shots .lab { font-size: 12px; color: var(--muted); white-space: nowrap; margin-right: 2px; }
-.shots button { flex: none; padding: 0; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; cursor: zoom-in; background: var(--bg); width: 92px; aspect-ratio: 16 / 10; }
+.shots { margin: 8px 0 4px; }
+.shots .grid { display: grid; gap: 4px; border-radius: 10px; overflow: hidden; }
+.shots.n2 .grid, .shots.n3 .grid, .shots.n4 .grid { grid-template-columns: 1fr 1fr; }
+.shots.n3 .grid button:first-child { grid-column: span 2; }
+.shots button { display: block; width: 100%; padding: 0; border: 0; cursor: zoom-in; background: var(--line); aspect-ratio: 16 / 10; max-width: 100%; }
+.shots.n1 button, .shots.n3 button:first-child { aspect-ratio: 16 / 9; }
 .shots img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.shots .lab { display: block; font-size: 12px; color: var(--muted); margin-top: 4px; }
 dialog#shot-view { padding: 0; border: 0; background: #000; max-width: min(1200px, 96vw); max-height: 94vh; border-radius: 10px; overflow: hidden; }
 dialog#shot-view::backdrop { background: rgba(0,0,0,.8); }
 dialog#shot-view img { display: block; max-width: min(1200px, 96vw); max-height: calc(94vh - 44px); object-fit: contain; margin: 0 auto; }
@@ -703,15 +706,15 @@ function shown(src, cls, alt) {
   else img.src = src;
   return img;
 }
-// 遊戲截圖 under a post's words: tapped, opened big, one after another
+// 遊戲截圖 laid out large under a post's words (1 wide, 2 side by side, 3–4 a grid); tapped, opened at full size
 function shotStrip(p) {
-  const row = el("div", { class: "shots" }, el("span", { class: "lab", text: "📷 遊戲截圖" }));
-  p.shots.forEach((x, i) => {
-    const b = el("button", { type: "button", "aria-label": `看第 ${i + 1} 張遊戲截圖` }, shown(x.thumb, "", "遊戲截圖"));
+  const n = Math.min(p.shots.length, 4), grid = el("div", { class: "grid" });
+  p.shots.slice(0, 4).forEach((x, i) => {
+    const b = el("button", { type: "button", "aria-label": `放大第 ${i + 1} 張遊戲截圖` }, shown(x.image || x.thumb, "", "遊戲截圖"));
     b.addEventListener("click", () => viewShot(p.shots, i));
-    row.append(b);
+    grid.append(b);
   });
-  return row;
+  return el("div", { class: `shots n${n}` }, grid, el("span", { class: "lab", text: `📷 遊戲截圖 ${p.shots.length} 張` }));
 }
 let svList = [], svAt = 0;
 function viewShot(list, i) {
