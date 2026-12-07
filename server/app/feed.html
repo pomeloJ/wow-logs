@@ -1223,8 +1223,15 @@ function restyler(p, art) {
     const pick = (label, list) => el("select", { "aria-label": label }, el("option", { value: "", text: "不換" }),
       ...list.map(x => el("option", { value: x.id, text: x.name, title: x.how || "" })), el("option", { value: "random", text: "隨機" }));
     const tone = pick("文字風格", styleList.tones), look = pick("圖片風格", styleList.looks);
+    // what was chosen last time is chosen again (kept in this browser)
+    let last = {};
+    try { last = JSON.parse(localStorage.getItem("feed-restyle") || "{}") || {}; } catch (e) { last = {}; }
+    for (const [sel, key] of [[tone, "tone"], [look, "look"]])
+      if (last[key] && [...sel.options].some(o => o.value === last[key])) sel.value = last[key];
+    const keep = () => { try { localStorage.setItem("feed-restyle", JSON.stringify({ tone: tone.value, look: look.value })); } catch (e) { /* not kept */ } };
     const go = el("button", { type: "button", text: "用這個風格重做" });
     const sync = () => {
+      keep();
       go.disabled = !tone.value && !look.value;
       say.textContent = !tone.value && !look.value ? "選要換的：文字、圖片，或兩個都換。"
         : tone.value && look.value ? "文字和圖片都會重做（大約半分鐘）。"
