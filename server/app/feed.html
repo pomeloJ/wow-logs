@@ -586,9 +586,9 @@ dialog#shot-view::backdrop { background: rgba(0,0,0,.85); }
 .draft .foot .shot-pick { flex: 1 1 auto; order: 0; }
 .draft .foot .shot-pick:has(> :nth-child(2)) { flex-basis: 100%; }
 .studio h3.how { margin: 6px 0 -4px; font-size: 13px; font-weight: 600; letter-spacing: .08em; }
-.draft .foot .pub { margin-left: auto; font: inherit; font-size: 13px; padding: 7px 14px; border-radius: 6px; cursor: pointer;
-  border: 1px solid var(--accent); background: var(--bg); color: var(--accent); }
-.draft .foot .pub:hover { background: var(--accent-soft); }
+/* 圖片: this draft's own choice, painted (AI 畫圖) or not (不附圖), used when it is put up with 發文 */
+.draft .pic-set { margin-left: auto; display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+.draft .pic-set .mode button { font-size: 13px; padding: 6px 14px; }
 .draft.working > :not(.busy) { opacity: .25; pointer-events: none; user-select: none; }
 .draft .busy { position: absolute; inset: 10px 0 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
   text-align: center; border: 1px solid var(--accent); border-radius: 10px; background: color-mix(in srgb, var(--panel) 85%, transparent); }
@@ -1932,7 +1932,10 @@ if (!PUB) { noticesLook(); setInterval(() => { if (!document.hidden) noticesLook
 // 製作貼文: by hand, the newest untold stretches are written first as drafts; a picture is painted only when asked
 const S = "/api/v1/feed/studio";
 let studioTimer = null, wasBusy = false;
-const picked = new Set();                   // drafts ticked for a picture
+const picked = new Set();                   // drafts ticked to go up
+// drafts set to go up with no picture (不附圖), kept in this browser; the others are painted first
+const noPic = new Set((() => { try { return JSON.parse(localStorage.getItem("feed-nopic") || "[]"); } catch (e) { return []; } })());
+const keepNoPic = () => { try { localStorage.setItem("feed-nopic", JSON.stringify([...noPic].slice(-100))); } catch (e) {} };
 let studioOn = (() => { try { return localStorage.getItem("feed-studio-char"); } catch (e) { return null; } })();   // the character 製作貼文 is on
 const doing = new Map();                     // what a draft at work was asked to do here: paint or write
 const openDropped = new Set();               // characters whose 已捨棄 list is open, kept open while the panel is drawn again
@@ -2014,18 +2017,30 @@ function studioOf(c, d) {
     const all = el("input", { type: "checkbox", "aria-label": "全選" });
     all.checked = ready.length > 0 && ready.every(x => picked.has(x.id));
     all.disabled = !ready.length;
-    const paint = el("button", { type: "button", class: "act" });
-    const count = () => { const n = ready.filter(x => picked.has(x.id)).length; paint.textContent = n ? `畫圖並發佈（${n} 則）` : "畫圖並發佈"; paint.disabled = !n; };
+    const paint = el("button", { type: "button", class: "act" }), what = el("span", { class: "what" });
+    const count = () => {
+      const on = ready.filter(x => picked.has(x.id)), bare = on.filter(x => noPic.has(x.id)).length, drawn = on.length - bare;
+      paint.textContent = on.length ? `發文（${on.length} 則）` : "發文"; paint.disabled = !on.length;
+      all.checked = ready.length > 0 && on.length === ready.length;
+      what.textContent = !on.length ? "勾選要發的草稿；每則可以選要不要 AI 畫圖"
+        : [drawn ? `${drawn} 則先畫圖，畫好自動發出` : "", bare ? `${bare} 則不附圖，馬上發出` : ""].filter(Boolean).join("・");
+    };
     all.addEventListener("change", () => { for (const x of ready) all.checked ? picked.add(x.id) : picked.delete(x.id);
       sec.querySelectorAll("input.pick").forEach(i => { i.checked = all.checked; }); count(); });
     paint.addEventListener("click", () => run(async () => {
-      for (const x of ready.filter(x => picked.has(x.id))) { doing.set(x.id, "paint"); await ask("POST", `/posts/${x.id}/paint`); picked.delete(x.id); }
-    }, "畫圖中…"));
+      let up = 0;
+      for (const x of ready.filter(x => picked.has(x.id))) {
+        if (noPic.has(x.id)) { await ask("POST", `/posts/${x.id}/publish`); noPic.delete(x.id); up++; }
+        else { doing.set(x.id, "paint"); await ask("POST", `/posts/${x.id}/paint`); }
+        picked.delete(x.id);
+      }
+      keepNoPic();
+      if (up) load(true);
+    }, "發文中…"));
     count();
     sec.append(el("h3", { class: "how", text: `草稿 ${c.drafts.length} 則` }));
     for (const x of c.drafts) sec.append(draftOf(x, run, count));
-    foot = el("div", { class: "studio-foot" }, el("label", { class: "how" }, all, " 全選"),
-      el("span", { class: "what", text: "勾選的草稿會先畫圖，畫好自動發出去" }), paint);
+    foot = el("div", { class: "studio-foot" }, el("label", { class: "how" }, all, " 全選"), what, paint);
   }
   if (c.dropped && c.dropped.length) {      // 已捨棄: a draft dropped by mistake is brought back from here
     const box = el("details", { class: "dropped" }, el("summary", { text: `已捨棄（${c.dropped.length}）` }));
@@ -2081,9 +2096,23 @@ function draftOf(x, run, count) {
   wrap.append(el("div", { class: "redo" }, el("div", { class: "tray" }, "✦ 交給 AI 重寫", el("span", { text: "只重寫文字，不會發出去" })),
     input, ideas(x.angles, input),
     b(ready ? "✦ 照補充重寫" : "✦ 再寫一次", "ai", () => { typing.delete(x.id); doing.set(x.id, "write"); run(() => ask("POST", P + "/write", { text: input.value }), "重寫中…"); })));
-  // its own foot: screenshots to go with it, and putting it up as it is, with no picture
-  wrap.append(el("div", { class: "foot" }, shotPicker(x.id, x.shots || [], () => studio()),
-    ready ? b("直接發佈（不畫圖）", "pub", () => run(() => ask("POST", P + "/publish").then(() => load(true)), "發出去了")) : null));
+  // its own foot: screenshots to go with it, and whether 發文 paints it first (AI 畫圖) or puts it up as it is (不附圖)
+  let pic = null;
+  if (ready) {
+    const seg = el("div", { class: "mode", role: "group", "aria-label": "這則的圖片" });
+    for (const [bare, n] of [[false, "AI 畫圖"], [true, "不附圖"]]) {
+      const k = el("button", { type: "button", text: n, "aria-pressed": String(noPic.has(x.id) === bare) });
+      k.disabled = x.working;
+      k.addEventListener("click", () => {
+        bare ? noPic.add(x.id) : noPic.delete(x.id); keepNoPic();
+        seg.querySelectorAll("button").forEach(o => o.setAttribute("aria-pressed", String(o === k)));
+        count();
+      });
+      seg.append(k);
+    }
+    pic = el("div", { class: "pic-set" }, el("span", { text: "圖片" }), seg);
+  }
+  wrap.append(el("div", { class: "foot" }, shotPicker(x.id, x.shots || [], () => studio()), pic));
   if (x.working) {                          // at work: the draft is covered, so it is plain that it is being made and is not touched meanwhile
     const what = !ready ? "write0" : doing.get(x.id) || "";
     const [say, hint] = { paint: ["畫圖中，畫好就自動發佈", "大約 10–30 秒"], write: ["照補充重寫中…", "大約 10–30 秒"],
