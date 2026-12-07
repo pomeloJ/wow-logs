@@ -147,7 +147,7 @@ def test_the_server_tells_what_ended_once_and_only_to_the_person(tmp_path):
     assert [p["state"] for p in lan.get(A).json()["posts"]].count("failed") == 1
     assert tick(now=at(400)) == {"noted": 1, "made": 2}
     assert tick(now=at(400)) == {"noted": 0, "made": 0} and len(asked) == 5 and len(painted) == 4
-    assert painted[0][0] == "nano-banana-2" and painted[0][1].startswith("Square 1:1 humorous cartoon") and painted[0][1].endswith("no severed heads or body parts. a bear in a prison")
+    assert painted[0][0] == "nano-banana-2" and painted[0][1].startswith("Square 1:1 humorous cartoon") and painted[0][1].endswith("no severed heads or body parts. a bear in a prison The whole image must look like " + __import__("app.feed").feed.LOCKS["comic"] + ".")
     assert "幽默、愛自嘲" in asked[0]
 
     posts = web.get("/api/v1/feed", headers=READ).json()["posts"]
@@ -490,6 +490,8 @@ def test_each_character_is_told_and_painted_its_own_way(tmp_path):
     one = web.get(S, headers=AUTH).json()["characters"][0]["drafts"][0]["id"]
     web.post(f"{S}/posts/{one}/paint", headers=AUTH)
     assert painted[-1].startswith(feed.LOOKS["pixel"][1]) and "the site's own words" not in painted[-1]
+    assert painted[-1].endswith(f"The whole image must look like {feed.LOCKS['pixel']}.")      # said again after the scene
+    assert set(feed.LOCKS) == set(feed.LOOKS)
     # random: one of them, anew for each post; empty: the site's again
     web.put(S + "/style", headers=AUTH, json={"character_id": "c1", "tone": "random", "look": ""})
     del asked[:]

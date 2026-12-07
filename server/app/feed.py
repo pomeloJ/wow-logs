@@ -75,10 +75,21 @@ TONES = {            # key: (name, how the words are written)
     "funny": ("幽默自嘲", "幽默、愛自嘲，像在跟朋友講今晚的蠢事：挑最糗、最荒謬的一兩件事來講，有梗，結尾可以補一刀。"),
     "brag": ("誇張吹牛", "誇張到一看就知道在吹牛：把小事講成史詩，把自己講成傳說，丟臉的事也硬拗成戰術。越浮誇越好，但發生過的事不能改。"),
     "chill": ("日常碎念", "平淡的日常碎念，像睡前隨手發一則：累、懶、小確幸，不用刻意搞笑。"),
-    "hotblood": ("中二熱血", "熱血少年漫畫的旁白加主角內心獨白：命運、羈絆、覺醒，連撿個東西都像在決戰前夕；中二但真心，可以喊招式名。"),
+    "hotblood": ("中二熱血", "全力中二的熱血少年漫畫主角：每一句都要燃，像最終決戰前夕。一定要有：一個自己取的招式名或稱號，用「」大喊出來；"
+                            "內心獨白（用括號，例如（可惡……這股力量是……））；命運、羈絆、封印、覺醒、極限這類字眼；驚嘆號；"
+                            "結尾一句燃燒的宣言或誓言。撿個東西、交個任務也要講得像拯救世界，陣亡要講成「還沒結束……」。中二到底，但要真心不嘲諷。"),
     "literary": ("文青日記", "細膩、帶點感傷的散文：寫光線、天氣、路上的小東西和心裡的一點點想法，句子短而有餘韻，不搞笑。"),
     "news": ("新聞快報", "用電視新聞或社會新聞的口吻播報今晚的事：有標題感的開頭、「據目擊者表示」、記者連線，正經地報導荒謬的事。"),
     "grumpy": ("厭世吐槽", "厭世、毒舌、什麼都想吐槽：怪太硬、路太遠、隊友太猛或太爛、自己也爛；嘴很壞但好笑，不罵真人。"),
+    "crescent": ("新月詩情", "民初新月派浪漫詩人的抒情白話：輕柔、深情、有音樂感。用疊字和反覆的句子（輕輕的、悄悄的、一遍又一遍）、"
+                             "向風景或旅伴的呼告（「啊，那……」）、雲彩、星光、柔波、夕陽這類意象，把今晚的冒險寫成一場戀愛、一次告別或一個夢；"
+                             "可以分行像短詩。自己寫，不要抄任何現成的詩句。浪漫到有點過頭也沒關係，但不搞笑。"),
+    "wuxia": ("武俠說書", "說書人講章回武俠：開頭「話說」「且說」，把角色叫作「這位」「此人」也可以；江湖、門派、內力、招式、拱手抱拳，"
+                          "打怪寫成比武、組隊寫成結義、陣亡寫成身受重傷；節奏有起落，結尾「欲知後事如何，且聽下回分解」或類似的一句。"),
+    "drama": ("八點檔狗血", "臺灣八點檔鄉土劇：誤會、背叛、身世之謎、豪門恩怨，情緒滿到溢出來；要有一兩句經典對白感的台詞"
+                            "（「你怎麼可以這樣對我！」「我不要聽我不要聽」這類，自己寫新的），怪、NPC、任務道具都可以有恩怨情仇；灑狗血但好笑。"),
+    "stream": ("直播實況", "實況主開台的口吻：跟聊天室講話（「聊天室說…」「先不要刷」「有人斗內說…」）、看到怪「欸欸欸欸」、"
+                           "失誤硬拗「這是節目效果」、贏了喊「看到沒」；像剪成精華片段的實況，熱鬧、即時、碎念多。不要寫出真實的觀眾帳號。"),
 }
 LOOKS = {            # key: (name, what the painter is told before the scene)
     "comic": ("搞笑漫畫", "Square 1:1 humorous cartoon illustration in the style of a funny webcomic panel: exaggerated facial expressions and "
@@ -88,14 +99,38 @@ LOOKS = {            # key: (name, what the painter is told before the scene)
     "selfie": ("自拍照", "Square 1:1 playful fantasy cartoon framed as a wide-angle selfie taken by the main character, who grins or panics "
                          "into the lens in the foreground while the chaos of the scene goes on behind; goofy, candid, bright colors."),
     "painting": ("奇幻插畫", "Square 1:1 painterly fantasy MMORPG illustration, cinematic lighting, like a snapshot posted to a social feed."),
-    "pixel": ("像素遊戲", "Square 1:1 detailed 16-bit pixel art like a classic SNES fantasy RPG screenshot scene (without any HUD): crisp pixels, "
-                         "limited vivid palette, charming sprite-like characters with clear expressions."),
+    "pixel": ("像素遊戲", "Square 1:1 retro pixel art: genuine low-resolution 16-bit video game graphics, like a 256x256 image scaled up with "
+                         "nearest-neighbor. Big chunky clearly visible square pixels, hard jagged stair-stepped edges, no anti-aliasing, no blur, "
+                         "no smooth gradients: flat colors with dithering, a limited palette of about 32 colors. Small sprite characters only a "
+                         "few dozen pixels tall with simple pixel faces, a tile-based background like a classic SNES RPG (no HUD, no UI)."),
     "storybook": ("水彩繪本", "Square 1:1 soft watercolor children's storybook illustration: gentle washes, visible paper texture, warm light, "
                               "rounded friendly characters, a cozy and whimsical mood."),
     "anime": ("日系動畫", "Square 1:1 Japanese anime key visual: clean cel shading, dynamic camera angle, expressive faces, dramatic lighting "
                           "and speed lines where there is action, vibrant colors."),
     "ink": ("水墨武俠", "Square 1:1 Chinese ink wash painting with a wuxia feel: flowing brush strokes, misty mountains and negative space, "
                         "muted ink tones with a few touches of color, figures in dynamic poses."),
+    "ghibli": ("吉卜力風", "Square 1:1 hand-painted Japanese animated feature film still, in the style of classic Studio Ghibli movies: lush painted "
+                           "backgrounds with rolling clouds and detailed nature, soft warm natural light, gentle cel-shaded characters with simple "
+                           "expressive faces, a nostalgic, peaceful and whimsical mood even in the funny moment."),
+    "herocomic": ("美式漫畫", "Square 1:1 classic American superhero comic book panel: heavy black inks, bold dynamic poses and foreshortening, "
+                              "halftone dot shading, punchy primary colors, dramatic action lines and impact bursts (without any lettering)."),
+    "clay": ("黏土動畫", "Square 1:1 stop-motion claymation still: characters and set sculpted from plasticine with visible fingerprints and "
+                         "tool marks, slightly lumpy handmade shapes, miniature set lighting with soft shadows, big googly expressive eyes, cozy and goofy."),
+}
+# said again after the scene: the scene's words (a hundred or so) otherwise pull the picture back to a plain cartoon
+LOCKS = {
+    "comic": "a funny webcomic cartoon with bold outlines and exaggerated expressions",
+    "chibi": "cute chibi sticker art with big heads and tiny bodies",
+    "selfie": "a goofy wide-angle selfie with the main character's face big in the foreground",
+    "painting": "a painterly, cinematic fantasy illustration",
+    "pixel": "chunky low-resolution pixel art with big visible square pixels and no smooth shading, characters and background alike; "
+             "not a painting, not a smooth cartoon, not 3D",
+    "storybook": "a soft watercolor storybook painting with visible paper texture",
+    "anime": "a cel-shaded Japanese anime key visual",
+    "ink": "a Chinese ink wash painting with brush strokes and misty negative space",
+    "ghibli": "a hand-painted Studio Ghibli film still with lush painted backgrounds and soft natural light",
+    "herocomic": "an American superhero comic book panel with heavy inks and halftone dots",
+    "clay": "a stop-motion claymation still, everything sculpted from plasticine",
 }
 RANDOM = "random"     # a character's style chosen anew for each post
 NO_TEXT = (" The picture fills the whole square: no border, no frame, no panel edges. No text, no letters, no speech bubbles, no UI, no watermark,"
@@ -934,8 +969,11 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
 
     def save_picture(cfg: Dict[str, str], scene: str, hard: Optional[int] = None, kind: str = "diary") -> str:
         name = uuid.uuid4().hex + ".jpg"
-        look = cfg["feed_image_style"].strip() or LOOKS.get(cfg["feed_look"], LOOKS["comic"])[1]
-        data = as_jpeg(painter({**cfg, "feed_image_model": painter_for(cfg, hard, kind)}, look + NO_TEXT + " " + scene))
+        own = cfg["feed_image_style"].strip()
+        key = cfg["feed_look"] if cfg["feed_look"] in LOOKS else "comic"
+        look = own or LOOKS[key][1]
+        lock = "" if own else f" The whole image must look like {LOCKS[key]}."
+        data = as_jpeg(painter({**cfg, "feed_image_model": painter_for(cfg, hard, kind)}, look + NO_TEXT + " " + scene + lock))
         os.makedirs(folder, exist_ok=True)
         with open(os.path.join(folder, name), "wb") as fh:
             fh.write(data)
