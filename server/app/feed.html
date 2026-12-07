@@ -1471,8 +1471,16 @@ async function sides() {
     all.addEventListener("click", () => choose(""));
     left.append(all);
   }
+  // 這週的主線 is of one's own characters (or the one chosen): it stands under them, above the friends, and says whose
+  const chosen = only && !only.startsWith("@") ? d.characters.find(c => c.id === only) : null;
+  const mains = d.week && d.week.main.length ? el("div", { class: "pane" },
+    el("h3", { text: chosen ? `這週的主線・${chosen.name}` : pals.length ? "這週的主線・我的角色" : "這週的主線" }),
+    el("ul", { class: "mains" }, ...d.week.main.slice(0, 5).map(n => el("li", { text: n })))) : null;
   for (const c of [...d.characters.filter(c => !c.friend), ...pals]) {
-    if (c === pals[0]) left.append(el("h3", { class: "pals", text: "好友" }));
+    if (c === pals[0]) {
+      if (mains && !(chosen && chosen.friend)) left.append(mains);      // a friend's character chosen: its own, under the friends
+      left.append(el("h3", { class: "pals", text: "好友" }));
+    }
     const [cls, color] = CLASS[c.class] || [c.class || "", ""];
     const pct = c.xp != null && c.xp_max ? Math.round(c.xp / c.xp_max * 100) : null;
     const me = el("button", { type: "button", class: "pane me" + (c.friend ? " pal-card" : ""), "aria-pressed": String(only === c.id || d.characters.length === 1) },
@@ -1494,8 +1502,7 @@ async function sides() {
     if (d.characters.length > 1) me.addEventListener("click", () => choose(only === c.id ? "" : c.id));
     left.append(me);
   }
-  if (d.week && d.week.main.length) left.append(el("div", { class: "pane" }, el("h3", { text: "這週的主線" }),
-    el("ul", { class: "mains" }, ...d.week.main.slice(0, 5).map(n => el("li", { text: n })))));
+  if (mains && !mains.isConnected) left.append(mains);
 
   right.replaceChildren();
   const w = d.week;
