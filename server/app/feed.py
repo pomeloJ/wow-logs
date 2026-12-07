@@ -166,6 +166,11 @@ class NoteIn(BaseModel):
     text: str = Field(max_length=300)
 
 
+class RestyleIn(BaseModel):
+    tone: Optional[str] = Field(None, max_length=20)     # a key of TONES, or random; empty: the words kept
+    look: Optional[str] = Field(None, max_length=20)     # a key of LOOKS, or random; empty: the picture kept
+
+
 class CaptionIn(BaseModel):
     caption: str = Field(min_length=1, max_length=1200)
     tags: Optional[List[str]] = Field(None, max_length=5)     # left out: unchanged
@@ -826,12 +831,13 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
         except ValueError:
             return {}
 
-    def styled(conn, cid: str) -> Dict[str, str]:
+    def styled(conn, cid: str, tone: Optional[str] = None, look: Optional[str] = None) -> Dict[str, str]:
         """The settings a character's post is made with: the site's, with its own tone and look if its owner chose them
-        (a look chosen for it wins over the site's own words for the painter); random: one picked for this post."""
+        (a look chosen for it wins over the site's own words for the painter); random: one picked for this post.
+        `tone` / `look`: chosen for this one post (換風格), over the character's."""
         cfg = config(conn)
         mine = styles(cfg).get(cid) or {}
-        tone, look = mine.get("tone"), mine.get("look")
+        tone, look = tone or mine.get("tone"), look or mine.get("look")
         if tone == RANDOM:
             tone = random.choice(list(TONES))
         if look == RANDOM:
@@ -926,14 +932,16 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
             except OSError:
                 pass
 
-    def make(post_id: str, picture: bool = True) -> None:
+    def make(post_id: str, picture: bool = True, tone: Optional[str] = None, look: Optional[str] = None, keep_picture: bool = False) -> None:
         """Write and paint one noted post. Without `picture`: written only, a draft its owner looks at first
-        (state `draft`; one being written for the first time is `writing`)."""
+        (state `draft`; one being written for the first time is `writing`). `tone` / `look`: this post's own (換風格);
+        `keep_picture`: a post that is up written again, its picture (and the scene it was painted from) kept."""
         with db() as conn:
             row = conn.execute("SELECT * FROM feed_posts WHERE id=?", (post_id,)).fetchone()
             if row is None:
                 return
-            cfg, who = styled(conn, row["character_id"]), {**who_is(conn, row["character_id"]), "kin": kin_of(conn, row["character_id"])}
+            cfg, who = styled(conn, row["character_id"], tone, look), {**who_is(conn, row["character_id"]), "kin": kin_of(conn, row["character_id"])}
+            keep_picture = keep_picture and bool(row["image"])
             conn.execute("UPDATE feed_posts SET tries=tries+1 WHERE id=?", (post_id,))
         try:
             if not cfg["llm_key"] or not cfg["llm_model"]:
@@ -960,7 +968,10 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
             hook = str(got.get("hook") or "").strip()[:60] or None
             angles = [str(a).strip()[:60] for a in (got.get("angles") or []) if str(a).strip()][:3] if isinstance(got.get("angles"), list) else []
             hard = None if not isinstance(got.get("complex"), bool) else int(got["complex"])
-            name = save_picture(cfg, scene, hard, row["kind"]) if picture else None
+            if keep_picture:
+                name, scene, hard = row["image"], row["image_prompt"] or scene, row["complex"]
+            else:
+                name = save_picture(cfg, scene, hard, row["kind"]) if picture else None
             with db() as conn:
                 old = conn.execute("SELECT image FROM feed_posts WHERE id=?", (post_id,)).fetchone()
                 conn.execute("UPDATE feed_posts SET caption=?, tags=?, image_prompt=?, image=?, hook=?, angles=?, threads=?, state=?, redo=0, error=NULL, "
@@ -974,6 +985,26 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
             with db() as conn:                       # a post that was up stays up as it was when its rewrite fails; a draft stays a draft
                 conn.execute("UPDATE feed_posts SET state=CASE WHEN state IN ('writing','draft') THEN state WHEN redo=1 THEN 'ready' ELSE 'failed' END, "
                              "redo=0, error=?, updated_at=? WHERE id=?", (f"{type(e).__name__}: {e}"[:600], _z(datetime.now(timezone.utc)), post_id))
+
+    def repaint(post_id: str, look: str) -> None:
+        """換風格, the picture only: a post that is up painted again in `look` from the scene it was painted from; its words stay."""
+        with db() as conn:
+            row = conn.execute("SELECT image, image_prompt, complex, kind, character_id FROM feed_posts WHERE id=? AND state='ready'", (post_id,)).fetchone()
+            cfg = styled(conn, row["character_id"], None, look) if row else config(conn)
+        try:
+            if row is None or not row["image_prompt"]:
+                raise RuntimeError("這則沒有畫面的描述，要連文字一起重寫")
+            name = save_picture(cfg, row["image_prompt"], row["complex"], row["kind"])
+            with db() as conn:
+                if not conn.execute("UPDATE feed_posts SET image=?, redo=0, error=NULL, updated_at=? WHERE id=? AND state='ready'",
+                                    (name, _z(datetime.now(timezone.utc)), post_id)).rowcount:
+                    drop_picture(name)
+                    return
+            if row["image"] != name:
+                drop_picture(row["image"])
+        except Exception as e:
+            with db() as conn:
+                conn.execute("UPDATE feed_posts SET redo=0, error=?, updated_at=? WHERE id=?", (f"{type(e).__name__}: {e}"[:600], _z(datetime.now(timezone.utc)), post_id))
 
     def paint_draft(post_id: str) -> None:
         """A draft's picture, painted from the scene written with it; then it is up."""
@@ -1067,7 +1098,7 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                 "threads": json.loads(r["threads"] or "[]"), "note": r["note"] if own else None, "own": own,
                 "friend": {"name": friend["name"], "picture": friend.get("picture")} if friend else None,
                 "rewriting": bool(r["redo"]) and own, "angles": json.loads(r["angles"] or "[]") if own else [],
-                "rewrite_error": r["error"] if r["note"] and own else None,
+                "rewrite_error": r["error"] if own and r["state"] == "ready" else None,
                 "shots": [{"image": pic(x["file"]), "thumb": pic(x.get("thumb") or x["file"]), "taken_at": x["taken_at"]} for x in shots_of(r)]}
 
     def shots_of(r) -> List[Dict[str, Any]]:
@@ -1370,6 +1401,32 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
             out = shown(one(conn, post_id, readable(mine, pals)), pals)
             with_buffs(conn, [out], me)
             return out
+
+    @app.post("/api/v1/feed/posts/{post_id}/restyle")
+    def restyle(post_id: str, body: RestyleIn, mine: Optional[List[str]] = Depends(writer)):
+        """換風格: a post that is up made again in a tone and/or look chosen for it (a key, or random). A tone: its words
+        written again (and its picture painted again too if a look is given, else kept); a look alone: its picture painted
+        again from the same scene, its words kept. It stays as it was till the new one is ready (`rewriting`)."""
+        for value, known in ((body.tone, TONES), (body.look, LOOKS)):
+            if value and value != RANDOM and value not in known:
+                raise HTTPException(422, "no such style")
+        if not body.tone and not body.look:
+            raise HTTPException(422, "選一個文字或圖片風格")
+        with db() as conn:
+            r = one(conn, post_id, mine)
+            if r["redo"]:
+                raise HTTPException(409, "這一則還在重寫")
+            conn.execute("UPDATE feed_posts SET redo=1, error=NULL WHERE id=?", (post_id,))
+            out = shown(one(conn, post_id, mine))
+        if body.tone:
+            job = (make, post_id, True, body.tone, body.look, not body.look)
+        else:
+            job = (repaint, post_id, body.look)
+        if wait_for_rewrites:
+            job[0](*job[1:])
+        else:
+            threading.Thread(target=job[0], args=job[1:], daemon=True).start()
+        return out
 
     @app.put("/api/v1/feed/posts/{post_id}/caption")
     def edit_caption(post_id: str, body: CaptionIn, mine: Optional[List[str]] = Depends(writer)):

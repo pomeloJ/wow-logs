@@ -1187,6 +1187,43 @@ function ideas(list, input) {
 }
 
 // 補一句: the owner says what really happened and the post is written again with it; the old one stays up meanwhile
+// 換風格: this one post made again in another way of telling and/or painting (the words only, the picture only, or both)
+let styleList = null;                         // the ways there are (from 製作貼文), asked for once
+function restyler(p, art) {
+  const box = el("div", { class: "cap-edit restyle" });
+  const open = el("button", { type: "button", class: "soft", text: "✦ 換風格" });
+  box.append(open);
+  open.addEventListener("click", async () => {
+    if (box.children.length > 1) { while (box.children.length > 1) box.lastChild.remove(); return; }
+    const say = el("small", { role: "status", text: "載入風格中…" });
+    box.append(say);
+    try { styleList = styleList || await ask("GET", ""); } catch (e) { say.textContent = e.message; return; }
+    const pick = (label, list) => el("select", { "aria-label": label }, el("option", { value: "", text: "不換" }),
+      ...list.map(x => el("option", { value: x.id, text: x.name, title: x.how || "" })), el("option", { value: "random", text: "隨機" }));
+    const tone = pick("文字風格", styleList.tones), look = pick("圖片風格", styleList.looks);
+    const go = el("button", { type: "button", text: "用這個風格重做" });
+    const sync = () => {
+      go.disabled = !tone.value && !look.value;
+      say.textContent = !tone.value && !look.value ? "選要換的：文字、圖片，或兩個都換。"
+        : tone.value && look.value ? "文字和圖片都會重做（大約半分鐘）。"
+        : tone.value ? "照新的語氣重寫文字，圖片不變。" : "用原本的畫面、新的風格重畫，文字不變。";
+    };
+    tone.addEventListener("change", sync); look.addEventListener("change", sync);
+    go.addEventListener("click", async () => {
+      go.disabled = true;
+      const r = await fetch(`/api/v1/feed/posts/${p.id}/restyle`, { method: "POST", headers: { ...auth, "content-type": "application/json" },
+        body: JSON.stringify({ tone: tone.value || null, look: look.value || null }) }).catch(() => null);
+      if (r && r.ok) return swap(art, card(await r.json()));        // shown as it is, 重寫中, till the new one is ready
+      go.disabled = false;
+      say.textContent = !r ? "連不上伺服器。" : r.status === 409 ? "這一則還在重寫，等一下再換。" : `沒有送出（${r.status}）。`;
+    });
+    box.append(el("div", { class: "styles" }, el("label", null, el("span", { text: "文字風格" }), tone), el("label", null, el("span", { text: "圖片風格" }), look)),
+      el("div", { class: "cap-do" }, go));
+    box.append(say);
+    sync();
+  });
+  return box;
+}
 // 改文字: the post's words (and tags) changed by hand, as typed; no rewrite, the picture stays
 function captionEditor(p, art) {
   const box = el("div", { class: "cap-edit" });
@@ -1223,7 +1260,7 @@ function noteForm(p, art) {
   const go = el("button", { type: "submit", text: "重寫" }), say = el("small", { role: "status" });
   const form = el("form", { class: "add" }, el("div", { class: "tray" }, "✎ 編輯區", el("span", { text: "只有你看得到，不會出現在貼文裡" })),
     input, go, ideas(p.angles, input), say);
-  form.append(captionEditor(p, art));
+  form.append(captionEditor(p, art), restyler(p, art));
   form.append(shotPicker(p.id, (p.shots || []).map(x => x), async () => {
     const r = await fetch("/api/v1/feed/posts/" + p.id, { headers: auth }).catch(() => null);
     if (r && r.ok) swap(art, card(await r.json()));
