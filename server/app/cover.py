@@ -271,8 +271,11 @@ def facts(d: Dict[str, Any], parts: List[Dict[str, Any]], pick: Dict[str, Any], 
             killed += len({b["name"] for b in bs if b.get("success")})
             total += len({b["name"] for b in bs})
         wipes = sum(1 for e in d.get("encounters") or [] if not e.get("success") and _inside(e["timestamp"], wins))
-        place = _point_before(d.get("maps") or [], runs[0]["started_at"], skip=name)
-        title, kicker = name, f"{place['zone']}・地城" if place else "地城"
+        # where the run began from; when the part shown starts inside the dungeon, the dungeon's own map, or the
+        # map most of the way was on: a cover always has a place behind it
+        place = (_point_before(d.get("maps") or [], runs[0]["started_at"], skip=name)
+                 or _point_before(d.get("maps") or [], runs[-1]["ended_at"]) or _busiest(d.get("maps") or []))
+        title, kicker = name, f"{place['zone']}・地城" if place and place["zone"] != name else "地城"
         result = [f"{cn(len(runs))}趟" if len(runs) > 1 else "一趟"]
         if total:
             result.append(f"{killed} / {total} 首領")

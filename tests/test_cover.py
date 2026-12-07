@@ -142,3 +142,10 @@ def test_party_page_preview_and_the_picture(make_client, monkeypatch):
     assert client.get(f"/party/{tok}/cover.png?part={part}").content == r.content and len(shots) == 2
     client.get(f"/party/{tok}/cover.png")
     assert len(shots) == 2                                      # the whole session's cover is still kept
+
+
+def test_a_part_that_starts_inside_the_dungeon_still_has_a_place():
+    parts = [run(1, "16:07", 50, BOSSES)]
+    inside = [{"map_id": 1414, "name": "達拉然城", "has_image": True, "points": [["2026-12-05T16:20:00Z", 40.0, 60.0]]}]
+    f = cover.facts(session(maps=inside), parts, cover.fallback(session()), "http://h/party/t")
+    assert f["place"]["map_id"] == 1414 and f["kicker"] == "地城"     # the dungeon's own map, not named twice
