@@ -426,3 +426,42 @@ def test_each_person_switches_their_own_characters_posts_on_and_off(tmp_path):
     assert [(c["id"], c["mode"]) for c in lan.get(S, headers={"Authorization": f"Bearer {TOKEN}"}).json()["characters"]] == [("h1", "auto"), ("m2", "manual")]
     # and switched on again
     assert [(c["id"], c["mode"]) for c in ming.put(S + "/mode", json={"character_id": "m1", "mode": "manual"}).json()["characters"]]         == [("m1", "manual"), ("m2", "manual")]
+
+
+def test_a_person_edits_only_their_own_posts_even_a_friends_they_can_read(tmp_path):
+    import sqlite3
+    lan, browser = site(tmp_path)
+    ming, _ = person(lan, browser, "s-ming", "小明", ["m1"])
+    hua, hua_token = person(lan, browser, "s-hua", "小華", ["h1"])
+    befriend(ming, hua)
+    S = "/api/v1/feed/studio"
+    assert ming.get(S).status_code == 200 and hua.get(S).status_code == 200      # both start 手動產生
+    posts_for(tmp_path, "m1", "h1")
+    conn = sqlite3.connect(tmp_path / "f.db")                       # each has a draft and a dropped one too
+    for c in ("m1", "h1"):
+        for state in ("draft", "dropped"):
+            conn.execute("INSERT INTO feed_posts (id, character_id, kind, started_at, ended_at, title, facts, caption, tags, state, created_at, updated_at) "
+                         "SELECT ?, character_id, kind, ?, ended_at, title, facts, caption, tags, ?, created_at, updated_at FROM feed_posts WHERE id=?",
+                         (f"{state}-{c}", f"2026-11-{20 + len(state)}T10:00:00Z", state, f"p-{c}"))
+    conn.commit()
+    # 製作貼文 (編輯模式): only one's own characters and drafts
+    got = hua.get(S).json()["characters"]
+    assert [c["id"] for c in got] == ["h1"] and [d["id"] for d in got[0]["drafts"]] == ["draft-h1"] and [d["id"] for d in got[0]["dropped"]] == ["dropped-h1"]
+    # a friend's post is read, but not as one's own: no note, no other ways to tell it
+    theirs = next(p for p in hua.get("/api/v1/feed").json()["posts"] if p["character_id"] == "m1")
+    assert theirs["own"] is False and theirs["note"] is None and theirs["angles"] == []
+    assert [p["character_id"] for p in hua.get("/api/v1/feed?whose=mine").json()["posts"]] == ["h1"]
+    # nothing of a friend's is changed, signed in or through one's own sync token
+    for client, h in ((hua, {}), (lan, {"Authorization": f"Bearer {hua_token}"})):
+        assert client.put("/api/v1/feed/posts/p-m1/note", headers=h, json={"text": "x"}).status_code == 404
+        for verb, path, body in (("post", "/posts/draft-m1/write", {"text": "x"}), ("post", "/posts/draft-m1/paint", None),
+                                 ("post", "/posts/draft-m1/publish", None), ("delete", "/posts/draft-m1", None),
+                                 ("post", "/posts/dropped-m1/restore", None), ("put", "/mode", {"character_id": "m1", "mode": "auto"}),
+                                 ("post", "/make", {"character_id": "m1"})):
+            r = getattr(client, verb)(S + path, headers=h, **({"json": body} if body is not None else {}))
+            assert r.status_code == 404, (path, r.status_code)
+    assert {r[0]: r[1] for r in conn.execute("SELECT id, state FROM feed_posts WHERE character_id='m1'")} \
+        == {"p-m1": "ready", "draft-m1": "draft", "dropped-m1": "dropped"}
+    assert conn.execute("SELECT note FROM feed_posts WHERE id='p-m1'").fetchone()[0] is None
+    # one's own: changed
+    assert hua.post(S + "/posts/draft-h1/publish").json() == {"state": "ready"}
