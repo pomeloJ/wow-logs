@@ -604,6 +604,8 @@ body.guest .me .own { display: none; }
 .album button { padding: 0; border: 0; background: var(--accent-soft); aspect-ratio: 1; border-radius: 6px; overflow: hidden; cursor: pointer; }
 .album img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .2s; }
 .album button:hover img { transform: scale(1.06); }
+.album button.busy { cursor: progress; }
+.album button.busy img { opacity: .55; }
 .album button { position: relative; }
 .album .shot-mark { position: absolute; right: 3px; bottom: 3px; font-size: 11px; line-height: 1; padding: 2px 3px; border-radius: 4px; background: rgba(0,0,0,.6); }
 .pane-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 0 0 8px; }
@@ -1473,8 +1475,9 @@ const ago = ts => { const m = Math.round((Date.now() - when(ts)) / 6e4);
   return m < 60 ? `${Math.max(1, m)} 分鐘前` : m < 1440 ? `${Math.round(m / 60)} 小時前` : `${Math.round(m / 1440)} 天前`; };
 const hours = sec => { const h = Math.round(sec / 3600); return h >= 48 ? `${Math.floor(h / 24)} 天 ${h % 24} 小時` : `${h} 小時`; };
 // a day or a post further down: the pages before it are fetched until it is there
-async function goTo(sel) {
-  for (let i = 0; i < 12 && !document.querySelector(sel) && next; i++) await load(false);
+// to a post (or a day): older pages loaded until it is there (up to `pages`); says whether it was found
+async function goTo(sel, pages = 12) {
+  for (let i = 0; i < pages && !document.querySelector(sel) && next; i++) await load(false);
   let x = document.querySelector(sel);
   const box = x && x.closest(".night");
   if (box) {                                            // a post in a night's card: its tab is opened, the card scrolled to
@@ -1483,6 +1486,7 @@ async function goTo(sel) {
     x = box;
   }
   if (x) x.scrollIntoView({ behavior: "smooth", block: "start" });
+  return !!x;
 }
 async function sides() {
   if (!matchMedia("(min-width: 1180px)").matches) return;
@@ -1571,13 +1575,23 @@ async function sides() {
       el("div", { class: "album" }, ...d.album.map(x => albumPic(x, false)))));
   }
 }
-// one picture of the 相簿: tapped, its post (the large album closed first)
+// one picture of the 相簿: tapped, its post (the large album closed first); a post too far back (not within three
+// more pages) is not gone to, the picture is shown big instead, over the album
 function albumPic(x, large) {
   const t = when(x.started_at);
   const b = el("button", { type: "button", class: x.shot ? "shot" : null, title: (x.shot ? "遊戲截圖・" : "") + (x.title || "") },
     picture(x, ""), x.shot ? el("span", { class: "shot-mark", text: "📷", "aria-hidden": "true" }) : null,
     large ? el("span", { class: "when", text: `${t.getMonth() + 1}/${t.getDate()}` + (x.title ? `・${x.title}` : "") }) : null);
-  b.addEventListener("click", () => { $("album-view").close(); goTo("#post-" + x.id); });
+  b.addEventListener("click", async () => {
+    const sel = "#post-" + x.id, box = $("album-view");
+    if (!document.querySelector(sel)) {
+      b.classList.add("busy");
+      for (let i = 0; i < 3 && !document.querySelector(sel) && next; i++) await load(false);
+      b.classList.remove("busy");
+    }
+    if (document.querySelector(sel)) { box.close(); goTo(sel, 0); }
+    else viewShot([{ image: x.full || x.image, taken_at: x.started_at }], 0);
+  });
   return b;
 }
 // 相簿・看全部: every picture of the character chosen (or one's own), newest first, 載入更多 for the older

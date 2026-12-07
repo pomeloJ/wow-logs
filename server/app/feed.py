@@ -1227,7 +1227,7 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
     def pictures(conn, where: List[str], args: List[Any], pic: Callable[[str], str], posts: int,
                  before: Optional[str] = None) -> Dict[str, Any]:
         """相簿: the pictures of the newest `posts` posts with any (from before `before`), the painted ones and the game
-        screenshots put with posts (`shot`), newest first. `next`: the `before` of the page after (None: no more)."""
+        screenshots put with posts (`shot`), newest first; `image` small, `full` at full size. `next`: the `before` of the page after (None: no more)."""
         w, a = list(where), list(args)
         if before:
             w.append("p.started_at<?")
@@ -1237,9 +1237,10 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
         album = []
         for r in rows:
             if r["image"]:
-                album.append({"id": r["id"], "kind": r["kind"], "title": r["title"], "started_at": r["started_at"], "image": pic(r["image"]), "shot": False})
+                album.append({"id": r["id"], "kind": r["kind"], "title": r["title"], "started_at": r["started_at"], "image": pic(r["image"]),
+                              "full": pic(r["image"]), "shot": False})
             album += [{"id": r["id"], "kind": r["kind"], "title": r["title"], "started_at": x["taken_at"], "image": pic(x.get("thumb") or x["file"]),
-                       "shot": True} for x in shots_of(r)]
+                       "full": pic(x["file"]), "shot": True} for x in shots_of(r)]
         album.sort(key=lambda x: x["started_at"], reverse=True)
         return {"album": album, "next": rows[-1]["started_at"] if len(rows) == posts else None}
 
