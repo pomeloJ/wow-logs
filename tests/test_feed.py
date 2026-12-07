@@ -210,7 +210,7 @@ def test_the_server_tells_what_ended_once_and_only_to_the_person(tmp_path):
     assert web.get("/admin/feed").status_code == 404 and "動態後台" in lan.get("/admin/feed").text
     assert lan.put(A, json={"tone": "shouting"}).status_code == 422 and lan.put(A, json={"look": "oil"}).status_code == 422
     now = lan.put(A, json={"image_model": "gpt-image-2", "tone": "brag", "look": "selfie"}).json()
-    assert (now["image_model"], now["tone"], now["look"]) == ("gpt-image-2", "brag", "selfie") and len(now["tones"]) == 3 and len(now["looks"]) == 4
+    assert (now["image_model"], now["tone"], now["look"]) == ("gpt-image-2", "brag", "selfie") and len(now["tones"]) == len(__import__("app.feed").feed.TONES) and len(now["looks"]) == len(__import__("app.feed").feed.LOOKS)
     shown = [p for p in now["posts"] if p["state"] == "ready"][0]
     assert shown["caption"] == "今晚刷了監獄。" and lan.get(shown["image"]).status_code == 200 and web.get(shown["image"]).status_code == 404
     del asked[:], painted[:]
@@ -436,3 +436,55 @@ def test_where_the_money_went_and_what_was_learned_are_told():
     text = feed.brief({"kind": "diary", "facts": f, "title": "濕地"}, {"name": "亞克", "level": 33})
     assert "找訓練師學技能（在達納蘇斯）花了一金多" in text and "飛行費" not in text      # three silver is not worth a line
     assert "新學到的技能：回春術（等級 6）、月火術（等級 6）" in text
+
+
+def test_each_character_is_told_and_painted_its_own_way(tmp_path):
+    from fastapi.testclient import TestClient
+    from PIL import Image
+    from app import feed
+    from app.main import create_app
+    asked, painted = [], []
+
+    def llm(cfg, system, user):
+        asked.append(user)
+        return json.dumps({"caption": "寫好了。", "tags": [], "image": "a bear", "hook": "", "complex": True, "angles": []})
+
+    def painter(cfg, prompt):
+        painted.append(prompt)
+        out = io.BytesIO()
+        Image.new("RGB", (64, 64), "red").save(out, "PNG")
+        return out.getvalue()
+    app = create_app(str(tmp_path / "feed.db"), TOKEN, READ_TOKEN, narration_llm=llm, feed_painter=painter)
+    lan, web = TestClient(app, client=("192.168.1.5", 1)), TestClient(app, client=("203.0.113.9", 1))
+    global T0
+    keep, T0 = T0, datetime.now(timezone.utc).replace(microsecond=0) - timedelta(days=2)
+    try:
+        seed(lan, a_night())
+    finally:
+        T0 = keep
+    lan.put("/api/v1/admin/narration/settings", json={"llm_key": "sk-secret-0123456789", "llm_model": "M"})
+    lan.put("/api/v1/admin/feed", json={"characters": ["c1"], "image_style": "the site's own words"})
+    S = "/api/v1/feed/studio"
+    got = web.get(S, headers=AUTH).json()
+    assert (got["characters"][0]["tone"], got["characters"][0]["look"]) == ("", "") and got["site"] == {"tone": "幽默自嘲", "look": "後台自訂"}
+    assert {"news", "grumpy", "literary", "hotblood"} <= {t["id"] for t in got["tones"]} and {"pixel", "ink"} <= {x["id"] for x in got["looks"]}
+    # chosen for the character: its words and its picture are made that way (the look over the site's own words)
+    c = web.put(S + "/style", headers=AUTH, json={"character_id": "c1", "tone": "news", "look": "pixel"}).json()["characters"][0]
+    assert (c["tone"], c["look"]) == ("news", "pixel")
+    assert web.put(S + "/style", headers=AUTH, json={"character_id": "c1", "tone": "nope"}).status_code == 422
+    assert web.put(S + "/style", headers=READ, json={"character_id": "c1", "tone": "news"}).status_code == 403
+    assert web.put(S + "/style", headers=AUTH, json={"character_id": "c9", "tone": "news"}).status_code == 404
+    web.put(S + "/mode", headers=AUTH, json={"character_id": "c1", "mode": "manual"})
+    web.post(S + "/make", headers=AUTH, json={"character_id": "c1"})
+    assert asked and all(feed.TONES["news"][1] in a for a in asked)
+    one = web.get(S, headers=AUTH).json()["characters"][0]["drafts"][0]["id"]
+    web.post(f"{S}/posts/{one}/paint", headers=AUTH)
+    assert painted[-1].startswith(feed.LOOKS["pixel"][1]) and "the site's own words" not in painted[-1]
+    # random: one of them, anew for each post; empty: the site's again
+    web.put(S + "/style", headers=AUTH, json={"character_id": "c1", "tone": "random", "look": ""})
+    del asked[:]
+    left = [x["id"] for x in web.get(S, headers=AUTH).json()["characters"][0]["drafts"]]
+    web.post(f"{S}/posts/{left[0]}/write", headers=AUTH, json={"text": ""})
+    assert any(t[1] in asked[-1] for t in feed.TONES.values())
+    web.post(f"{S}/posts/{left[1]}/paint", headers=AUTH)
+    assert painted[-1].startswith("the site's own words")

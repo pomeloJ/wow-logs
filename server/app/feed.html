@@ -437,6 +437,10 @@ dialog#shot-view img { display: block; max-width: min(1200px, 96vw); max-height:
 .shot-grid input { position: absolute; top: 5px; left: 5px; width: 18px; height: 18px; accent-color: var(--accent); }
 .shot-grid small { position: absolute; right: 4px; bottom: 3px; font-size: 11px; color: #fff; text-shadow: 0 1px 2px #000; }
 .shot-pick .how { font-size: 12px; color: var(--muted); }
+.styles { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+.styles label { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+.styles select { font: inherit; font-size: 13px; padding: 5px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); max-width: 100%; }
+.styles small { flex-basis: 100%; font-size: 12px; }
 .draft { border-top: 1px dashed var(--line); padding-top: 10px; display: flex; flex-direction: column; gap: 6px; position: relative; }
 .draft.working > :not(.busy) { opacity: .25; pointer-events: none; user-select: none; }
 .draft .busy { position: absolute; inset: 10px 0 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
@@ -1427,6 +1431,7 @@ function studioOf(c, d) {
     sec.append(el("p", { class: "how", text: "這隻角色目前不產生貼文。選「手動產生」就能在這裡把最近幾天玩的寫成草稿，看過再畫圖發出去；「自動產生」是玩完一段就自動寫成草稿。" }), say);
     return sec;
   }
+  sec.append(styleOf(c, d, run));
   if (c.mode === "manual") {
     const go = el("button", { type: "button", class: "act", text: d.making ? "製作中…" : "開始製作" });
     go.disabled = d.making || !c.waiting;
@@ -1478,6 +1483,20 @@ function studioOf(c, d) {
     sec.append(box);
   }
   return sec;
+}
+// 文字風格 / 圖片風格: each character told and painted its own way, so one's posts are known from another's in the feed
+function styleOf(c, d, run) {
+  const pick = (key, label, list, site) => {
+    const sel = el("select", { "aria-label": label },
+      el("option", { value: "", text: `跟全站一樣（${site}）` }),
+      ...list.map(x => el("option", { value: x.id, text: x.name, title: x.how || "" })),
+      el("option", { value: "random", text: "每次隨機" }));
+    sel.value = c[key] || "";
+    sel.addEventListener("change", () => run(() => ask("PUT", "/style", { character_id: c.id, [key]: sel.value }), "換好了，之後寫的貼文會用這個。"));
+    return el("label", null, el("span", { text: label }), sel);
+  };
+  return el("div", { class: "styles" }, pick("tone", "文字風格", d.tones, d.site.tone), pick("look", "圖片風格", d.looks, d.site.look),
+    el("small", { class: "how", text: "之後寫的、重寫的、畫圖的都會用這個；已經發出去的不會變。" }));
 }
 function draftOf(x, run, count) {
   const t = when(x.started_at), ready = x.state === "draft";

@@ -33,6 +33,7 @@ browser) and the server's own tokens. Not sharing links, voice tokens or friends
 import io
 import json
 import os
+import random
 import re
 import secrets
 import shutil
@@ -74,6 +75,10 @@ TONES = {            # key: (name, how the words are written)
     "funny": ("幽默自嘲", "幽默、愛自嘲，像在跟朋友講今晚的蠢事：挑最糗、最荒謬的一兩件事來講，有梗，結尾可以補一刀。"),
     "brag": ("誇張吹牛", "誇張到一看就知道在吹牛：把小事講成史詩，把自己講成傳說，丟臉的事也硬拗成戰術。越浮誇越好，但發生過的事不能改。"),
     "chill": ("日常碎念", "平淡的日常碎念，像睡前隨手發一則：累、懶、小確幸，不用刻意搞笑。"),
+    "hotblood": ("中二熱血", "熱血少年漫畫的旁白加主角內心獨白：命運、羈絆、覺醒，連撿個東西都像在決戰前夕；中二但真心，可以喊招式名。"),
+    "literary": ("文青日記", "細膩、帶點感傷的散文：寫光線、天氣、路上的小東西和心裡的一點點想法，句子短而有餘韻，不搞笑。"),
+    "news": ("新聞快報", "用電視新聞或社會新聞的口吻播報今晚的事：有標題感的開頭、「據目擊者表示」、記者連線，正經地報導荒謬的事。"),
+    "grumpy": ("厭世吐槽", "厭世、毒舌、什麼都想吐槽：怪太硬、路太遠、隊友太猛或太爛、自己也爛；嘴很壞但好笑，不罵真人。"),
 }
 LOOKS = {            # key: (name, what the painter is told before the scene)
     "comic": ("搞笑漫畫", "Square 1:1 humorous cartoon illustration in the style of a funny webcomic panel: exaggerated facial expressions and "
@@ -83,11 +88,20 @@ LOOKS = {            # key: (name, what the painter is told before the scene)
     "selfie": ("自拍照", "Square 1:1 playful fantasy cartoon framed as a wide-angle selfie taken by the main character, who grins or panics "
                          "into the lens in the foreground while the chaos of the scene goes on behind; goofy, candid, bright colors."),
     "painting": ("奇幻插畫", "Square 1:1 painterly fantasy MMORPG illustration, cinematic lighting, like a snapshot posted to a social feed."),
+    "pixel": ("像素遊戲", "Square 1:1 detailed 16-bit pixel art like a classic SNES fantasy RPG screenshot scene (without any HUD): crisp pixels, "
+                         "limited vivid palette, charming sprite-like characters with clear expressions."),
+    "storybook": ("水彩繪本", "Square 1:1 soft watercolor children's storybook illustration: gentle washes, visible paper texture, warm light, "
+                              "rounded friendly characters, a cozy and whimsical mood."),
+    "anime": ("日系動畫", "Square 1:1 Japanese anime key visual: clean cel shading, dynamic camera angle, expressive faces, dramatic lighting "
+                          "and speed lines where there is action, vibrant colors."),
+    "ink": ("水墨武俠", "Square 1:1 Chinese ink wash painting with a wuxia feel: flowing brush strokes, misty mountains and negative space, "
+                        "muted ink tones with a few touches of color, figures in dynamic poses."),
 }
+RANDOM = "random"     # a character's style chosen anew for each post
 NO_TEXT = (" The picture fills the whole square: no border, no frame, no panel edges. No text, no letters, no speech bubbles, no UI, no watermark,"
            " no labels, tags or signs with writing on anything. No blood, no gore, no severed heads or body parts.")
 DEFAULTS = {"feed_characters": "[]", "feed_auto": "1", "feed_image_model": "nano-banana-2", "feed_tone": "funny", "feed_look": "comic",
-            "feed_image_style": "", "feed_manual": "[]", "feed_off": "[]", "feed_image_model_lite": "Nano-Banana-2-Lite"}
+            "feed_image_style": "", "feed_manual": "[]", "feed_off": "[]", "feed_styles": "{}", "feed_image_model_lite": "Nano-Banana-2-Lite"}
 # feed_image_style: the owner's own words for the painter, instead of a look; feed_image_model_lite: the cheaper painter, for a
 # simple scene (empty: every picture from feed_image_model); feed_manual: the characters whose posts
 # are made only when their owner says so (text first as a draft, the picture when asked), not by the server's looks
@@ -157,6 +171,12 @@ SHOTS_MAX, SHOTS_NEAR = 4, 12          # screenshots with a post at most; offere
 
 class ShotsIn(BaseModel):
     shots: List[str] = Field(default_factory=list, max_length=SHOTS_MAX)
+
+
+class StyleIn(BaseModel):
+    character_id: str
+    tone: Optional[str] = Field(None, max_length=20)     # left out: unchanged; empty: the site's
+    look: Optional[str] = Field(None, max_length=20)
 
 
 class ModeIn(BaseModel):
@@ -793,6 +813,30 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
     def by_hand(cfg: Dict[str, str]) -> List[str]:
         return told(cfg, "feed_manual")
 
+    def styles(cfg: Dict[str, str]) -> Dict[str, Dict[str, str]]:
+        """Each character's own ways (its owner chose in 製作貼文): {id: {"tone": …, "look": …}}; empty: the site's."""
+        try:
+            got = json.loads(cfg["feed_styles"] or "{}")
+            return {k: v for k, v in got.items() if isinstance(v, dict)} if isinstance(got, dict) else {}
+        except ValueError:
+            return {}
+
+    def styled(conn, cid: str) -> Dict[str, str]:
+        """The settings a character's post is made with: the site's, with its own tone and look if its owner chose them
+        (a look chosen for it wins over the site's own words for the painter); random: one picked for this post."""
+        cfg = config(conn)
+        mine = styles(cfg).get(cid) or {}
+        tone, look = mine.get("tone"), mine.get("look")
+        if tone == RANDOM:
+            tone = random.choice(list(TONES))
+        if look == RANDOM:
+            look = random.choice(list(LOOKS))
+        if tone in TONES:
+            cfg["feed_tone"] = tone
+        if look in LOOKS:
+            cfg["feed_look"], cfg["feed_image_style"] = look, ""
+        return cfg
+
     def put(conn, key: str, ids) -> None:
         conn.execute("INSERT INTO narration_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                      (key, json.dumps(sorted(ids))))
@@ -884,7 +928,7 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
             row = conn.execute("SELECT * FROM feed_posts WHERE id=?", (post_id,)).fetchone()
             if row is None:
                 return
-            cfg, who = config(conn), {**who_is(conn, row["character_id"]), "kin": kin_of(conn, row["character_id"])}
+            cfg, who = styled(conn, row["character_id"]), {**who_is(conn, row["character_id"]), "kin": kin_of(conn, row["character_id"])}
             conn.execute("UPDATE feed_posts SET tries=tries+1 WHERE id=?", (post_id,))
         try:
             if not cfg["llm_key"] or not cfg["llm_model"]:
@@ -929,8 +973,8 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
     def paint_draft(post_id: str) -> None:
         """A draft's picture, painted from the scene written with it; then it is up."""
         with db() as conn:
-            row = conn.execute("SELECT image_prompt, complex, kind FROM feed_posts WHERE id=? AND state='draft'", (post_id,)).fetchone()
-            cfg = config(conn)
+            row = conn.execute("SELECT image_prompt, complex, kind, character_id FROM feed_posts WHERE id=? AND state='draft'", (post_id,)).fetchone()
+            cfg = styled(conn, row["character_id"]) if row else config(conn)
         try:
             if row is None or not row["image_prompt"]:
                 raise RuntimeError("這則草稿沒有畫面的描述")
@@ -1432,9 +1476,39 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                                                  (cid, _z(datetime.now(timezone.utc) - timedelta(days=BACK))))]
                 out.append({"id": cid, "name": w.get("full_name") or w.get("name"), "level": w.get("level"),
                             "class_name": CLASSES.get(w.get("class") or "", w.get("class") or ""), "mode": "manual" if cid in hand else "auto",
-                            "waiting": waiting(conn, cid)[0], "playing": waiting(conn, cid)[1], "drafts": drafts, "dropped": dropped})
+                            "waiting": waiting(conn, cid)[0], "playing": waiting(conn, cid)[1], "drafts": drafts, "dropped": dropped,
+                            "tone": (styles(cfg).get(cid) or {}).get("tone") or "", "look": (styles(cfg).get(cid) or {}).get("look") or ""})
         return {"characters": out, "making": busy.locked(), "server_looks": cfg["feed_auto"] == "1",
-                "every_minutes": EVERY // 60, "gap_minutes": GAP // 60, "batch": BATCH, "back_days": BACK}
+                "every_minutes": EVERY // 60, "gap_minutes": GAP // 60, "batch": BATCH, "back_days": BACK,
+                "tones": [{"id": k, "name": v[0], "how": v[1]} for k, v in TONES.items()],
+                "looks": [{"id": k, "name": v[0]} for k, v in LOOKS.items()],
+                "site": {"tone": TONES.get(cfg["feed_tone"], TONES["funny"])[0],
+                         "look": "後台自訂" if cfg["feed_image_style"].strip() else LOOKS.get(cfg["feed_look"], LOOKS["comic"])[0]}}
+
+    @app.put("/api/v1/feed/studio/style")
+    def studio_style(body: StyleIn, mine: Optional[List[str]] = Depends(writer)):
+        """A character's own ways of telling (文字風格) and painting (圖片風格): a key, random (anew for each post) or
+        empty (the site's). For what is written and painted from now on; a draft takes it when written again."""
+        with db() as conn:
+            cfg = owned(conn, body.character_id, mine)
+            got = styles(cfg)
+            now = dict(got.get(body.character_id) or {})
+            for key, value, known in (("tone", body.tone, TONES), ("look", body.look, LOOKS)):
+                if value is None:
+                    continue
+                if value and value != RANDOM and value not in known:
+                    raise HTTPException(422, f"no such {key}")
+                if value:
+                    now[key] = value
+                else:
+                    now.pop(key, None)
+            if now:
+                got[body.character_id] = now
+            else:
+                got.pop(body.character_id, None)
+            conn.execute("INSERT INTO narration_settings (key, value) VALUES ('feed_styles', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                         (json.dumps(got, ensure_ascii=False),))
+        return studio(mine)
 
     @app.put("/api/v1/feed/studio/mode")
     def studio_mode(body: ModeIn, mine: Optional[List[str]] = Depends(writer)):
