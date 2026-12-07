@@ -171,6 +171,13 @@ class RestyleIn(BaseModel):
     look: Optional[str] = Field(None, max_length=20)     # a key of LOOKS, or random; empty: the picture kept
 
 
+class CommentIn(BaseModel):
+    text: str = Field(min_length=1, max_length=200)
+
+
+COMMENTS_EACH = 30                                   # one person's comments on one post, at most
+
+
 class CaptionIn(BaseModel):
     caption: str = Field(min_length=1, max_length=1200)
     tags: Optional[List[str]] = Field(None, max_length=5)     # left out: unchanged
@@ -804,6 +811,11 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
         # /roll: 1 to 100, thrown by the server, once each on a post; just for fun
         conn.execute("CREATE TABLE IF NOT EXISTS feed_rolls (post_id TEXT NOT NULL, giver TEXT NOT NULL, points INTEGER NOT NULL, name TEXT, "
                      "picture TEXT, created_at TEXT NOT NULL, PRIMARY KEY (post_id, giver))")
+        # 留言: a few words a reader leaves on a post. giver: the Google account's key (never sent out); name and picture: as
+        # they were when it was left. Not shown on a 個人頁
+        conn.execute("CREATE TABLE IF NOT EXISTS feed_comments (id TEXT PRIMARY KEY, post_id TEXT NOT NULL, giver TEXT NOT NULL, name TEXT, "
+                     "picture TEXT, text TEXT NOT NULL, created_at TEXT NOT NULL)")
+        conn.execute("CREATE INDEX IF NOT EXISTS ix_feed_comments_post ON feed_comments(post_id, created_at)")
         have = {r[1] for r in conn.execute("PRAGMA table_info(feed_posts)")}
         for col, kind in (("note", "TEXT"), ("hook", "TEXT"), ("threads", "TEXT"), ("redo", "INTEGER NOT NULL DEFAULT 0"), ("complex", "INTEGER"), ("angles", "TEXT"), ("shots", "TEXT"), ("ready_at", "TEXT")):
             if col not in have:                      # added after the first servers had the table
@@ -1128,11 +1140,19 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                                   list(rolls)).fetchall():
                 rolls[r["post_id"]].append({"points": r["points"], "mine": bool(me) and r["giver"] == me["sub"],
                                             "name": None if public else r["name"], "picture": None if public else r["picture"]})
+        said: Dict[str, List[Dict[str, Any]]] = {p["id"]: [] for p in posts}
+        if posts and not public:                     # 留言: not on a 個人頁 (who said what stays among friends)
+            for r in conn.execute(f"SELECT * FROM feed_comments WHERE post_id IN ({','.join('?' * len(said))}) ORDER BY created_at, rowid",
+                                  list(said)).fetchall():
+                said[r["post_id"]].append({"id": r["id"], "name": r["name"] or "旅人", "picture": r["picture"], "text": r["text"],
+                                           "at": r["created_at"], "mine": bool(me) and r["giver"] == me["sub"]})
         honor = titles(conn, [p["character_id"] for p in posts])
         for p in posts:
             p["buffs"], p["can_buff"] = got[p["id"]], bool(me) and not public
             p["honor"] = (honor.get(p["character_id"]) or {}).get("title")
             p["rolls"] = rolls[p["id"]]
+            # a comment may be taken back by whoever left it, or by the post's owner
+            p["comments"] = [{**c, "can_delete": c["mine"] or (bool(me) and p.get("own", False))} for c in said[p["id"]]]
 
     def titles(conn, chars: List[str]) -> Dict[str, Dict[str, Any]]:
         """Each character's 稱號 from the buffs its posts were given: {title, buff, label, count, total}; total alone (and
@@ -1416,7 +1436,8 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
     def notices(mine: Optional[List[str]] = Depends(reader), pals: Dict[str, Dict[str, Any]] = Depends(friends), me=Depends(giver)):
         """通知 of the signed-in person, newest first, of the last NOTICE_DAYS days: a friend's character put up a post
         (`post`), someone threw /roll on one's own post (`roll`, `points`) or gave it a buff (`buff`, `label`), or on a post
-        one threw /roll on, someone after threw higher than all before them (`beat`: `points`, and `mine`, one's own). `who` and
+        one threw /roll on, someone after threw higher than all before them (`beat`: `points`, and `mine`, one's own);
+        someone left a comment on one's own post (`comment`) or on another's one commented on too (`reply`), with `text`. `who` and
         `picture`: the friend's or the one who threw or gave (never their e-mail or key). `unread`: how many since the
         last look (POST …/seen); `seen_at` None: never looked. Not signed in with Google: `signed_in` false, nothing."""
         if not me:
@@ -1466,6 +1487,23 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                         beaten.add((post["id"], x["created_at"], x["points"]))
                     best = max(best, x["points"])
             items = [x for x in items if not (x["kind"] == "roll" and (x["post_id"], x["at"], x["points"]) in beaten)]
+            # 留言: on one's own posts; and on another's that one commented on, those left after one's own first
+            snip = lambda t: t if len(t) <= 40 else t[:39] + "…"
+            for r in conn.execute(f"SELECT p.id, p.title, x.name, x.picture, x.text, x.created_at FROM feed_comments x JOIN feed_posts p ON p.id=x.post_id "
+                                  f"WHERE p.state='ready' AND {own_where} AND x.giver!=? AND x.created_at>=? ORDER BY x.created_at DESC LIMIT ?",
+                                  (*own_args, me["sub"], since, NOTICE_MAX)).fetchall():
+                items.append({"kind": "comment", "at": r["created_at"], "post_id": r["id"], "title": r["title"], "who": r["name"] or "旅人",
+                              "picture": r["picture"], "text": snip(r["text"])})
+            seen_by = readable(mine, pals)
+            for r in conn.execute(f"SELECT p.id, p.title, p.character_id, x.name, x.picture, x.text, x.created_at FROM feed_comments x "
+                                  f"JOIN feed_posts p ON p.id=x.post_id JOIN (SELECT post_id, MIN(rowid) AS first FROM feed_comments WHERE giver=? "
+                                  f"GROUP BY post_id) m ON m.post_id=x.post_id WHERE p.state='ready' AND NOT ({own_where}) AND x.giver!=? "
+                                  f"AND x.rowid>m.first AND x.created_at>=? ORDER BY x.created_at DESC LIMIT ?",
+                                  (me["sub"], *own_args, me["sub"], since, NOTICE_MAX)).fetchall():
+                if seen_by is not None and r["character_id"] not in seen_by:
+                    continue
+                items.append({"kind": "reply", "at": r["created_at"], "post_id": r["id"], "title": r["title"], "who": r["name"] or "旅人",
+                              "picture": r["picture"], "text": snip(r["text"])})
         items.sort(key=lambda x: x["at"], reverse=True)
         items = items[:NOTICE_MAX]
         last = seen["seen_at"] if seen else None
@@ -1492,6 +1530,44 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
             conn.execute("INSERT OR IGNORE INTO feed_rolls (post_id, giver, points, name, picture, created_at) VALUES (?,?,?,?,?,?)",
                          (post_id, me["sub"], secrets.randbelow(100) + 1, me["name"], me.get("picture"), _z(datetime.now(timezone.utc))))
             out = shown(one(conn, post_id, readable(mine, pals)), pals)
+            with_buffs(conn, [out], me)
+            return out
+
+    @app.post("/api/v1/feed/posts/{post_id}/comments")
+    def comment(post_id: str, body: CommentIn, mine: Optional[List[str]] = Depends(reader), pals: Dict[str, Dict[str, Any]] = Depends(friends),
+                me=Depends(giver)):
+        """留言 on a post one may read (one's own or a friend's), signed in with Google: a few words (200 at most). The post
+        as /feed gives it, `comments` first left first."""
+        if not me:
+            raise HTTPException(401, "要用 Google 登入才能留言")
+        text = body.text.strip()
+        if not text:
+            raise HTTPException(422, "留言不能是空的")
+        with db() as conn:
+            one(conn, post_id, readable(mine, pals))
+            if conn.execute("SELECT COUNT(*) FROM feed_comments WHERE post_id=? AND giver=?", (post_id, me["sub"])).fetchone()[0] >= COMMENTS_EACH:
+                raise HTTPException(429, f"在這則最多留 {COMMENTS_EACH} 則")
+            conn.execute("INSERT INTO feed_comments (id, post_id, giver, name, picture, text, created_at) VALUES (?,?,?,?,?,?,?)",
+                         (uuid.uuid4().hex, post_id, me["sub"], me["name"], me.get("picture"), text, _z(datetime.now(timezone.utc))))
+            out = shown(one(conn, post_id, readable(mine, pals)), pals)
+            with_buffs(conn, [out], me)
+            return out
+
+    @app.delete("/api/v1/feed/comments/{comment_id}")
+    def uncomment(comment_id: str, mine: Optional[List[str]] = Depends(reader), pals: Dict[str, Dict[str, Any]] = Depends(friends),
+                  me=Depends(giver)):
+        """A comment taken back: by whoever left it, or by the owner of the post it is on. The post as /feed gives it."""
+        if not me:
+            raise HTTPException(401, "要用 Google 登入")
+        with db() as conn:
+            c = conn.execute("SELECT post_id, giver FROM feed_comments WHERE id=?", (comment_id,)).fetchone()
+            if c is None:
+                raise HTTPException(404, "no such comment")
+            post = shown(one(conn, c["post_id"], readable(mine, pals)), pals)
+            if c["giver"] != me["sub"] and not post["own"]:
+                raise HTTPException(403, "只能刪自己的留言，或自己貼文底下的")
+            conn.execute("DELETE FROM feed_comments WHERE id=?", (comment_id,))
+            out = shown(one(conn, c["post_id"], readable(mine, pals)), pals)
             with_buffs(conn, [out], me)
             return out
 

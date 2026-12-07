@@ -393,6 +393,42 @@ def test_one_whose_roll_is_passed_by_a_new_highest_is_told(tmp_path):
     assert "s-hua" not in str(got)
 
 
+def test_friends_leave_comments_taken_back_by_the_one_who_left_it_or_the_posts_owner(tmp_path):
+    lan, browser = site(tmp_path)
+    ming, ming_token = person(lan, browser, "s-ming", "小明", ["m1"])
+    hua, _ = person(lan, browser, "s-hua", "小華", ["h1"])
+    kai, _ = person(lan, browser, "s-kai", "阿凱", ["k1"])
+    ming.get("/feed")
+    posts_for(tmp_path, "m1")
+    C = "/api/v1/feed/posts/p-m1/comments"
+    assert hua.post(C, json={"text": "嗨"}).status_code == 404                           # not friends: not theirs to read
+    befriend(ming, hua)
+    befriend(ming, kai)
+    assert hua.post(C, json={"text": "   "}).status_code == 422 and hua.post(C, json={"text": "x" * 201}).status_code == 422
+    got = hua.post(C, json={"text": " 這隻熊好可憐 "}).json()["comments"]
+    assert [(c["name"], c["text"], c["mine"], c["can_delete"]) for c in got] == [("小華", "這隻熊好可憐", True, True)]
+    kai.post(C, json={"text": "笑死"})
+    ming.post(C, json={"text": "謝謝關心"})
+    seen = next(p for p in ming.get("/api/v1/feed").json()["posts"] if p["id"] == "p-m1")["comments"]
+    assert [(c["name"], c["mine"], c["can_delete"]) for c in seen] == [("小華", False, True), ("阿凱", False, True), ("小明", True, True)]
+    assert "s-hua" not in str(seen) and "gmail" not in str(seen)
+    theirs = next(p for p in kai.get("/api/v1/feed").json()["posts"] if p["id"] == "p-m1")["comments"]
+    assert [c["can_delete"] for c in theirs] == [False, True, False]                       # 阿凱: only his own
+    assert kai.delete(f"/api/v1/feed/comments/{theirs[0]['id']}").status_code == 403
+    # told: 小明 of the comments on his post; 小華, of those left after hers
+    mine = [(x["kind"], x["who"], x["text"]) for x in ming.get("/api/v1/feed/notices").json()["items"] if x["kind"] in ("comment", "reply")]
+    assert sorted(mine) == [("comment", "小華", "這隻熊好可憐"), ("comment", "阿凱", "笑死")]
+    hers = [(x["kind"], x["who"]) for x in hua.get("/api/v1/feed/notices").json()["items"] if x["kind"] in ("comment", "reply")]
+    assert sorted(hers) == [("reply", "小明"), ("reply", "阿凱")]
+    # the owner takes one back; a token is no one to say it was from; a 個人頁 shows none
+    assert [c["name"] for c in ming.delete(f"/api/v1/feed/comments/{seen[1]['id']}").json()["comments"]] == ["小華", "小明"]
+    assert lan.post(C, json={"text": "x"}, headers={"Authorization": f"Bearer {ming_token}"}).status_code == 401
+    slug = ming.put("/api/v1/feed/page", json={"open": True}).json()["path"].split("/")[-1]
+    anyone = browser("s-zz", "zz@gmail.com", "路人")
+    anyone.cookies.clear()
+    assert anyone.get(f"/api/v1/feed/public/{slug}").json()["posts"][0]["comments"] == []
+
+
 def test_a_character_earns_a_title_from_the_buff_its_posts_are_given_most(tmp_path):
     lan, browser = site(tmp_path)
     ming, _ = person(lan, browser, "s-ming", "小明", ["m1"])

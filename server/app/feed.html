@@ -66,6 +66,7 @@ body.guest .seeing { color: var(--muted); }
 .notice .tx { flex: 1; min-width: 0; }
 .notice .tx b { font-weight: 700; }
 .notice .tx q { quotes: "〈" "〉"; color: var(--accent); }
+.notice .tx .nq { color: var(--muted); }
 .notice small { display: block; color: var(--muted); font-size: 11px; margin-top: 2px; }
 .notice .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); margin-top: 6px; visibility: hidden; }
 .notice.new .dot { visibility: visible; }
@@ -693,6 +694,26 @@ body.guest .me .own { display: none; }
 .buff.mine { box-shadow: 0 0 0 2px var(--accent); }
 .bsay { font-size: 13px; color: var(--muted); }
 .rolls { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; order: 5; }
+/* 留言 */
+.talk { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.talk-more { align-self: flex-start; font: inherit; font-size: 13px; padding: 0; border: 0; background: none; color: var(--muted); cursor: pointer; }
+.talk-more:hover { color: var(--accent); }
+.talk-row { display: flex; gap: 8px; align-items: flex-start; }
+.talk-av { flex: none; width: 26px; height: 26px; border-radius: 50%; overflow: hidden; display: grid; place-items: center; font-size: 12px; font-weight: 700;
+  background: var(--accent-soft); color: var(--accent); }
+.talk-av img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.talk-tx { flex: 1; min-width: 0; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.talk-tx b { font-weight: 700; }
+.talk-row.mine .talk-tx b { color: var(--accent); }
+.talk-tx small { margin-left: 8px; font-size: 11px; color: var(--muted); white-space: nowrap; }
+.talk-x { flex: none; width: 24px; height: 24px; border-radius: 50%; border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 12px; opacity: .6; }
+.talk-row:hover .talk-x, .talk-x:focus-visible { opacity: 1; }
+.talk-x:hover { background: var(--accent-soft); color: var(--ink); }
+.talk-in { display: flex; gap: 6px; }
+.talk-in input { flex: 1; min-width: 0; font: inherit; font-size: 14px; padding: 7px 12px; border-radius: 99px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+.talk-in input:focus { outline: none; border-color: var(--accent); }
+.talk-in button { font: inherit; font-size: 13px; padding: 6px 14px; border-radius: 99px; border: 1px solid var(--accent); background: none; color: var(--accent); cursor: pointer; }
+.talk-in button:disabled { opacity: .4; cursor: default; }
 .roll { font-size: 13px; color: var(--muted); padding: 3px 10px; border-radius: 99px; background: var(--bg); border: 1px solid var(--line); }
 .roll strong { color: var(--ink); font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; }
 .roll.top { border-color: var(--accent); color: var(--ink); } .roll.top strong { color: var(--accent); }
@@ -811,7 +832,7 @@ dialog#album-view::backdrop { background: rgba(0,0,0,.65); }
   <dialog id="sure-box" aria-labelledby="sure-title">
     <h2 id="sure-title">捨棄這則草稿？</h2>
     <p id="sure-what"></p>
-    <p class="how">不會發出去，這段也不會再自動寫。之後可以在最下面的「已捨棄」救回。</p>
+    <p class="how" id="sure-how">不會發出去，這段也不會再自動寫。之後可以在最下面的「已捨棄」救回。</p>
     <div class="sure-do"><button type="button" class="soft" id="sure-no">取消</button><button type="button" class="soft bad" id="sure-yes">捨棄</button></div>
   </dialog>
   <div class="feed-head"><h2>動態</h2><div class="who-pick" id="pick" hidden></div></div>
@@ -1310,7 +1331,7 @@ function card(p) {
     said.push(f.party.length > 1 ? `和${f.party[0].name}他們同行` : `和${f.party[0].name}同行`);
   }
   if (said.length) body.append(el("details", { class: "more" }, el("summary", { text: said.join(" · ") }), more));
-  body.append(buffRow(p));
+  body.append(buffRow(p), talkBox(p));
   art.append(body);
   if (p.own) art.append(noteForm(p, art));               // a friend's post, or one on a 個人頁: to read only
   return art;
@@ -1322,6 +1343,61 @@ const BUFF = { fortitude: ["韌", "#f2efe6"], wild: ["野", "#ff7c0a"], intellec
 const BUFF_NAME = { fortitude: "真言術：韌", wild: "野性印記", intellect: "秘法智慧", kings: "王者祝福", shout: "戰鬥怒吼",
   windfury: "風怒圖騰", trueshot: "強擊光環", soulstone: "靈魂石", fed: "進食充分" };
 const icon = (k, big) => { const [g, c] = BUFF[k] || ["?", "#888"]; return el("i", { class: "bi" + (big ? " big" : ""), style: `--bc:${c}`, text: g, "aria-hidden": "true" }); };
+// 留言: friends' few words under a post (not on a 個人頁). The newest two when there are more than three, the rest a tap
+// away; one's own (or any under one's own post) can be taken back; signed in with Google, a line to write in
+const talkOpen = new Set();                  // posts whose comments are all shown
+function talkBox(p) {
+  const box = el("div", { class: "talk" });
+  const draw = (focus) => {
+    const cs = p.comments || [];
+    box.hidden = !cs.length && !p.can_buff;
+    const all = talkOpen.has(p.id) || cs.length <= 3, shown = all ? cs : cs.slice(-2);
+    const kids = [];
+    if (!all) {
+      const more = el("button", { type: "button", class: "talk-more", text: `看全部 ${cs.length} 則留言` });
+      more.addEventListener("click", () => { talkOpen.add(p.id); draw(); });
+      kids.push(more);
+    }
+    for (const c of shown) {
+      const av = el("span", { class: "talk-av", text: c.picture ? "" : (c.name || "?")[0], "aria-hidden": "true" });
+      if (c.picture) av.append(el("img", { src: c.picture, alt: "", referrerpolicy: "no-referrer", loading: "lazy" }));
+      const row = el("div", { class: "talk-row" + (c.mine ? " mine" : "") }, av,
+        el("div", { class: "talk-tx" }, el("b", { text: c.mine ? "你" : c.name }), " ", el("span", { text: c.text }), el("small", { text: ago(c.at) })));
+      if (c.can_delete) {
+        const x = el("button", { type: "button", class: "talk-x", text: "✕", "aria-label": "刪除這則留言", title: "刪除這則留言" });
+        x.addEventListener("click", () => sure(`「${c.text.length > 30 ? c.text.slice(0, 30) + "…" : c.text}」`, async () => {
+          const r = await fetch(`/api/v1/feed/comments/${c.id}`, { method: "DELETE", headers: auth }).catch(() => null);
+          if (r && r.ok) { p.comments = (await r.json()).comments; draw(); } else alertNote("沒有刪成，再試一次");
+        }, { title: "刪除這則留言？", how: c.mine ? "刪了就收不回來。" : "這是別人在你貼文下的留言，刪了就收不回來。", yes: "刪除" }));
+        row.append(x);
+      }
+      kids.push(row);
+    }
+    if (p.can_buff) {
+      const input = el("input", { type: "text", maxlength: "200", placeholder: "留言…", "aria-label": "留言" });
+      const send = el("button", { type: "submit", text: "送出" });
+      send.disabled = true;
+      input.addEventListener("input", () => { send.disabled = !input.value.trim(); });
+      const form = el("form", { class: "talk-in" }, input, send);
+      form.addEventListener("submit", async e => {
+        e.preventDefault();
+        const text = input.value.trim();
+        if (!text) return;
+        send.disabled = input.disabled = true;
+        const r = await fetch(`/api/v1/feed/posts/${p.id}/comments`, { method: "POST", headers: { ...auth, "content-type": "application/json" },
+          body: JSON.stringify({ text }) }).catch(() => null);
+        if (r && r.ok) { p.comments = (await r.json()).comments; talkOpen.add(p.id); draw(true); return; }
+        send.disabled = input.disabled = false;
+        alertNote(!r ? "連不上伺服器" : r.status === 429 ? "在這則留太多了" : "沒有送出，再試一次");
+      });
+      kids.push(form);
+      if (focus) setTimeout(() => input.focus({ preventScroll: true }));
+    }
+    box.replaceChildren(...kids);
+  };
+  draw();
+  return box;
+}
 function buffRow(p) {
   const row = el("div", { class: "buffs" });
   const draw = () => {
@@ -1945,7 +2021,7 @@ async function noticesLook() {
   if (more) { const b = $("bell"); b.classList.remove("ring"); void b.offsetWidth; b.classList.add("ring"); }
 }
 function noticeRow(x, fresh) {
-  const icon = { post: "✎", roll: "🎲", buff: "✦", beat: "🏆" }[x.kind];
+  const icon = { post: "✎", roll: "🎲", buff: "✦", beat: "🏆", comment: "💬", reply: "💬" }[x.kind];
   const av = el("span", { class: "av", text: x.picture ? "" : (x.who || "?")[0] });
   if (x.picture) av.append(el("img", { src: x.picture, alt: "", referrerpolicy: "no-referrer", loading: "lazy" }));
   av.append(el("i", { text: icon, "aria-hidden": "true" }));
@@ -1953,6 +2029,8 @@ function noticeRow(x, fresh) {
   const tx = x.kind === "post" ? [el("b", { text: x.who }), ` 的 ${x.character || "角色"} 發了新貼文 `, title]
     : x.kind === "roll" ? [el("b", { text: x.who }), " 在你的 ", title, " 擲了 /roll ", el("b", { text: `${x.points} 點` })]
     : x.kind === "beat" ? [el("b", { text: x.who }), " 在 ", title, " 擲出 ", el("b", { text: `${x.points} 點` }), `，超過你的 ${x.mine} 點`]
+    : x.kind === "comment" ? [el("b", { text: x.who }), " 在你的 ", title, " 留言：", el("span", { class: "nq", text: x.text })]
+    : x.kind === "reply" ? [el("b", { text: x.who }), " 也在 ", title, " 留言：", el("span", { class: "nq", text: x.text })]
     : [el("b", { text: x.who }), " 給你的 ", title, " 加了增益 ", el("b", { text: x.label })];
   const b = el("button", { type: "button", class: "notice" + (fresh ? " new" : "") }, av,
     el("span", { class: "tx" }, ...tx, el("small", { text: ago(x.at) })), el("span", { class: "dot", "aria-hidden": "true" }));
@@ -1965,7 +2043,7 @@ function noticesShow(open) {
   const was = notes.seen_at;
   box.replaceChildren(el("h3", { text: "通知" }), ...(notes.items.length
     ? notes.items.map(x => noticeRow(x, !was || x.at > was))
-    : [el("p", { class: "empty", text: "還沒有通知。好友發文、有人在你的貼文擲骰或加增益時，會在這裡告訴你。" })]));
+    : [el("p", { class: "empty", text: "還沒有通知。好友發文、有人在你的貼文擲骰、加增益或留言時，會在這裡告訴你。" })]));
   box.hidden = false;
   bell.setAttribute("aria-expanded", "true");
   bell.querySelector(".badge").hidden = true;
@@ -2204,8 +2282,10 @@ function draftOf(x, run, count) {
 }
 // 捨棄 asks first, in a small window of its own over the panel (取消 is where the focus starts)
 let sureThen = null;
-function sure(what, then) {
+const SURE_DROP = { title: "捨棄這則草稿？", how: "不會發出去，這段也不會再自動寫。之後可以在最下面的「已捨棄」救回。", yes: "捨棄" };
+function sure(what, then, say = SURE_DROP) {
   $("sure-what").textContent = what; sureThen = then;
+  $("sure-title").textContent = say.title; $("sure-how").textContent = say.how; $("sure-yes").textContent = say.yes;
   $("sure-box").showModal(); $("sure-no").focus();
 }
 $("sure-no").addEventListener("click", () => $("sure-box").close());
