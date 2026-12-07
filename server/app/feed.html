@@ -11,13 +11,13 @@
 <style>
 :root {
   --bg: #f4f1ea; --panel: #fffdf8; --ink: #2a2520; --muted: #7a7065; --line: #e2dbcd;
-  --accent: #b5651d; --accent-soft: #f0dcc4; --ok: #3d7a4a; --warn: #b3541e; --see: #3c6e9e; --see-bg: #e6eef6;
+  --accent: #b5651d; --accent-soft: #f0dcc4; --ok: #3d7a4a; --warn: #b3541e; --see: #3c6e9e; --see-bg: #e6eef6; --edit: #23807a;
 }
 /* the browser draws its own parts (scrollbars, form fields) in the page's light or dark, and the scrollbar takes the page's colors */
 :root { color-scheme: light dark; scrollbar-color: color-mix(in srgb, var(--muted) 55%, transparent) transparent; }
 @media (prefers-color-scheme: dark) {
   :root { --bg: #17140f; --panel: #211d17; --ink: #ece5d8; --muted: #9c9182; --line: #3a332a;
-          --accent: #e0964a; --accent-soft: #4a3520; --ok: #7fc08a; --warn: #e89a6a; --see: #7fb2e5; --see-bg: #141a21; }
+          --accent: #e0964a; --accent-soft: #4a3520; --ok: #7fc08a; --warn: #e89a6a; --see: #7fb2e5; --see-bg: #141a21; --edit: #4fc4b6; }
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--ink);
@@ -85,10 +85,13 @@ h3 { margin: 0; font-size: 12px; font-weight: 600; color: var(--muted); letter-s
 .serial span::before { content: "↻ "; color: var(--accent); }
 .said { font-size: 13px; border-left: 3px solid var(--accent); padding: 2px 0 2px 10px; }
 .said b { font-size: 11px; color: var(--muted); font-weight: 600; letter-spacing: .08em; display: block; }
-/* the owner's tools under a post: a tray of its own, plainly not part of the post */
-.add { border-top: 1px dashed color-mix(in srgb, var(--accent) 60%, transparent); padding: 10px 14px 12px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
-  background: color-mix(in srgb, var(--accent) 13%, var(--bg)); }
-.add .tray { order: -1; flex-basis: 100%; font-size: 11px; font-weight: 700; letter-spacing: .1em; color: var(--accent); display: flex; gap: 8px; align-items: baseline; }
+/* 編輯模式: one's own posts are edged with a dashed line (a night's card as a whole), and the owner's tools under a
+   post are a tray of their own in a color of their own (teal: not the accent, not the friends' blue) */
+body:not(.guest) article.mine:not(.panes > article), body:not(.guest) .night:has(> .panes > article.mine) {
+  border: 1.5px dashed var(--edit); }
+.add { border-top: 1.5px dashed var(--edit); padding: 10px 14px 12px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
+  background: color-mix(in srgb, var(--edit) 14%, var(--bg)); --accent: var(--edit); }
+.add .tray { order: -1; flex-basis: 100%; font-size: 11px; font-weight: 700; letter-spacing: .1em; color: var(--edit); display: flex; gap: 8px; align-items: baseline; }
 .add .tray span { font-weight: 400; letter-spacing: 0; color: var(--muted); }
 .add textarea { flex: 1 1 12em; min-width: 0; font: inherit; font-size: 13px; line-height: 1.5; padding: 5px 9px; border: 1px solid var(--line); border-radius: 6px;
   background: var(--bg); color: var(--ink); resize: none; overflow: hidden; height: calc(1.5em + 12px); white-space: nowrap; text-overflow: ellipsis; }
@@ -920,7 +923,7 @@ function card(p) {
         p.kind !== "dungeon" && WX[f.weather] ? el("span", { class: "wxt", text: "· " + WX[f.weather] }) : null)),
     el("span", { class: "kind", text: p.kind_name }));
   if (color) head.style.setProperty("--c", color);
-  const art = el("article", { class: "k-" + kind + " sky-" + SKY(a.getHours()) + (p.friend ? " friend" : ""), id: "post-" + p.id }, head);
+  const art = el("article", { class: "k-" + kind + " sky-" + SKY(a.getHours()) + (p.friend ? " friend" : "") + (p.own ? " mine" : ""), id: "post-" + p.id }, head);
   const body = el("div", { class: "body" });
   const words = () => {
     body.append(el("p", { text: p.caption || "" }));
