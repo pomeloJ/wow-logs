@@ -507,3 +507,19 @@ def test_game_screenshots_go_with_ones_own_post_as_copies_of_its_own(tmp_path):
     assert hua.get(mine[0]["image"]).status_code == 404 and hua.get(mine[1]["image"]).content == jpeg
     assert hua.put(f"{S}/p-h1/shots", json={"shots": []}).json() == {"chosen": []}
     assert hua.get("/api/v1/feed/posts/p-h1").json()["shots"] == [] and hua.get(mine[1]["image"]).status_code == 404
+
+
+def test_the_owner_changes_a_posts_words_by_hand(tmp_path):
+    lan, browser = site(tmp_path)
+    ming, _ = person(lan, browser, "s-ming", "小明", ["m1"])
+    hua, hua_token = person(lan, browser, "s-hua", "小華", ["h1"])
+    befriend(ming, hua)
+    hua.get("/feed")
+    posts_for(tmp_path, "m1", "h1")
+    got = hua.put("/api/v1/feed/posts/p-h1/caption", json={"caption": "  我自己改的。\n第二段  ", "tags": ["#森林", "狼", " "]}).json()
+    assert (got["caption"], got["tags"]) == ("我自己改的。\n第二段", ["森林", "狼"])
+    assert hua.put("/api/v1/feed/posts/p-h1/caption", json={"caption": "只改文字"}).json()["tags"] == ["森林", "狼"]
+    assert hua.put("/api/v1/feed/posts/p-h1/caption", json={"caption": "   "}).status_code == 422
+    assert hua.put("/api/v1/feed/posts/p-m1/caption", json={"caption": "x"}).status_code == 404       # a friend's: read only
+    assert lan.put("/api/v1/feed/posts/p-h1/caption", headers={"Authorization": f"Bearer {READ_TOKEN}"}, json={"caption": "x"}).status_code == 403
+    assert next(p for p in ming.get("/api/v1/feed").json()["posts"] if p["id"] == "p-h1")["caption"] == "只改文字"

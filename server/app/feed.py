@@ -166,6 +166,11 @@ class NoteIn(BaseModel):
     text: str = Field(max_length=300)
 
 
+class CaptionIn(BaseModel):
+    caption: str = Field(min_length=1, max_length=1200)
+    tags: Optional[List[str]] = Field(None, max_length=5)     # left out: unchanged
+
+
 SHOTS_MAX, SHOTS_NEAR = 4, 12          # screenshots with a post at most; offered when none was taken while it was played
 
 
@@ -1365,6 +1370,25 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
             out = shown(one(conn, post_id, readable(mine, pals)), pals)
             with_buffs(conn, [out], me)
             return out
+
+    @app.put("/api/v1/feed/posts/{post_id}/caption")
+    def edit_caption(post_id: str, body: CaptionIn, mine: Optional[List[str]] = Depends(writer)):
+        """改文字: the owner's own words for a post that is up, as they typed them (no rewrite, the picture stays);
+        and its tags if given. Not while it is being written again."""
+        caption = body.caption.strip()
+        if not caption:
+            raise HTTPException(422, "沒有文字")
+        with db() as conn:
+            r = one(conn, post_id, mine)
+            if r["redo"]:
+                raise HTTPException(409, "這一則還在重寫")
+            if body.tags is not None:
+                tags = [t.lstrip("#＃").strip()[:16] for t in body.tags if t.lstrip("#＃").strip()][:5]
+                conn.execute("UPDATE feed_posts SET caption=?, tags=?, updated_at=? WHERE id=?",
+                             (caption, json.dumps(tags, ensure_ascii=False), _z(datetime.now(timezone.utc)), post_id))
+            else:
+                conn.execute("UPDATE feed_posts SET caption=?, updated_at=? WHERE id=?", (caption, _z(datetime.now(timezone.utc)), post_id))
+            return shown(one(conn, post_id, mine))
 
     @app.put("/api/v1/feed/posts/{post_id}/note")
     def note(post_id: str, body: NoteIn, mine: Optional[List[str]] = Depends(writer)):

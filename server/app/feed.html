@@ -427,6 +427,14 @@ dialog#shot-view img { display: block; max-width: min(1200px, 96vw); max-height:
 .sv-bar span { flex: 1; text-align: center; }
 .sv-bar button { font: inherit; font-size: 18px; width: 32px; height: 32px; border-radius: 50%; border: 0; background: rgba(255,255,255,.14); color: #fff; cursor: pointer; }
 .sv-bar button[hidden] { display: none; }
+/* 改文字 */
+.cap-edit { display: flex; flex-direction: column; gap: 6px; flex-basis: 100%; order: 4; }
+.cap-edit > button { align-self: flex-start; }
+.cap-edit textarea, .cap-edit input { font: inherit; font-size: 14px; line-height: 1.6; padding: 7px 9px; border: 1px solid var(--accent); border-radius: 6px;
+  background: var(--panel); color: var(--ink); width: 100%; box-sizing: border-box; }
+.add .cap-edit textarea { resize: vertical; min-height: 7em; white-space: pre-wrap; overflow-wrap: anywhere; flex: none; }
+.cap-edit input { font-size: 13px; border-color: var(--line); }
+.cap-do { display: flex; gap: 8px; justify-content: flex-end; }
 /* 附上截圖: choosing them, by a draft and in a post's 編輯區 */
 .shot-pick { display: flex; flex-direction: column; gap: 8px; flex-basis: 100%; order: 4; }
 .shot-pick > button { align-self: flex-start; }
@@ -1159,6 +1167,35 @@ function ideas(list, input) {
 }
 
 // 補一句: the owner says what really happened and the post is written again with it; the old one stays up meanwhile
+// 改文字: the post's words (and tags) changed by hand, as typed; no rewrite, the picture stays
+function captionEditor(p, art) {
+  const box = el("div", { class: "cap-edit" });
+  const open = el("button", { type: "button", class: "soft", text: "✎ 改文字" });
+  box.append(open);
+  open.addEventListener("click", () => {
+    if (box.children.length > 1) { while (box.children.length > 1) box.lastChild.remove(); return; }
+    const text = el("textarea", { rows: "6", maxlength: "1200", "aria-label": "貼文的文字" });
+    text.value = p.caption || "";
+    const tags = el("input", { type: "text", "aria-label": "標籤", placeholder: "標籤，用空白分開（最多 5 個）", value: p.tags.map(t => "#" + t).join(" ") });
+    const say = el("small", { role: "status" });
+    const save = el("button", { type: "button", text: "儲存" }), cancel = el("button", { type: "button", class: "soft", text: "取消" });
+    cancel.addEventListener("click", () => { while (box.children.length > 1) box.lastChild.remove(); });
+    save.addEventListener("click", async () => {
+      if (!text.value.trim()) { say.textContent = "文字不能是空的。"; return; }
+      save.disabled = true;
+      const r = await fetch(`/api/v1/feed/posts/${p.id}/caption`, { method: "PUT", headers: { ...auth, "content-type": "application/json" },
+        body: JSON.stringify({ caption: text.value, tags: tags.value.split(/[\s,，]+/).filter(Boolean).slice(0, 5) }) }).catch(() => null);
+      if (r && r.ok) return swap(art, card(await r.json()));
+      save.disabled = false;
+      say.textContent = !r ? "連不上伺服器。" : r.status === 409 ? "這一則還在重寫，等一下再改。" : `沒有存到（${r.status}）。`;
+    });
+    box.append(text, tags, el("div", { class: "cap-do" }, cancel, save), say);
+    fit(text);
+    text.addEventListener("input", () => fit(text));
+    text.focus();
+  });
+  return box;
+}
 function noteForm(p, art) {
   const input = el("textarea", { rows: "1", maxlength: "300", id: "note-" + p.id, "aria-label": "補一句當時真正的狀況",
     placeholder: p.note ? "改一下補充（清空就是收回）" : "補一句當時真正的狀況，AI 會照這個重寫" });
@@ -1166,6 +1203,7 @@ function noteForm(p, art) {
   const go = el("button", { type: "submit", text: "重寫" }), say = el("small", { role: "status" });
   const form = el("form", { class: "add" }, el("div", { class: "tray" }, "✎ 編輯區", el("span", { text: "只有你看得到，不會出現在貼文裡" })),
     input, go, ideas(p.angles, input), say);
+  form.append(captionEditor(p, art));
   form.append(shotPicker(p.id, (p.shots || []).map(x => x), async () => {
     const r = await fetch("/api/v1/feed/posts/" + p.id, { headers: auth }).catch(() => null);
     if (r && r.ok) swap(art, card(await r.json()));
