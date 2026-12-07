@@ -1106,7 +1106,7 @@ function highlights(p) {
         return el("div", { class: "spell" }, el("i", { text: m[1][0] }), el("span", null, m[1], m[2] ? el("small", { text: m[2] }) : null)); })),
       fee ? el("div", { class: "cost", text: `${fee.where ? "在" + fee.where + "，" : ""}學費 ${exact(fee.copper)}` }) : null);
   }]);
-  if (!PUB && p.kind === "diary" && f.minutes >= 40 && !recentHl.slice(-2).includes("map")) out.push(["map", () => walk(p, () => { const alt = out.find(([k]) => k !== "map" && k !== lastBefore); return alt ? alt[1]() : null; })]);          // now and then, not two diaries in a row
+  if (p.kind === "diary" && f.minutes >= 40 && !recentHl.slice(-2).includes("map")) out.push(["map", () => walk(p, () => { const alt = out.find(([k]) => k !== "map" && k !== lastBefore); return alt ? alt[1]() : null; })]);          // now and then, not two diaries in a row
   const best = [...f.loot].filter(x => (x.quality ?? 0) >= 3).sort((a, b) => (b.quality - a.quality) || (b.price - a.price));
   if (best.length) out.push(["tip", () => {
     const x = best[0], rest = f.loot.filter(y => y !== x && (y.quality ?? 0) >= 2).slice(0, 3);
@@ -1190,11 +1190,11 @@ function walk(p, instead) {
   const box = el("div", { class: "walk loading", role: "img", "aria-label": "這一晚走過的路線" });
   const wrap = el("div", { class: "block" }, el("span", { class: "hl-h", text: "走過的路" }), box);
   box.load = async () => {
-    const r = await fetch(`/api/v1/feed/posts/${p.id}/track`, { headers: auth }).catch(() => null);
+    const r = await fetch(`${PUB ? BASE : "/api/v1/feed"}/posts/${p.id}/track`, { headers: auth }).catch(() => null);
     const giveUp = () => { const alt = instead && instead(); if (alt) wrap.replaceWith(alt); else wrap.remove(); };
     if (!r || !r.ok) return giveUp();
     const t = await r.json();
-    const m = await fetch(`/api/v1/feed/maps/${t.map_id}`, { headers: auth }).catch(() => null);
+    const m = await fetch(`${PUB ? BASE : "/api/v1/feed"}/maps/${t.map_id}`, { headers: auth }).catch(() => null);
     if (!m || !m.ok) return giveUp();
     const src = URL.createObjectURL(await m.blob());
     // the window onto the map: where the way is, with a margin, 3:2 like the box, inside the map

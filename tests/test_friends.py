@@ -505,6 +505,15 @@ def test_a_post_gives_the_way_walked_in_its_main_zone_over_the_map(tmp_path):
     assert t["points"][0] == [20, 30] and t["points"][-1] == [90, 90]
     assert ming.get("/api/v1/feed/maps/1440").content.startswith(b"\xff\xd8\xff")
     assert stranger.get("/api/v1/feed/posts/d/track").status_code == 404        # not theirs to read
+    # on an open 個人頁 anyone with the link sees the way and its map; a closed one shows neither
+    slug = ming.put("/api/v1/feed/page", json={"open": True}).json()["path"].split("/")[-1]
+    stranger.cookies.clear()
+    assert stranger.get(f"/api/v1/feed/public/{slug}/posts/d/track").json() == t
+    assert stranger.get(f"/api/v1/feed/public/{slug}/maps/1440").content[:3] == bytes([0xFF, 0xD8, 0xFF])
+    assert stranger.get(f"/api/v1/feed/public/{slug}/posts/nope/track").status_code == 404
+    ming.put("/api/v1/feed/page", json={"open": False})
+    assert stranger.get(f"/api/v1/feed/public/{slug}/posts/d/track").status_code == 404
+    assert stranger.get(f"/api/v1/feed/public/{slug}/maps/1440").status_code == 404
 
 
 def test_each_person_switches_their_own_characters_posts_on_and_off(tmp_path):

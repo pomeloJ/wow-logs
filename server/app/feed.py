@@ -1396,8 +1396,11 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
     def track(post_id: str, mine: Optional[List[str]] = Depends(reader), pals: Dict[str, Dict[str, Any]] = Depends(friends)):
         """The way walked in the stretch's main zone, for the page to draw over the zone's map: {map_id, zone, points
         [[x, y], ...] (0 to 100, in order, at most TRACK of them)}; 404 when there is no map of it or too little way."""
+        return track_of(post_id, readable(mine, pals))
+
+    def track_of(post_id: str, mine: Optional[List[str]]) -> Dict[str, Any]:
         with db() as conn:
-            r = one(conn, post_id, readable(mine, pals))
+            r = one(conn, post_id, mine)
             rows = conn.execute("SELECT timestamp, payload_json FROM events WHERE character_id=? AND timestamp>=? AND timestamp<=? "
                                 "AND event_type='LOCATION_SAMPLE' ORDER BY timestamp, event_id",
                                 (r["character_id"], r["started_at"], r["ended_at"])).fetchall()
@@ -1425,6 +1428,9 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
     @app.get("/api/v1/feed/maps/{map_id}")
     def zone_map(map_id: int, mine: Optional[List[str]] = Depends(reader)):
         """A zone's map (the game's own, as the server has it), under the way drawn on a post."""
+        return map_file(map_id)
+
+    def map_file(map_id: int):
         path = os.path.join(maps, f"{map_id}.jpg")
         if not os.path.isfile(path):
             raise HTTPException(404, "no such map")
@@ -2065,6 +2071,16 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
     @app.get("/api/v1/feed/public/{slug}/images/{name}", include_in_schema=False)
     def public_picture(slug: str, name: str):
         return picture_of(name, public(slug))
+
+    # 走過的路 on a 個人頁 too: the way of a post it shows, and the zone's map under it
+    @app.get("/api/v1/feed/public/{slug}/posts/{post_id}/track", include_in_schema=False)
+    def public_track(slug: str, post_id: str):
+        return JSONResponse(track_of(post_id, public(slug)), headers=PUBLIC)
+
+    @app.get("/api/v1/feed/public/{slug}/maps/{map_id}", include_in_schema=False)
+    def public_map(slug: str, map_id: int):
+        public(slug)
+        return map_file(map_id)
 
 
     # ------------------------------------------------------------------ the owner's side (local network only)
