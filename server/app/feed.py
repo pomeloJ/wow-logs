@@ -1415,7 +1415,8 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
     @app.get("/api/v1/feed/notices")
     def notices(mine: Optional[List[str]] = Depends(reader), pals: Dict[str, Dict[str, Any]] = Depends(friends), me=Depends(giver)):
         """通知 of the signed-in person, newest first, of the last NOTICE_DAYS days: a friend's character put up a post
-        (`post`), someone threw /roll on one's own post (`roll`, `points`) or gave it a buff (`buff`, `label`). `who` and
+        (`post`), someone threw /roll on one's own post (`roll`, `points`) or gave it a buff (`buff`, `label`), or on a post
+        one threw /roll on, someone after threw higher than all before them (`beat`: `points`, and `mine`, one's own). `who` and
         `picture`: the friend's or the one who threw or gave (never their e-mail or key). `unread`: how many since the
         last look (POST …/seen); `seen_at` None: never looked. Not signed in with Google: `signed_in` false, nothing."""
         if not me:
@@ -1446,6 +1447,25 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                     f = pals[r["character_id"]]
                     items.append({"kind": "post", "at": r["ready_at"], "post_id": r["id"], "title": r["title"], "who": f.get("name") or "好友",
                                   "picture": f.get("picture"), "character": r["full_name"] or r["name"]})
+            # 被超過: on a post one rolled on, a later throw that is higher than every one before it (the new top)
+            beaten = set()
+            for r in conn.execute("SELECT DISTINCT x.post_id FROM feed_rolls x JOIN feed_posts p ON p.id=x.post_id WHERE x.giver=? AND p.state='ready' "
+                                  "AND x.post_id IN (SELECT post_id FROM feed_rolls WHERE giver!=? AND created_at>=?)", (me["sub"], me["sub"], since)).fetchall():
+                post = conn.execute("SELECT id, title, character_id FROM feed_posts WHERE id=?", (r["post_id"],)).fetchone()
+                seen_by = readable(mine, pals)
+                if seen_by is not None and post["character_id"] not in seen_by:
+                    continue                             # no longer one's to read (a friend no longer shares it)
+                best, my = 0, None
+                for x in conn.execute("SELECT giver, points, name, picture, created_at FROM feed_rolls WHERE post_id=? ORDER BY created_at, rowid",
+                                      (post["id"],)).fetchall():
+                    if x["giver"] == me["sub"]:
+                        my = x["points"]
+                    elif my is not None and x["points"] > best and x["points"] > my and x["created_at"] >= since:
+                        items.append({"kind": "beat", "at": x["created_at"], "post_id": post["id"], "title": post["title"],
+                                      "who": x["name"] or "旅人", "picture": x["picture"], "points": x["points"], "mine": my})
+                        beaten.add((post["id"], x["created_at"], x["points"]))
+                    best = max(best, x["points"])
+            items = [x for x in items if not (x["kind"] == "roll" and (x["post_id"], x["at"], x["points"]) in beaten)]
         items.sort(key=lambda x: x["at"], reverse=True)
         items = items[:NOTICE_MAX]
         last = seen["seen_at"] if seen else None

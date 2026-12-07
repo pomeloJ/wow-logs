@@ -696,6 +696,13 @@ body.guest .me .own { display: none; }
 .roll strong { color: var(--ink); font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; }
 .roll.top { border-color: var(--accent); color: var(--ink); } .roll.top strong { color: var(--accent); }
 .roll.mine { box-shadow: inset 0 0 0 1px var(--accent); }
+/* one's own highest of two or more: a little trophy, a warm gold edge */
+.roll.win { border-color: #d4a017; background: color-mix(in srgb, #d4a017 14%, var(--bg)); box-shadow: 0 0 0 1px #d4a017, 0 0 10px -2px rgba(212,160,23,.55); color: var(--ink); }
+.roll.win strong { color: #c8910a; }
+.roll .trophy, .roll .crown { margin-right: 4px; font-size: 12px; }
+.roll.win .trophy { display: inline-block; animation: trophy-in .6s cubic-bezier(.2, 1.6, .4, 1) 1; }
+@keyframes trophy-in { from { transform: scale(.3) rotate(-20deg); } to { transform: none; } }
+@media (prefers-reduced-motion: reduce) { .roll.win .trophy { animation: none; } }
 .crown { font-weight: normal; margin-right: 4px; }
 .roll-btn { margin-left: auto; color: var(--ink); }
 .roll-btn + .bgive { margin-left: 0; }
@@ -1315,10 +1322,14 @@ function buffRow(p) {
       title: b.name ? `${b.name} 施放了 ${b.label}` : b.label, "aria-label": b.name ? `${b.name} 施放了 ${b.label}` : b.label }, icon(b.buff))));
     const kids = [];
     if (bs.length) kids.push(list, el("span", { class: "bsay", text: bs.length === 1 ? (bs[0].name ? `${bs[0].name} 施放了 ${bs[0].label}` : bs[0].label) : `${bs.length} 個增益` }));
-    // /roll: once each, just for fun; the highest has a crown
-    const rs = p.rolls || [], top = Math.max(0, ...rs.map(r => r.points)), rolled = rs.some(r => r.mine);
-    if (rs.length) kids.push(el("div", { class: "rolls" }, ...rs.map(r => el("span", { class: "roll" + (r.mine ? " mine" : "") + (r.points === top ? " top" : "") },
-      r.points === top ? el("b", { class: "crown", text: "👑", "aria-label": "最高" }) : null, `${r.name || "有人"} 擲出 `, el("strong", { text: String(r.points) })))));
+    // /roll: once each, just for fun; with two or more, the highest has a crown, and one's own highest a little trophy
+    const rs = p.rolls || [], top = Math.max(0, ...rs.map(r => r.points)), rolled = rs.some(r => r.mine), vs = rs.length >= 2;
+    if (rs.length) kids.push(el("div", { class: "rolls" }, ...rs.map(r => {
+      const best = vs && r.points === top, win = best && r.mine;
+      return el("span", { class: "roll" + (r.mine ? " mine" : "") + (best ? " top" : "") + (win ? " win" : ""), title: win ? "你擲出最高" : best ? "最高" : null },
+        win ? el("b", { class: "trophy", text: "🏆", "aria-label": "你最高" }) : best ? el("b", { class: "crown", text: "👑", "aria-label": "最高" }) : null,
+        `${r.mine ? "你" : r.name || "有人"} 擲出 `, el("strong", { text: String(r.points) }));
+    })));
     if (p.can_buff && !rolled) {
       const dice = el("button", { type: "button", class: "bgive roll-btn", text: "🎲 /roll" });
       dice.addEventListener("click", async () => {
@@ -1926,13 +1937,14 @@ async function noticesLook() {
   if (more) { const b = $("bell"); b.classList.remove("ring"); void b.offsetWidth; b.classList.add("ring"); }
 }
 function noticeRow(x, fresh) {
-  const icon = { post: "✎", roll: "🎲", buff: "✦" }[x.kind];
+  const icon = { post: "✎", roll: "🎲", buff: "✦", beat: "🏆" }[x.kind];
   const av = el("span", { class: "av", text: x.picture ? "" : (x.who || "?")[0] });
   if (x.picture) av.append(el("img", { src: x.picture, alt: "", referrerpolicy: "no-referrer", loading: "lazy" }));
   av.append(el("i", { text: icon, "aria-hidden": "true" }));
   const title = el("q", { text: x.title || "一則貼文" });
   const tx = x.kind === "post" ? [el("b", { text: x.who }), ` 的 ${x.character || "角色"} 發了新貼文 `, title]
     : x.kind === "roll" ? [el("b", { text: x.who }), " 在你的 ", title, " 擲了 /roll ", el("b", { text: `${x.points} 點` })]
+    : x.kind === "beat" ? [el("b", { text: x.who }), " 在 ", title, " 擲出 ", el("b", { text: `${x.points} 點` }), `，超過你的 ${x.mine} 點`]
     : [el("b", { text: x.who }), " 給你的 ", title, " 加了增益 ", el("b", { text: x.label })];
   const b = el("button", { type: "button", class: "notice" + (fresh ? " new" : "") }, av,
     el("span", { class: "tx" }, ...tx, el("small", { text: ago(x.at) })), el("span", { class: "dot", "aria-hidden": "true" }));

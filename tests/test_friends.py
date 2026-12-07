@@ -368,6 +368,31 @@ def test_notices_tell_of_a_friends_new_post_and_of_rolls_and_buffs_on_ones_own(t
     assert lan.post("/api/v1/feed/notices/seen", headers={"Authorization": f"Bearer {ming_token}"}).status_code == 401
 
 
+def test_one_whose_roll_is_passed_by_a_new_highest_is_told(tmp_path):
+    import sqlite3
+    from datetime import datetime, timedelta, timezone
+    lan, browser = site(tmp_path)
+    ming, _ = person(lan, browser, "s-ming", "小明", ["m1"])
+    hua, _ = person(lan, browser, "s-hua", "小華", ["h1"])
+    kai, _ = person(lan, browser, "s-kai", "阿凱", ["k1"])
+    ming.get("/feed")
+    posts_for(tmp_path, "m1")
+    befriend(ming, hua)
+    befriend(ming, kai)
+    now = datetime.now(timezone.utc)
+    at = lambda m: (now - timedelta(minutes=m)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    conn = sqlite3.connect(tmp_path / "f.db")                      # the throws, as the server would have kept them
+    for giver, name, points, m in (("s-ming", "小明", 50, 30), ("s-hua", "小華", 80, 20), ("s-kai", "阿凱", 70, 10)):
+        conn.execute("INSERT INTO feed_rolls (post_id, giver, points, name, picture, created_at) VALUES (?,?,?,?,?,?)", ("p-m1", giver, points, name, None, at(m)))
+    conn.commit()
+    got = ming.get("/api/v1/feed/notices").json()["items"]
+    # 小華's 80 passed 小明's 50 (told as that, not as a plain roll too); 阿凱's 70 was no new highest: a plain roll on 小明's post
+    assert [(x["kind"], x["who"], x["points"], x.get("mine")) for x in got] == [("roll", "阿凱", 70, None), ("beat", "小華", 80, 50)]
+    assert [x["kind"] for x in hua.get("/api/v1/feed/notices").json()["items"] if x["kind"] in ("beat", "roll")] == []   # still the highest
+    assert [x["kind"] for x in kai.get("/api/v1/feed/notices").json()["items"] if x["kind"] in ("beat", "roll")] == []   # threw last
+    assert "s-hua" not in str(got)
+
+
 def test_a_character_earns_a_title_from_the_buff_its_posts_are_given_most(tmp_path):
     lan, browser = site(tmp_path)
     ming, _ = person(lan, browser, "s-ming", "小明", ["m1"])
