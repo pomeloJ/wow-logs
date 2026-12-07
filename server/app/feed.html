@@ -134,25 +134,38 @@ body:not(.guest) article.mine:not(.panes > article), body:not(.guest) .night:has
 /* the 編輯區 is two: 直接編輯 above (one's own hands, no AI: plain, a solid edge) and 交給 AI 重寫 below (teal, a dashed edge) */
 .edit-zone { border-top: 1.5px dashed var(--edit); padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 10px;
   background: color-mix(in srgb, var(--edit) 5%, var(--bg)); --accent: var(--edit); }
-body.guest .edit-zone { display: none !important; }
+body.guest .edit-zone, body.guest .edit-open { display: none !important; }
+/* 編輯這則貼文: one button till pressed; editing, the post folds to its name line and the zone is all there is */
+.edit-open { margin: 0 12px 12px; font: inherit; font-size: 14px; font-weight: 600; padding: 9px; border-radius: 10px; cursor: pointer;
+  border: 1.5px dashed var(--edit); background: color-mix(in srgb, var(--edit) 8%, var(--bg)); color: var(--edit); }
+.edit-open:hover { background: color-mix(in srgb, var(--edit) 16%, var(--bg)); }
+.edit-wrap { display: flex; flex-direction: column; }
+article.editing > :not(.who):not(.edit-wrap) { display: none !important; }
+.ed-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--edit); font-weight: 600; }
+.ed-bar .ed-close { font: inherit; font-size: 12px; padding: 4px 12px; border-radius: 99px; border: 1px solid var(--edit); background: none; color: var(--edit); cursor: pointer; }
 .ed-self { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
 .ed-h { font-size: 11px; font-weight: 700; letter-spacing: .1em; color: var(--ink); display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
 .ed-h span { font-weight: 400; letter-spacing: 0; color: var(--muted); }
 .ed-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; }
 .ed-row .shot-pick { flex-basis: auto; order: 0; }
 .ed-row .shot-pick:has(> :nth-child(2)) { flex-basis: 100%; }
-.ed-self button, .inplace button { font: inherit; font-size: 13px; padding: 5px 12px; border-radius: 6px; border: 1px solid var(--line); background: none; color: var(--ink); cursor: pointer; }
-.ed-self button:hover, .inplace button:hover { border-color: var(--ink); }
+.ed-self button { font: inherit; font-size: 13px; padding: 5px 12px; border-radius: 6px; border: 1px solid var(--line); background: none; color: var(--ink); cursor: pointer; }
+.ed-self button:hover { border-color: var(--ink); }
 .ed-self button[aria-pressed="true"] { border-color: var(--ink); background: var(--bg); }
-.inplace button.save { border-color: var(--ink); background: var(--ink); color: var(--panel); font-weight: 600; }
-/* 改文字 in place: the post's own words become the box they are typed in */
-.inplace { display: flex; flex-direction: column; gap: 6px; padding: 8px; margin: -8px; border: 1.5px solid var(--ink); border-radius: 8px; background: var(--bg); }
-.inplace .hint { font-size: 11px; font-weight: 700; letter-spacing: .1em; color: var(--muted); }
-.inplace textarea, .inplace input { font: inherit; line-height: 1.6; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--ink);
-  width: 100%; box-sizing: border-box; }
-.inplace textarea { resize: vertical; min-height: 8em; white-space: pre-wrap; overflow-wrap: anywhere; }
-.inplace input { font-size: 13px; color: var(--accent); }
-.inplace small { font-size: 12px; color: var(--warn); }
+.ed-form button.save { border-color: var(--ink); background: var(--ink); color: var(--panel); font-weight: 600; }
+.ed-form button.save:disabled { opacity: .45; cursor: default; }
+/* 直接編輯's form: the words, the tags, the screenshots, then 取消 / 儲存 for all of it */
+.ed-form { display: flex; flex-direction: column; gap: 8px; }
+.ed-sub { font-size: 12px; font-weight: 700; color: var(--ink); display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; margin-top: 4px; }
+.ed-sub small { font-weight: 400; color: var(--muted); }
+.ed-form textarea, .ed-form input[type=text] { font: inherit; line-height: 1.6; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg);
+  color: var(--ink); width: 100%; box-sizing: border-box; }
+.ed-form textarea { resize: vertical; min-height: 8em; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }
+.ed-form input[type=text] { font-size: 13px; color: var(--accent); }
+.ed-do { display: flex; gap: 8px; align-items: center; justify-content: flex-end; border-top: 1px solid var(--line); padding-top: 10px; margin-top: 2px; }
+.ed-say { margin-right: auto; font-size: 12px; color: var(--muted); }
+.ed-say.bad { color: var(--warn); }
+.ed-do button { min-width: 72px; }
 .add { border: 1.5px dashed var(--edit); border-radius: 10px; padding: 10px 12px 12px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap;
   background: color-mix(in srgb, var(--edit) 14%, var(--bg)); --accent: var(--edit); }
 .add .tray { order: -1; flex-basis: 100%; font-size: 11px; font-weight: 700; letter-spacing: .1em; color: var(--edit); display: flex; gap: 8px; align-items: baseline; }
@@ -563,6 +576,8 @@ dialog#shot-view::backdrop { background: rgba(0,0,0,.85); }
 .cap-do { display: flex; gap: 8px; justify-content: flex-end; }
 /* 附上截圖: choosing them, by a draft and in a post's 編輯區 */
 .shot-pick { display: flex; flex-direction: column; gap: 8px; flex-basis: 100%; order: 4; }
+.shot-choose { display: flex; flex-direction: column; gap: 8px; }
+.shot-choose .how { font-size: 12px; color: var(--muted); }
 .shot-pick > button { align-self: flex-start; }
 .shot-head { display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; }
 .shot-note { font-size: 12px; color: var(--muted); }
@@ -943,24 +958,17 @@ function svAbout(s, px, py, ease) {
   stage.addEventListener("pointercancel", up);
 }
 // 附上截圖: the character's screenshots of when the post was played (or the nearest), up to four ticked and kept with it
-function shotPicker(id, chosen, saved) {
-  const box = el("div", { class: "shot-pick" });
-  const open = el("button", { type: "button", class: "soft", text: chosen.length ? `📷 截圖（已附 ${chosen.length} 張）` : "📷 附上截圖" });
-  // one line on what it does, beside the button while it is closed: where they go, how many
-  const note = el("small", { class: "shot-note", text: "這段遊玩時拍的，排在貼文文字下方，最多 4 張" });
-  box.append(el("div", { class: "shot-head" }, open, note));
-  open.addEventListener("click", async () => {
-    if (box.children.length > 1) { while (box.children.length > 1) box.lastChild.remove(); note.hidden = false; return; }
-    note.hidden = true;
-    const say = el("span", { class: "how", text: "找截圖中…" });
-    box.append(say);
-    let d;
+// the screenshots to choose from for a post (the character's, taken while it was played, or the nearest), ticked up to
+// `max`, each with 放大; `.chosen()` the ones ticked in the order taken, `.changed()` whether they differ from what it has
+function shotChooser(id, onChange) {
+  const box = el("div", { class: "shot-choose" }), say = el("span", { class: "how", text: "找截圖中…" }), grid = el("div", { class: "shot-grid" });
+  box.append(say, grid);
+  let d = { items: [], chosen: [], max: 4 }, pick = new Set(), first = "";
+  box.ready = (async () => {
     try { d = await ask("GET", `/posts/${id}/shots`); } catch (e) { say.textContent = e.message; return; }
-    if (!d.items.length && !d.chosen.length) { say.textContent = "這段時間前後沒有遊戲截圖（要先在同步程式開啟截圖上傳）。"; return; }
-    const pick = new Set(d.chosen);
-    const save = el("button", { type: "button", class: "act" });
-    const count = () => { save.textContent = `儲存截圖（${pick.size} / ${d.max}）`; };
-    const grid = el("div", { class: "shot-grid" });
+    pick = new Set(d.chosen); first = JSON.stringify([...pick].sort());
+    if (!d.items.length) { say.textContent = "這段時間前後沒有遊戲截圖（要先在同步程式開啟截圖上傳）。"; return; }
+    say.textContent = d.items.some(x => x.during) ? "這段玩的時候拍的截圖：" : "這段玩的時候沒有拍，以下是時間最接近的：";
     const big = d.items.map(x => ({ image: x.image || x.thumb, taken_at: x.taken_at }));
     for (const [i, x] of d.items.entries()) {
       const t = when(x.taken_at), c = el("input", { type: "checkbox", "aria-label": "附上這張截圖" });
@@ -970,18 +978,36 @@ function shotPicker(id, chosen, saved) {
       c.checked = pick.has(x.id);
       c.addEventListener("change", () => {
         if (c.checked && pick.size >= d.max) { c.checked = false; say.textContent = `最多 ${d.max} 張。`; return; }
-        c.checked ? pick.add(x.id) : pick.delete(x.id); say.textContent = ""; count();
+        c.checked ? pick.add(x.id) : pick.delete(x.id); onChange && onChange();
       });
       grid.append(el("label", null, c, shown(x.thumb, "", "遊戲截圖"), zoom, el("small", { text: `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}` })));
     }
-    say.textContent = d.items.some(x => x.during) ? "這段玩的時候拍的截圖：" : "這段玩的時候沒有拍，以下是時間最接近的：";
+    onChange && onChange();
+  })();
+  box.chosen = () => d.items.map(x => x.id).filter(i => pick.has(i));
+  box.changed = () => JSON.stringify([...pick].sort()) !== first;
+  box.max = () => d.max;
+  return box;
+}
+// 附上截圖 on a draft: opened, the chooser and its own 儲存截圖
+function shotPicker(id, chosen, saved) {
+  const box = el("div", { class: "shot-pick" });
+  const open = el("button", { type: "button", class: "soft", text: chosen.length ? `📷 截圖（已附 ${chosen.length} 張）` : "📷 附上截圖" });
+  // one line on what it does, beside the button while it is closed: where they go, how many
+  const note = el("small", { class: "shot-note", text: "這段遊玩時拍的，排在貼文文字下方，最多 4 張" });
+  box.append(el("div", { class: "shot-head" }, open, note));
+  open.addEventListener("click", () => {
+    if (box.children.length > 1) { while (box.children.length > 1) box.lastChild.remove(); note.hidden = false; return; }
+    note.hidden = true;
+    const save = el("button", { type: "button", class: "act" }), bad = el("span", { class: "how" });
+    const ch = shotChooser(id, () => { save.textContent = `儲存截圖（${ch.chosen().length} / ${ch.max()}）`; });
+    save.textContent = "儲存截圖";
     save.addEventListener("click", async () => {
       save.disabled = true;
-      try { await ask("PUT", `/posts/${id}/shots`, { shots: d.items.map(x => x.id).filter(i => pick.has(i)) }); saved(); }
-      catch (e) { say.textContent = e.message; save.disabled = false; }
+      try { await ask("PUT", `/posts/${id}/shots`, { shots: ch.chosen() }); saved(); }
+      catch (e) { bad.textContent = e.message; save.disabled = false; }
     });
-    count();
-    box.append(say, grid, save);
+    box.append(ch, bad, save);
   });
   return box;
 }
@@ -1496,50 +1522,56 @@ function restyler(p, art) {
   return box;
 }
 // 改文字: the post's words (and tags) changed by hand, as typed; no rewrite, the picture stays
-function captionEditor(p, art) {
-  // in place: the post's own words (and tags) turn into the boxes they are typed in, where they stand in the post
-  const open = el("button", { type: "button", text: "✎ 改文字", "aria-pressed": "false" });
-  let box = null, hidden = [];
-  const shut = () => {
-    if (box) box.remove();
-    box = null;
-    hidden.forEach(x => { x.style.display = ""; });
-    hidden = [];
-    open.setAttribute("aria-pressed", "false");
-    open.textContent = "✎ 改文字";
-  };
-  open.addEventListener("click", () => {
-    if (box) return shut();
-    const body = art.querySelector(".body"), cap = body && body.querySelector(":scope > p.cap");
-    if (!cap) return;
+// 直接編輯 (one's own hands, no AI): opened in its own place, the words and tags and the screenshots together, and one
+// 儲存 for all of it (what was changed is what is sent), as a draft is made ready and then put up
+function selfEditor(p, art) {
+  const wrap = el("div", { class: "ed-form-wrap" });
+  let done = () => {};
+  wrap.open = shut => {
+    done = shut;
+    if (wrap.firstChild) return;
     const text = el("textarea", { rows: "6", maxlength: "1200", "aria-label": "貼文的文字" });
     text.value = p.caption || "";
     const tags = el("input", { type: "text", "aria-label": "標籤", placeholder: "標籤，用空白分開（最多 5 個）", value: p.tags.map(t => "#" + t).join(" ") });
-    const say = el("small", { role: "status" });
+    const tagList = () => tags.value.split(/[\s,，]+/).map(t => t.replace(/^#/, "")).filter(Boolean).slice(0, 5);
     const save = el("button", { type: "button", class: "save", text: "儲存" }), cancel = el("button", { type: "button", text: "取消" });
-    cancel.addEventListener("click", shut);
-    box = el("div", { class: "inplace" }, el("span", { class: "hint", text: "✎ 直接改文字・存了就是這樣，不經過 AI" }), text, tags,
-      el("div", { class: "cap-do" }, cancel, save), say);
-    hidden = [cap, body.querySelector(":scope > .cap-more"), body.querySelector(":scope > .tags")].filter(Boolean);
-    hidden.forEach(x => { x.style.display = "none"; });
-    cap.before(box);
-    open.setAttribute("aria-pressed", "true");
-    open.textContent = "✎ 改文字中…（再按一次取消）";
-    box.scrollIntoView({ block: "center", behavior: "smooth" });
+    const say = el("small", { class: "ed-say", role: "status" });
+    const textChanged = () => text.value !== (p.caption || "") || JSON.stringify(tagList()) !== JSON.stringify(p.tags);
+    const ch = shotChooser(p.id, () => mark());
+    const mark = () => {
+      const what = [textChanged() ? "文字" : "", ch.changed() ? `截圖（${ch.chosen().length} 張）` : ""].filter(Boolean);
+      save.disabled = !what.length;
+      say.className = "ed-say"; say.textContent = what.length ? `會存：${what.join("、")}` : "還沒有改動";
+    };
+    text.addEventListener("input", () => { fit(text); mark(); });
+    tags.addEventListener("input", mark);
+    const form = el("div", { class: "ed-form" },
+      el("span", { class: "ed-sub", text: "文字" }), text, tags,
+      el("span", { class: "ed-sub" }, "📷 截圖", el("small", { text: "這段遊玩時拍的，排在貼文文字下方，最多 4 張" })), ch,
+      el("div", { class: "ed-do" }, say, cancel, save));
+    cancel.addEventListener("click", () => { form.remove(); done(); });
     save.addEventListener("click", async () => {
-      if (!text.value.trim()) { say.textContent = "文字不能是空的。"; return; }
-      save.disabled = true;
-      const r = await fetch(`/api/v1/feed/posts/${p.id}/caption`, { method: "PUT", headers: { ...auth, "content-type": "application/json" },
-        body: JSON.stringify({ caption: text.value, tags: tags.value.split(/[\s,，]+/).filter(Boolean).slice(0, 5) }) }).catch(() => null);
-      if (r && r.ok) return swap(art, card(await r.json()));
-      save.disabled = false;
-      say.textContent = !r ? "連不上伺服器。" : r.status === 409 ? "這一則還在重寫，等一下再改。" : `沒有存到（${r.status}）。`;
+      if (!text.value.trim()) { say.className = "ed-say bad"; say.textContent = "文字不能是空的。"; return; }
+      save.disabled = cancel.disabled = true;
+      say.className = "ed-say"; say.textContent = "儲存中…";
+      try {
+        if (textChanged()) {
+          const r = await fetch(`/api/v1/feed/posts/${p.id}/caption`, { method: "PUT", headers: { ...auth, "content-type": "application/json" },
+            body: JSON.stringify({ caption: text.value, tags: tagList() }) }).catch(() => null);
+          if (!r || !r.ok) throw new Error(!r ? "連不上伺服器。" : r.status === 409 ? "這一則還在重寫，等一下再改。" : `文字沒有存到（${r.status}）。`);
+        }
+        if (ch.changed()) await ask("PUT", `/posts/${p.id}/shots`, { shots: ch.chosen() });
+        const r = await fetch("/api/v1/feed/posts/" + p.id, { headers: auth }).catch(() => null);
+        if (r && r.ok) swap(art, card(await r.json()));
+        else { alertNote("存好了，重新整理頁面就會看到"); done(); }
+      } catch (e) { say.className = "ed-say bad"; say.textContent = e.message; save.disabled = cancel.disabled = false; }
     });
+    wrap.append(form);
+    mark();
     fit(text);
-    text.addEventListener("input", () => fit(text));
     text.focus({ preventScroll: true });
-  });
-  return open;
+  };
+  return wrap;
 }
 function noteForm(p, art) {
   const input = el("textarea", { rows: "1", maxlength: "300", id: "note-" + p.id, "aria-label": "補一句當時真正的狀況",
@@ -1550,12 +1582,10 @@ function noteForm(p, art) {
     input, go, ideas(p.angles, input), say);
   form.append(restyler(p, art));
   // 直接編輯 (one's own hands, no AI) above; 交給 AI 重寫 below: plainly two
+  const own = selfEditor(p, art);
   const self = el("div", { class: "ed-self" },
-    el("div", { class: "ed-h" }, "✎ 直接編輯", el("span", { text: "不經過 AI，存了就是你改的樣子・只有你看得到這區" })),
-    el("div", { class: "ed-row" }, captionEditor(p, art), shotPicker(p.id, (p.shots || []).map(x => x), async () => {
-      const r = await fetch("/api/v1/feed/posts/" + p.id, { headers: auth }).catch(() => null);
-      if (r && r.ok) swap(art, card(await r.json()));
-    })));
+    el("div", { class: "ed-h" }, "✎ 直接編輯", el("span", { text: "不經過 AI，存了就是你改的樣子・只有你看得到這區" })), own);
+  self.open = shut => own.open(shut);
   const zone = el("div", { class: "edit-zone" }, self, form);
   // one line until clicked; then it opens, grows with what is typed, and closes again when left as it was
   input.addEventListener("focus", () => { form.classList.add("open"); fit(input); });
@@ -1584,7 +1614,22 @@ function noteForm(p, art) {
     go.disabled = false;
     tell(!r ? "連不上伺服器。" : r.status === 403 ? "這個權杖只能看，不能補充（登入或用自己的同步權杖）。" : r.status === 409 ? "這一則還在重寫。" : `沒有送出（${r.status}）。`, true);
   });
-  return zone;
+  // hidden until 編輯這則貼文 is pressed: then the post above folds away (its name and time stay, to know which it is) and
+  // the zone opens with 直接編輯 ready; 取消 or a save folds it back
+  const opener = el("button", { type: "button", class: "edit-open", text: "✎ 編輯這則貼文" });
+  zone.hidden = true;
+  const shut = () => { zone.hidden = true; opener.hidden = false; art.classList.remove("editing"); };
+  const bar = el("div", { class: "ed-bar" }, el("span", { text: "✎ 編輯中・上面的貼文先收起來" }),
+    el("button", { type: "button", class: "ed-close", text: "結束編輯" }));
+  bar.querySelector("button").addEventListener("click", shut);
+  zone.prepend(bar);
+  opener.addEventListener("click", () => {
+    opener.hidden = true; zone.hidden = false; art.classList.add("editing");
+    self.open(shut);
+    const top = art.getBoundingClientRect().top;
+    if (top < 60) art.scrollIntoView({ block: "start", behavior: "smooth" });
+  });
+  return el("div", { class: "edit-wrap" }, opener, zone);
 }
 
 async function load(reset) {
