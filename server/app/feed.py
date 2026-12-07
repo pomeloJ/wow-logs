@@ -1799,17 +1799,18 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                 rows = sorted(sorted(near, key=lambda x: abs((_at(x["taken_at"]) - mid).total_seconds()))[:SHOTS_NEAR], key=lambda x: x["taken_at"])
             chosen = [x["shot"] for x in shots_of(r)]
         return {"items": [{"id": x["id"], "taken_at": x["taken_at"], "during": x["id"] in during,
-                           "thumb": f"/api/v1/feed/studio/shots/{x['id']}"} for x in rows if shot_path and os.path.isfile(shot_path(x["id"]))],
+                           "thumb": f"/api/v1/feed/studio/shots/{x['id']}", "image": f"/api/v1/feed/studio/shots/{x['id']}?full=1"} for x in rows if shot_path and os.path.isfile(shot_path(x["id"]))],
                 "chosen": chosen, "max": SHOTS_MAX}
 
     @app.get("/api/v1/feed/studio/shots/{shot_id}")
-    def shot_image(shot_id: str, mine: Optional[List[str]] = Depends(writer)):
-        """A screenshot of one's own characters, small (to choose from)."""
+    def shot_image(shot_id: str, mine: Optional[List[str]] = Depends(writer), full: bool = False):
+        """A screenshot of one's own characters, small (to choose from); `full`: as it was taken (to look at it closely)."""
         if not re.match(r"^[A-Za-z0-9_-]{1,80}$", shot_id) or not shot_path:
             raise HTTPException(404, "no such screenshot")
         with db() as conn:
             row = conn.execute("SELECT character_id FROM screenshots WHERE id=?", (shot_id,)).fetchone()
-        path = next((x for x in (shot_path(shot_id, True), shot_path(shot_id)) if os.path.isfile(x)), None)
+        order = (shot_path(shot_id), shot_path(shot_id, True)) if full else (shot_path(shot_id, True), shot_path(shot_id))
+        path = next((x for x in order if os.path.isfile(x)), None)
         if row is None or (mine is not None and row["character_id"] not in mine) or path is None:
             raise HTTPException(404, "no such screenshot")
         return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})

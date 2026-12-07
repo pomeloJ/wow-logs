@@ -528,6 +528,7 @@ def test_game_screenshots_go_with_ones_own_post_as_copies_of_its_own(tmp_path):
     got = hua.get(f"{S}/p-h1/shots").json()
     assert [(x["id"], x["during"]) for x in got["items"]] == [("h-b", True), ("h-a", True)] and got["chosen"] == [] and got["max"] == 4
     assert hua.get(got["items"][0]["thumb"]).content == thumb and ming.get(got["items"][0]["thumb"]).status_code == 404
+    assert hua.get(got["items"][0]["image"]).content == jpeg and ming.get(got["items"][0]["image"]).status_code == 404   # 放大: as taken
     assert hua.get(f"{S}/p-m1/shots").status_code == 404                                  # a friend's post: not to change
     assert hua.put(f"{S}/p-h1/shots", json={"shots": ["m-a"]}).status_code == 404         # nor another's screenshot
     assert hua.put(f"{S}/p-h1/shots", json={"shots": ["h-a", "h-b", "h-far", "h-a", "x", "y"]}).status_code == 422
