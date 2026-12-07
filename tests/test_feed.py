@@ -188,6 +188,13 @@ def test_the_server_tells_what_ended_once_and_only_to_the_person(tmp_path):
     assert web.get("/api/v1/feed").status_code == 401 and web.get(top["image"]).status_code == 401
     assert web.get("/api/v1/feed", headers={"Authorization": "Bearer nobody"}).status_code == 403
     assert web.get("/feed").status_code == 200 and "冒險動態" in web.get("/feed").text and 'id="feed"' in web.get("/").text
+    # 加到主畫面: the page names a manifest open to all, which starts at /feed standalone with icons that are there
+    assert "/feed.webmanifest" in web.get("/feed").text
+    m = web.get("/feed.webmanifest")
+    assert m.status_code == 200 and m.headers["content-type"].startswith("application/manifest+json")
+    m = m.json()
+    assert m["start_url"] == "/feed" and m["display"] == "standalone" and m["name"] == "冒險動態"
+    assert all(web.get(i["src"]).status_code == 200 for i in m["icons"]) and {i["sizes"] for i in m["icons"]} == {"192x192", "512x512"}
 
     # the owner takes a post off or has it made again; a stretch told is not told twice
     assert web.delete(f"{A}/posts/{top['id']}").status_code == 404

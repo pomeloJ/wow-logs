@@ -1964,6 +1964,17 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
     def page():
         return FileResponse(os.path.join(HERE, "feed.html"), media_type="text/html", headers={"Cache-Control": "no-cache"})
 
+    # 加到主畫面: the feed opens from the home screen as an app of its own (no service worker; it needs the network anyway)
+    MANIFEST = {"name": "冒險動態", "short_name": "冒險動態", "description": "角色自己寫的近況，圖是 AI 畫的",
+                "id": "/feed", "start_url": "/feed", "scope": "/", "display": "standalone",
+                "background_color": "#17140f", "theme_color": "#17140f", "lang": "zh-Hant",
+                "icons": [{"src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png"},
+                          {"src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png"}]}
+
+    @app.get("/feed.webmanifest", include_in_schema=False)
+    def manifest():
+        return JSONResponse(MANIFEST, media_type="application/manifest+json", headers={"Cache-Control": "public, max-age=86400"})
+
     # ------------------------------------------------------------------ 個人頁: one's posts at a link of its own, for anyone, while it is open
     def chars_of(conn, who: str) -> List[str]:
         """The characters of a 個人頁's owner, as they are now: the person's, or every one for '*'."""

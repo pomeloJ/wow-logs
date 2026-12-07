@@ -7,6 +7,16 @@
 <link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="icon" type="image/png" href="/icons/icon-192.png" sizes="192x192">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="theme-color" content="#f4f1ea" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#17140f" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="冒險動態">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<script>
+  // 加到主畫面 is for one's own feed; a 個人頁 (/p/…) opened by a visitor is not put on a home screen as /feed
+  if (!/^\/p\//.test(location.pathname)) document.head.append(Object.assign(document.createElement("link"), {rel: "manifest", href: "/feed.webmanifest"}));
+</script>
 <title>冒險動態</title>
 <style>
 :root {
