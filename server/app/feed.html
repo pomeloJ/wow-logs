@@ -37,6 +37,40 @@ body.guest .viewbar { border-bottom: 1px solid var(--line); }
 body.guest .seeing { color: var(--muted); }
 .viewbar .bar { flex-wrap: nowrap; }
 .viewbar .seeing { flex: 1; min-width: 0; }
+/* 通知: a bell in the bar, how many are new on it; tapped, the list drops down under it */
+.bell-wrap { position: relative; flex: none; }
+.bell { position: relative; width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--line); background: var(--panel); color: var(--ink);
+  display: grid; place-items: center; cursor: pointer; padding: 0; }
+.bell:hover, .bell[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
+.bell svg { width: 18px; height: 18px; }
+.bell .badge { position: absolute; top: -5px; right: -6px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; box-sizing: border-box;
+  background: #d9534f; color: #fff; font-size: 11px; font-weight: 700; line-height: 18px; text-align: center; box-shadow: 0 0 0 2px var(--bg); }
+.bell.ring svg { animation: ring .9s ease-in-out 1; transform-origin: 50% 10%; }
+@keyframes ring { 0%, 100% { transform: rotate(0); } 20% { transform: rotate(14deg); } 40% { transform: rotate(-12deg); } 60% { transform: rotate(8deg); } 80% { transform: rotate(-4deg); } }
+@media (prefers-reduced-motion: reduce) { .bell.ring svg { animation: none; } }
+.notices { position: absolute; right: 0; top: calc(100% + 8px); width: min(360px, calc(100vw - 24px)); max-height: min(70vh, 520px); overflow-y: auto;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 32px rgba(0,0,0,.35); z-index: 20; }
+.notices h3 { margin: 0; padding: 12px 14px 8px; font-size: 14px; position: sticky; top: 0; background: var(--panel); border-bottom: 1px solid var(--line); }
+.notices .empty { padding: 26px 14px; text-align: center; color: var(--muted); font-size: 13px; margin: 0; }
+.notice { display: flex; gap: 10px; align-items: flex-start; width: 100%; padding: 10px 14px; border: 0; border-bottom: 1px solid var(--line);
+  background: none; color: inherit; font: inherit; font-size: 13px; line-height: 1.5; text-align: left; cursor: pointer; }
+.notice:last-child { border-bottom: 0; }
+.notice:hover { background: var(--accent-soft); }
+.notice.new { background: color-mix(in srgb, var(--accent) 9%, var(--panel)); }
+.notice.new:hover { background: color-mix(in srgb, var(--accent) 16%, var(--panel)); }
+.notice .av { position: relative; flex: none; width: 36px; height: 36px; border-radius: 50%; overflow: visible; background: var(--accent-soft);
+  display: grid; place-items: center; font-weight: 700; color: var(--accent); }
+.notice .av img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; display: block; }
+.notice .av i { position: absolute; right: -4px; bottom: -4px; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center;
+  font-style: normal; font-size: 10px; background: var(--panel); box-shadow: 0 0 0 1px var(--line); }
+.notice .tx { flex: 1; min-width: 0; }
+.notice .tx b { font-weight: 700; }
+.notice .tx q { quotes: "〈" "〉"; color: var(--accent); }
+.notice small { display: block; color: var(--muted); font-size: 11px; margin-top: 2px; }
+.notice .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); margin-top: 6px; visibility: hidden; }
+.notice.new .dot { visibility: visible; }
+.toast { position: fixed; left: 50%; bottom: max(24px, env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 50; max-width: calc(100vw - 32px);
+  padding: 10px 16px; border-radius: 10px; background: var(--ink); color: var(--panel); font-size: 13px; box-shadow: 0 6px 20px rgba(0,0,0,.3); }
 .feed-head { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; margin-top: 4px; }
 .feed-head h2 { margin: 0; font-size: 13px; font-weight: 600; color: var(--muted); letter-spacing: .12em; }
 .who-pick { display: flex; gap: 6px; flex-wrap: wrap; }
@@ -692,6 +726,10 @@ dialog#album-view::backdrop { background: rgba(0,0,0,.65); }
     <p class="seeing" id="seeing" role="status"><b>瀏覽中</b><span>跟別人看到的一樣</span></p>
     <button type="button" class="opener" id="open-studio" aria-haspopup="dialog" hidden>製作貼文</button>
     <button type="button" class="opener soft" id="open-page" aria-haspopup="dialog" hidden>個人頁</button>
+    <div class="bell-wrap" id="bell-wrap" hidden>
+      <button type="button" class="bell" id="bell" aria-haspopup="true" aria-expanded="false" aria-label="通知"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9a6 6 0 0 1 12 0c0 5 2 6.5 2 6.5H4S6 14 6 9z"/><path d="M10 19a2 2 0 0 0 4 0"/></svg><span class="badge" hidden></span></button>
+      <div class="notices" id="notices" role="region" aria-label="通知" hidden></div>
+    </div>
     <button type="button" class="edit-switch" id="edit" role="switch" aria-checked="false" hidden><span class="knob" aria-hidden="true"></span>編輯模式</button>
   </div>
   </div>
@@ -1773,6 +1811,86 @@ $("edit").addEventListener("click", () => {
   viewing();
   load(true);                                // 編輯模式 lists one's own posts only; 瀏覽 everyone's again
 });
+
+// 通知: a friend's new post, a /roll or a buff on one's own; looked at every minute while the page is in sight. Opened,
+// they are all seen (the ones new till then stay marked while it is open); one tapped goes to its post
+let notes = { items: [], unread: 0, seen_at: null }, notesWere = null;
+async function noticesLook() {
+  if (PUB) return;
+  const r = await fetch(BASE + "/notices", { headers: auth }).catch(() => null);
+  if (!r || !r.ok) return;
+  const d = await r.json();
+  $("bell-wrap").hidden = !d.signed_in;
+  if (!d.signed_in) return;
+  const more = notesWere !== null && d.unread > notesWere;
+  notes = d; notesWere = d.unread;
+  const badge = $("bell").querySelector(".badge");
+  badge.hidden = !d.unread || !$("notices").hidden;
+  badge.textContent = d.unread > 9 ? "9+" : String(d.unread);
+  $("bell").setAttribute("aria-label", d.unread ? `通知（${d.unread} 則新的）` : "通知");
+  document.title = (d.unread && $("notices").hidden ? `(${d.unread}) ` : "") + "冒險動態";
+  if (more) { const b = $("bell"); b.classList.remove("ring"); void b.offsetWidth; b.classList.add("ring"); }
+}
+function noticeRow(x, fresh) {
+  const icon = { post: "✎", roll: "🎲", buff: "✦" }[x.kind];
+  const av = el("span", { class: "av", text: x.picture ? "" : (x.who || "?")[0] });
+  if (x.picture) av.append(el("img", { src: x.picture, alt: "", referrerpolicy: "no-referrer", loading: "lazy" }));
+  av.append(el("i", { text: icon, "aria-hidden": "true" }));
+  const title = el("q", { text: x.title || "一則貼文" });
+  const tx = x.kind === "post" ? [el("b", { text: x.who }), ` 的 ${x.character || "角色"} 發了新貼文 `, title]
+    : x.kind === "roll" ? [el("b", { text: x.who }), " 在你的 ", title, " 擲了 /roll ", el("b", { text: `${x.points} 點` })]
+    : [el("b", { text: x.who }), " 給你的 ", title, " 加了增益 ", el("b", { text: x.label })];
+  const b = el("button", { type: "button", class: "notice" + (fresh ? " new" : "") }, av,
+    el("span", { class: "tx" }, ...tx, el("small", { text: ago(x.at) })), el("span", { class: "dot", "aria-hidden": "true" }));
+  b.addEventListener("click", () => noticeGo(x));
+  return b;
+}
+function noticesShow(open) {
+  const box = $("notices"), bell = $("bell");
+  if (!open) { box.hidden = true; bell.setAttribute("aria-expanded", "false"); return; }
+  const was = notes.seen_at;
+  box.replaceChildren(el("h3", { text: "通知" }), ...(notes.items.length
+    ? notes.items.map(x => noticeRow(x, !was || x.at > was))
+    : [el("p", { class: "empty", text: "還沒有通知。好友發文、有人在你的貼文擲骰或加增益時，會在這裡告訴你。" })]));
+  box.hidden = false;
+  bell.setAttribute("aria-expanded", "true");
+  bell.querySelector(".badge").hidden = true;
+  document.title = "冒險動態";
+  if (notes.unread) fetch(BASE + "/notices/seen", { method: "POST", headers: auth }).then(r => r.ok ? r.json() : null).then(d => {
+    if (d) { notes.seen_at = d.seen_at; notes.unread = 0; notesWere = 0; }
+  }).catch(() => null);
+}
+async function noticeGo(x) {
+  noticesShow(false);
+  const sel = "#post-" + x.post_id;
+  if (!document.querySelector(sel)) {
+    // a friend's post is not among one's own (編輯模式) or another character's: back to everyone's first
+    const away = !!only || (x.kind === "post" && editing());
+    if (away) {
+      if (x.kind === "post" && editing()) viewAs(true);
+      only = "";
+      for (const c of $("pick").children) c.setAttribute("aria-pressed", String(c.dataset.id === ""));
+      viewing();
+      await load(true);
+      sides();
+    }
+  }
+  if (!(await goTo(sel))) {
+    const r = await fetch(`${BASE}/posts/${x.post_id}`, { headers: auth }).catch(() => null);
+    if (!r || !r.ok) alertNote("這則貼文已經看不到了");
+    else alertNote("這則貼文太早了，往下捲「看更早的」可以找到");
+  }
+}
+function alertNote(text) {
+  const n = el("div", { class: "toast", role: "status", text });
+  document.body.append(n);
+  setTimeout(() => n.remove(), 3200);
+}
+$("bell").addEventListener("click", e => { e.stopPropagation(); noticesShow($("notices").hidden); });
+document.addEventListener("click", e => { if (!$("notices").hidden && !e.target.closest("#bell-wrap")) noticesShow(false); });
+document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("notices").hidden) { noticesShow(false); $("bell").focus(); } });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) noticesLook(); });
+if (!PUB) { noticesLook(); setInterval(() => { if (!document.hidden) noticesLook(); }, 60000); }
 
 // 製作貼文: by hand, the newest untold stretches are written first as drafts; a picture is painted only when asked
 const S = "/api/v1/feed/studio";

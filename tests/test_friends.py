@@ -329,6 +329,45 @@ def test_a_roll_is_thrown_once_each_on_ones_own_or_a_friends_post(tmp_path):
     assert lan.post("/api/v1/feed/posts/p-m1/roll", headers={"Authorization": f"Bearer {ming_token}"}).status_code == 401
 
 
+def test_notices_tell_of_a_friends_new_post_and_of_rolls_and_buffs_on_ones_own(tmp_path):
+    import sqlite3
+    from datetime import datetime, timedelta, timezone
+    lan, browser = site(tmp_path)
+    ming, ming_token = person(lan, browser, "s-ming", "小明", ["m1"])
+    hua, _ = person(lan, browser, "s-hua", "小華", ["h1"])
+    ming.get("/feed")
+    posts_for(tmp_path, "m1", "h1")
+    now = datetime.now(timezone.utc)
+    conn = sqlite3.connect(tmp_path / "f.db")                       # put up just now (posts_for writes them straight in)
+    conn.execute("UPDATE feed_posts SET ready_at=?", ((now - timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ"),))
+    conn.commit()
+    assert hua.get("/api/v1/feed/notices").json() == {"signed_in": True, "items": [], "seen_at": None, "unread": 0}   # no friends: nothing
+    assert lan.get("/api/v1/feed/notices", headers={"Authorization": f"Bearer {ming_token}"}).json()["signed_in"] is False
+    befriend(ming, hua)
+    got = hua.get("/api/v1/feed/notices").json()
+    assert [(x["kind"], x["post_id"], x["who"]) for x in got["items"]] == [("post", "p-m1", "小明")] and got["unread"] == 1
+    # ming's own post: hua throws /roll and gives a buff; ming's own roll is not told to ming
+    hua.post("/api/v1/feed/posts/p-m1/roll")
+    hua.put("/api/v1/feed/posts/p-m1/buff", json={"buff": "wild"})
+    ming.post("/api/v1/feed/posts/p-m1/roll")
+    mine = ming.get("/api/v1/feed/notices").json()
+    kinds = {x["kind"]: x for x in mine["items"]}
+    assert set(kinds) == {"roll", "buff", "post"}                    # and hua's post, hua being ming's friend too
+    assert kinds["roll"]["who"] == "小華" and 1 <= kinds["roll"]["points"] <= 100 and kinds["buff"]["label"] == "野性印記"
+    assert kinds["post"]["post_id"] == "p-h1" and mine["unread"] == 3
+    assert "s-hua" not in str(mine) and "gmail" not in str(mine)
+    # looked at: none unread, until something new comes
+    assert ming.post("/api/v1/feed/notices/seen").status_code == 200
+    assert ming.get("/api/v1/feed/notices").json()["unread"] == 0
+    hua.put("/api/v1/feed/posts/p-m1/buff", json={"buff": "kings"})     # a buff changed is not new (it keeps its place)
+    assert ming.get("/api/v1/feed/notices").json()["unread"] == 0
+    conn.execute("UPDATE feed_seen SET seen_at=?", ((now - timedelta(minutes=10)).strftime("%Y-%m-%dT%H:%M:%SZ"),))
+    conn.commit()                                                    # looked at before all three came: all unread again
+    again = ming.get("/api/v1/feed/notices").json()
+    assert again["unread"] == 3 and kinds["buff"]["at"] in [x["at"] for x in again["items"]]
+    assert lan.post("/api/v1/feed/notices/seen", headers={"Authorization": f"Bearer {ming_token}"}).status_code == 401
+
+
 def test_a_character_earns_a_title_from_the_buff_its_posts_are_given_most(tmp_path):
     lan, browser = site(tmp_path)
     ming, _ = person(lan, browser, "s-ming", "小明", ["m1"])

@@ -805,10 +805,14 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
         conn.execute("CREATE TABLE IF NOT EXISTS feed_rolls (post_id TEXT NOT NULL, giver TEXT NOT NULL, points INTEGER NOT NULL, name TEXT, "
                      "picture TEXT, created_at TEXT NOT NULL, PRIMARY KEY (post_id, giver))")
         have = {r[1] for r in conn.execute("PRAGMA table_info(feed_posts)")}
-        for col, kind in (("note", "TEXT"), ("hook", "TEXT"), ("threads", "TEXT"), ("redo", "INTEGER NOT NULL DEFAULT 0"), ("complex", "INTEGER"), ("angles", "TEXT"), ("shots", "TEXT")):
+        for col, kind in (("note", "TEXT"), ("hook", "TEXT"), ("threads", "TEXT"), ("redo", "INTEGER NOT NULL DEFAULT 0"), ("complex", "INTEGER"), ("angles", "TEXT"), ("shots", "TEXT"), ("ready_at", "TEXT")):
             if col not in have:                      # added after the first servers had the table
                 conn.execute(f"ALTER TABLE feed_posts ADD COLUMN {col} {kind}")
         conn.execute("UPDATE feed_posts SET redo=0 WHERE redo!=0")       # a rewrite the server stopped in the middle of
+        # ready_at: when a post first went up (what a friend is told of); the posts up before it was kept: their last change
+        conn.execute("UPDATE feed_posts SET ready_at=updated_at WHERE ready_at IS NULL AND state='ready'")
+        # 通知: up to when a person (the Google account's key) has looked at theirs
+        conn.execute("CREATE TABLE IF NOT EXISTS feed_seen (who TEXT PRIMARY KEY, seen_at TEXT NOT NULL)")
 
     def config(conn) -> Dict[str, str]:
         keys = ("llm_base", "llm_key", "llm_model", *DEFAULTS)
@@ -974,11 +978,12 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                 name = save_picture(cfg, scene, hard, row["kind"]) if picture else None
             with db() as conn:
                 old = conn.execute("SELECT image FROM feed_posts WHERE id=?", (post_id,)).fetchone()
+                now = _z(datetime.now(timezone.utc))
                 conn.execute("UPDATE feed_posts SET caption=?, tags=?, image_prompt=?, image=?, hook=?, angles=?, threads=?, state=?, redo=0, error=NULL, "
-                             "complex=?, updated_at=? WHERE id=?", (caption, json.dumps(tags, ensure_ascii=False), scene, name, hook,
-                                                         json.dumps(angles, ensure_ascii=False),
-                                                         json.dumps(post["threads"], ensure_ascii=False), "ready" if picture else "draft",
-                                                         hard, _z(datetime.now(timezone.utc)), post_id))
+                             "complex=?, updated_at=?, ready_at=CASE WHEN state='ready' OR ?='ready' THEN COALESCE(ready_at, ?) END WHERE id=?",
+                             (caption, json.dumps(tags, ensure_ascii=False), scene, name, hook, json.dumps(angles, ensure_ascii=False),
+                              json.dumps(post["threads"], ensure_ascii=False), "ready" if picture else "draft",
+                              hard, now, "ready" if picture else "draft", now, post_id))
             if old and old["image"] != name:
                 drop_picture(old["image"])
         except Exception as e:                       # kept with the post: the next look tries it again
@@ -1016,8 +1021,8 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                 raise RuntimeError("這則草稿沒有畫面的描述")
             name = save_picture(cfg, row["image_prompt"], row["complex"], row["kind"])
             with db() as conn:
-                if not conn.execute("UPDATE feed_posts SET image=?, state='ready', redo=0, error=NULL, updated_at=? WHERE id=? AND state='draft'",
-                                    (name, _z(datetime.now(timezone.utc)), post_id)).rowcount:
+                if not conn.execute("UPDATE feed_posts SET image=?, state='ready', redo=0, error=NULL, updated_at=?, ready_at=COALESCE(ready_at, ?) "
+                                    "WHERE id=? AND state='draft'", (name, _z(datetime.now(timezone.utc)), _z(datetime.now(timezone.utc)), post_id)).rowcount:
                     drop_picture(name)               # dropped while it was being painted
         except Exception as e:
             with db() as conn:
@@ -1405,6 +1410,58 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
             raise HTTPException(404, "no such map")
         return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
 
+    NOTICE_DAYS, NOTICE_MAX = 30, 40
+
+    @app.get("/api/v1/feed/notices")
+    def notices(mine: Optional[List[str]] = Depends(reader), pals: Dict[str, Dict[str, Any]] = Depends(friends), me=Depends(giver)):
+        """通知 of the signed-in person, newest first, of the last NOTICE_DAYS days: a friend's character put up a post
+        (`post`), someone threw /roll on one's own post (`roll`, `points`) or gave it a buff (`buff`, `label`). `who` and
+        `picture`: the friend's or the one who threw or gave (never their e-mail or key). `unread`: how many since the
+        last look (POST …/seen); `seen_at` None: never looked. Not signed in with Google: `signed_in` false, nothing."""
+        if not me:
+            return {"signed_in": False, "items": [], "unread": 0, "seen_at": None}
+        since = _z(datetime.now(timezone.utc) - timedelta(days=NOTICE_DAYS))
+        items: List[Dict[str, Any]] = []
+        with db() as conn:
+            seen = conn.execute("SELECT seen_at FROM feed_seen WHERE who=?", (me["sub"],)).fetchone()
+            if mine is None:                         # every character: one's own are those that are not a friend's
+                own_where, own_args = (f"p.character_id NOT IN ({','.join('?' * len(pals))})" if pals else "1"), list(pals)
+            else:
+                own = [c for c in mine if c not in pals]
+                own_where, own_args = f"p.character_id IN ({','.join('?' * len(own)) or 'NULL'})", own
+            for table, kind in (("feed_rolls", "roll"), ("feed_buffs", "buff")):
+                extra = "x.points" if kind == "roll" else "x.buff"
+                for r in conn.execute(f"SELECT p.id, p.title, p.character_id, x.name, x.picture, x.created_at, {extra} AS v FROM {table} x "
+                                      f"JOIN feed_posts p ON p.id=x.post_id WHERE p.state='ready' AND {own_where} AND x.giver!=? AND x.created_at>=? "
+                                      f"ORDER BY x.created_at DESC LIMIT ?", (*own_args, me["sub"], since, NOTICE_MAX)).fetchall():
+                    if kind == "buff" and r["v"] not in BUFFS:
+                        continue
+                    items.append({"kind": kind, "at": r["created_at"], "post_id": r["id"], "title": r["title"], "who": r["name"] or "旅人",
+                                  "picture": r["picture"], **({"points": r["v"]} if kind == "roll" else {"label": BUFFS[r["v"]]})})
+            if pals:
+                for r in conn.execute(f"SELECT p.id, p.title, p.character_id, p.ready_at, c.name, c.full_name FROM feed_posts p "
+                                      f"LEFT JOIN characters c ON c.id=p.character_id WHERE p.state='ready' AND p.ready_at>=? "
+                                      f"AND p.character_id IN ({','.join('?' * len(pals))}) ORDER BY p.ready_at DESC LIMIT ?",
+                                      (since, *pals, NOTICE_MAX)).fetchall():
+                    f = pals[r["character_id"]]
+                    items.append({"kind": "post", "at": r["ready_at"], "post_id": r["id"], "title": r["title"], "who": f.get("name") or "好友",
+                                  "picture": f.get("picture"), "character": r["full_name"] or r["name"]})
+        items.sort(key=lambda x: x["at"], reverse=True)
+        items = items[:NOTICE_MAX]
+        last = seen["seen_at"] if seen else None
+        return {"signed_in": True, "items": items, "seen_at": last,
+                "unread": sum(1 for x in items if last is None or x["at"] > last)}
+
+    @app.post("/api/v1/feed/notices/seen")
+    def notices_seen(me=Depends(giver)):
+        """The signed-in person has looked at their 通知: those up to now are no longer unread."""
+        if not me:
+            raise HTTPException(401, "要用 Google 登入")
+        now = _z(datetime.now(timezone.utc))
+        with db() as conn:
+            conn.execute("INSERT INTO feed_seen (who, seen_at) VALUES (?, ?) ON CONFLICT (who) DO UPDATE SET seen_at=excluded.seen_at", (me["sub"], now))
+        return {"seen_at": now}
+
     @app.post("/api/v1/feed/posts/{post_id}/roll")
     def roll(post_id: str, mine: Optional[List[str]] = Depends(reader), pals: Dict[str, Dict[str, Any]] = Depends(friends), me=Depends(giver)):
         """/roll on a post: the server throws 1 to 100, once each (a second throw keeps the first). The post as /feed gives it."""
@@ -1702,7 +1759,8 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
             r = draft_of(conn, post_id, mine)
             if r["state"] != "draft" or r["redo"]:
                 raise HTTPException(409, "這一則還沒寫好或還在處理")
-            conn.execute("UPDATE feed_posts SET state='ready', error=NULL, updated_at=? WHERE id=?", (_z(datetime.now(timezone.utc)), post_id))
+            now = _z(datetime.now(timezone.utc))
+            conn.execute("UPDATE feed_posts SET state='ready', error=NULL, updated_at=?, ready_at=COALESCE(ready_at, ?) WHERE id=?", (now, now, post_id))
         return {"state": "ready"}
 
     @app.delete("/api/v1/feed/studio/posts/{post_id}")
