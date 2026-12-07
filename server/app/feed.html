@@ -545,11 +545,16 @@ dialog#shot-view::backdrop { background: rgba(0,0,0,.85); }
 /* 附上截圖: choosing them, by a draft and in a post's 編輯區 */
 .shot-pick { display: flex; flex-direction: column; gap: 8px; flex-basis: 100%; order: 4; }
 .shot-pick > button { align-self: flex-start; }
-.shot-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 6px; }
+.shot-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px; }
 .shot-grid label { position: relative; cursor: pointer; border: 2px solid transparent; border-radius: 7px; overflow: hidden; aspect-ratio: 16 / 10; background: var(--bg); }
 .shot-grid label:has(input:checked) { border-color: var(--accent); }
 .shot-grid img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.shot-grid input { position: absolute; top: 5px; left: 5px; width: 18px; height: 18px; accent-color: var(--accent); }
+.shot-grid input { position: absolute; top: 6px; left: 6px; width: 20px; height: 20px; accent-color: var(--accent); }
+/* 放大: the picture big in the viewer, to see it before ticking it */
+.shot-grid .zoom { position: absolute; top: 5px; right: 5px; width: 30px; height: 30px; border-radius: 50%; border: 0; padding: 0; cursor: zoom-in;
+  background: rgba(0,0,0,.55); color: #fff; display: grid; place-items: center; }
+.shot-grid .zoom:hover { background: rgba(0,0,0,.8); }
+.shot-grid .zoom svg { width: 16px; height: 16px; }
 .shot-grid small { position: absolute; right: 4px; bottom: 3px; font-size: 11px; color: #fff; text-shadow: 0 1px 2px #000; }
 .shot-pick .how { font-size: 12px; color: var(--muted); }
 .styles { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
@@ -916,14 +921,18 @@ function shotPicker(id, chosen, saved) {
     const save = el("button", { type: "button", class: "act" });
     const count = () => { save.textContent = `儲存截圖（${pick.size} / ${d.max}）`; };
     const grid = el("div", { class: "shot-grid" });
-    for (const x of d.items) {
+    const big = d.items.map(x => ({ image: x.thumb, taken_at: x.taken_at }));
+    for (const [i, x] of d.items.entries()) {
       const t = when(x.taken_at), c = el("input", { type: "checkbox", "aria-label": "附上這張截圖" });
+      const zoom = el("button", { type: "button", class: "zoom", "aria-label": "放大看這張截圖", title: "放大看" });
+      zoom.append(drawn(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21M10.5 7.5v6M7.5 10.5h6"/></svg>`));
+      zoom.addEventListener("click", e => { e.preventDefault(); e.stopPropagation(); viewShot(big, i); });
       c.checked = pick.has(x.id);
       c.addEventListener("change", () => {
         if (c.checked && pick.size >= d.max) { c.checked = false; say.textContent = `最多 ${d.max} 張。`; return; }
         c.checked ? pick.add(x.id) : pick.delete(x.id); say.textContent = ""; count();
       });
-      grid.append(el("label", null, c, shown(x.thumb, "", "遊戲截圖"), el("small", { text: `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}` })));
+      grid.append(el("label", null, c, shown(x.thumb, "", "遊戲截圖"), zoom, el("small", { text: `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}` })));
     }
     say.textContent = d.items.some(x => x.during) ? "這段玩的時候拍的截圖：" : "這段玩的時候沒有拍，以下是時間最接近的：";
     save.addEventListener("click", async () => {
