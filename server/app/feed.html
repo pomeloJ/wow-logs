@@ -580,6 +580,7 @@ dialog#shot-view::backdrop { background: rgba(0,0,0,.85); }
 .shot-choose .how { font-size: 12px; color: var(--muted); }
 .shot-pick > button { align-self: flex-start; }
 .shot-head { display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; }
+.shot-head button.pending { border-color: var(--accent); color: var(--accent); }
 .shot-note { font-size: 12px; color: var(--muted); }
 .shot-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px; }
 .shot-grid label { position: relative; cursor: pointer; border: 2px solid transparent; border-radius: 7px; overflow: hidden; aspect-ratio: 16 / 10; background: var(--bg); }
@@ -967,13 +968,14 @@ function svAbout(s, px, py, ease) {
 // 附上截圖: the character's screenshots of when the post was played (or the nearest), up to four ticked and kept with it
 // the screenshots to choose from for a post (the character's, taken while it was played, or the nearest), ticked up to
 // `max`, each with 放大; `.chosen()` the ones ticked in the order taken, `.changed()` whether they differ from what it has
-function shotChooser(id, onChange) {
+function shotChooser(id, onChange, start) {
   const box = el("div", { class: "shot-choose" }), say = el("span", { class: "how", text: "找截圖中…" }), grid = el("div", { class: "shot-grid" });
   box.append(say, grid);
   let d = { items: [], chosen: [], max: 4 }, pick = new Set(), first = "";
   box.ready = (async () => {
     try { d = await ask("GET", `/posts/${id}/shots`); } catch (e) { say.textContent = e.message; return; }
-    pick = new Set(d.chosen); first = JSON.stringify([...pick].sort());
+    first = JSON.stringify([...d.chosen].sort());
+    pick = new Set(start ? start.filter(i => d.items.some(x => x.id === i)) : d.chosen);   // `start`: ticked before, not saved yet
     if (!d.items.length) { say.textContent = "這段時間前後沒有遊戲截圖（要先在同步程式開啟截圖上傳）。"; return; }
     say.textContent = d.items.some(x => x.during) ? "這段玩的時候拍的截圖：" : "這段玩的時候沒有拍，以下是時間最接近的：";
     const big = d.items.map(x => ({ image: x.image || x.thumb, taken_at: x.taken_at }));
@@ -996,26 +998,32 @@ function shotChooser(id, onChange) {
   box.max = () => d.max;
   return box;
 }
-// 附上截圖 on a draft: opened, the chooser and its own 儲存截圖
-function shotPicker(id, chosen, saved) {
+// 附上截圖 on a draft: what is ticked is kept (and the list kept open) while the panel is drawn again, and saved with
+// 發文, as all else on a draft is
+const shotWant = new Map();                  // draft id → the screenshots ticked, not saved yet
+const shotOpen = new Set();                  // drafts whose screenshots are open
+function shotPicker(id, chosen, onPending) {
   const box = el("div", { class: "shot-pick" });
-  const open = el("button", { type: "button", class: "soft", text: chosen.length ? `📷 截圖（已附 ${chosen.length} 張）` : "📷 附上截圖" });
+  const label = () => shotWant.has(id) ? `📷 截圖（選了 ${shotWant.get(id).length} 張・發文時一起存）`
+    : chosen.length ? `📷 截圖（已附 ${chosen.length} 張）` : "📷 附上截圖";
+  const open = el("button", { type: "button", class: "soft" + (shotWant.has(id) ? " pending" : ""), text: label() });
   // one line on what it does, beside the button while it is closed: where they go, how many
   const note = el("small", { class: "shot-note", text: "這段遊玩時拍的，排在貼文文字下方，最多 4 張" });
   box.append(el("div", { class: "shot-head" }, open, note));
-  open.addEventListener("click", () => {
-    if (box.children.length > 1) { while (box.children.length > 1) box.lastChild.remove(); note.hidden = false; return; }
+  const show = () => {
     note.hidden = true;
-    const save = el("button", { type: "button", class: "act" }), bad = el("span", { class: "how" });
-    const ch = shotChooser(id, () => { save.textContent = `儲存截圖（${ch.chosen().length} / ${ch.max()}）`; });
-    save.textContent = "儲存截圖";
-    save.addEventListener("click", async () => {
-      save.disabled = true;
-      try { await ask("PUT", `/posts/${id}/shots`, { shots: ch.chosen() }); saved(); }
-      catch (e) { bad.textContent = e.message; save.disabled = false; }
-    });
-    box.append(ch, bad, save);
+    const ch = shotChooser(id, () => {
+      ch.changed() ? shotWant.set(id, ch.chosen()) : shotWant.delete(id);
+      open.textContent = label(); open.classList.toggle("pending", shotWant.has(id));
+      onPending && onPending();
+    }, shotWant.get(id));
+    box.append(ch);
+  };
+  open.addEventListener("click", () => {
+    if (box.children.length > 1) { while (box.children.length > 1) box.lastChild.remove(); note.hidden = false; shotOpen.delete(id); return; }
+    shotOpen.add(id); show();
   });
+  if (shotOpen.has(id)) show();
   return box;
 }
 const lasted = m => m < 50 ? `${Math.max(5, Math.round(m / 5) * 5)} 分鐘` : `約 ${Math.round(m / 30) / 2} 小時`;
@@ -2091,14 +2099,16 @@ function studioOf(c, d) {
       const on = ready.filter(x => picked.has(x.id)), bare = on.filter(x => noPic.has(x.id)).length, drawn = on.length - bare;
       paint.textContent = on.length ? `發文（${on.length} 則）` : "發文"; paint.disabled = !on.length;
       all.checked = ready.length > 0 && on.length === ready.length;
+      const shots = on.filter(x => shotWant.has(x.id)).length;
       what.textContent = !on.length ? "勾選要發的草稿；每則可以選要不要 AI 畫圖"
-        : [drawn ? `${drawn} 則先畫圖，畫好自動發出` : "", bare ? `${bare} 則不附圖，馬上發出` : ""].filter(Boolean).join("・");
+        : [drawn ? `${drawn} 則先畫圖，畫好自動發出` : "", bare ? `${bare} 則不附圖，馬上發出` : "", shots ? "截圖一起存" : ""].filter(Boolean).join("・");
     };
     all.addEventListener("change", () => { for (const x of ready) all.checked ? picked.add(x.id) : picked.delete(x.id);
       sec.querySelectorAll("input.pick").forEach(i => { i.checked = all.checked; }); count(); });
     paint.addEventListener("click", () => run(async () => {
       let up = 0;
       for (const x of ready.filter(x => picked.has(x.id))) {
+        if (shotWant.has(x.id)) { await ask("PUT", `/posts/${x.id}/shots`, { shots: shotWant.get(x.id) }); shotWant.delete(x.id); shotOpen.delete(x.id); }
         if (noPic.has(x.id)) { await ask("POST", `/posts/${x.id}/publish`); noPic.delete(x.id); up++; }
         else { doing.set(x.id, "paint"); await ask("POST", `/posts/${x.id}/paint`); }
         picked.delete(x.id);
@@ -2181,7 +2191,7 @@ function draftOf(x, run, count) {
     }
     pic = el("div", { class: "pic-set" }, el("span", { text: "圖片" }), seg);
   }
-  wrap.append(el("div", { class: "foot" }, shotPicker(x.id, x.shots || [], () => studio()), pic));
+  wrap.append(el("div", { class: "foot" }, shotPicker(x.id, x.shots || [], () => count()), pic));
   if (x.working) {                          // at work: the draft is covered, so it is plain that it is being made and is not touched meanwhile
     const what = !ready ? "write0" : doing.get(x.id) || "";
     const [say, hint] = { paint: ["畫圖中，畫好就自動發佈", "大約 10–30 秒"], write: ["照補充重寫中…", "大約 10–30 秒"],
