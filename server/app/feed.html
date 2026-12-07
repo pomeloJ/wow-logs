@@ -209,6 +209,15 @@ input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .day span { font-size: 13px; color: var(--accent); font-weight: 600; }
 .day small { font-size: 12px; color: var(--muted); margin-left: auto; }
 .day::after { content: ""; flex-basis: 100%; height: 1px; background: linear-gradient(90deg, var(--line), transparent); }
+/* 剛發的: posts put up late (played hours before, so under newer ones) are on top till seen */
+#fresh { display: flex; flex-direction: column; gap: 14px; }
+.fresh-head { display: flex; align-items: baseline; gap: 4px 12px; flex-wrap: wrap; padding: 6px 2px 0; margin-bottom: -4px; }
+.fresh-head b { font-size: 19px; font-weight: 700; letter-spacing: .02em; color: var(--accent); }
+.fresh-head span { font-size: 13px; color: var(--muted); }
+.fresh-head::after { content: ""; flex-basis: 100%; height: 1px; background: linear-gradient(90deg, var(--accent), transparent); }
+.fresh-when { font-size: 12px; color: var(--muted); margin: 0 2px 6px; display: flex; gap: 6px; align-items: center; }
+.fresh-when b { color: var(--accent); font-weight: 600; }
+#fresh:not([hidden]) + #list > .day:first-child { margin-top: 10px; }
 /* each kind of post has a shape of its own */
 article.k-dungeon .kind { color: var(--warn); border-color: var(--warn); }
 article.k-level .kind { color: var(--ok); border-color: var(--ok); }
@@ -847,6 +856,7 @@ dialog#album-view::backdrop { background: rgba(0,0,0,.65); }
   </dialog>
   <div class="feed-head"><h2>動態</h2><div class="who-pick" id="pick" hidden></div></div>
   <div class="viewing" id="viewing" role="status" hidden></div>
+  <div id="fresh" hidden></div>
   <div id="list"></div>
   <button type="button" id="more" hidden>看更早的</button>
 </main>
@@ -1738,7 +1748,7 @@ function noteForm(p, art) {
 }
 
 async function load(reset) {
-  if (reset) { list.replaceChildren(); next = null; today = null; nights.clear(); lastHl = null; recentHl = []; }
+  if (reset) { if (freshLook) freshLook.disconnect(); fresh.replaceChildren(); fresh.hidden = true; list.replaceChildren(); next = null; today = null; nights.clear(); lastHl = null; recentHl = []; }
   const q = new URLSearchParams({ limit: "10" });
   if (next) q.set("before", next);
   if (editing()) {                           // 編輯模式: one's own posts only (one of one's own characters, if one is chosen)
@@ -1757,6 +1767,7 @@ async function load(reset) {
     if (art) { const h = dayHead(p); if (h) list.append(h); list.append(art); }
     counted(p);
   }
+  if (reset) freshLoad(got, q);
   if (!list.childNodes.length) list.append(el("div", { class: "empty", text: "還沒有發出去的貼文。" }));
   next = got.next;
   $("more").hidden = !next;
@@ -1785,6 +1796,60 @@ async function load(reset) {
   }
 }
 $("more").addEventListener("click", () => load(false));
+
+// 剛發的: a post may go up hours after the stretch it tells (written, painted, put up later), and by when it was played
+// it sits under newer ones, unseen. Those put up since one last looked are on top till each has been in view; then they
+// are only in their day. What was seen is kept in this browser: `at` (the server's time of the last look, all seen up
+// to it) and `ids` (seen since). A first look shows none.
+const fresh = $("fresh"), SEEN_KEY = "feed-seen:" + (PUB || "me");
+const seenGet = () => { try { const v = JSON.parse(localStorage.getItem(SEEN_KEY) || "null");
+  return v && typeof v.at === "string" ? { at: v.at, ids: Array.isArray(v.ids) ? v.ids : [] } : null; } catch (e) { return null; } };
+const seenPut = v => { try { localStorage.setItem(SEEN_KEY, JSON.stringify({ at: v.at, ids: v.ids.slice(-80) })); } catch (e) { /* not kept */ } };
+let freshLook = null, freshAsk = 0;
+async function freshLoad(got, q) {
+  const ask = ++freshAsk;
+  if (freshLook) freshLook.disconnect();
+  fresh.replaceChildren();
+  fresh.hidden = true;
+  if (editing()) return;
+  const was = seenGet(), fq = new URLSearchParams();
+  for (const k of ["character_id", "whose"]) if (q.get(k)) fq.set(k, q.get(k));
+  if (was) fq.set("since", was.at);
+  const r = await fetch(BASE + "/fresh?" + fq, { headers: auth }).catch(() => null);
+  if (!r || !r.ok || ask !== freshAsk) return;
+  const d = await r.json(), whole = !fq.get("character_id") && !fq.get("whose");    // one character's view leaves the others' unseen
+  if (!was) { seenPut({ at: d.now, ids: [] }); return; }
+  // late: played before the newest post that is not new, so it is not at the top already
+  const newIds = new Set(d.posts.map(p => p.id)), top = got.posts.find(p => !newIds.has(p.id)), seen = new Set(was.ids);
+  const late = top ? d.posts.filter(p => !seen.has(p.id) && p.started_at < top.started_at) : [];
+  const v = { at: was.at, ids: [...was.ids, ...d.posts.filter(p => !late.includes(p) && !seen.has(p.id)).map(p => p.id)] };
+  const done = () => { if (whole && d.posts.every(p => v.ids.includes(p.id))) { v.at = d.now; v.ids = []; } seenPut(v); };
+  done();
+  if (!late.length) return;
+  const keepHl = [lastHl, recentHl.slice()];
+  const items = late.map(p => {
+    const art = card(p), a = when(p.started_at);
+    art.id = "fresh-" + p.id;
+    const item = el("div", { class: "fresh-item" }, el("div", { class: "fresh-when" },
+      el("b", { text: `${ago(p.ready_at)}發出` }), el("span", { text: `· ${a.getMonth() + 1} 月 ${a.getDate()} 日玩的` })), art);
+    item.dataset.id = p.id;
+    return item;
+  });
+  [lastHl, recentHl] = keepHl;
+  fresh.replaceChildren(el("div", { class: "fresh-head" }, el("b", { text: "剛發的" }),
+    el("span", { text: `${late.length} 則・玩的時間比較早，看過之後就只在原本那天裡` })), ...items);
+  fresh.hidden = false;
+  // seen: a good part of it in view
+  freshLook = new IntersectionObserver(es => {
+    for (const e of es) {
+      if (!e.isIntersecting || (e.intersectionRatio < .4 && e.intersectionRect.height < innerHeight * .5)) continue;
+      freshLook.unobserve(e.target);
+      if (!v.ids.includes(e.target.dataset.id)) v.ids.push(e.target.dataset.id);
+      done();
+    }
+  }, { threshold: [.1, .25, .4, .6] });
+  items.forEach(x => freshLook.observe(x));
+}
 function choose(id, who) {
   only = id;
   for (const x of $("pick").children) x.setAttribute("aria-pressed", String(x.dataset.id === id));

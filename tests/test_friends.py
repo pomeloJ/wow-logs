@@ -642,3 +642,28 @@ def test_the_owner_changes_a_posts_words_by_hand(tmp_path):
     assert hua.put("/api/v1/feed/posts/p-m1/caption", json={"caption": "x"}).status_code == 404       # a friend's: read only
     assert lan.put("/api/v1/feed/posts/p-h1/caption", headers={"Authorization": f"Bearer {READ_TOKEN}"}, json={"caption": "x"}).status_code == 403
     assert next(p for p in ming.get("/api/v1/feed").json()["posts"] if p["id"] == "p-h1")["caption"] == "只改文字"
+
+
+def test_posts_put_up_late_are_given_as_fresh_since_the_last_look(tmp_path):
+    import sqlite3
+    from datetime import datetime, timedelta, timezone
+    lan, browser = site(tmp_path)
+    ming, _ = person(lan, browser, "s-ming", "小明", ["m1"])
+    stranger, _ = person(lan, browser, "s-zz", "路人", ["z1"])
+    ming.get("/feed")
+    first = ming.get("/api/v1/feed/fresh").json()
+    assert first["posts"] == [] and first["now"]                           # a first look: nothing, only where to start
+    z = lambda h: (datetime.now(timezone.utc) - timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    conn = sqlite3.connect(tmp_path / "f.db")
+    for pid, played, up in (("old", 30, 29), ("late", 8, 0.01), ("long-ago", 300, 290)):
+        conn.execute("INSERT INTO feed_posts (id, character_id, kind, started_at, ended_at, title, facts, caption, tags, state, created_at, updated_at, ready_at) "
+                     "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", (pid, "m1", "diary", z(played), z(played - 1), pid, "{}", "…", "[]", "ready", z(up), z(up), z(up)))
+    conn.commit()
+    got = ming.get("/api/v1/feed/fresh", params={"since": z(1)}).json()
+    assert [p["id"] for p in got["posts"]] == ["late"] and got["posts"][0]["ready_at"] and got["now"] > z(1)
+    assert [p["id"] for p in ming.get("/api/v1/feed/fresh", params={"since": z(40)}).json()["posts"]] == ["late", "old"]
+    assert ming.get("/api/v1/feed/fresh", params={"since": z(1), "character_id": "z1"}).json()["posts"] == []
+    assert stranger.get("/api/v1/feed/fresh", params={"since": z(1)}).json()["posts"] == []      # not theirs to read
+    slug = ming.put("/api/v1/feed/page", json={"open": True}).json()["path"].split("/")[-1]
+    stranger.cookies.clear()
+    assert [p["id"] for p in stranger.get(f"/api/v1/feed/public/{slug}/fresh", params={"since": z(1)}).json()["posts"]] == ["late"]

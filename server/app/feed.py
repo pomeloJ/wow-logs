@@ -1219,13 +1219,7 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                 me: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         where, args = within(seen)
         whole, whole_args = list(where), list(args)      # every character with a post, not only those on this page
-        if character_id:
-            where.append("p.character_id=?")
-            args.append(character_id)
-        elif whose in ("mine", "friends"):
-            theirs = list(friends)
-            where.append(f"p.character_id {'NOT ' if whose == 'mine' else ''}IN ({','.join('?' * len(theirs)) or 'NULL'})")
-            args += theirs
+        whom(where, args, friends, character_id, whose)
         if before:
             where.append("p.started_at<?")
             args.append(before)
@@ -1248,6 +1242,38 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                 "characters": [{"id": r["character_id"], "name": r["name"],
                                 "friend": {k: friends[r["character_id"]].get(k) for k in ("name", "picture")} if r["character_id"] in friends else None}
                                for r in who]}
+
+    def whom(where: List[str], args: List[Any], friends: Dict[str, Dict[str, Any]], character_id: Optional[str], whose: Optional[str]) -> None:
+        if character_id:
+            where.append("p.character_id=?")
+            args.append(character_id)
+        elif whose in ("mine", "friends"):
+            theirs = list(friends)
+            where.append(f"p.character_id {'NOT ' if whose == 'mine' else ''}IN ({','.join('?' * len(theirs)) or 'NULL'})")
+            args += theirs
+
+    FRESH, FRESH_DAYS = 10, 7
+
+    def fresh_of(seen: Optional[List[str]], friends: Dict[str, Dict[str, Any]], character_id: Optional[str], whose: Optional[str],
+                 since: Optional[str], pic: Callable[[str], str] = url_of, public: bool = False,
+                 me: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """剛發的: posts that went up after `since` (of the last FRESH_DAYS days, at most FRESH, the latest up first), however
+        long ago they were played, for the page to put on top till they are seen. `now`: the `since` for next time.
+        No `since` (a first look): nothing, only `now`."""
+        now = datetime.now(timezone.utc)
+        if not since:
+            return {"posts": [], "now": _z(now)}
+        where, args = within(seen)
+        whom(where, args, friends, character_id, whose)
+        where.append("p.ready_at>?")
+        args.append(max(since, _z(now - timedelta(days=FRESH_DAYS))))
+        with db() as conn:
+            rows = conn.execute("SELECT p.*, c.name, c.full_name, c.class FROM feed_posts p LEFT JOIN characters c ON c.id=p.character_id WHERE "
+                                + " AND ".join(where) + " ORDER BY p.ready_at DESC LIMIT ?", (*args, FRESH)).fetchall()
+            posts = [{**shown(r, friends, pic, public), "ready_at": r["ready_at"]} for r in rows]
+            graded(conn, posts)
+            with_buffs(conn, posts, me, public)
+        return {"posts": posts, "now": _z(now)}
 
     def pictures(conn, where: List[str], args: List[Any], pic: Callable[[str], str], posts: int,
                  before: Optional[str] = None) -> Dict[str, Any]:
@@ -1357,6 +1383,14 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
         the same token) and `facts` (the numbers of that stretch of play). `kind`: diary (a stretch of play), dungeon (a dungeon
         in a long one), level. A friend's says whose it is (`friend`) and is read only (`own` false)."""
         return listing(readable(mine, pals), pals, character_id, before, limit, whose, me=me)
+
+    @app.get("/api/v1/feed/fresh")
+    def fresh(mine: Optional[List[str]] = Depends(reader), pals: Dict[str, Dict[str, Any]] = Depends(friends), me=Depends(giver), character_id: Optional[str] = None,
+              whose: Optional[str] = Query(None, pattern="^(mine|friends)$"),
+              since: Optional[str] = Query(None, description="`now` of the last look: posts that went up after it")):
+        """剛發的: posts put up after `since`, however long ago they were played (a post may go up hours after the stretch,
+        under newer ones); the page shows them on top till they are seen."""
+        return fresh_of(readable(mine, pals), pals, character_id, whose, since, me=me)
 
     @app.get("/api/v1/feed/side")
     def side(mine: Optional[List[str]] = Depends(reader), pals: Dict[str, Dict[str, Any]] = Depends(friends), character_id: Optional[str] = None,
@@ -2057,6 +2091,11 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
         pic = lambda n: f"/api/v1/feed/public/{slug}/images/{n}"
         out = listing(public(slug), {}, character_id, before, limit, None, pic, public=True)
         return JSONResponse(out, headers=PUBLIC)
+
+    @app.get("/api/v1/feed/public/{slug}/fresh", include_in_schema=False)
+    def public_fresh(slug: str, character_id: Optional[str] = None, since: Optional[str] = None):
+        pic = lambda n: f"/api/v1/feed/public/{slug}/images/{n}"
+        return JSONResponse(fresh_of(public(slug), {}, character_id, None, since, pic, public=True), headers=PUBLIC)
 
     @app.get("/api/v1/feed/public/{slug}/side", include_in_schema=False)
     def public_side(slug: str, character_id: Optional[str] = None, tz: int = Query(480, ge=-720, le=840), days: int = Query(35, ge=7, le=91)):
