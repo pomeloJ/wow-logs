@@ -319,12 +319,35 @@ article.k-level:not(.night *) .lvl::before { left: 50px; }
 .tip strong { color: var(--q); font-size: 14px; display: block; }
 .tip .q { color: #ffd100; } .tip .s { color: #c8c8c8; font-size: 12px; } .tip .also { color: #9d9d9d; font-size: 12px; }
 .tip .also b { font-weight: 400; color: var(--q2, #9d9d9d); }
-/* a gravestone */
-.rip { align-self: flex-start; min-width: 200px; max-width: 100%; text-align: center; padding: 16px 22px 12px; border-radius: 80px 80px 8px 8px;
-  background: linear-gradient(#8b8f96, #5e626a); color: #f3f1ec; border: 2px solid #4a4d53; box-shadow: inset 0 -6px 0 rgba(0,0,0,.15);
-  display: flex; flex-direction: column; gap: 2px; }
-.rip b { font: 800 20px/1.1 Georgia, "Times New Roman", serif; letter-spacing: .2em; }
+/* a gravestone, in the middle of a little graveyard: night mist behind, the ground under it with a mound before it,
+   a leaning wooden cross and dry grass on the left, a candle and flowers on the right */
+.rip-yard { position: relative; align-self: stretch; display: flex; align-items: flex-end; justify-content: center; gap: 22px;
+  padding: 14px 10px 0; border-radius: 12px; overflow: hidden; isolation: isolate;
+  background:
+    radial-gradient(circle at 87% 24%, #efe3c2 0 7px, rgba(239,227,194,.22) 8px, transparent 24px),
+    radial-gradient(circle at 12% 22%, rgba(255,255,255,.7) 0 1px, transparent 1.5px), radial-gradient(circle at 24% 40%, rgba(255,255,255,.5) 0 1px, transparent 1.5px),
+    radial-gradient(circle at 74% 14%, rgba(255,255,255,.6) 0 1px, transparent 1.5px), radial-gradient(circle at 93% 52%, rgba(255,255,255,.45) 0 1px, transparent 1.5px),
+    radial-gradient(circle at 6% 55%, rgba(255,255,255,.4) 0 1px, transparent 1.5px), radial-gradient(circle at 64% 30%, rgba(255,255,255,.35) 0 1px, transparent 1.5px),
+    radial-gradient(120% 90% at 50% 100%, color-mix(in srgb, #7d8796 22%, var(--panel)), color-mix(in srgb, #2c3340 10%, var(--panel)) 70%); }
+.rip-yard::before { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 16px; z-index: -1;
+  background: linear-gradient(color-mix(in srgb, #6b5a44 45%, var(--panel)), color-mix(in srgb, #4a3d2e 55%, var(--panel))); }
+.rip-yard::after { content: ""; position: absolute; left: 50%; bottom: 3px; width: 270px; height: 26px; transform: translateX(-50%); z-index: -1;
+  border-radius: 50%; background: color-mix(in srgb, #5a4a37 60%, var(--panel)); }
+.rip-yard svg { flex: none; display: block; margin-bottom: 6px; }
+.rip { position: relative; min-width: 200px; max-width: 100%; text-align: center; padding: 18px 26px 16px; margin-bottom: 10px; border-radius: 90px 90px 6px 6px;
+  background: linear-gradient(#8f949b, #5e626a); color: #f3f1ec; border: 2px solid #4a4d53;
+  box-shadow: inset 0 -6px 0 rgba(0,0,0,.15), 0 6px 10px -4px rgba(0,0,0,.45); display: flex; flex-direction: column; gap: 2px; }
+.rip::before { content: ""; position: absolute; inset: 6px; border-radius: 84px 84px 3px 3px; border: 1px solid rgba(255,255,255,.18);
+  box-shadow: inset 0 1px 0 rgba(0,0,0,.18); pointer-events: none; }
+.rip::after { content: ""; position: absolute; left: -2px; right: -2px; bottom: -2px; height: 9px; border-radius: 0 0 6px 6px; pointer-events: none;
+  background: radial-gradient(14px 7px at 15% 100%, #6f8a4a, transparent 70%), radial-gradient(20px 8px at 70% 100%, #5f7a3e, transparent 70%),
+    radial-gradient(10px 6px at 92% 100%, #7c9654, transparent 70%); }
+.rip b { font: 800 20px/1.1 Georgia, "Times New Roman", serif; letter-spacing: .2em; text-shadow: 0 1px 0 rgba(0,0,0,.35); }
 .rip span { font-size: 13px; } .rip small { font-size: 11px; opacity: .8; }
+.rip-yard .flame { transform-origin: 50% 100%; animation: flicker 2.4s ease-in-out infinite; }
+@keyframes flicker { 0%, 100% { transform: scale(1) rotate(-2deg); } 40% { transform: scale(1.08, .94) rotate(3deg); } 70% { transform: scale(.95, 1.06) rotate(-1deg); } }
+@media (prefers-reduced-motion: reduce) { .rip-yard .flame { animation: none; } }
+@media (max-width: 420px) { .rip-yard { gap: 4px; } .rip-yard svg { width: 36px; height: auto; } .rip { min-width: 0; padding: 16px 18px 14px; } }
 /* the spellbook: what the trainer taught */
 .book { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, var(--see) 8%, var(--panel));
   border: 1px solid color-mix(in srgb, var(--see) 35%, var(--line)); }
@@ -460,7 +483,7 @@ dialog#sure-box { width: min(360px, calc(100vw - 32px)); padding: 18px 18px 14px
 .shots.n1 button, .shots.n3 button:first-child { aspect-ratio: 16 / 9; }
 .shots img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .shots .lab { display: block; font-size: 12px; color: var(--muted); margin-top: 4px; }
-/* the picture viewer: arrows where a post's are, zoomed by wheel, double tap, pinch or ＋/－, dragged about when zoomed */
+/* the picture viewer: its bar (zoom, what it is, ✕) on top, arrows where a post's are, zoomed by wheel, double tap, pinch or ＋/－, dragged about when zoomed */
 dialog#shot-view { padding: 0; border: 0; background: #000; width: min(1400px, 96vw); height: 94vh; max-width: none; max-height: none;
   border-radius: 10px; overflow: hidden; display: none; flex-direction: column; }
 dialog#shot-view[open] { display: flex; }
@@ -471,7 +494,7 @@ dialog#shot-view::backdrop { background: rgba(0,0,0,.85); }
 .sv-stage img.ease { transition: transform .18s ease-out; }
 #shot-view .go { top: calc(50% - 17px); display: grid; place-items: center; z-index: 2; }
 #shot-view .go[hidden] { display: none; }
-.sv-bar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; color: #ddd; font-size: 13px; }
+.sv-bar { display: flex; align-items: center; gap: 8px; padding: 8px 10px; color: #ddd; font-size: 13px; border-bottom: 1px solid rgba(255,255,255,.08); }
 .sv-bar .sv-say { flex: 1; min-width: 0; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sv-bar button { font: inherit; font-size: 16px; min-width: 32px; height: 32px; padding: 0 6px; border-radius: 16px; border: 0; background: rgba(255,255,255,.14); color: #fff; cursor: pointer; }
 .sv-bar button:hover { background: rgba(255,255,255,.26); }
@@ -681,7 +704,7 @@ dialog#album-view::backdrop { background: rgba(0,0,0,.65); }
     <div id="page"></div>
   </dialog>
   <dialog id="album-view" aria-label="相簿"><div class="av-head"><h3></h3><button type="button" class="av-close" aria-label="關閉">✕</button></div><div class="av-body"><div class="album"></div><p class="how" hidden></p><button type="button" id="av-more" hidden>載入更多</button></div></dialog>
-  <dialog id="shot-view" aria-label="看大圖"><div class="sv-stage"><img alt=""><button type="button" class="go prev" aria-label="上一張">‹</button><button type="button" class="go next" aria-label="下一張">›</button></div><div class="sv-bar"><span class="sv-zoom"><button type="button" class="sv-out" aria-label="縮小">－</button><button type="button" class="sv-pct" title="回到原大小">100%</button><button type="button" class="sv-in" aria-label="放大">＋</button></span><span class="sv-say"></span><button type="button" class="sv-close" aria-label="關閉">✕</button></div></dialog>
+  <dialog id="shot-view" aria-label="看大圖"><div class="sv-bar"><span class="sv-zoom"><button type="button" class="sv-out" aria-label="縮小">－</button><button type="button" class="sv-pct" title="回到原大小">100%</button><button type="button" class="sv-in" aria-label="放大">＋</button></span><span class="sv-say"></span><button type="button" class="sv-close" aria-label="關閉" autofocus>✕</button></div><div class="sv-stage"><img alt=""><button type="button" class="go prev" aria-label="上一張">‹</button><button type="button" class="go next" aria-label="下一張">›</button></div></dialog>
   <dialog id="sure-box" aria-labelledby="sure-title">
     <h2 id="sure-title">捨棄這則草稿？</h2>
     <p id="sure-what"></p>
@@ -886,13 +909,36 @@ function exact(c) {
   const n = Math.abs(c), g = Math.floor(n / 10000), s = Math.floor(n / 100) % 100, k = n % 100;
   return [g && g + " 金", s && s + " 銀", !g && k && k + " 銅"].filter(Boolean).join(" ") || "0";
 }
+// the graveyard's two little drawings (fixed markup of this page's own, never from a post)
+const GRAVE_CROSS = `<svg viewBox="0 0 60 72" width="66" height="79" aria-hidden="true">
+  <g transform="rotate(-9 30 66)"><rect x="26" y="8" width="7" height="58" rx="1.5" fill="#7a5b3c" stroke="#4a3522" stroke-width="1.5"/>
+  <rect x="13" y="21" width="33" height="7" rx="1.5" fill="#86653f" stroke="#4a3522" stroke-width="1.5"/>
+  <path d="M28 14v46M17 24.5h25" stroke="#5c4329" stroke-width=".8" opacity=".6"/></g>
+  <path d="M6 70c2-8 3-12 6-16-1 6 0 10 1 16zM14 70c1-7 4-13 8-17-3 6-3 11-2 17zM40 70c0-6 2-11 6-14-2 5-2 9-1 14zM48 70c1-8 4-12 8-15-3 5-4 10-3 15z" fill="#6d7f45"/>
+  <path d="M10 70c0-5-3-9-6-11 3 4 3 7 3 11zM44 70c0-6-3-9-6-12 2 4 3 8 2 12z" fill="#8a8f52"/></svg>`;
+const GRAVE_CANDLE = `<svg viewBox="0 0 60 72" width="66" height="79" aria-hidden="true">
+  <circle cx="24" cy="30" r="13" fill="#ffb347" opacity=".18"/>
+  <path class="flame" d="M24 21c4 5 5 8 3 11-1 2-5 2-6 0-2-3 0-6 3-11z" fill="#ffb347"/><path class="flame" d="M24 26c2 2 2 4 1 5.5-.6.8-1.8.8-2.3 0-.8-1.5-.2-3.3 1.3-5.5z" fill="#fff1c4"/>
+  <rect x="23.4" y="31" width="1.2" height="4" fill="#3a2f25"/>
+  <path d="M18 35h12v31H18z" fill="#e9dcc0" stroke="#b9a782" stroke-width="1"/><path d="M18 35h12v4c-1 0-1 4-2.5 4S26 37 24 37s-1.5 6-3 6-1-4-3-4z" fill="#f6ecd6"/>
+  <rect x="15" y="65" width="18" height="4" rx="1" fill="#6b5a44"/>
+  <path d="M42 70V50M47 70V46M52 70V53" stroke="#6d7f45" stroke-width="1.5"/>
+  <circle cx="42" cy="48" r="3.2" fill="#c9a0dc"/><circle cx="47" cy="44" r="3.6" fill="#e8c06a"/><circle cx="52" cy="51" r="3" fill="#d98a8a"/>
+  <circle cx="42" cy="48" r="1.1" fill="#fff6"/><circle cx="47" cy="44" r="1.2" fill="#fff6"/><circle cx="52" cy="51" r="1" fill="#fff6"/></svg>`;
+function drawn(markup) {
+  const t = document.createElement("template");
+  t.innerHTML = markup.trim();
+  return t.content.firstChild;
+}
 function highlights(p) {
   const f = p.facts, out = [], lastBefore = lastHl;
   if ((f.achievements || []).length) out.push(["ach", () => achBanner(f)]);
   if (f.deaths.length) out.push(["rip", () => {
     const d = f.deaths[f.deaths.length - 1], by = d.how || (d.by || []).join("、");
-    return el("div", { class: "rip" }, el("b", { text: "R.I.P." }), el("span", { text: `倒在${d.zone || "某處"}` }),
-      by ? el("small", { text: (d.how ? "" : "兇手：") + by }) : null, f.deaths.length > 1 ? el("small", { text: `這一晚躺了 ${f.deaths.length} 次` }) : null);
+    return el("div", { class: "rip-yard" }, drawn(GRAVE_CROSS),
+      el("div", { class: "rip" }, el("b", { text: "R.I.P." }), el("span", { text: `倒在${d.zone || "某處"}` }),
+        by ? el("small", { text: (d.how ? "" : "兇手：") + by }) : null, f.deaths.length > 1 ? el("small", { text: `這一晚躺了 ${f.deaths.length} 次` }) : null),
+      drawn(GRAVE_CANDLE));
   }]);
   if ((f.learned || []).length) out.push(["book", () => {
     const fee = (f.spent || []).find(x => x.for === "找訓練師學技能");
