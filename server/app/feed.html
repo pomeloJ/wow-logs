@@ -58,6 +58,8 @@ article { background: var(--panel); border: 1px solid var(--line); border-radius
   border: 1px solid color-mix(in srgb, var(--c, var(--accent)) 55%, var(--line)); border-left: 4px solid var(--c, var(--accent)); border-radius: 10px;
   background: color-mix(in srgb, var(--c, var(--accent)) 10%, var(--panel)); box-shadow: 0 4px 12px rgba(0,0,0,.18); }
 .viewing[hidden] { display: none; }
+/* 編輯模式 is one's own posts only: what would choose a friend's is put away meanwhile */
+body:not(.guest) .who-pick .pal-pick, body:not(.guest) .side .pal-card, body:not(.guest) .side h3.pals { display: none; }
 .viewing .face { width: 30px; height: 30px; font-size: 14px; flex: none; }
 .viewing .v-t { flex: 1; min-width: 0; font-size: 13px; color: var(--muted); line-height: 1.35; }
 .viewing .v-t b { color: var(--c, var(--accent)); font-size: 15px; margin: 0 2px; }
@@ -1260,7 +1262,9 @@ async function load(reset) {
   if (reset) { list.replaceChildren(); next = null; today = null; nights.clear(); lastHl = null; recentHl = []; }
   const q = new URLSearchParams({ limit: "10" });
   if (next) q.set("before", next);
-  if (only.startsWith("@")) q.set("whose", only.slice(1)); else if (only) q.set("character_id", only);
+  if (editing()) {                           // 編輯模式: one's own posts only (one of one's own characters, if one is chosen)
+    if (only && !only.startsWith("@") && !(names.get(only) || {}).friend) q.set("character_id", only); else q.set("whose", "mine");
+  } else if (only.startsWith("@")) q.set("whose", only.slice(1)); else if (only) q.set("character_id", only);
   const r = await fetch(BASE + "?" + q, { headers: auth });
   if (!r.ok) {
     list.replaceChildren(el("div", { class: "empty", text: PUB ? "這個個人頁沒有開放，或網址已經換了。" : r.status === 401 ? "要先在總覽登入，或從總覽上的「動態」按鈕進來。"
@@ -1293,7 +1297,8 @@ async function load(reset) {
     const pick = $("pick");
     pick.hidden = chars.length < 2;
     pick.replaceChildren(...seen.map(([id, n]) => {
-      const b = el("button", { type: "button", text: n, "aria-pressed": String(id === only) });
+      const pal = id === "@mine" || id === "@friends" || chars.some(c => c.id === id && c.friend);
+      const b = el("button", { type: "button", text: n, class: pal ? "pal-pick" : null, "aria-pressed": String(id === only) });
       b.dataset.id = id;
       b.addEventListener("click", () => choose(id));
       return b;
@@ -1319,8 +1324,20 @@ function nameBtn(p, name) {
   b.addEventListener("click", () => only !== p.character_id && choose(p.character_id));
   return b;
 }
+const editing = () => !PUB && !document.body.classList.contains("guest");
 function viewing() {
   const bar = $("viewing");
+  if (editing()) {                           // 編輯模式 shows one's own posts only, and says so
+    const who = names.get(only), one = only && !only.startsWith("@") && who && !who.friend;
+    bar.style.setProperty("--c", "var(--edit)");
+    const btn = one ? el("button", { type: "button", text: "看自己全部" }) : el("button", { type: "button", text: "切回瀏覽" });
+    btn.addEventListener("click", () => one ? choose("") : $("edit").click());
+    bar.replaceChildren(el("span", { class: "face", text: "✎" }),
+      el("div", { class: "v-t" }, "編輯中：只顯示", el("b", { text: one ? who.name : "你自己" }), "的貼文",
+        el("br"), el("small", { text: "好友的貼文不會出現在這裡，切回「瀏覽中」就看得到" })), btn);
+    bar.hidden = false;
+    return;
+  }
   if (!only) { bar.hidden = true; return; }
   const who = names.get(only) || {}, mine = only === "@mine", pals = only === "@friends";
   const label = mine ? "我的角色" : pals ? "好友的角色" : who.name || "這個角色";
@@ -1371,7 +1388,7 @@ async function sides() {
     if (c === pals[0]) left.append(el("h3", { class: "pals", text: "好友" }));
     const [cls, color] = CLASS[c.class] || [c.class || "", ""];
     const pct = c.xp != null && c.xp_max ? Math.round(c.xp / c.xp_max * 100) : null;
-    const me = el("button", { type: "button", class: "pane me", "aria-pressed": String(only === c.id || d.characters.length === 1) },
+    const me = el("button", { type: "button", class: "pane me" + (c.friend ? " pal-card" : ""), "aria-pressed": String(only === c.id || d.characters.length === 1) },
       el("div", { class: "top" }, el("span", { class: "face", text: (c.name || "?")[0] }),
         el("div", null, c.honor && c.honor.title ? el("span", { class: "honor", text: c.honor.title }) : null, el("strong", { text: c.name || "?" }),
           el("small", { text: `Lv ${c.level || "?"} ${cls}` }),
@@ -1440,7 +1457,11 @@ function viewAs(guest) {
   $("seeing").replaceChildren(el("b", { text: guest ? "瀏覽中" : "編輯中" }),
     el("span", { text: guest ? "跟別人看到的一樣" : "每則底下可以補充、換個重點、重寫；只有你看得到" }));
 }
-$("edit").addEventListener("click", () => viewAs(!document.body.classList.contains("guest")));
+$("edit").addEventListener("click", () => {
+  viewAs(!document.body.classList.contains("guest"));
+  viewing();
+  load(true);                                // 編輯模式 lists one's own posts only; 瀏覽 everyone's again
+});
 
 // 製作貼文: by hand, the newest untold stretches are written first as drafts; a picture is painted only when asked
 const S = "/api/v1/feed/studio";
