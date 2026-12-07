@@ -69,6 +69,12 @@ article { background: var(--panel); border: 1px solid var(--line); border-radius
 .pic { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; background: var(--accent-soft); }
 .body { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 12px; }
 .body p { margin: 0; white-space: pre-line; }
+/* a long post's words: five lines, then …更多 (as on IG) */
+.body p.cap { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; line-clamp: 5; overflow: hidden; }
+.body p.cap.all { display: block; -webkit-line-clamp: unset; line-clamp: none; }
+.cap-more { align-self: flex-start; margin-top: -8px; font: inherit; font-size: 14px; color: var(--muted); background: none; border: 0; padding: 0; cursor: pointer; }
+.cap-more:hover { color: var(--ink); }
+.cap-more[hidden] { display: none; }
 .tags { color: var(--accent); font-size: 13px; }
 .stats { display: grid; grid-template-columns: repeat(4, 1fr); border: 1px solid var(--line); border-radius: 8px; }
 .stats div { padding: 8px 4px; text-align: center; border-left: 1px solid var(--line); min-width: 0; }
@@ -133,7 +139,7 @@ article.k-level .kind { color: var(--ok); border-color: var(--ok); }
 .more > div { display: flex; flex-direction: column; gap: 10px; padding-top: 10px; }
 /* 一晚: the posts of one stretch (its diary, a dungeon, the level) are one card that slides sideways like a carousel:
    the next one shows a strip at the right edge, the finger moves it (native scrolling, snapping to each), dots say where */
-.night { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; position: relative; }
+.night { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: clip; position: relative; }
 .panes { display: flex; gap: 8px; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory;
   overscroll-behavior-x: contain; scrollbar-width: none; background: var(--bg); align-items: stretch; }
 .panes::-webkit-scrollbar { display: none; }
@@ -156,7 +162,11 @@ article.k-level .kind { color: var(--ok); border-color: var(--ok); }
 .dots i.on { background: var(--accent); transform: scale(1.35); }
 /* on a computer: arrows at the sides */
 /* the same light disc and dark arrow in either theme (as on IG), so it stands out on a dark picture too */
-.night .go { position: absolute; top: var(--go-top, 45%); margin-top: -17px; z-index: 3; width: 34px; height: 34px; border-radius: 50%; border: 0; cursor: pointer;
+/* they ride a rail from the middle of the pictures down the card: while the card is longer than the screen they stay at the
+   screen's middle (sticky; the card clips, it does not scroll, so they can), never left up at the top of a long post */
+.go-rail { position: absolute; inset: var(--go-top, 45%) 0 48px 0; pointer-events: none; z-index: 3; }
+.go-stick { position: sticky; top: 50vh; height: 0; }
+.night .go { position: absolute; top: -17px; pointer-events: auto; width: 34px; height: 34px; border-radius: 50%; border: 0; cursor: pointer;
   background: rgba(255,255,255,.92); color: #1a1a1a; font-size: 20px; font-weight: 700; line-height: 1; display: none;
   box-shadow: 0 0 0 1px rgba(0,0,0,.15), 0 2px 8px rgba(0,0,0,.5); }
 .night .go:hover { background: #fff; }
@@ -926,7 +936,11 @@ function card(p) {
   const art = el("article", { class: "k-" + kind + " sky-" + SKY(a.getHours()) + (p.friend ? " friend" : "") + (p.own ? " mine" : ""), id: "post-" + p.id }, head);
   const body = el("div", { class: "body" });
   const words = () => {
-    body.append(el("p", { text: p.caption || "" }));
+    const cap = el("p", { class: "cap", text: p.caption || "" });
+    const more = el("button", { type: "button", class: "cap-more", text: "…更多", hidden: "" });
+    more.addEventListener("click", () => { cap.classList.add("all"); more.remove(); });
+    new ResizeObserver(() => { if (more.isConnected) more.hidden = cap.scrollHeight <= cap.clientHeight + 2; }).observe(cap);
+    body.append(cap, more);
     if (p.tags.length) body.append(el("div", { class: "tags", text: p.tags.map(t => "#" + t).join(" ") }));
     if ((p.shots || []).length) body.append(shotStrip(p));
   };
@@ -1079,7 +1093,8 @@ function place(p, art) {
     n.next = el("button", { type: "button", class: "go next", text: "›", "aria-label": "下一則" });
     n.prev.addEventListener("click", () => show(n, n.at - 1));
     n.next.addEventListener("click", () => show(n, n.at + 1));
-    n.box = el("section", { class: "night", "aria-label": "這一晚的貼文" }, n.tabs, n.panes, n.dots, n.prev, n.next);
+    n.box = el("section", { class: "night", "aria-label": "這一晚的貼文" }, n.tabs, n.panes, n.dots,
+      el("div", { class: "go-rail" }, el("div", { class: "go-stick" }, n.prev, n.next)));
     first.replaceWith(n.box);
     // where the finger left it: the card most in view is the one now; the card's height follows it
     n.panes.addEventListener("scroll", () => { const i = slot(n); if (i !== n.at) mark(n, i); }, { passive: true });
