@@ -557,6 +557,8 @@ dialog#shot-view::backdrop { background: rgba(0,0,0,.85); }
 /* 附上截圖: choosing them, by a draft and in a post's 編輯區 */
 .shot-pick { display: flex; flex-direction: column; gap: 8px; flex-basis: 100%; order: 4; }
 .shot-pick > button { align-self: flex-start; }
+.shot-head { display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; }
+.shot-note { font-size: 12px; color: var(--muted); }
 .shot-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px; }
 .shot-grid label { position: relative; cursor: pointer; border: 2px solid transparent; border-radius: 7px; overflow: hidden; aspect-ratio: 16 / 10; background: var(--bg); }
 .shot-grid label:has(input:checked) { border-color: var(--accent); }
@@ -937,9 +939,12 @@ function svAbout(s, px, py, ease) {
 function shotPicker(id, chosen, saved) {
   const box = el("div", { class: "shot-pick" });
   const open = el("button", { type: "button", class: "soft", text: chosen.length ? `📷 截圖（已附 ${chosen.length} 張）` : "📷 附上截圖" });
-  box.append(open);
+  // one line on what it does, beside the button while it is closed: where they go, how many
+  const note = el("small", { class: "shot-note", text: "這段遊玩時拍的，排在貼文文字下方，最多 4 張" });
+  box.append(el("div", { class: "shot-head" }, open, note));
   open.addEventListener("click", async () => {
-    if (box.children.length > 1) { while (box.children.length > 1) box.lastChild.remove(); return; }
+    if (box.children.length > 1) { while (box.children.length > 1) box.lastChild.remove(); note.hidden = false; return; }
+    note.hidden = true;
     const say = el("span", { class: "how", text: "找截圖中…" });
     box.append(say);
     let d;
