@@ -89,7 +89,17 @@ body.guest .seeing { color: var(--muted); }
   background: var(--panel); color: var(--ink); cursor: pointer; }
 .who-pick button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
 .empty { color: var(--muted); border: 1px dashed var(--line); border-radius: 8px; padding: 18px 14px; }
-article { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+article { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; overflow: clip; position: relative; isolation: isolate; }
+/* 修改中: a post being saved is misted over, a spinner and what is being done, so it is not pressed again */
+.busy-mask { position: absolute; inset: 0; z-index: 6;
+  background: color-mix(in srgb, var(--panel) 62%, transparent); backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px);
+  cursor: progress; animation: mask-in .15s ease-out; }
+.busy-mask > div { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); white-space: nowrap; display: flex; align-items: center; gap: 10px; padding: 10px 18px;
+  border-radius: 999px; background: var(--panel); border: 1px solid var(--accent); color: var(--ink); font-size: 14px; font-weight: 600;
+  box-shadow: 0 6px 22px rgba(0, 0, 0, .28); }
+.busy-mask i { width: 16px; height: 16px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  border-top-color: var(--accent); animation: die-spin .8s linear infinite; }
+@keyframes mask-in { from { opacity: 0; } }
 .who { display: flex; align-items: center; gap: 10px; padding: 12px 14px; }
 .face { width: 38px; height: 38px; border-radius: 50%; background: var(--accent-soft); border: 2px solid var(--c, var(--accent));
   display: grid; place-items: center; font-weight: 700; color: var(--c, var(--accent)); flex: none; }
@@ -151,7 +161,7 @@ body.guest .edit-zone, body.guest .edit-open { display: none !important; }
   border: 1.5px dashed var(--edit); background: color-mix(in srgb, var(--edit) 8%, var(--bg)); color: var(--edit); }
 .edit-open:hover { background: color-mix(in srgb, var(--edit) 16%, var(--bg)); }
 .edit-wrap { display: flex; flex-direction: column; }
-article.editing > :not(.who):not(.edit-wrap) { display: none !important; }
+article.editing > :not(.who):not(.edit-wrap):not(.busy-mask) { display: none !important; }
 .ed-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--edit); font-weight: 600; }
 .ed-bar .ed-close { font: inherit; font-size: 12px; padding: 4px 12px; border-radius: 99px; border: 1px solid var(--edit); background: none; color: var(--edit); cursor: pointer; }
 .ed-self { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
@@ -1623,9 +1633,11 @@ function restyler(p, art) {
     tone.addEventListener("change", sync); look.addEventListener("change", sync);
     go.addEventListener("click", async () => {
       go.disabled = true;
+      const unmask = masked(art, "送出中…");
       const r = await fetch(`/api/v1/feed/posts/${p.id}/restyle`, { method: "POST", headers: { ...auth, "content-type": "application/json" },
         body: JSON.stringify({ tone: tone.value || null, look: look.value || null }) }).catch(() => null);
       if (r && r.ok) return swap(art, card(await r.json()));        // shown as it is, 重寫中, till the new one is ready
+      unmask();
       go.disabled = false;
       say.textContent = !r ? "連不上伺服器。" : r.status === 409 ? "這一則還在重寫，等一下再換。" : `沒有送出（${r.status}）。`;
     });
@@ -1635,6 +1647,24 @@ function restyler(p, art) {
     sync();
   });
   return box;
+}
+// 修改中: the post misted over while what was sent is saved (the edit zone with it); give back the remover
+function masked(art, text) {
+  const m = el("div", { class: "busy-mask", role: "status", "aria-live": "polite" }, el("div", null, el("i", { "aria-hidden": "true" }), text));
+  art.append(m);
+  art.setAttribute("aria-busy", "true");
+  // the words stay in sight on a tall post: at the middle of the part of it on the screen
+  let shown = false;
+  const pill = m.firstChild, place = () => {
+    if (m.isConnected) shown = true; else if (shown) return off();         // the post was put back in its new form: done
+    const r = art.getBoundingClientRect(), top = Math.max(r.top, 0), bottom = Math.min(r.bottom, innerHeight);
+    pill.style.top = (bottom > top ? (top + bottom) / 2 - r.top : r.height / 2) + "px";
+  };
+  place();
+  addEventListener("scroll", place, { passive: true });
+  addEventListener("resize", place);
+  const off = () => { removeEventListener("scroll", place); removeEventListener("resize", place); };
+  return () => { m.remove(); art.removeAttribute("aria-busy"); off(); };
 }
 // 改文字: the post's words (and tags) changed by hand, as typed; no rewrite, the picture stays
 // 直接編輯 (one's own hands, no AI): opened in its own place, the words and tags and the screenshots together, and one
@@ -1669,6 +1699,7 @@ function selfEditor(p, art) {
       if (!text.value.trim()) { say.className = "ed-say bad"; say.textContent = "文字不能是空的。"; return; }
       save.disabled = cancel.disabled = true;
       say.className = "ed-say"; say.textContent = "儲存中…";
+      const unmask = masked(art, "修改中…");
       try {
         if (textChanged()) {
           const r = await fetch(`/api/v1/feed/posts/${p.id}/caption`, { method: "PUT", headers: { ...auth, "content-type": "application/json" },
@@ -1678,8 +1709,8 @@ function selfEditor(p, art) {
         if (ch.changed()) await ask("PUT", `/posts/${p.id}/shots`, { shots: ch.chosen() });
         const r = await fetch("/api/v1/feed/posts/" + p.id, { headers: auth }).catch(() => null);
         if (r && r.ok) swap(art, card(await r.json()));
-        else { alertNote("存好了，重新整理頁面就會看到"); done(); }
-      } catch (e) { say.className = "ed-say bad"; say.textContent = e.message; save.disabled = cancel.disabled = false; }
+        else { unmask(); alertNote("存好了，重新整理頁面就會看到"); done(); }
+      } catch (e) { unmask(); say.className = "ed-say bad"; say.textContent = e.message; save.disabled = cancel.disabled = false; }
     });
     wrap.append(form);
     mark();
@@ -1713,18 +1744,21 @@ function noteForm(p, art) {
     if (!r || !r.ok) return wait();
     const now = await r.json();
     if (now.rewriting) return wait();
-    if (now.rewrite_error) { go.disabled = input.disabled = false; return tell("重寫失敗，貼文維持原樣：" + now.rewrite_error, true); }
+    if (now.rewrite_error) { unbusy(); go.disabled = input.disabled = false; return tell("重寫失敗，貼文維持原樣：" + now.rewrite_error, true); }
     swap(art, card(now));
   }, 4000);
-  const busy = () => { go.disabled = input.disabled = true; tell("重寫中，大概半分鐘…"); wait(); };
+  let unbusy = () => {};
+  const busy = () => { go.disabled = input.disabled = true; tell("重寫中，大概半分鐘…"); unbusy = masked(art, "AI 重寫中，大概半分鐘…"); wait(); };
   if (p.rewriting) busy();
   else if (p.rewrite_error) tell("上次重寫失敗，貼文維持原樣：" + p.rewrite_error, true);
   form.addEventListener("submit", async e => {
     e.preventDefault();
     if (input.value.trim() === (p.note || "")) return tell("跟現在的補充一樣，沒有重寫。");
     go.disabled = true;
+    const unmask = masked(art, "送出中…");
     const r = await fetch(`/api/v1/feed/posts/${p.id}/note`, { method: "PUT", headers: { ...auth, "content-type": "application/json" },
       body: JSON.stringify({ text: input.value }) }).catch(() => null);
+    unmask();
     if (r && r.ok) return busy();
     go.disabled = false;
     tell(!r ? "連不上伺服器。" : r.status === 403 ? "這個權杖只能看，不能補充（登入或用自己的同步權杖）。" : r.status === 409 ? "這一則還在重寫。" : `沒有送出（${r.status}）。`, true);
