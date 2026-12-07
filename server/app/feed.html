@@ -486,6 +486,13 @@ dialog#studio-box { width: min(880px, calc(100vw - 48px)); min-height: min(62vh,
   background: var(--bg); color: var(--ink); overflow: hidden; }
 dialog#studio-box[open] { display: flex; flex-direction: column; }
 dialog#studio-box::backdrop, dialog#sure-box::backdrop { background: rgba(20, 16, 10, .55); }
+/* a window open over the page: the page behind it is misted and still (the wheel scrolls only the window, never the page under it) */
+dialog#studio-box::backdrop, dialog#page-box::backdrop, dialog#album-view::backdrop {
+  background: rgba(20, 16, 10, .45); backdrop-filter: blur(6px) saturate(.8); -webkit-backdrop-filter: blur(6px) saturate(.8); }
+dialog#sure-box::backdrop { backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px); }
+html { scrollbar-gutter: stable; }
+html:has(dialog[open]) { overflow: hidden; }
+#studio, #page, .av-body, dialog#page-box { overscroll-behavior: contain; }
 dialog#sure-box { width: min(360px, calc(100vw - 32px)); padding: 18px 18px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--ink); }
 #sure-box h2 { margin: 0 0 8px; font-size: 16px; }
 #sure-box p { margin: 0 0 8px; font-size: 14px; overflow-wrap: anywhere; }
