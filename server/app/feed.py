@@ -1224,6 +1224,38 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                                 "friend": {k: friends[r["character_id"]].get(k) for k in ("name", "picture")} if r["character_id"] in friends else None}
                                for r in who]}
 
+    def pictures(conn, where: List[str], args: List[Any], pic: Callable[[str], str], posts: int,
+                 before: Optional[str] = None) -> Dict[str, Any]:
+        """相簿: the pictures of the newest `posts` posts with any (from before `before`), the painted ones and the game
+        screenshots put with posts (`shot`), newest first. `next`: the `before` of the page after (None: no more)."""
+        w, a = list(where), list(args)
+        if before:
+            w.append("p.started_at<?")
+            a.append(before)
+        rows = conn.execute("SELECT id, kind, title, image, shots, started_at FROM feed_posts p WHERE " + " AND ".join(w)
+                            + " AND (p.image IS NOT NULL OR p.shots IS NOT NULL) ORDER BY p.started_at DESC LIMIT ?", (*a, posts)).fetchall()
+        album = []
+        for r in rows:
+            if r["image"]:
+                album.append({"id": r["id"], "kind": r["kind"], "title": r["title"], "started_at": r["started_at"], "image": pic(r["image"]), "shot": False})
+            album += [{"id": r["id"], "kind": r["kind"], "title": r["title"], "started_at": x["taken_at"], "image": pic(x.get("thumb") or x["file"]),
+                       "shot": True} for x in shots_of(r)]
+        album.sort(key=lambda x: x["started_at"], reverse=True)
+        return {"album": album, "next": rows[-1]["started_at"] if len(rows) == posts else None}
+
+    def album_of(seen: Optional[List[str]], friends: Dict[str, Dict[str, Any]], character_id: Optional[str], before: Optional[str],
+                 posts: int, pic: Callable[[str], str] = url_of) -> Dict[str, Any]:
+        """The whole 相簿, a page at a time: of `character_id`, else of one's own characters (as the side column's)."""
+        where, args = within(seen)
+        if character_id:
+            where.append("p.character_id=?")
+            args.append(character_id)
+        elif friends:
+            where.append(f"p.character_id NOT IN ({','.join('?' * len(friends))})")
+            args += list(friends)
+        with db() as conn:
+            return pictures(conn, where, args, pic, posts, before)
+
     def columns(seen: Optional[List[str]], own: Optional[List[str]], friends: Dict[str, Dict[str, Any]], character_id: Optional[str],
                 tz: int, days: int, pic: Callable[[str], str] = url_of, private: bool = True) -> Dict[str, Any]:
         """The two side columns. Where a character is, when it was last on and how far to its next level: only `private`
@@ -1258,15 +1290,8 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
             begin = datetime(first.year, first.month, first.day, tzinfo=timezone.utc) - shift
             rows = conn.execute("SELECT kind, started_at, facts FROM feed_posts p WHERE " + " AND ".join(where) + " AND p.started_at>=?",
                                 (*args, _z(begin))).fetchall()
-            # 相簿: the latest pictures, the painted ones and the game screenshots put with posts (`shot`), newest first
-            album = []
-            for r in conn.execute("SELECT id, kind, title, image, shots, started_at FROM feed_posts p WHERE " + " AND ".join(where)
-                                  + " AND (p.image IS NOT NULL OR p.shots IS NOT NULL) ORDER BY p.started_at DESC LIMIT 12", args).fetchall():
-                if r["image"]:
-                    album.append({"id": r["id"], "kind": r["kind"], "title": r["title"], "started_at": r["started_at"], "image": pic(r["image"]), "shot": False})
-                album += [{"id": r["id"], "kind": r["kind"], "title": r["title"], "started_at": x["taken_at"], "image": pic(x.get("thumb") or x["file"]),
-                           "shot": True} for x in shots_of(r)]
-            album = sorted(album, key=lambda x: x["started_at"], reverse=True)[:9]
+            got = pictures(conn, where, args, pic, 12)
+            album, more = got["album"][:9], len(got["album"]) > 9 or got["next"] is not None
         played: Counter = Counter()
         week = {"posts": 0, "minutes": 0, "days": 0, "kills": 0, "quests": 0, "deaths": 0, "bosses": 0, "levels": 0, "money": 0, "main": []}
         since = now - timedelta(days=7)
@@ -1294,7 +1319,7 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
             honor = titles(conn, [c["id"] for c in chars])
         for c in chars:
             c["honor"] = honor.get(c["id"])
-        return {"characters": chars, "week": week, "album": album,
+        return {"characters": chars, "week": week, "album": album, "album_more": more,
                 "days": [{"date": (first + timedelta(days=i)).isoformat(), "minutes": played[(first + timedelta(days=i)).isoformat()]} for i in range(days)]}
 
     @app.get("/api/v1/feed")
@@ -1316,6 +1341,13 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
         `character_id` (or one's own), `week`: the last 7 days in numbers (from the diaries: each covers a whole stretch of
         play), `days`: minutes played a day for the last `days` days, oldest first, and `album`: the latest pictures."""
         return columns(readable(mine, pals), mine, pals, character_id, tz, days)
+
+    @app.get("/api/v1/feed/album")
+    def album(mine: Optional[List[str]] = Depends(reader), pals: Dict[str, Dict[str, Any]] = Depends(friends), character_id: Optional[str] = None,
+              before: Optional[str] = Query(None, description="`next` of the page before"), posts: int = Query(24, ge=1, le=60)):
+        """相簿, all of it a page at a time: the pictures (painted, and game screenshots: `shot`) of the newest `posts` posts
+        with any, of `character_id` or else of one's own characters, newest first. `next`: pass it as `before` for more."""
+        return album_of(readable(mine, pals), pals, character_id, before, posts)
 
     def one(conn, post_id: str, mine: Optional[List[str]]):
         r = conn.execute("SELECT p.*, c.name, c.full_name, c.class FROM feed_posts p LEFT JOIN characters c ON c.id=p.character_id "
@@ -1857,6 +1889,11 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
     def public_side(slug: str, character_id: Optional[str] = None, tz: int = Query(480, ge=-720, le=840), days: int = Query(35, ge=7, le=91)):
         pic = lambda n: f"/api/v1/feed/public/{slug}/images/{n}"
         return JSONResponse(columns(public(slug), None, {}, character_id, tz, days, pic, private=False), headers=PUBLIC)
+
+    @app.get("/api/v1/feed/public/{slug}/album", include_in_schema=False)
+    def public_album(slug: str, character_id: Optional[str] = None, before: Optional[str] = None, posts: int = Query(24, ge=1, le=60)):
+        pic = lambda n: f"/api/v1/feed/public/{slug}/images/{n}"
+        return JSONResponse(album_of(public(slug), {}, character_id, before, posts, pic), headers=PUBLIC)
 
     @app.get("/api/v1/feed/public/{slug}/images/{name}", include_in_schema=False)
     def public_picture(slug: str, name: str):

@@ -500,7 +500,13 @@ def test_game_screenshots_go_with_ones_own_post_as_copies_of_its_own(tmp_path):
     album = hua.get("/api/v1/feed/side").json()["album"]                                  # 相簿: the screenshots too, newest first
     assert [(x["id"], x["shot"], x["started_at"]) for x in album] == [("p-h1", True, "2026-12-01T11:05:00Z"), ("p-h1", True, "2026-12-01T10:58:00Z")]
     assert hua.get(album[0]["image"]).content == thumb
-    pal = next(p for p in ming.get("/api/v1/feed").json()["posts"] if p["id"] == "p-h1")["shots"]
+    assert hua.get("/api/v1/feed/side").json()["album_more"] is False
+    whole = hua.get("/api/v1/feed/album?posts=1").json()                                   # 相簿・看全部: a page of posts at a time
+    assert [x["started_at"] for x in whole["album"]] == ["2026-12-01T11:05:00Z", "2026-12-01T10:58:00Z"]
+    assert whole["next"] is not None or [x["id"] for x in whole["album"]] == ["p-h1"] * 2
+    if whole["next"]:
+        assert all(x["id"] != "p-h1" for x in hua.get(f"/api/v1/feed/album?posts=1&before={whole['next']}").json()["album"])
+    pal =next(p for p in ming.get("/api/v1/feed").json()["posts"] if p["id"] == "p-h1")["shots"]
     assert ming.get(pal[1]["image"]).content == jpeg                                      # a friend reads it as the post
     assert lan.delete("/api/v1/screenshots/h-b", headers={"Authorization": f"Bearer {hua_token}"}).status_code == 200
     assert hua.get(mine[0]["image"]).content == jpeg
