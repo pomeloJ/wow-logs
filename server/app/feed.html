@@ -401,29 +401,6 @@ dialog#sure-box { width: min(360px, calc(100vw - 32px)); padding: 18px 18px 14px
 .studio button.soft { font: inherit; font-size: 14px; padding: 7px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); cursor: pointer; }
 .studio button.bad { color: var(--warn); border-color: var(--warn); }
 .studio button:disabled { opacity: .5; cursor: default; }
-/* 遊戲截圖: what the player took in the game, put with the post by its owner; a row of small ones, opened big */
-.shots { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: 2px 0 4px; align-items: center; }
-.shots::-webkit-scrollbar { display: none; }
-.shots .lab { font-size: 12px; color: var(--muted); white-space: nowrap; margin-right: 2px; }
-.shots button { flex: none; padding: 0; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; cursor: zoom-in; background: var(--bg); width: 92px; aspect-ratio: 16 / 10; }
-.shots img { width: 100%; height: 100%; object-fit: cover; display: block; }
-dialog#shot-view { padding: 0; border: 0; background: #000; max-width: min(1200px, 96vw); max-height: 94vh; border-radius: 10px; overflow: hidden; }
-dialog#shot-view::backdrop { background: rgba(0,0,0,.8); }
-dialog#shot-view img { display: block; max-width: min(1200px, 96vw); max-height: calc(94vh - 44px); object-fit: contain; margin: 0 auto; }
-.sv-bar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; color: #ddd; font-size: 13px; }
-.sv-bar span { flex: 1; text-align: center; }
-.sv-bar button { font: inherit; font-size: 18px; width: 32px; height: 32px; border-radius: 50%; border: 0; background: rgba(255,255,255,.14); color: #fff; cursor: pointer; }
-.sv-bar button[hidden] { display: none; }
-/* 附上截圖: choosing them, by a draft and in a post's 編輯區 */
-.shot-pick { display: flex; flex-direction: column; gap: 8px; flex-basis: 100%; order: 4; }
-.shot-pick > button { align-self: flex-start; }
-.shot-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 6px; }
-.shot-grid label { position: relative; cursor: pointer; border: 2px solid transparent; border-radius: 7px; overflow: hidden; aspect-ratio: 16 / 10; background: var(--bg); }
-.shot-grid label:has(input:checked) { border-color: var(--accent); }
-.shot-grid img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.shot-grid input { position: absolute; top: 5px; left: 5px; width: 18px; height: 18px; accent-color: var(--accent); }
-.shot-grid small { position: absolute; right: 4px; bottom: 3px; font-size: 11px; color: #fff; text-shadow: 0 1px 2px #000; }
-.shot-pick .how { font-size: 12px; color: var(--muted); }
 .draft { border-top: 1px dashed var(--line); padding-top: 10px; display: flex; flex-direction: column; gap: 6px; position: relative; }
 .draft.working > :not(.busy) { opacity: .25; pointer-events: none; user-select: none; }
 .draft .busy { position: absolute; inset: 10px 0 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
@@ -580,7 +557,6 @@ body.guest .me .own { display: none; }
     <div class="dlg-head"><div><h2 id="page-title">個人頁</h2><p>你的貼文在一個自己的網址，拿到網址的人不用登入就看得到</p></div><button type="button" id="close-page" aria-label="關閉">✕</button></div>
     <div id="page"></div>
   </dialog>
-  <dialog id="shot-view" aria-label="遊戲截圖"><img alt="遊戲截圖"><div class="sv-bar"><button type="button" class="sv-prev" aria-label="上一張">‹</button><span></span><button type="button" class="sv-next" aria-label="下一張">›</button><button type="button" class="sv-close" aria-label="關閉">✕</button></div></dialog>
   <dialog id="sure-box" aria-labelledby="sure-title">
     <h2 id="sure-title">捨棄這則草稿？</h2>
     <p id="sure-what"></p>
@@ -630,78 +606,11 @@ function coins(c) {
 const lots = n => n < 20 ? String(n) : Math.floor(n / 10) * 10 + "+";
 function stat(value, label, cls) { return el("div", null, el("b", { text: value, class: cls }), el("span", { text: label })); }
 
-function picture(p, cls) { return shown(p.image, cls, p.title || ""); }
-// a picture of the feed's: through a token it is fetched with it (an <img> cannot send one)
-function shown(src, cls, alt) {
-  const img = el("img", { class: cls, alt: alt || "", loading: "lazy" });
-  if (TOKEN) fetch(src, { headers: auth }).then(r => r.ok ? r.blob() : null).then(x => { if (x) img.src = URL.createObjectURL(x); });
-  else img.src = src;
+function picture(p, cls) {
+  const img = el("img", { class: cls, alt: p.title || "", loading: "lazy" });
+  if (TOKEN) fetch(p.image, { headers: auth }).then(r => r.ok ? r.blob() : null).then(x => { if (x) img.src = URL.createObjectURL(x); });
+  else img.src = p.image;
   return img;
-}
-// 遊戲截圖 under a post's words: tapped, opened big, one after another
-function shotStrip(p) {
-  const row = el("div", { class: "shots" }, el("span", { class: "lab", text: "📷 遊戲截圖" }));
-  p.shots.forEach((x, i) => {
-    const b = el("button", { type: "button", "aria-label": `看第 ${i + 1} 張遊戲截圖` }, shown(x.thumb, "", "遊戲截圖"));
-    b.addEventListener("click", () => viewShot(p.shots, i));
-    row.append(b);
-  });
-  return row;
-}
-let svList = [], svAt = 0;
-function viewShot(list, i) {
-  svList = list; svAt = i;
-  const box = $("shot-view"), img = box.querySelector("img"), x = list[i], t = when(x.taken_at);
-  img.removeAttribute("src");
-  if (TOKEN) fetch(x.image, { headers: auth }).then(r => r.ok ? r.blob() : null).then(b => { if (b && svList[svAt] === x) img.src = URL.createObjectURL(b); });
-  else img.src = x.image;
-  box.querySelector(".sv-bar span").textContent = `${t.getMonth() + 1}/${t.getDate()} ${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}` + (list.length > 1 ? `　${i + 1} / ${list.length}` : "");
-  box.querySelector(".sv-prev").hidden = box.querySelector(".sv-next").hidden = list.length < 2;
-  if (!box.open) box.showModal();
-}
-{
-  const box = $("shot-view"), step = d => viewShot(svList, (svAt + d + svList.length) % svList.length);
-  box.querySelector(".sv-prev").addEventListener("click", () => step(-1));
-  box.querySelector(".sv-next").addEventListener("click", () => step(1));
-  box.querySelector(".sv-close").addEventListener("click", () => box.close());
-  box.addEventListener("click", e => { if (e.target === box) box.close(); });
-  box.addEventListener("keydown", e => { if (svList.length > 1 && (e.key === "ArrowLeft" || e.key === "ArrowRight")) step(e.key === "ArrowLeft" ? -1 : 1); });
-}
-// 附上截圖: the character's screenshots of when the post was played (or the nearest), up to four ticked and kept with it
-function shotPicker(id, chosen, saved) {
-  const box = el("div", { class: "shot-pick" });
-  const open = el("button", { type: "button", class: "soft", text: chosen.length ? `📷 截圖（已附 ${chosen.length} 張）` : "📷 附上截圖" });
-  box.append(open);
-  open.addEventListener("click", async () => {
-    if (box.children.length > 1) { while (box.children.length > 1) box.lastChild.remove(); return; }
-    const say = el("span", { class: "how", text: "找截圖中…" });
-    box.append(say);
-    let d;
-    try { d = await ask("GET", `/posts/${id}/shots`); } catch (e) { say.textContent = e.message; return; }
-    if (!d.items.length && !d.chosen.length) { say.textContent = "這段時間前後沒有遊戲截圖（要先在同步程式開啟截圖上傳）。"; return; }
-    const pick = new Set(d.chosen);
-    const save = el("button", { type: "button", class: "act" });
-    const count = () => { save.textContent = `儲存截圖（${pick.size} / ${d.max}）`; };
-    const grid = el("div", { class: "shot-grid" });
-    for (const x of d.items) {
-      const t = when(x.taken_at), c = el("input", { type: "checkbox", "aria-label": "附上這張截圖" });
-      c.checked = pick.has(x.id);
-      c.addEventListener("change", () => {
-        if (c.checked && pick.size >= d.max) { c.checked = false; say.textContent = `最多 ${d.max} 張。`; return; }
-        c.checked ? pick.add(x.id) : pick.delete(x.id); say.textContent = ""; count();
-      });
-      grid.append(el("label", null, c, shown(x.thumb, "", "遊戲截圖"), el("small", { text: `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}` })));
-    }
-    say.textContent = d.items.some(x => x.during) ? "這段玩的時候拍的截圖：" : "這段玩的時候沒有拍，以下是時間最接近的：";
-    save.addEventListener("click", async () => {
-      save.disabled = true;
-      try { await ask("PUT", `/posts/${id}/shots`, { shots: d.items.map(x => x.id).filter(i => pick.has(i)) }); saved(); }
-      catch (e) { say.textContent = e.message; save.disabled = false; }
-    });
-    count();
-    box.append(say, grid, save);
-  });
-  return box;
 }
 const lasted = m => m < 50 ? `${Math.max(5, Math.round(m / 5) * 5)} 分鐘` : `約 ${Math.round(m / 30) / 2} 小時`;
 
@@ -899,7 +808,6 @@ function card(p) {
   const words = () => {
     body.append(el("p", { text: p.caption || "" }));
     if (p.tags.length) body.append(el("div", { class: "tags", text: p.tags.map(t => "#" + t).join(" ") }));
-    if ((p.shots || []).length) body.append(shotStrip(p));
   };
   if (p.kind === "level") {
     const up = f.levels[f.levels.length - 1] || { level: f.level_to };
@@ -1148,10 +1056,6 @@ function noteForm(p, art) {
   const go = el("button", { type: "submit", text: "重寫" }), say = el("small", { role: "status" });
   const form = el("form", { class: "add" }, el("div", { class: "tray" }, "✎ 編輯區", el("span", { text: "只有你看得到，不會出現在貼文裡" })),
     input, go, ideas(p.angles, input), say);
-  form.append(shotPicker(p.id, (p.shots || []).map(x => x), async () => {
-    const r = await fetch("/api/v1/feed/posts/" + p.id, { headers: auth }).catch(() => null);
-    if (r && r.ok) swap(art, card(await r.json()));
-  }));
   // one line until clicked; then it opens, grows with what is typed, and closes again when left as it was
   input.addEventListener("focus", () => { form.classList.add("open"); fit(input); });
   input.addEventListener("input", () => fit(input));
@@ -1459,7 +1363,6 @@ function draftOf(x, run, count) {
     el("div", { class: "btns" },
       b(ready ? "照補充重寫" : "再寫一次", "soft", () => { typing.delete(x.id); doing.set(x.id, "write"); run(() => ask("POST", P + "/write", { text: input.value }), "重寫中…"); }),
       ready ? b("只發文字", "soft", () => run(() => ask("POST", P + "/publish").then(() => load(true)), "發出去了")) : null)));
-  wrap.append(shotPicker(x.id, x.shots || [], () => studio()));
   if (x.working) {                          // at work: the draft is covered, so it is plain that it is being made and is not touched meanwhile
     const what = !ready ? "write0" : doing.get(x.id) || "";
     const [say, hint] = { paint: ["畫圖中，畫好就自動發佈", "大約 10–30 秒"], write: ["照補充重寫中…", "大約 10–30 秒"],
