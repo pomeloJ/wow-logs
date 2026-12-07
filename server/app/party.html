@@ -542,6 +542,7 @@ function banner(d, title, label) {
   const q = d.part && d.part !== "all" ? `?part=${d.part}` : "";
   fetch(`/party/${encodeURIComponent(token)}/cover.json${q}`).then(r => r.ok ? r.json() : null).then(c => {
     if (!c) return;
+    d.coverKey = c.key;                               // the picture's version: a new address whenever it changes
     kick.textContent = c.kicker || "";
     (c.result || []).forEach((t, i) => { if (i) res.append(el("i", { text: "·" })); res.append(el("span", { text: t })); });
     const h = c.pick;
@@ -589,7 +590,7 @@ function coverDialog(d) {
 
 function coverCard(d) {
   const SIZES = { og: ["橫式", "連結預覽的樣子", "1200 / 630", "100%"], tall: ["直式", "適合發到社群", "1080 / 1350", "420px"] };
-  const src = size => `/party/${encodeURIComponent(token)}/cover.png?` + (d.part && d.part !== "all" ? `part=${d.part}&` : "") + `size=${size}`;
+  const src = size => `/party/${encodeURIComponent(token)}/cover.png?` + (d.part && d.part !== "all" ? `part=${d.part}&` : "") + `size=${size}` + (d.coverKey ? `&v=${d.coverKey}` : "");
   const pic = el("div", { class: "cover-pic" }), seg = el("div", { class: "seg", role: "group", "aria-label": "封面尺寸" });
   const dl = el("a", { class: "dl", text: "下載圖片" });
   const show = size => {
