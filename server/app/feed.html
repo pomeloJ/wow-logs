@@ -50,6 +50,19 @@ article { background: var(--panel); border: 1px solid var(--line); border-radius
   display: grid; place-items: center; font-weight: 700; color: var(--c, var(--accent)); flex: none; }
 .who div { min-width: 0; line-height: 1.3; }
 .who strong { color: var(--c, var(--accent)); }
+/* the name on a post: tapped, only that character's posts */
+.who .name { font: inherit; font-weight: 700; color: var(--c, var(--accent)); background: none; border: 0; padding: 0; cursor: pointer; }
+.who .name:hover { text-decoration: underline; text-underline-offset: 3px; }
+/* 正在看: whose posts these are, while only one's (or only mine, or only friends') are shown; it stays under the top bar */
+.viewing { position: sticky; top: var(--vb, 52px); z-index: 4; display: flex; align-items: center; gap: 10px; padding: 8px 10px 8px 12px; margin: 4px 0 2px;
+  border: 1px solid color-mix(in srgb, var(--c, var(--accent)) 55%, var(--line)); border-left: 4px solid var(--c, var(--accent)); border-radius: 10px;
+  background: color-mix(in srgb, var(--c, var(--accent)) 10%, var(--panel)); box-shadow: 0 4px 12px rgba(0,0,0,.18); }
+.viewing[hidden] { display: none; }
+.viewing .face { width: 30px; height: 30px; font-size: 14px; flex: none; }
+.viewing .v-t { flex: 1; min-width: 0; font-size: 13px; color: var(--muted); line-height: 1.35; }
+.viewing .v-t b { color: var(--c, var(--accent)); font-size: 15px; margin: 0 2px; }
+.viewing button { flex: none; font: inherit; font-size: 13px; padding: 5px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; }
+.viewing button:hover { border-color: var(--accent); color: var(--accent); }
 .who small { display: block; color: var(--muted); font-size: 12px; }
 .kind { margin-left: auto; font-size: 11px; letter-spacing: .08em; color: var(--accent); border: 1px solid var(--accent);
   border-radius: 99px; padding: 1px 9px; flex: none; }
@@ -588,6 +601,7 @@ body.guest .me .own { display: none; }
     <div class="sure-do"><button type="button" class="soft" id="sure-no">取消</button><button type="button" class="soft bad" id="sure-yes">捨棄</button></div>
   </dialog>
   <div class="feed-head"><h2>動態</h2><div class="who-pick" id="pick" hidden></div></div>
+  <div class="viewing" id="viewing" role="status" hidden></div>
   <div id="list"></div>
   <button type="button" id="more" hidden>看更早的</button>
 </main>
@@ -888,7 +902,7 @@ function card(p) {
   const f = p.facts, a = when(p.started_at), [cls, color] = CLASS[p.class] || [p.class || "", ""];
   const name = p.name || "?", kind = p.kind === "diary" && !p.image ? "text" : p.kind;
   const head = el("div", { class: "who" }, el("span", { class: "face", text: name[0] }),
-    el("div", null, p.honor ? el("span", { class: "honor", text: p.honor }) : null, el("strong", { text: name }), ` · ${f.level_to || "?"} 級 ${cls}`, p.friend ? el("span", { class: "pal", text: "好友・" + p.friend.name }) : null,
+    el("div", null, p.honor ? el("span", { class: "honor", text: p.honor }) : null, nameBtn(p, name), ` · ${f.level_to || "?"} 級 ${cls}`, p.friend ? el("span", { class: "pal", text: "好友・" + p.friend.name }) : null,
       el("small", null, el("i", { class: "sky " + SKY(a.getHours()), "aria-hidden": "true" }),
         `${part(a)} ${String(a.getHours()).padStart(2, "0")}:${String(a.getMinutes()).padStart(2, "0")} · ${p.title || ""}`,
         p.kind !== "dungeon" && WX[f.weather] ? el("span", { class: "wxt", text: "· " + WX[f.weather] }) : null)),
@@ -1213,6 +1227,7 @@ async function load(reset) {
     // every character with a post (the server says), not only those on the first page; mine and friends' apart
     const chars = got.characters || got.posts.map(p => ({ id: p.character_id, name: p.name }));
     const pals = chars.filter(c => c.friend);
+    for (const c of chars) if (!names.has(c.id)) names.set(c.id, { name: c.name, color: (CLASS[c.class] || [])[1], friend: c.friend && c.friend.name });
     const seen = [["", "全部"], ...(pals.length ? [["@mine", "我的"], ["@friends", "好友"]] : []),
       ...chars.map(c => [c.id, c.friend ? `${c.name}（${c.friend.name}）` : c.name])];
     const pick = $("pick");
@@ -1226,11 +1241,41 @@ async function load(reset) {
   }
 }
 $("more").addEventListener("click", () => load(false));
-function choose(id) {
+function choose(id, who) {
   only = id;
   for (const x of $("pick").children) x.setAttribute("aria-pressed", String(x.dataset.id === id));
+  if (who) names.set(id, who);
+  viewing();
+  const head = document.querySelector(".feed-head");
+  if (head.getBoundingClientRect().top < 0) head.scrollIntoView({ block: "start" });
   load(true);
 }
+// whose a character id is (its name, class color, friend), learnt from the posts and the character list
+const names = new Map();
+function nameBtn(p, name) {
+  const [, color] = CLASS[p.class] || [];
+  names.set(p.character_id, { name, color, friend: p.friend && p.friend.name });
+  const b = el("button", { type: "button", class: "name", text: name, title: `只看${name}的動態` });
+  b.addEventListener("click", () => only !== p.character_id && choose(p.character_id));
+  return b;
+}
+function viewing() {
+  const bar = $("viewing");
+  if (!only) { bar.hidden = true; return; }
+  const who = names.get(only) || {}, mine = only === "@mine", pals = only === "@friends";
+  const label = mine ? "我的角色" : pals ? "好友的角色" : who.name || "這個角色";
+  bar.style.setProperty("--c", who.color || "");
+  if (!who.color) bar.style.removeProperty("--c");
+  const back = el("button", { type: "button", text: "✕ 看全部" });
+  back.addEventListener("click", () => choose(""));
+  bar.replaceChildren(mine || pals ? el("span", { class: "face", text: mine ? "我" : "友" }) : el("span", { class: "face", text: label[0] }),
+    el("div", { class: "v-t" }, "正在看", el("b", { text: label }), mine || pals ? "的動態" : "的動態", who.friend ? `（好友・${who.friend}）` : "",
+      el("br"), el("small", { text: mine || pals ? "只顯示這些角色的貼文" : "只顯示這個角色的貼文" })), back);
+  bar.hidden = false;
+}
+// the bar of whose posts these are stays just under the top bar, however tall that is
+new ResizeObserver(() => { const v = document.querySelector(".viewbar"); if (v) document.documentElement.style.setProperty("--vb", v.offsetHeight + "px"); })
+  .observe(document.querySelector(".viewbar") || document.body);
 
 // 電腦版的兩欄: who the posts are of (left; picking one shows only its posts) and the last days (right)
 const ago = ts => { const m = Math.round((Date.now() - when(ts)) / 6e4);
@@ -1281,6 +1326,7 @@ async function sides() {
         ...(c.played ? [el("dt", { text: "總共玩了" }), el("dd", { text: hours(c.played) })] : []),
         el("dt", { text: "貼文" }), el("dd", { text: `${c.posts} 則` })));
     if (color) me.style.setProperty("--c", color);
+    names.set(c.id, { name: c.name, color, friend: c.friend && c.friend.name });
     if (d.characters.length > 1) me.addEventListener("click", () => choose(only === c.id ? "" : c.id));
     left.append(me);
   }
