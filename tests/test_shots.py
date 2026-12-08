@@ -239,3 +239,44 @@ def test_a_clean_screenshot_carries_its_notes_to_the_players_own_album(client):
     # a read-only token (and so a friend or a sharing link) sees the picture, not the notes
     assert "clean" not in client.get("/api/v1/screenshots?character_id=c1", headers=READ).json()["items"][0]
     assert "clean" not in client.get("/api/v1/characters/c1/screenshots/latest", headers=AUTH).json()
+
+
+def test_a_picture_shared_has_its_own_page_and_shows_no_private_notes(make_client, tmp_path):
+    import sqlite3
+    client = make_client()
+    db = sqlite3.connect(tmp_path / "server.db")
+    with db:
+        db.execute("INSERT INTO upload_tokens VALUES ('person1', 'p', NULL, '2026-11-26T00:00:00Z', NULL, NULL)")
+    mine = {"Authorization": "Bearer person1"}
+    client.put("/api/v1/sync-settings", headers=mine, json={"keep_screenshots": 1})
+    events(client, "c-mine", [(5.02, "CLEAN_SCREENSHOT", {
+        "map_id": 1439, "x": 42.0, "y": 51.0, "facing": 90, "zone_name": "黑海岸", "game_time": "21:05",
+        "graphics": {"graphicsQuality": "7"}, "target": {"name": "雷鱗巫師"}, "group": {"size": 2, "members": [{"name": "隊友"}]},
+        "character": {"name": "亞克", "level": 24, "guild": "起承", "health": 900, "mounted": True}})])
+    assert put(client, "pic", cid="c-mine", minutes=5, headers=mine).status_code == 200
+    share = lambda on, h=mine: client.put("/api/v1/screenshots/pic/share", headers=h, json={"shared": on})
+    assert share(True, READ).status_code == 403
+    assert share(True, {**mine, "X-Friend": "f1"}).status_code == 403
+    j = share(True).json()
+    assert j["shared"] is True and j["url"].startswith("/s/")
+    url = j["url"]
+    assert share(True).json()["url"] == url                     # shared again: the same address
+    own = client.get("/api/v1/screenshots?character_id=c-mine", headers=mine).json()["items"][0]
+    assert own["share"] == url
+    # anyone with the link, no token: the picture, the place, the graphics; not health, guild, target or group
+    v = client.get("/api/v1/shared/shot/" + url[3:]).json()
+    assert v["image"] == url + "/image" and v["place"]["zone"] == "黑海岸" and v["place"]["facing"] == 90
+    assert v["clean"] == {"graphics": {"graphicsQuality": "7"}, "zone_name": "黑海岸", "game_time": "21:05"}
+    assert v["character"] == {"name": "亞克", "level": 24, "mounted": True}
+    assert client.get(url + "/image").content == JPEG
+    page = client.get(url)
+    assert page.status_code == 200 and 'og:image' in page.text and "亞克 · 黑海岸" in page.text
+    # a newer one does not push a shared picture out of the newest 1
+    assert put(client, "pic2", cid="c-mine", minutes=9, headers=mine).status_code == 200
+    ids = {s["id"] for s in client.get("/api/v1/screenshots?character_id=c-mine", headers=mine).json()["items"]}
+    assert ids == {"pic", "pic2"}
+    # stopped: the address is gone, and the picture with it now that it is older than the newest 1
+    assert share(False).json() == {"id": "pic", "shared": False, "url": None, "deleted": True, "pruned": 1}
+    assert client.get("/api/v1/shared/shot/" + url[3:]).status_code == 404
+    assert client.get(url + "/image").status_code == 404
+    assert client.get(url).status_code == 404

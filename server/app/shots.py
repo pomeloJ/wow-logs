@@ -11,14 +11,16 @@ Both are kept here, one choice per token, so every character and every computer 
 with the same token follows them. The newest screenshot is what a tool (an AI voice assistant) reads
 to see what the player sees right now.
 """
+import html
 import json
 import os
 import re
+import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from fastapi import Depends, Header, HTTPException, Query, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel, Field
 
 ID = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
@@ -28,6 +30,12 @@ EXACT = {"AI_SCREENSHOT": "ai_screenshot", "CLEAN_SCREENSHOT": "clean_screenshot
 # what a clean screenshot's record keeps for the album
 CLEAN_KEYS = ("graphics", "character", "target", "group", "zone_name", "subzone", "indoors", "instance_name",
               "game_time", "weather", "weather_intensity", "camera_zoom")
+# what a shared picture's page shows of the clean screenshot's notes (not health, guild, target or group)
+PUBLIC_CLEAN = ("graphics", "zone_name", "subzone", "indoors", "instance_name", "game_time", "weather",
+                "weather_intensity", "camera_zoom")
+PUBLIC_CHARACTER = ("name", "level", "race", "class", "class_file", "form", "mounted", "swimming", "flying",
+                    "on_taxi", "stealthed", "dead", "pet")
+SHARE = re.compile(r"^[A-Za-z0-9_-]{8,40}$")
 MOMENTS = {"MOB_KILLED": lambda p: f"擊殺 {p.get('monster_name') or '怪物'}",
            "LEVEL_UP": lambda p: f"升到 {p.get('level')} 級",
            "QUEST_COMPLETED": lambda p: f"完成任務 {p.get('quest_name') or ''}",
@@ -38,6 +46,10 @@ MOMENTS = {"MOB_KILLED": lambda p: f"擊殺 {p.get('monster_name') or '怪物'}"
 
 
 KEEP_DEFAULT, KEEP_MAX = 50, 500
+
+
+class ShareIn(BaseModel):
+    shared: bool
 
 
 class StarIn(BaseModel):
@@ -68,16 +80,49 @@ class Shots:
             # where the picture itself says it was taken (the addon's AI screenshot codes it in)
             have = {r[1] for r in conn.execute("PRAGMA table_info(screenshots)")}
             # starred: the player's own choice in the album, kept and not counted in the newest N
+            # share_token: the picture's own public address (/s/<token>) while the player shares it
             for col, kind in (("map_id", "INTEGER"), ("x", "REAL"), ("y", "REAL"), ("facing", "INTEGER"),
-                              ("starred", "INTEGER NOT NULL DEFAULT 0")):
+                              ("starred", "INTEGER NOT NULL DEFAULT 0"), ("share_token", "TEXT")):
                 if col not in have:
                     conn.execute(f"ALTER TABLE screenshots ADD COLUMN {col} {kind}")
+            conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ix_shots_share ON screenshots(share_token)")
             # what the sync program does, per token ("owner" for the server's own): one choice
             # for every character and computer that uploads with it
             conn.execute("CREATE TABLE IF NOT EXISTS sync_settings (token TEXT PRIMARY KEY, "
                          "upload_screenshots INTEGER NOT NULL, updated_at TEXT NOT NULL)")
             if "keep_screenshots" not in {r[1] for r in conn.execute("PRAGMA table_info(sync_settings)")}:
                 conn.execute(f"ALTER TABLE sync_settings ADD COLUMN keep_screenshots INTEGER NOT NULL DEFAULT {KEEP_DEFAULT}")
+
+    geo = None            # navigate.Geometry and the maps folder, set by main once the map routes exist
+    maps_dir: Optional[str] = None
+
+    def spot(self, place: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        """Where on a map with a picture the screenshot was taken, for a small map beside it: the zone's own
+        map when the server has its picture, else the continent's, the place carried over through world
+        yards. {map_id, x, y (percent of that map), facing, continent}; None when it cannot be said."""
+        if not place or not isinstance(place.get("map_id"), int) \
+                or not isinstance(place.get("x"), (int, float)) or not isinstance(place.get("y"), (int, float)):
+            return None
+        has = lambda mid: bool(self.maps_dir) and os.path.isfile(os.path.join(self.maps_dir, f"{mid}.jpg"))
+        mid, x, y, facing = place["map_id"], float(place["x"]), float(place["y"]), place.get("facing")
+        if has(mid):
+            return {"map_id": mid, "x": round(x, 2), "y": round(y, 2), "facing": facing, "continent": False}
+        geo = self.geo
+        if geo is None:
+            return None
+        zone, maps = geo.rect(mid), geo.maps()
+        m, seen = maps.get(mid), set()
+        while m and m.get("type") != 2 and m.get("parent_ui_map_id") and m["parent_ui_map_id"] not in seen:
+            seen.add(m["parent_ui_map_id"])
+            m = maps.get(m["parent_ui_map_id"])
+        cont = m["ui_map_id"] if m and m.get("type") == 2 else None
+        crect = geo.rect(cont)
+        if not zone or not crect or cont == mid or not has(cont):
+            return None
+        cx, cy = geo.to_map(crect, *geo.to_world(zone, x, y))
+        if not (0 <= cx <= 100 and 0 <= cy <= 100):
+            return None
+        return {"map_id": cont, "x": round(cx, 2), "y": round(cy, 2), "facing": facing, "continent": True}
 
     def path(self, shot_id: str, thumb: bool = False) -> str:
         return os.path.join(self.folder, f"{shot_id}{'.t' if thumb else ''}.jpg")
@@ -125,6 +170,11 @@ class Shots:
                "place": place, "moment": moment, "starred": bool("starred" in keys and row["starred"])}
         if clean and detail:
             out["clean"] = clean
+        if detail:
+            if place:
+                place["spot"] = self.spot(place)
+            token = row["share_token"] if "share_token" in keys else None
+            out["share"] = f"/s/{token}" if token else None
         return out
 
     def between(self, conn, character_id: str, start: str, end: str) -> List[Dict[str, Any]]:
@@ -325,7 +375,8 @@ def register(app, db, can_read, can_write, claim, folder: str, keeper) -> Shots:
         where, args = scope_of(writer)
         with db() as conn:
             # a screenshot the AI notebook uses (knowledge.py), or one the player starred, is kept and not counted
-            kept = " AND COALESCE(starred, 0)=0" + (" AND COALESCE(kept, 0)=0" if "kept" in {
+            # a shared one too: its link would stop working
+            kept = " AND COALESCE(starred, 0)=0 AND share_token IS NULL" + (" AND COALESCE(kept, 0)=0" if "kept" in {
                 r[1] for r in conn.execute("PRAGMA table_info(screenshots)")} else "")
             gone = [r["id"] for r in conn.execute(f"SELECT id FROM screenshots WHERE {where}{kept} ORDER BY taken_at DESC "
                                                   "LIMIT -1 OFFSET ?", (*args, keep))]
@@ -372,6 +423,99 @@ def register(app, db, can_read, can_write, claim, folder: str, keeper) -> Shots:
         with db() as conn:
             still = conn.execute("SELECT 1 FROM screenshots WHERE id=?", (shot_id,)).fetchone() is not None
         return {"id": shot_id, "starred": body.starred and still, "deleted": not still, "pruned": gone}
+
+    @app.put("/api/v1/screenshots/{shot_id}/share")
+    def share_screenshot(shot_id: str, body: ShareIn, mine: Optional[frozenset] = Depends(keeper)):
+        """Share a screenshot with its own address (or stop): anyone with the link sees the picture, where it
+        was taken and, for a clean screenshot, its graphics settings and who took it (never health, guild,
+        target or group). A shared one is never deleted to keep the newest N. Only the player may."""
+        check_id(shot_id)
+        with db() as conn:
+            row = conn.execute("SELECT character_id, share_token FROM screenshots WHERE id=?", (shot_id,)).fetchone()
+            if row is None or (mine is not None and row["character_id"] not in mine):
+                raise HTTPException(404, "no such screenshot")
+            token = (row["share_token"] or secrets.token_urlsafe(9)) if body.shared else None
+            conn.execute("UPDATE screenshots SET share_token=? WHERE id=?", (token, shot_id))
+            owner = conn.execute("SELECT token FROM token_characters WHERE character_id=?", (row["character_id"],)).fetchone()
+        gone = 0 if body.shared else prune(owner["token"] if owner else None)
+        with db() as conn:
+            still = conn.execute("SELECT 1 FROM screenshots WHERE id=?", (shot_id,)).fetchone() is not None
+        return {"id": shot_id, "shared": bool(token) and still, "url": f"/s/{token}" if token and still else None,
+                "deleted": not still, "pruned": gone}
+
+    def shared_row(token: str):
+        if not SHARE.match(token):
+            raise HTTPException(404, "no such picture")
+        with db() as conn:
+            row = conn.execute("SELECT * FROM screenshots WHERE share_token=?", (token,)).fetchone()
+        if row is None or not os.path.isfile(shots.path(row["id"])):
+            raise HTTPException(404, "no such picture")
+        return row
+
+    def shared_view(token: str) -> Dict[str, Any]:
+        row = shared_row(token)
+        with db() as conn:
+            d = shots.describe(conn, row, True)
+            ch = conn.execute("SELECT name, realm, race, class, level FROM characters WHERE id=?",
+                              (row["character_id"],)).fetchone()
+        clean = d.get("clean") or {}
+        who = {k: v for k, v in (clean.get("character") or {}).items() if k in PUBLIC_CHARACTER}
+        if ch:
+            for k in ("name", "level", "race", "class"):
+                if who.get(k) in (None, "") and ch[k] not in (None, ""):
+                    who[k] = ch[k]
+        out = {"taken_at": d["taken_at"], "width": d["width"], "height": d["height"], "moment": d["moment"],
+               "place": d["place"], "image": f"/s/{token}/image", "map": f"/s/{token}/map", "character": who}
+        if out["place"]:
+            out["place"] = {k: v for k, v in out["place"].items() if k not in ("source", "seconds_off")}
+        pub = {k: clean[k] for k in PUBLIC_CLEAN if k in clean}
+        if pub:
+            out["clean"] = pub
+        return out
+
+    @app.get("/api/v1/shared/shot/{token}", include_in_schema=False)
+    def shared_shot(token: str):
+        return shared_view(token)
+
+    @app.get("/s/{token}/image", include_in_schema=False)
+    def shared_shot_image(token: str):
+        return FileResponse(shots.path(shared_row(token)["id"]), media_type="image/jpeg",
+                            headers={"Cache-Control": "public, max-age=300", "X-Robots-Tag": "noindex"})
+
+    @app.get("/s/{token}/map", include_in_schema=False)
+    def shared_shot_map(token: str):
+        spot = (shared_view(token).get("place") or {}).get("spot")
+        path = os.path.join(shots.maps_dir or "", f"{spot['map_id']}.jpg") if spot else ""
+        if not spot or not os.path.isfile(path):
+            raise HTTPException(404, "no map for this picture")
+        return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "public, max-age=3600"})
+
+    @app.get("/s/{token}", include_in_schema=False)
+    def shared_shot_page(token: str, request: Request):
+        heads = {"Cache-Control": "no-cache", "X-Robots-Tag": "noindex"}
+        with open(os.path.join(os.path.dirname(__file__), "shot.html"), encoding="utf-8") as fh:
+            text = fh.read()
+        try:
+            v = shared_view(token)
+        except HTTPException:
+            return HTMLResponse(text, status_code=404, headers=heads)
+        env = os.environ.get("AH_PUBLIC_URL", "").strip().rstrip("/")
+        if env:
+            base = env
+        else:
+            proto = (request.headers.get("x-forwarded-proto") or request.url.scheme).split(",")[0].strip()
+            base = f"{proto}://{request.headers.get('x-forwarded-host') or request.headers.get('host') or request.url.netloc}"
+        who = v["character"]
+        title = " · ".join(str(x) for x in (who.get("name"), (v.get("place") or {}).get("zone")) if x) or "冒險截圖"
+        e = lambda t: html.escape(str(t), quote=True)
+        meta = "\n".join([
+            '<meta property="og:type" content="website">', '<meta property="og:site_name" content="冒險紀錄">',
+            f'<meta property="og:title" content="{e(title)}">', f'<meta property="og:url" content="{e(base + "/s/" + token)}">',
+            f'<meta property="og:image" content="{e(base + v["image"])}">',
+            *([f'<meta property="og:image:width" content="{v["width"]}">', f'<meta property="og:image:height" content="{v["height"]}">']
+              if v.get("width") and v.get("height") else []),
+            '<meta name="twitter:card" content="summary_large_image">'])
+        return HTMLResponse(text.replace("<title>冒險截圖</title>", f"<title>{e(title)}</title>\n{meta}", 1), headers=heads)
 
     @app.get("/api/v1/screenshots/{shot_id}/image")
     def get_image(shot_id: str, scope: Optional[str] = Depends(can_read)):

@@ -284,16 +284,7 @@ details.grow[open] > summary .wname { font-weight: 600; }
 .lightbox > .cap, .lightbox > .bar { flex: none; }
 .lightbox .lbrow { display: flex; gap: 14px; align-items: flex-start; justify-content: center; max-width: 100%; min-height: 0; flex: 0 1 auto; }
 .lightbox .lbrow img { min-width: 0; object-fit: contain; }
-.lbside { width: 260px; flex: none; max-height: calc(100vh - 110px); overflow: auto; background: #1b1e22;
-  border: 1px solid rgba(255, 255, 255, .12); border-radius: 8px; padding: 10px 12px; color: #ddd; font-size: 13px; line-height: 1.5; }
-.lbside .lbtog { display: flex; gap: 6px; align-items: center; color: #999; font-size: 12px; }
-.lightbox .lbside .lbtog button { padding: 3px 10px; font-size: 12px; background: rgba(255, 255, 255, .08); color: #999; }
-.lightbox .lbside .lbtog button[aria-pressed="true"] { background: rgba(94, 184, 200, .3); color: #fff; }
-.lbside h4 { margin: 12px 0 4px; font-size: 12px; font-weight: 600; color: #7fd0de; letter-spacing: .05em; }
-.lbside dl { display: grid; grid-template-columns: 5.5em 1fr; gap: 2px 10px; margin: 0; }
-.lbside dt { color: #999; white-space: nowrap; } .lbside dd { margin: 0; color: #eee; overflow-wrap: anywhere; }
-.lbside .lbmore { margin-top: 4px; color: #999; font-size: 12px; }
-@media (max-width: 820px) { .lightbox .lbrow { flex-direction: column; align-items: center; } .lbside { width: 100%; max-width: 520px; max-height: 34vh; } .lightbox .lbrow img { max-height: 40vh; } }
+@media (max-width: 820px) { .lightbox .lbrow { flex-direction: column; align-items: center; } .lightbox .lbrow .si { max-height: 38vh; } .lightbox .lbrow img { max-height: 40vh; } }
 .msg { padding: 40px 16px; text-align: center; color: var(--muted); } .msg button { margin-top: 14px; }
 .login { max-width: 420px; margin: 12vh auto; }
 input { width: 100%; font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px;
@@ -1729,16 +1720,25 @@ function searchCard() {
 }
 
 // A full-screen viewer for a list of pictures; srcOf(item) resolves to an image address.
-// sideOf(item, redraw), when given, returns a panel shown beside the picture (or null for none).
+// sideOf(item), when given, returns a panel shown beside the picture (or null for none).
 function lightbox(items, index, srcOf, captionOf, sideOf) {
   const img = el("img", { alt: "" }), cap = el("div", { class: "cap" }), row = el("div", { class: "lbrow" }, img);
   const prev = el("button", { type: "button", text: "‹ 上一張" }), next = el("button", { type: "button", text: "下一張 ›" }), close = el("button", { type: "button", text: "關閉" });
   const box = el("div", { class: "lightbox", role: "dialog", "aria-label": "截圖" }, row, cap, el("div", { class: "bar" }, prev, close, next));
+  const narrow = () => matchMedia("(max-width: 820px)").matches;
+  // the panel as tall as the picture beside it (its inside scrolls), below it on a narrow screen
+  const fit = () => {
+    const panel = row.querySelector("aside");
+    if (panel) panel.style.height = narrow() || !img.naturalWidth ? "" : Math.round(img.getBoundingClientRect().height) + "px";
+  };
+  img.addEventListener("load", fit);
+  const resized = () => fit();
+  window.addEventListener("resize", resized);
   const side = () => {
-    const panel = sideOf ? sideOf(items[index], side) : null;
+    const panel = sideOf ? sideOf(items[index]) : null;
     row.replaceChildren(img, ...(panel ? [panel] : []));
-    img.style.maxWidth = panel ? "calc(100vw - 310px)" : "";
-    if (panel && matchMedia("(max-width: 820px)").matches) img.style.maxWidth = "";
+    img.style.maxWidth = panel && !narrow() ? "calc(100vw - 350px)" : "";
+    fit();
   };
   const show = async k => {
     index = (k + items.length) % items.length;
@@ -1749,7 +1749,7 @@ function lightbox(items, index, srcOf, captionOf, sideOf) {
     if (src) img.src = src;
     img.style.opacity = "1";
   };
-  const done = () => { box.remove(); document.removeEventListener("keydown", onKey); };
+  const done = () => { box.remove(); document.removeEventListener("keydown", onKey); window.removeEventListener("resize", resized); };
   const onKey = e => { if (e.key === "Escape") done(); else if (e.key === "ArrowLeft") show(index - 1); else if (e.key === "ArrowRight") show(index + 1); };
   prev.addEventListener("click", e => { e.stopPropagation(); show(index - 1); });
   next.addEventListener("click", e => { e.stopPropagation(); show(index + 1); });
@@ -1759,80 +1759,6 @@ function lightbox(items, index, srcOf, captionOf, sideOf) {
   prev.hidden = next.hidden = items.length < 2;
   document.body.append(box);
   show(index);
-}
-// Beside a clean screenshot (the addon's /adventure cleanshot) in the big picture: the graphics
-// settings and the character as they were when it was taken, each part shown or not as the
-// player chose (remembered in the browser). Other pictures get no panel.
-const SHOT_INFO_KEY = "adventure-hub-shot-info";
-const GFX_NAMES = [["graphicsShadowQuality", "陰影"], ["graphicsTextureResolution", "材質解析度"], ["graphicsViewDistance", "視距"],
-  ["graphicsEnvironmentDetail", "環境細節"], ["graphicsGroundClutter", "地面雜物"], ["graphicsLiquidDetail", "液體"],
-  ["graphicsParticleDensity", "粒子密度"], ["graphicsSpellDensity", "法術密度"], ["graphicsSSAO", "環境光遮蔽"],
-  ["graphicsDepthEffects", "景深效果"], ["graphicsComputeEffects", "運算效果"], ["graphicsOutlineMode", "外框"],
-  ["graphicsProjectedTextures", "投射材質"]];
-const POWER_NAME = { 0: "法力", 1: "怒氣", 2: "集中值", 3: "能量", 6: "符文能量" };
-function cleanSide(sh, redraw) {
-  const c = sh && sh.clean;
-  if (!c) return null;
-  let on;
-  try { on = { graphics: true, character: true, ...JSON.parse(localStorage.getItem(SHOT_INFO_KEY) || "{}") }; } catch (e) { on = { graphics: true, character: true }; }
-  const toggle = (key, text) => {
-    const b = el("button", { type: "button", text, "aria-pressed": String(!!on[key]) });
-    b.addEventListener("click", e => {
-      e.stopPropagation();
-      on[key] = !on[key];
-      try { localStorage.setItem(SHOT_INFO_KEY, JSON.stringify(on)); } catch (err) { /* this visit only */ }
-      redraw();
-    });
-    return b;
-  };
-  const panel = el("aside", { class: "lbside", "aria-label": "截圖資訊" },
-    el("div", { class: "lbtog" }, el("span", { text: "顯示" }), toggle("graphics", "畫質"), toggle("character", "人物")));
-  panel.addEventListener("click", e => e.stopPropagation());
-  const list = pairs => {
-    const shown = pairs.filter(([, v]) => v !== undefined && v !== null && v !== "");
-    return shown.length ? el("dl", null, ...shown.flatMap(([k, v]) => [el("dt", { text: k }), el("dd", { text: String(v) })])) : null;
-  };
-  const section = (title, ...parts) => {
-    const body = parts.filter(Boolean);
-    if (body.length) panel.append(el("h4", { text: title }), ...body);
-  };
-  const g = c.graphics || {};
-  if (on.graphics && Object.keys(g).length) {
-    const pct = v => v != null && v !== "" && !isNaN(+v) ? Math.round(+v * 100) + "%" : null;
-    const mode = g.gxWindow === "0" ? "全螢幕" : g.gxMaximize === "1" ? "最大化視窗" : g.gxWindow === "1" ? "視窗" : null;
-    const details = GFX_NAMES.filter(([k]) => g[k] != null).map(([k, name]) => [name, g[k]]);
-    section("畫質",
-      list([["整體畫質", g.graphicsQuality != null ? g.graphicsQuality + " / 10" : null],
-        ["解析度", g.screen_w && g.screen_h ? `${g.screen_w} × ${g.screen_h}` : null],
-        ["渲染比例", pct(g.renderScale)], ["顯示模式", mode],
-        ["介面縮放", g.useUiScale === "1" ? g.uiScale : g.useUiScale === "0" ? "自動" : g.uiScale],
-        ["截圖格式", g.screenshotFormat ? g.screenshotFormat.toUpperCase() + (g.screenshotFormat === "jpg" && g.screenshotQuality ? "（品質 " + g.screenshotQuality + "）" : "") : null]]),
-      details.length ? el("h4", { text: "細項" }) : null, details.length ? list(details) : null);
-  }
-  const ch = c.character || {};
-  if (on.character && (Object.keys(ch).length || c.target || c.group)) {
-    const bar = (cur, max) => typeof cur === "number" ? (typeof max === "number" && max > 0 ? `${cur} / ${max}（${Math.round(cur * 100 / max)}%）` : String(cur)) : null;
-    const states = [["mounted", "騎乘"], ["on_taxi", "搭乘飛行"], ["flying", "飛行"], ["swimming", "游泳"], ["resting", "休息"],
-      ["stealthed", "潛行"], ["dead", "死亡"], ["in_combat", "戰鬥中"]].filter(([k]) => ch[k] === true).map(([, t]) => t);
-    const form = typeof ch.form === "string" ? ch.form.replace(/\s*\(spell \d+\)$/, "") : null;
-    const members = c.group ? Object.values(c.group.members || {}) : [];
-    section("人物",
-      list([["角色", [ch.name, ch.level != null ? "Lv " + ch.level : null].filter(Boolean).join("　")],
-        ["種族職業", [ch.race, ch.class].filter(Boolean).join(" ")], ["公會", ch.guild],
-        ["形態", form && form !== "一般" ? form : null], ["狀態", states.join("、")],
-        ["生命", bar(ch.health, ch.health_max)], [POWER_NAME[ch.power_type] || "能量", bar(ch.power, ch.power_max)],
-        ["法力", ch.power_type !== 0 ? bar(ch.mana, ch.mana_max) : null],
-        ["寵物", ch.pet ? ch.pet.name + (ch.pet.family ? "（" + ch.pet.family + "）" : "") : null],
-        ["目標", c.target ? c.target.text || c.target.name : null],
-        ["隊伍", c.group ? (c.group.raid ? "團隊" : "小隊") + (c.group.size ? " " + c.group.size + " 人" : "") : null]]),
-      members.length ? el("div", { class: "lbmore", text: members.map(m => m.name + (m.level ? " " + m.level : "")).join("、") }) : null);
-    section("場景",
-      list([["地點", [c.zone_name, c.subzone].filter(Boolean).join(" · ") + (c.instance_name && c.instance_name !== c.zone_name ? "（" + c.instance_name + "）" : "")],
-        ["室內外", c.indoors === true ? "室內" : c.indoors === false ? "戶外" : null],
-        ["遊戲時間", c.game_time], ["天氣", c.weather ? ({ clear: "晴", rain: "雨", snow: "雪", sandstorm: "沙塵暴" }[c.weather] || "其他") + (c.weather_intensity ? " " + c.weather_intensity : "") : null],
-        ["鏡頭距離", typeof c.camera_zoom === "number" ? c.camera_zoom.toFixed(1) : null]]));
-  }
-  return panel;
 }
 // Pictures need the token too, so they are fetched and handed to <img> as object addresses.
 const pictureCache = new Map();
@@ -2977,10 +2903,24 @@ async function load(quiet) {
         } finally { star.disabled = false; }
       });
       // the big picture steps through the album as it is shown now (sorted, one zone or all)
-      const open = () => {
+      const open = async () => {
         const only = albumGrid.classList.contains("keptonly");
         const shown = [...albumGrid.children].filter(f => !f.hidden && (!only || f.classList.contains("starred"))).map(f => f.shot);
-        lightbox(shown, Math.max(0, shown.indexOf(sh)), x => picture(`/screenshots/${x.id}/image`), shotCaption, cleanSide);
+        let side = null;
+        try {
+          const si = await import("/assets/shotinfo.js");
+          // the camera-style card: map, place, graphics and character, and sharing the picture
+          side = x => si.infoPanel(x, { mapSrc: id => picture(`/maps/${id}/image`), share: si.shareControl(x, async on => {
+            const r = await fetch(API + `/screenshots/${x.id}/share`, { method: "PUT", headers: { ...auth(), "Content-Type": "application/json" },
+              body: JSON.stringify({ shared: on }) });
+            if (!r.ok) throw new Error("HTTP " + r.status);
+            const j = await r.json();
+            const f = [...albumGrid.children].find(n => n.shot === x);
+            if (f) f.classList.toggle("shared", !!j.shared);
+            return j.url;
+          }) });
+        } catch (e) { /* the picture alone */ }
+        lightbox(shown, Math.max(0, shown.indexOf(sh)), x => picture(`/screenshots/${x.id}/image`), shotCaption, side);
       };
       fig.addEventListener("click", open);
       fig.addEventListener("keydown", ev => { if (ev.target === fig && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); open(); } });

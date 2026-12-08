@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>冒險截圖</title>
+<style>
+  html, body { margin: 0; background: #0b0d10; color: #d8dce2; font-family: system-ui, -apple-system, "Segoe UI", "Microsoft JhengHei", "PingFang TC", sans-serif; }
+  main { min-height: 100vh; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 16px; }
+  .row { display: flex; gap: 14px; align-items: flex-start; justify-content: center; max-width: 100%; }
+  .row > img { display: block; min-width: 0; max-width: calc(100vw - 350px); max-height: calc(100vh - 80px); border-radius: 8px; object-fit: contain; background: #111; }
+  footer { color: #6b7480; font-size: 12px; text-align: center; }
+  .msg { color: #8a94a1; font-size: 15px; text-align: center; padding: 30vh 16px; }
+  @media (max-width: 820px) { .row { flex-direction: column; align-items: center; } .row > img { max-width: 100%; max-height: 60vh; } }
+</style>
+</head>
+<body>
+<main id="main"><div class="msg">載入中…</div></main>
+<script type="module">
+// A screenshot the player shared: the picture and its camera-style card (shotinfo.js). The address
+// is the picture's own: /s/<token>.
+import { infoPanel } from "/assets/shotinfo.js";
+const main = document.getElementById("main");
+const token = location.pathname.split("/").filter(Boolean)[1] || "";
+const msg = text => main.replaceChildren(Object.assign(document.createElement("div"), { className: "msg", textContent: text }));
+try {
+  const r = await fetch(`/api/v1/shared/shot/${encodeURIComponent(token)}`);
+  if (!r.ok) throw new Error(r.status === 404 ? "這張截圖沒有分享，或已經停止分享。" : "載入失敗（HTTP " + r.status + "）");
+  const sh = await r.json();
+  const img = Object.assign(document.createElement("img"), { src: sh.image, alt: "截圖" });
+  const panel = infoPanel(sh, { mapSrc: () => sh.map });
+  const row = Object.assign(document.createElement("div"), { className: "row" });
+  row.append(img, panel);
+  const narrow = () => matchMedia("(max-width: 820px)").matches;
+  const fit = () => {
+    const p = row.querySelector("aside");
+    if (p) p.style.height = narrow() ? "" : Math.round(img.getBoundingClientRect().height) + "px";
+  };
+  img.addEventListener("load", fit);
+  addEventListener("resize", fit);
+  const foot = Object.assign(document.createElement("footer"), { textContent: "冒險紀錄 · 玩家分享的截圖" });
+  main.replaceChildren(row, foot);
+} catch (e) {
+  msg(e.message);
+}
+</script>
+</body>
+</html>
