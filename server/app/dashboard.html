@@ -268,6 +268,8 @@ details.grow[open] > summary .wname { font-weight: 600; }
 .album .star.on { background: var(--ok); border-color: var(--ok); color: #fff; opacity: 1; }
 .album figure.starred { border-color: var(--ok); box-shadow: 0 0 0 1px var(--ok); }
 .albumbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 10px; font-size: 13px; color: var(--muted); }
+.albumbar label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; color: var(--ink); }
+.album.keptonly figure:not(.starred) { display: none; }
 .albumbar select { margin: 0; max-width: none; font: inherit; font-size: 13px; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
 .album figcaption b { display: block; color: var(--ink); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lightbox { position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, .92); display: flex; flex-direction: column;
@@ -2878,7 +2880,8 @@ async function load(quiet) {
       });
       // the big picture steps through the album as it is shown now (sorted, one zone or all)
       const open = () => {
-        const shown = [...albumGrid.children].filter(f => !f.hidden).map(f => f.shot);
+        const only = albumGrid.classList.contains("keptonly");
+        const shown = [...albumGrid.children].filter(f => !f.hidden && (!only || f.classList.contains("starred"))).map(f => f.shot);
         lightbox(shown, Math.max(0, shown.indexOf(sh)), x => picture(`/screenshots/${x.id}/image`), shotCaption);
       };
       fig.addEventListener("click", open);
@@ -2902,10 +2905,13 @@ async function load(quiet) {
     };
     sortSel.addEventListener("change", () => { try { localStorage.setItem(ALBUM_SORT, sortSel.value); } catch (e) { /* this time only */ } sortAlbum(); });
     sortAlbum();
+    // only the kept ones: on top of a zone picked on the map, so both can be used together
+    const keptOnly = el("input", { type: "checkbox" });
+    keptOnly.addEventListener("change", () => albumGrid.classList.toggle("keptonly", keptOnly.checked));
     const shotMap = el("div", { class: "shotmap" }), shotZones = el("div", { class: "shotzones" });
     const albumCard = el("section", { class: "card c-full" },
       el("div", { class: "cardhead" }, el("h2", { text: "相簿" }), el("span", { class: "small", text: shots.total ? `${shots.total} 張` + (shots.total > shots.items.length ? `，顯示最新 ${shots.items.length} 張` : "") : "" })),
-      ...(shots.items.length ? [shotMap, shotZones, el("div", { class: "albumbar" }, el("span", { text: "排序" }), sortSel, starNote), albumGrid]
+      ...(shots.items.length ? [shotMap, shotZones, el("div", { class: "albumbar" }, el("span", { text: "排序" }), sortSel, el("label", null, keptOnly, "只看已保留"), starNote), albumGrid]
         : [el("div", { class: "detail", text: "還沒有截圖。在遊戲裡按截圖鍵，同步程式會自動上傳，並配上當時的地點與發生的事。" })]),
       el("div", { class: "small", text: "截圖會拍到畫面上的所有東西，包含聊天視窗。相簿只有你自己登入時看得到，但組隊頁面會顯示那段時間的截圖。" }));
     if (shots.items.length) albumOverview(shots.items, shotMap, shotZones, albumGrid).then(sortAlbum);   // zones named by then
