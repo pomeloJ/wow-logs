@@ -1846,11 +1846,13 @@ end
 local combatStart
 
 function handlers.PLAYER_REGEN_DISABLED()
+    if ns.cleanCombat then ns.cleanCombat() end
     combatStart = now()
     startThreat()
 end
 
 function handlers.PLAYER_REGEN_ENABLED()
+    if ns.cleanAfterCombat then ns.cleanAfterCombat() end
     finishThreat()
     if not charId or not combatStart then return end
     addEvent("COMBAT", here({ duration = now() - combatStart }))
@@ -2103,34 +2105,49 @@ function ns.createGear(b)
     g:SetPoint("LEFT", b, "RIGHT", 2, 0)
     g:SetNormalTexture("Interface\\Buttons\\UI-OptionsButton")
     g:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
+    -- Two cards, each with a coloured stripe on the left: the screenshot (teal) and the live
+    -- threat panel (gold). OK and Cancel, at the foot, are about the threat panel only; the
+    -- screenshot button acts at once. Gold is kept for OK alone, the one main action.
+    local W, PAD, IN = 224, 10, 10                     -- menu width, outer margin, card inner margin
+    local CW = W - PAD * 2 - IN * 2                     -- width of what sits in a card
     local menu = CreateFrame("Frame", "AdventureCollectorGearMenu", UIParent)
-    menu:SetSize(210, 274)
+    menu:SetSize(W, 352)
     menu:SetFrameStrata("DIALOG")
     menu:EnableMouse(true)
     -- Esc closes it like any game window (as Cancel would)
     if type(UISpecialFrames) == "table" then table.insert(UISpecialFrames, "AdventureCollectorGearMenu") end
     local bg = menu:CreateTexture(nil, "BACKGROUND")
     bg:SetAllPoints(menu)
-    bg:SetColorTexture(0.06, 0.06, 0.07, 0.96)
+    bg:SetColorTexture(0.05, 0.05, 0.06, 0.96)
     local edge = menu:CreateTexture(nil, "BORDER")
     edge:SetPoint("TOPLEFT", menu, "TOPLEFT", 0, 0)
     edge:SetPoint("TOPRIGHT", menu, "TOPRIGHT", 0, 0)
     edge:SetHeight(2)
     edge:SetColorTexture(1, 0.82, 0, 0.9)
-    local function label(text, y, small)
-        local f = menu:CreateFontString(nil, "OVERLAY", small and "GameFontDisableSmall" or "GameFontNormal")
-        f:SetPoint("TOPLEFT", menu, "TOPLEFT", 10, y)
+    local function card(top, height, r, gg, bb)
+        local c = menu:CreateTexture(nil, "BORDER")
+        c:SetPoint("TOPLEFT", menu, "TOPLEFT", PAD, top)
+        c:SetSize(W - PAD * 2, height)
+        c:SetColorTexture(0.11, 0.11, 0.13, 1)
+        local stripe = menu:CreateTexture(nil, "ARTWORK")
+        stripe:SetPoint("TOPLEFT", menu, "TOPLEFT", PAD, top)
+        stripe:SetSize(3, height)
+        stripe:SetColorTexture(r, gg, bb, 1)
+    end
+    -- kind: "title" (the card's name, in its colour), "sub" (a small light grey heading),
+    -- "hint" (small dim grey words)
+    local function label(text, y, kind, r, gg, bb)
+        local font = kind == "title" and "GameFontNormal" or "GameFontHighlightSmall"
+        local f = menu:CreateFontString(nil, "OVERLAY", font)
+        f:SetPoint("TOPLEFT", menu, "TOPLEFT", PAD + IN, y)
+        f:SetWidth(CW)
+        f:SetJustifyH("LEFT")
         f:SetText(text)
+        if kind == "title" then f:SetTextColor(r, gg, bb)
+        elseif kind == "sub" then f:SetTextColor(0.78, 0.78, 0.8)
+        else f:SetTextColor(0.55, 0.55, 0.58) end
         return f
     end
-    label("即時仇恨面板", -8)
-    label("顯示方式", -30, true)
-    label("面板位置", -126, true)
-    local rule = menu:CreateTexture(nil, "BORDER")                -- a line between the two groups
-    rule:SetPoint("TOPLEFT", menu, "TOPLEFT", 10, -123)
-    rule:SetPoint("TOPRIGHT", menu, "TOPRIGHT", -10, -123)
-    rule:SetHeight(1)
-    rule:SetColorTexture(1, 1, 1, 0.18)
     -- Flat buttons in plain colours: the chosen one bright, the rest dim, so the choice is
     -- seen at a glance (the game's red buttons all look alike).
     local function flat(w, h, text)
@@ -2150,6 +2167,19 @@ function ns.createGear(b)
         end
         return f
     end
+    local function at(f, y, x) f:SetPoint("TOPLEFT", menu, "TOPLEFT", PAD + IN + (x or 0), y) return f end
+
+    -- card 1: the screenshot (teal)
+    card(-10, 84, 0.2, 0.75, 0.82)
+    label("截圖", -18, "title", 0.45, 0.88, 0.95)
+    local shot = at(flat(CW, 30, "乾淨截圖"), -36)
+    shot:Paint(0.1, 0.42, 0.5, 1, 1, 1)
+    label("隱藏介面拍照", -72, "hint")
+
+    -- card 2: the live threat panel (gold)
+    card(-104, 202, 1, 0.82, 0)
+    label("即時仇恨面板", -112, "title", 1, 0.82, 0)
+    label("顯示方式", -134, "sub")
     local choices, rows = { { "off", "關閉" }, { "auto", "戰鬥中顯示" }, { "show", "一直顯示" } }, {}
     local lock
     local function fill()
@@ -2161,7 +2191,7 @@ function ns.createGear(b)
                 r:Paint(0.13, 0.55, 0.22, 1, 1, 1)               -- chosen: green, white text
             else
                 r.text:SetText(r.label)
-                r:Paint(0.16, 0.16, 0.18, 0.62, 0.62, 0.62)      -- not chosen: dark, grey text
+                r:Paint(0.18, 0.18, 0.2, 0.62, 0.62, 0.62)       -- not chosen: dark, grey text
             end
         end
         if lock then
@@ -2171,37 +2201,44 @@ function ns.createGear(b)
         end
     end
     for i, c in ipairs(choices) do
-        local r = flat(190, 24, c[2])
-        r:SetPoint("TOPLEFT", menu, "TOPLEFT", 10, -46 - (i - 1) * 26)
+        local r = at(flat(CW, 22, c[2]), -150 - (i - 1) * 24)
         r.mode, r.label = c[1], c[2]
         r:SetScript("OnClick", function() if ns.threatPanelSet then ns.threatPanelSet(c[1]) end fill() end)
         rows[i] = r
     end
-    lock = flat(190, 24, "")
-    lock:SetPoint("TOPLEFT", menu, "TOPLEFT", 10, -142)
+    label("面板位置", -232, "sub")
+    lock = at(flat(CW, 22, ""), -248)
     lock:SetScript("OnClick", function()
         local _, locked = ns.threatPanelMode()
         ns.threatPanelSet(locked and "unlock" or "lock")
         fill()
     end)
-    local reset = flat(190, 24, "重設位置（回到畫面右側）")
-    reset:SetPoint("TOPLEFT", lock, "BOTTOMLEFT", 0, -4)
+    local half = (CW - 4) / 2
+    local reset = at(flat(half, 22, "重設位置"), -274)
     reset:Paint(0.11, 0.2, 0.33, 0.7, 0.85, 1)
     reset:SetScript("OnClick", function() ns.threatPanelSet("position") end)
-    local appearance = flat(190, 24, "大小與透明度…")
-    appearance:SetPoint("TOPLEFT", reset, "BOTTOMLEFT", 0, -4)
+    local appearance = at(flat(half, 22, "大小透明"), -274, half + 4)
     appearance:Paint(0.11, 0.2, 0.33, 0.7, 0.85, 1)
     appearance:SetScript("OnClick", function() ns.threatPanelSet("config") end)
-    -- OK keeps what was chosen; Cancel (and Esc) puts back what it was when the menu opened.
+
+    -- foot: OK keeps what was chosen; Cancel (and Esc) puts back what it was when the menu opened.
     local before
-    local ok = flat(92, 26, "確定")
-    ok:SetPoint("BOTTOMLEFT", menu, "BOTTOMLEFT", 10, 10)
+    local foot = (W - PAD * 2 - 6) / 2
+    local ok = flat(foot, 26, "確定")
+    ok:SetPoint("BOTTOMLEFT", menu, "BOTTOMLEFT", PAD, PAD)
     ok:Paint(0.85, 0.65, 0.05, 0.1, 0.07, 0)                  -- gold, dark text: the main action
     ok:SetScript("OnClick", function() before = nil menu:Hide() end)
-    local cancel = flat(92, 26, "取消")
+    local cancel = flat(foot, 26, "取消")
     cancel:SetPoint("LEFT", ok, "RIGHT", 6, 0)
-    cancel:Paint(0.28, 0.28, 0.3, 0.92, 0.92, 0.92)
+    cancel:Paint(0.25, 0.25, 0.27, 0.92, 0.92, 0.92)
     cancel:SetScript("OnClick", function() menu:Hide() end)
+    -- the screenshot: the menu closed first as with OK (what was chosen in it stays), then the picture
+    shot:SetScript("OnClick", function()
+        before = nil
+        menu:Hide()
+        if ns.clean then ns.clean.shot() end
+    end)
+    menu.shot = shot
     menu:SetScript("OnHide", function()
         if before then
             ns.threatPanelSet(before.mode)
@@ -2934,7 +2971,189 @@ local function mapShot()
     end)
 end
 
+-- ------------------------------------------------------------ clean screenshot
+-- A picture of the world alone: the interface hidden as with Alt+Z, the screenshot taken a
+-- frame or two later, the interface back as soon as the game says the picture was taken or
+-- not (and after a few seconds whatever happens). Nothing is drawn on it: the graphics
+-- settings it was taken with go in a CLEAN_SCREENSHOT event, for the album on the website.
+-- Hiding the interface is not allowed in combat, so it is refused there and called off if a
+-- fight starts while the interface is hidden (the game says so just before it locks).
+ns.clean = { busy = false, serial = 0 }   -- in ns: the main chunk is at Lua 5.1's 200 locals
+ns.clean.CVARS = {
+    "graphicsQuality", "graphicsShadowQuality", "graphicsLiquidDetail", "graphicsParticleDensity",
+    "graphicsSSAO", "graphicsDepthEffects", "graphicsComputeEffects", "graphicsOutlineMode",
+    "graphicsTextureResolution", "graphicsSpellDensity", "graphicsProjectedTextures",
+    "graphicsViewDistance", "graphicsEnvironmentDetail", "graphicsGroundClutter",
+    "renderScale", "gxWindow", "gxMaximize", "gxFullscreenResolution", "gxWindowedResolution",
+    "uiScale", "useUiScale", "screenshotFormat", "screenshotQuality",
+}
+
+-- The settings as the game holds them (strings), only those this client answers.
+function ns.clean.graphics()
+    local cvar = type(C_CVar) == "table" and type(C_CVar.GetCVar) == "function" and C_CVar.GetCVar or GetCVar
+    local g = {}
+    for _, name in ipairs(ns.clean.CVARS) do
+        local v = plain(safe(cvar, name))
+        if v ~= nil and v ~= "" then g[name] = v end
+    end
+    local w, h = safe(GetPhysicalScreenSize)
+    w, h = plain(w), plain(h)
+    if type(w) == "number" and type(h) == "number" then g.screen_w, g.screen_h = w, h end
+    return g
+end
+
+function ns.clean.restore()
+    if not ns.clean.busy then return end
+    ns.clean.busy = false
+    ns.clean.data = nil
+    if not ns.clean.hid then return end
+    ns.clean.hid = nil
+    if plain(safe(InCombatLockdown)) then
+        ns.clean.showLater = true            -- shown again at PLAYER_REGEN_ENABLED
+        say("戰鬥中無法還原介面，脫戰後會自動還原（或按 Alt+Z）")
+        return
+    end
+    if ns.clean.how == "visibility" then safe(SetUIVisibility, true) end
+    if not UIParent:IsShown() then safe(UIParent.Show, UIParent) end
+end
+
+-- The character and the moment around the picture, for whoever edits it later: who, how they
+-- look and get about, the target, the group, the time of day and the weather. Read before the
+-- interface is hidden; whatever this client does not answer is left out.
+function ns.clean.context(data)
+    local c = {}
+    c.name, c.level = plain(safe(UnitName, "player")), plain(safe(UnitLevel, "player"))
+    local className, classFile = safe(UnitClass, "player")
+    c.class, c.class_file = plain(className), plain(classFile)
+    c.race = plain((safe(UnitRace, "player")))
+    local _, sex = looks("player")
+    c.sex = sex
+    c.guild = plain((safe(GetGuildInfo, "player")))
+    c.form = formName()
+    for k, v in pairs((getAbout())) do c[k] = v end
+    c.on_taxi = plain(safe(UnitOnTaxi, "player")) or nil
+    c.stealthed = plain(safe(IsStealthed)) or nil
+    c.dead = plain(safe(UnitIsDeadOrGhost, "player")) or nil
+    c.in_combat = plain(safe(UnitAffectingCombat, "player"))
+    safe(resourceLine, c)                          -- health and power, as the AI panel shows them
+    c.pet = petOf("pet")
+    data.character = c
+    local desc, targetId, targetName = unitLine("target")
+    if desc then data.target = { name = targetName, npc_id = targetId, text = desc } end
+    if plain(safe(IsInGroup)) then
+        local raid = plain(safe(IsInRaid)) and true or false
+        local n = plain(safe(GetNumGroupMembers))
+        local members = {}
+        for i = 1, raid and (type(n) == "number" and n or 0) or 4 do
+            local unit = (raid and "raid" or "party") .. i
+            local name = plain(safe(UnitName, unit))
+            if type(name) == "string" and name ~= "" and name ~= c.name and name ~= UNKNOWNOBJECT then
+                local cls = plain((safe(UnitClass, unit)))
+                members[#members + 1] = { name = name, level = plain(safe(UnitLevel, unit)), class = cls }
+            end
+        end
+        data.group = { raid = raid, size = n, members = members }
+    end
+    local sub = plain(safe(GetSubZoneText))
+    if type(sub) == "string" and sub ~= "" then data.subzone = sub end
+    data.indoors = plain(safe(IsIndoors)) and true or false
+    if plain(safe(IsInInstance)) then data.instance_name = plain((safe(GetInstanceInfo))) end
+    data.game_time = gameTime()
+    local weather, _, strength = currentWeather()
+    data.weather, data.weather_intensity = weather, strength
+    data.camera_zoom = plain(safe(GetCameraZoom))
+    return data
+end
+
+function ns.clean.shot()
+    if not db then return end
+    if ns.clean.busy or AI.busy == "shot" or pendingShot then say("上一張截圖還沒完成") return end
+    if type(Screenshot) ~= "function" or type(UIParent) ~= "table" then say("此客戶端無法截圖") return end
+    if plain(safe(InCombatLockdown)) then say("戰鬥中無法隱藏介面，脫戰後再截") return end
+    -- everything is read before the screen changes
+    local data = { local_ts = time(), graphics = ns.clean.graphics() }
+    data.graphics.ui_scale_effective = plain(safe(UIParent.GetEffectiveScale, UIParent))
+    local mapID, x, y = precisePosition()
+    data.map_id, data.x, data.y, data.facing = mapID, x, y, (facing())
+    data.zone_name = zoneName()
+    safe(ns.clean.context, data)
+    ns.clean.serial = ns.clean.serial + 1
+    local serial = ns.clean.serial
+    ns.clean.busy, ns.clean.data, ns.clean.showLater = true, data, nil
+    -- an interface the player already hid stays hidden afterwards
+    ns.clean.hid, ns.clean.how = nil, nil
+    if UIParent:IsShown() then
+        -- the game's own Alt+Z also hides the names above heads; plain Hide where it is missing
+        if type(SetUIVisibility) == "function" and pcall(SetUIVisibility, false) and not UIParent:IsShown() then
+            ns.clean.how = "visibility"
+        else
+            safe(UIParent.Hide, UIParent)
+        end
+        ns.clean.hid = not UIParent:IsShown()
+    end
+    local after = type(C_Timer) == "table" and C_Timer.After or nil
+    if not after then Screenshot() return end
+    -- two frames drawn without the interface, then the picture
+    after(0, function() after(0, function()
+        if ns.clean.serial == serial and ns.clean.busy then Screenshot() end
+    end) end)
+    after(4, function()
+        if ns.clean.serial == serial and ns.clean.busy then
+            ns.clean.restore()
+            say("截圖沒有回應，介面已還原")
+        end
+    end)
+end
+
+-- Called off when a fight starts: PLAYER_REGEN_DISABLED comes just before the lock.
+function ns.cleanCombat()
+    if ns.clean.busy then
+        ns.clean.restore()
+        say("進入戰鬥，乾淨截圖已取消")
+    end
+end
+
+function ns.cleanAfterCombat()
+    if not ns.clean.showLater then return end
+    ns.clean.showLater = nil
+    if ns.clean.how == "visibility" then safe(SetUIVisibility, true) end
+    if not UIParent:IsShown() then safe(UIParent.Show, UIParent) end
+end
+
+function ns.clean.info()
+    local g = ns.clean.graphics()
+    g.ui_scale_effective = type(UIParent) == "table" and plain(safe(UIParent.GetEffectiveScale, UIParent)) or nil
+    if db then
+        if type(db.debug) ~= "table" then db.debug = {} end
+        g.at = now()
+        db.debug.graphics = g
+    end
+    local names = {}
+    for _, name in ipairs(ns.clean.CVARS) do names[#names + 1] = name end
+    names[#names + 1] = "screen_w"
+    names[#names + 1] = "screen_h"
+    names[#names + 1] = "ui_scale_effective"
+    say("畫質設定（也存進存檔 debug.graphics）：")
+    local missing = {}
+    for _, name in ipairs(names) do
+        if g[name] == nil then missing[#missing + 1] = name else say("  " .. name .. " = " .. tostring(g[name])) end
+    end
+    if #missing > 0 then say("  讀不到：" .. table.concat(missing, ", ")) end
+end
+
+function AdventureCollector_CleanShot() pcall(ns.clean.shot) end
+BINDING_NAME_ADVENTURECOLLECTOR_CLEANSHOT = "乾淨截圖（隱藏介面）"
+
+ns.cleanShot = ns.clean.shot
+ns.graphicsInfo = ns.clean.graphics
+
 function handlers.SCREENSHOT_SUCCEEDED()
+    if ns.clean.busy then
+        local data = ns.clean.data
+        ns.clean.restore()
+        if addEvent("CLEAN_SCREENSHOT", data) then say("乾淨截圖完成，按「存檔」後會上傳") end
+        return
+    end
     if AI.busy == "shot" then aiHide() end
     if not pendingShot then return end
     local shot = pendingShot
@@ -2947,6 +3166,11 @@ function handlers.SCREENSHOT_SUCCEEDED()
 end
 
 function handlers.SCREENSHOT_FAILED()
+    if ns.clean.busy then
+        ns.clean.restore()
+        say("乾淨截圖失敗，介面已還原")
+        return
+    end
     if AI.busy == "shot" then
         aiHide()
         say("AI 截圖失敗")
@@ -3115,6 +3339,8 @@ SlashCmdList.ADVENTURECOLLECTOR = function(msg)
         else
             aiShot(what == "test")
         end
+    elseif msg:match("^cleanshot") then
+        if msg:match("^cleanshot%s+info") then ns.clean.info() else ns.clean.shot() end
     elseif msg:match("^combatlog") then
         if not db then return end
         local what = msg:match("^combatlog%s+(%S+)")
@@ -3144,7 +3370,7 @@ SlashCmdList.ADVENTURECOLLECTOR = function(msg)
             say(db.settings.showButton and "存檔按鈕已顯示" or "存檔按鈕已隱藏")
         end
     elseif msg == "help" then
-        say("/adventure [status] - 狀態;  /adventure save - 立即存檔;  /adventure mapshot - 截目前地圖當底圖;  /adventure aishot [test|reset] - AI 增強截圖 (預設 F12);  /adventure chat - 聊天紀錄設定;  "
+        say("/adventure [status] - 狀態;  /adventure save - 立即存檔;  /adventure mapshot - 截目前地圖當底圖;  /adventure aishot [test|reset] - AI 增強截圖 (預設 F12);  /adventure cleanshot [info] - 隱藏介面的乾淨截圖，畫質記成資料 (info: 列出讀到的畫質設定);  /adventure chat - 聊天紀錄設定;  "
             .. "/adventure combatlog - 確認戰鬥紀錄 (on: 開啟並每次登入自動開, auto: 切換自動開 (預設開), quiet: 不提醒);  "
             .. "/adventure threat - 仇恨讀取狀態;  /athreat - 即時仇恨面板設定;  /adventure button - 顯示/隱藏存檔按鈕;  "
             .. "/adventure on|off - 啟用/暫停")
