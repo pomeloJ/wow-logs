@@ -258,6 +258,14 @@ details.grow[open] > summary .wname { font-weight: 600; }
 .shotzones { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 0 12px; font-size: 12px; color: var(--muted); }
 .shotzones button { font: inherit; font-size: 12px; padding: 3px 10px; border-radius: 99px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); cursor: pointer; }
 .shotzones button.on { border-color: var(--accent); background: var(--accent-soft); }
+.album figure { position: relative; }
+.album .star { position: absolute; top: 6px; right: 6px; width: 30px; height: 30px; padding: 0; border-radius: 99px; border: 0; cursor: pointer;
+  background: rgb(0 0 0 / .45); color: #fff; font-size: 17px; line-height: 30px; opacity: .75; }
+.album .star:hover { opacity: 1; }
+.album .star.on { background: #f2b33d; color: #2a1d05; opacity: 1; }
+.album figure.starred { border-color: #f2b33d; }
+.albumbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 10px; font-size: 13px; color: var(--muted); }
+.albumbar select { margin: 0; max-width: none; font: inherit; font-size: 13px; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
 .album figcaption b { display: block; color: var(--ink); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lightbox { position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, .92); display: flex; flex-direction: column;
   align-items: center; justify-content: center; padding: 12px; gap: 10px; }
@@ -2514,7 +2522,7 @@ async function load(quiet) {
       want("activity", () => get(`/stats/activity?character_id=${cid}` + (since ? "&start_time=" + encodeURIComponent(since.toISOString()) : "")), NO_ACTIVITY),
       world,
       // screenshots are only fetched while the album has a tab: hidden means not loaded either
-      ownView() && has("screenshots") ? optional(get(`/screenshots?character_id=${cid}&limit=120`), { total: 0, items: [] }) : { total: 0, items: [] },
+      ownView() && has("screenshots") ? optional(get(`/screenshots?character_id=${cid}&limit=300`), { total: 0, items: [] }) : { total: 0, items: [] },
       fromSnapshot,
       want("trades", () => optional(get(`/characters/${encodeURIComponent(cid)}/trades?limit=100`).then(r => r.trades), []), []),
     ]);
@@ -2824,24 +2832,78 @@ async function load(quiet) {
     questCard.classList.replace("c-half", "c-full");
 
     // ---- album: screenshots taken in the game, with where and when
-    const albumGrid = shots.items.length ? el("div", { class: "album" }, ...shots.items.map((sh, k) => {
-        const img = el("img", { alt: shotCaption(sh), loading: "lazy" });
-        picture(`/screenshots/${sh.id}/thumb`).then(src => { if (src) img.src = src; });
-        const fig = el("figure", { tabindex: "0", role: "button" }, img, el("figcaption", null,
-          el("b", { text: sh.place && sh.place.zone ? sh.place.zone : "地點未知" }),
-          new Date(sh.taken_at).toLocaleString("zh-TW", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }) + (sh.moment ? "　" + sh.moment : "")));
-        const open = () => lightbox(shots.items, k, x => picture(`/screenshots/${x.id}/image`), shotCaption);
-        fig.addEventListener("click", open);
-        fig.addEventListener("keydown", ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); open(); } });
-        fig.dataset.zone = sh.place && sh.place.map_id != null ? sh.place.map_id : "";
-        return fig;
-      })) : el("div", { class: "detail", text: "還沒有截圖。在遊戲裡按截圖鍵，同步程式會自動上傳，並配上當時的地點與發生的事。" });
+    const albumGrid = el("div", { class: "album" });
+    const starNote = el("span");
+    const paintStars = () => {
+      const n = shots.items.filter(x => x.starred).length;
+      starNote.textContent = n ? `★ 已標記 ${n} 張（不會被刪除，也不算在保留張數內）` : "按圖右上的 ☆ 標記，標記的截圖會一直保留";
+    };
+    for (const sh of shots.items) {
+      const img = el("img", { alt: shotCaption(sh), loading: "lazy" });
+      picture(`/screenshots/${sh.id}/thumb`).then(src => { if (src) img.src = src; });
+      const star = el("button", { type: "button", class: "star", "aria-label": "標記這張" });
+      const fig = el("figure", { tabindex: "0", role: "button" }, img, star, el("figcaption", null,
+        el("b", { text: sh.place && sh.place.zone ? sh.place.zone : "地點未知" }),
+        new Date(sh.taken_at).toLocaleString("zh-TW", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }) + (sh.moment ? "　" + sh.moment : "")));
+      fig.shot = sh;
+      const paint = () => {
+        star.textContent = sh.starred ? "★" : "☆";
+        star.classList.toggle("on", !!sh.starred);
+        fig.classList.toggle("starred", !!sh.starred);
+        star.title = sh.starred ? "已標記：不會被刪除。再按一次取消" : "標記：一直保留，不會被刪除";
+      };
+      paint();
+      star.addEventListener("click", async ev => {
+        ev.stopPropagation();
+        star.disabled = true;
+        try {
+          const r = await fetch(API + `/screenshots/${sh.id}/star`, { method: "PUT", headers: { ...auth(), "Content-Type": "application/json" },
+            body: JSON.stringify({ starred: !sh.starred }) });
+          if (!r.ok) throw new Error("HTTP " + r.status);
+          const j = await r.json();
+          sh.starred = j.starred;
+          if (j.deleted) {                         // unstarred and older than the newest N: gone at once
+            fig.remove();
+            shots.items.splice(shots.items.indexOf(sh), 1);
+          }
+          paint(); paintStars();
+        } catch (e) {
+          alert("標記沒有成功：" + (e.message === "HTTP 403" ? "只有角色的主人可以標記" : e.message));
+        } finally { star.disabled = false; }
+      });
+      // the big picture steps through the album as it is shown now (sorted, one zone or all)
+      const open = () => {
+        const shown = [...albumGrid.children].filter(f => !f.hidden).map(f => f.shot);
+        lightbox(shown, Math.max(0, shown.indexOf(sh)), x => picture(`/screenshots/${x.id}/image`), shotCaption);
+      };
+      fig.addEventListener("click", open);
+      fig.addEventListener("keydown", ev => { if (ev.target === fig && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); open(); } });
+      fig.dataset.zone = sh.place && sh.place.map_id != null ? sh.place.map_id : "";
+      albumGrid.append(fig);
+    }
+    paintStars();
+    const ALBUM_SORT = "adventure-hub-album-sort";
+    const sortSel = el("select", { "aria-label": "排序" },
+      ...[["new", "最新的在前"], ["old", "最舊的在前"], ["star", "標記的在前"], ["zone", "依地區"]].map(([v, t]) => el("option", { value: v, text: t })));
+    try { sortSel.value = localStorage.getItem(ALBUM_SORT) || "new"; } catch (e) { /* default */ }
+    if (!sortSel.value) sortSel.value = "new";
+    const sortAlbum = () => {
+      const how = sortSel.value, by = (a, b) => b.shot.taken_at.localeCompare(a.shot.taken_at);
+      const zoneOf = f => (f.querySelector("figcaption b") || {}).textContent || "";
+      const figs = [...albumGrid.children].sort(how === "old" ? (a, b) => -by(a, b)
+        : how === "star" ? (a, b) => (b.shot.starred ? 1 : 0) - (a.shot.starred ? 1 : 0) || by(a, b)
+        : how === "zone" ? (a, b) => zoneOf(a).localeCompare(zoneOf(b), "zh-Hant") || by(a, b) : by);
+      albumGrid.append(...figs);
+    };
+    sortSel.addEventListener("change", () => { try { localStorage.setItem(ALBUM_SORT, sortSel.value); } catch (e) { /* this time only */ } sortAlbum(); });
+    sortAlbum();
     const shotMap = el("div", { class: "shotmap" }), shotZones = el("div", { class: "shotzones" });
     const albumCard = el("section", { class: "card c-full" },
       el("div", { class: "cardhead" }, el("h2", { text: "相簿" }), el("span", { class: "small", text: shots.total ? `${shots.total} 張` + (shots.total > shots.items.length ? `，顯示最新 ${shots.items.length} 張` : "") : "" })),
-      shotMap, shotZones, albumGrid,
+      ...(shots.items.length ? [shotMap, shotZones, el("div", { class: "albumbar" }, el("span", { text: "排序" }), sortSel, starNote), albumGrid]
+        : [el("div", { class: "detail", text: "還沒有截圖。在遊戲裡按截圖鍵，同步程式會自動上傳，並配上當時的地點與發生的事。" })]),
       el("div", { class: "small", text: "截圖會拍到畫面上的所有東西，包含聊天視窗。相簿只有你自己登入時看得到，但組隊頁面會顯示那段時間的截圖。" }));
-    if (shots.items.length) albumOverview(shots.items, shotMap, shotZones, albumGrid);
+    if (shots.items.length) albumOverview(shots.items, shotMap, shotZones, albumGrid).then(sortAlbum);   // zones named by then
 
     // ---- group sessions: each has its own page that can be shared with the party
     const groupCard = section("c-half", "組隊紀錄", groups.length ? groups.length + " 場 · 每場有獨立網址" : "", groups.map(g => {

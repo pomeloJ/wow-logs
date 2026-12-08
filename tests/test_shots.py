@@ -170,6 +170,37 @@ def test_the_server_keeps_the_newest_screenshots_only(make_client, tmp_path):
     assert client.get("/api/v1/sync-settings", headers=AUTH).json()["screenshots_stored"] == 1
 
 
+def test_a_starred_screenshot_is_kept_and_not_counted_in_the_newest_n(make_client, tmp_path):
+    import sqlite3
+    client = make_client()
+    db = sqlite3.connect(tmp_path / "server.db")
+    with db:
+        db.execute("INSERT INTO upload_tokens VALUES ('person1', 'p', NULL, '2026-11-26T00:00:00Z', NULL, NULL)")
+        db.execute("INSERT INTO upload_tokens VALUES ('person2', 'q', NULL, '2026-11-26T00:00:00Z', NULL, NULL)")
+    mine, theirs = {"Authorization": "Bearer person1"}, {"Authorization": "Bearer person2"}
+    client.put("/api/v1/sync-settings", headers=mine, json={"keep_screenshots": 2})
+    for i in range(2):
+        assert put(client, f"mine{i}", cid="c-mine", minutes=i, headers=mine).status_code == 200
+    star = lambda sid, on, h=mine: client.put(f"/api/v1/screenshots/{sid}/star", headers=h, json={"starred": on})
+    # only the player: not another person, a read-only token or a friend's view
+    assert star("mine0", True, theirs).status_code == 404
+    assert star("mine0", True, READ).status_code == 403
+    assert star("mine0", True, {**mine, "X-Friend": "f1"}).status_code == 403
+    assert star("nothing", True).status_code == 404
+    assert star("mine0", True).json() == {"id": "mine0", "starred": True, "deleted": False, "pruned": 0}
+    for i in range(2, 5):                                    # three newer: the starred oldest stays, outside the two
+        assert put(client, f"mine{i}", cid="c-mine", minutes=i, headers=mine).status_code == 200
+    listed = {s["id"]: s["starred"] for s in client.get("/api/v1/screenshots?character_id=c-mine", headers=READ).json()["items"]}
+    assert listed == {"mine0": True, "mine3": False, "mine4": False}
+    # sent again (a retry), it keeps its star
+    assert put(client, "mine0", cid="c-mine", minutes=0, headers=mine).status_code == 200
+    assert client.get("/api/v1/screenshots?character_id=c-mine", headers=READ).json()["items"][-1]["starred"] is True
+    # the star taken off: older than the newest two, so it goes at once
+    assert star("mine0", False).json() == {"id": "mine0", "starred": False, "deleted": True, "pruned": 1}
+    assert [s["id"] for s in client.get("/api/v1/screenshots?character_id=c-mine", headers=READ).json()["items"]] == ["mine4", "mine3"]
+    assert star("mine4", True, AUTH).json()["starred"] is True                 # the server's own token may too
+
+
 def test_the_place_a_picture_carries_wins_over_any_record(client):
     events(client, "c1", [(4, "LOCATION_SAMPLE", {"map_id": 1439, "x": 40.0, "y": 50.0, "zone_name": "黑海岸"})])
     r = client.put("/api/v1/screenshots/coded", content=JPEG, headers=AUTH, params={

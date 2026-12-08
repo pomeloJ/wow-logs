@@ -1061,8 +1061,33 @@ def create_app(
     app.state.account_of, signed_in["link"] = auth.register(app, db, google, google_exchange, judge, person)
     from . import friends
     signed_in["friend"] = friends.register(app, db, app.state.account_of)
+    def shot_keeper(request: Request, authorization: Optional[str] = Header(None)) -> Optional[frozenset]:
+        """Who may star their screenshots (shots.py), as the characters theirs: None for every one (the
+        server's own token, or the owner's account). A person's sync token, or the browser signed in with
+        the account bound to it, for that person's characters. A friend, a sharing link, a read-only or a
+        voice token: never."""
+        if request.headers.get("x-friend"):
+            raise HTTPException(403, "only the player may star their screenshots")
+        if authorization is None:
+            link = signed_in["link"](request)
+            if link is None:
+                raise HTTPException(401, "missing bearer token")
+            if link["kind"] == "all":
+                return None
+            t = link["token"]
+        else:
+            t = _token(authorization)
+            if _eq(t, write_token):
+                return None
+        with db() as conn:
+            person = person_of(conn, t)
+            if not person:
+                raise HTTPException(403, "only the player may star their screenshots")
+            return frozenset(r["character_id"] for r in conn.execute(
+                "SELECT character_id FROM token_characters WHERE token=?", (person,)))
+
     shots = shots_api.register(app, db, can_read, can_write, claim,
-                               os.path.join(os.path.dirname(os.path.abspath(db_path)), "shots"))
+                               os.path.join(os.path.dirname(os.path.abspath(db_path)), "shots"), shot_keeper)
     from . import lore
     kept = lore.register(app, db, can_read, can_write, owner_only, lore_fetch)       # 背景知識, shared by the whole server
     told = groups.register(app, db, can_read, activity, maps_dir, world, shots, can_write, claim)

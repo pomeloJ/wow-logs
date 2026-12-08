@@ -5,7 +5,8 @@ was going on are not stored with it: they are looked up from the character's rec
 events when it is shown, so a screenshot uploaded before its events still gets a place.
 
 Uploading them is the player's choice, off until they turn it on in the sync program, and so
-is how many are kept (the newest 50 unless they choose otherwise; older ones are deleted).
+is how many are kept (the newest 50 unless they choose otherwise; older ones are deleted). One the
+player stars in the album is kept whatever that number, and is not counted in it.
 Both are kept here, one choice per token, so every character and every computer that uploads
 with the same token follows them. The newest screenshot is what a tool (an AI voice assistant) reads
 to see what the player sees right now.
@@ -34,6 +35,10 @@ MOMENTS = {"MOB_KILLED": lambda p: f"擊殺 {p.get('monster_name') or '怪物'}"
 KEEP_DEFAULT, KEEP_MAX = 50, 500
 
 
+class StarIn(BaseModel):
+    starred: bool
+
+
 class SyncSettingsIn(BaseModel):
     upload_screenshots: Optional[bool] = None                       # left out: unchanged
     keep_screenshots: Optional[int] = Field(None, ge=1, le=KEEP_MAX)
@@ -57,7 +62,9 @@ class Shots:
             conn.execute("CREATE INDEX IF NOT EXISTS ix_shots_char ON screenshots(character_id, taken_at)")
             # where the picture itself says it was taken (the addon's AI screenshot codes it in)
             have = {r[1] for r in conn.execute("PRAGMA table_info(screenshots)")}
-            for col, kind in (("map_id", "INTEGER"), ("x", "REAL"), ("y", "REAL"), ("facing", "INTEGER")):
+            # starred: the player's own choice in the album, kept and not counted in the newest N
+            for col, kind in (("map_id", "INTEGER"), ("x", "REAL"), ("y", "REAL"), ("facing", "INTEGER"),
+                              ("starred", "INTEGER NOT NULL DEFAULT 0")):
                 if col not in have:
                     conn.execute(f"ALTER TABLE screenshots ADD COLUMN {col} {kind}")
             # what the sync program does, per token ("owner" for the server's own): one choice
@@ -103,7 +110,7 @@ class Shots:
             place = {"map_id": row["map_id"], "zone": zones.get(row["map_id"]), "x": row["x"], "y": row["y"],
                      "facing": row["facing"], "source": "screenshot", "seconds_off": 0}
         return {"id": row["id"], "taken_at": row["taken_at"], "width": row["width"], "height": row["height"],
-                "place": place, "moment": moment}
+                "place": place, "moment": moment, "starred": bool("starred" in keys and row["starred"])}
 
     def between(self, conn, character_id: str, start: str, end: str) -> List[Dict[str, Any]]:
         rows = conn.execute("SELECT * FROM screenshots WHERE character_id=? AND taken_at>=? AND taken_at<=? "
@@ -111,7 +118,7 @@ class Shots:
         return [self.describe(conn, r) for r in rows]
 
 
-def register(app, db, can_read, can_write, claim, folder: str) -> Shots:
+def register(app, db, can_read, can_write, claim, folder: str, keeper) -> Shots:
     shots = Shots(db, folder)
 
     def owned(writer: Optional[str], shot_id: str, character_id: Optional[str] = None) -> None:
@@ -157,8 +164,12 @@ def register(app, db, can_read, can_write, claim, folder: str) -> Shots:
             raise HTTPException(400, "taken_at must include a timezone")
         store(shots.path(shot_id), await jpeg_body(request))
         with db() as conn:
-            conn.execute("INSERT OR REPLACE INTO screenshots (id, character_id, taken_at, width, height, uploaded_at, "
-                         "map_id, x, y, facing) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            # sent again (a retry): its picture and details are new, a star (or the notebook's keep) stays
+            conn.execute("INSERT INTO screenshots (id, character_id, taken_at, width, height, uploaded_at, "
+                         "map_id, x, y, facing) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET "
+                         "character_id=excluded.character_id, taken_at=excluded.taken_at, width=excluded.width, "
+                         "height=excluded.height, uploaded_at=excluded.uploaded_at, map_id=excluded.map_id, "
+                         "x=excluded.x, y=excluded.y, facing=excluded.facing",
                          (shot_id, character_id, _fmt(taken_at), width, height, _fmt(datetime.now(timezone.utc)),
                           map_id, x, y, facing))
         prune(writer)
@@ -291,8 +302,9 @@ def register(app, db, can_read, can_write, claim, folder: str) -> Shots:
         keep = settings_of(writer)["keep_screenshots"]
         where, args = scope_of(writer)
         with db() as conn:
-            # a screenshot the AI notebook uses (knowledge.py) is kept and not counted
-            kept = " AND COALESCE(kept, 0)=0" if "kept" in {r[1] for r in conn.execute("PRAGMA table_info(screenshots)")} else ""
+            # a screenshot the AI notebook uses (knowledge.py), or one the player starred, is kept and not counted
+            kept = " AND COALESCE(starred, 0)=0" + (" AND COALESCE(kept, 0)=0" if "kept" in {
+                r[1] for r in conn.execute("PRAGMA table_info(screenshots)")} else "")
             gone = [r["id"] for r in conn.execute(f"SELECT id FROM screenshots WHERE {where}{kept} ORDER BY taken_at DESC "
                                                   "LIMIT -1 OFFSET ?", (*args, keep))]
             conn.executemany("DELETE FROM screenshots WHERE id=?", [(i,) for i in gone])
@@ -321,6 +333,23 @@ def register(app, db, can_read, can_write, claim, folder: str) -> Shots:
                          "VALUES (?,?,?,?)", (writer or "owner", int(on), keep, _fmt(datetime.now(timezone.utc))))
         prune(writer)
         return settings_of(writer)
+
+    @app.put("/api/v1/screenshots/{shot_id}/star", include_in_schema=False)
+    def star_screenshot(shot_id: str, body: StarIn, mine: Optional[frozenset] = Depends(keeper)):
+        """Star a screenshot (or take the star off), from the album: a starred one is never deleted to keep
+        the newest N, and is not counted in them. Taking the star off may delete it at once, when it is
+        older than the newest N."""
+        check_id(shot_id)
+        with db() as conn:
+            row = conn.execute("SELECT character_id FROM screenshots WHERE id=?", (shot_id,)).fetchone()
+            if row is None or (mine is not None and row["character_id"] not in mine):
+                raise HTTPException(404, "no such screenshot")
+            conn.execute("UPDATE screenshots SET starred=? WHERE id=?", (int(body.starred), shot_id))
+            owner = conn.execute("SELECT token FROM token_characters WHERE character_id=?", (row["character_id"],)).fetchone()
+        gone = 0 if body.starred else prune(owner["token"] if owner else None)
+        with db() as conn:
+            still = conn.execute("SELECT 1 FROM screenshots WHERE id=?", (shot_id,)).fetchone() is not None
+        return {"id": shot_id, "starred": body.starred and still, "deleted": not still, "pruned": gone}
 
     @app.get("/api/v1/screenshots/{shot_id}/image")
     def get_image(shot_id: str, scope: Optional[str] = Depends(can_read)):
