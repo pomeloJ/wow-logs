@@ -73,7 +73,11 @@ TITLES = {"fortitude": "堅韌的", "wild": "野性的", "intellect": "睿智的
 TITLE_AT = 3
 TONES = {            # key: (name, how the words are written)
     "funny": ("幽默自嘲", "幽默、愛自嘲，像在跟朋友講今晚的蠢事：挑最糗、最荒謬的一兩件事來講，有梗，結尾可以補一刀。"),
-    "brag": ("誇張吹牛", "誇張到一看就知道在吹牛：把小事講成史詩，把自己講成傳說，丟臉的事也硬拗成戰術。越浮誇越好，但發生過的事不能改。"),
+    "brag": ("誇張吹牛", "把自己當成全艾澤拉斯最強的人在臭屁，每一句都要有吹的成分，寧可吹過頭也不要平平地講。一定要有："
+                        "至少兩個荒謬到好笑的誇飾或比喻（例如「整片沼澤的怪聽到我的名字都自己排好隊」「NPC 交任務的手在發抖，大概是太崇拜我」，自己寫新的）；"
+                        "替自己封一個響亮的稱號；假裝謙虛其實在炫（「也沒什麼啦，就隨便」）；隊友寫成有幸見證我傳奇的人；"
+                        "丟臉的事（陣亡、迷路、被收錢、打很久）硬拗成戰術、試煉或我故意讓的；結尾一句臭屁的宣言。"
+                        "吹的是講法：地點、升級、贏輸這些發生過的事照實，讀的人一看就知道在吹。"),
     "chill": ("日常碎念", "平淡的日常碎念，像睡前隨手發一則：累、懶、小確幸，不用刻意搞笑。"),
     "hotblood": ("中二熱血", "全力中二的熱血少年漫畫主角：每一句都要燃，像最終決戰前夕。一定要有：一個自己取的招式名或稱號，用「」大喊出來；"
                             "內心獨白（用括號，例如（可惡……這股力量是……））；命運、羈絆、封印、覺醒、極限這類字眼；驚嘆號；"
@@ -90,6 +94,10 @@ TONES = {            # key: (name, how the words are written)
                             "（「你怎麼可以這樣對我！」「我不要聽我不要聽」這類，自己寫新的），怪、NPC、任務道具都可以有恩怨情仇；灑狗血但好笑。"),
     "stream": ("直播實況", "實況主開台的口吻：跟聊天室講話（「聊天室說…」「先不要刷」「有人斗內說…」）、看到怪「欸欸欸欸」、"
                            "失誤硬拗「這是節目效果」、贏了喊「看到沒」；像剪成精華片段的實況，熱鬧、即時、碎念多。不要寫出真實的觀眾帳號。"),
+    "palace": ("格格駕到", "清宮古裝喜劇裡那個闖禍不斷、天不怕地不怕的民間格格：自稱「本格格」，滿口宮廷腔又常常把成語用錯（錯得好笑，例如「一言既出，駟馬難追」"
+                           "說成「一言既出，四馬難追，所以本格格騎雙足飛龍」，自己想新的）；動不動「大膽！」「放肆！」「來人啊！」，把怪當成刺客、"
+                           "NPC 當成嬤嬤或侍衛、任務當成皇上的旨意；情緒來得快去得快，委屈時呼天搶地、高興時又唱又跳，熱鬧又有點狗血。"
+                           "不要用任何現成連續劇的角色名字或台詞。"),
 }
 LOOKS = {            # key: (name, what the painter is told before the scene)
     "comic": ("搞笑漫畫", "Square 1:1 humorous cartoon illustration in the style of a funny webcomic panel: exaggerated facial expressions and "
@@ -125,6 +133,9 @@ LOOKS = {            # key: (name, what the painter is told before the scene)
     "press": ("新聞照片", "Square 1:1 on-the-spot news photograph, as if snapped by a press photographer who ran to the scene: harsh "
                           "on-camera flash or flat daylight, slightly tilted urgent framing, a little motion blur, bystanders reacting, "
                           "realistic gritty detail, the absurd moment treated with total seriousness."),
+    "court": ("宮廷工筆", "Square 1:1 Chinese imperial court painting in fine gongbi style turned into a lively comedy scene: delicate ink outlines, "
+                          "flat mineral colors of vermilion, jade green and gold on aged silk, palace halls, lanterns and ornate robes, figures with "
+                          "exaggerated comic expressions and gestures in the middle of a mishap."),
     "soap": ("狗血劇照", "Square 1:1 still from an over-the-top melodramatic TV soap opera: extreme close-ups of shocked or tearful faces, "
                          "dramatic rim light and soft-focus glow, wind or rain blowing hair and cloaks, a pointing finger or a turned back "
                          "frozen mid-moment, saturated warm colors, cheesy and tense."),
@@ -147,12 +158,13 @@ LOCKS = {
     "film": "a candid 35mm film photograph with soft grain, faded muted colors and quiet empty space",
     "press": "a realistic on-the-spot press photograph with flash and urgent framing",
     "soap": "a melodramatic TV soap opera still with dramatic close-ups and soft-focus glow",
+    "court": "a Chinese gongbi court painting on aged silk with fine ink outlines and flat vermilion, jade and gold colors",
 }
 # the looks that go with a way of telling, first the best: offered beside it, and what a random look is picked from
 PAIRS = {
     "funny": ["comic", "chibi", "clay"], "brag": ["herocomic", "painting"], "chill": ["film", "chibi", "storybook"],
     "hotblood": ["anime", "herocomic"], "literary": ["film", "storybook", "impression"], "news": ["press"],
-    "grumpy": ["comic", "clay"], "crescent": ["impression", "ghibli", "storybook"], "wuxia": ["ink"], "drama": ["soap"],
+    "grumpy": ["comic", "clay"], "crescent": ["impression", "ghibli", "storybook"], "wuxia": ["ink"], "drama": ["soap"], "palace": ["court", "soap"],
     "stream": ["selfie", "pixel"],
 }
 RANDOM = "random"     # a character's style chosen anew for each post
@@ -173,6 +185,7 @@ RULES = """## 要做的事
 - `caption`：用這個角色自己的口吻（第一人稱「我」），像玩家發在 IG、Threads 的近況，繁體中文、臺灣用語、口語。
   60 到 150 個字，可以分兩段（用 \\n\\n）。不要用表情符號，不要用「——」。
 - 語氣：{tone}
+  語氣是這則貼文的靈魂，要一讀就認得出是這個風格，寧可過頭也不要寫得平淡；下面那些規則管的是事實和格式，不是要你收斂語氣。
 - 這是社群貼文，不是戰報：不要寫幾點幾分；不要寫精確的數字（傷害、金額、擊殺數、幾分鐘），要講就用「十幾隻」「兩金多」
   「快一個小時」這種說法。等級、打了幾個首領、躺了幾次這種小數字可以寫。不要把隊友一個一個點名，提一兩個有戲的就好。
 - 發生過的事不能改：地點、誰在場、贏或輸、升到幾級照資料；資料沒說的事不要當成發生過。誇飾和玩笑要一聽就知道是玩笑。

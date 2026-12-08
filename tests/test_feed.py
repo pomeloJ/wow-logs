@@ -88,7 +88,7 @@ def test_play_is_cut_where_it_stops_and_a_long_stretch_gives_posts_of_its_own():
     told = feed.brief(long[0], me, "brag")
     assert "晚上，整段玩了兩個半小時" in told and "多了幾銀" in told and "自己打倒的怪（是我殺的，不是殺我的）：十幾隻" in told and "傷害排名" not in told
     assert "傷害排名（高到低）：亞克、戴恩；亞克排第 1" in feed.brief(long[1], me, "brag")
-    assert "誇張到一看就知道在吹牛" in told and "另有一則貼文專門講：副本戰報（暴風城監獄）" in told
+    assert "全艾澤拉斯最強的人在臭屁" in told and "另有一則貼文專門講：副本戰報（暴風城監獄）" in told
     assert not any(x in told for x in ("秘密", "23:", "720", "1233", "5 銀")) and "不要重講" in feed.brief(long[2], me)
     assert feed.awards(f, "亞克") == [{"title": "連升 2 級", "who": "亞克"}, {"title": "今晚的苦主", "who": "雜斑迅猛龍"}]
     whole = feed.facts(parts[0], who)                                 # the stretch as a whole: what the serial below reads
@@ -222,7 +222,7 @@ def test_the_server_tells_what_ended_once_and_only_to_the_person(tmp_path):
     assert shown["caption"] == "今晚刷了監獄。" and lan.get(shown["image"]).status_code == 200 and web.get(shown["image"]).status_code == 404
     del asked[:], painted[:]
     assert lan.post(f"{A}/run?wait=true&again=true&days=60").json()["busy" if False else "made"] == 3
-    assert "誇張到一看就知道在吹牛" in asked[0] and painted[0][0] == "gpt-image-2" and "wide-angle selfie" in painted[0][1]
+    assert "全艾澤拉斯最強的人在臭屁" in asked[0] and painted[0][0] == "gpt-image-2" and "wide-angle selfie" in painted[0][1]
     assert sorted(p["state"] for p in lan.get(A).json()["posts"]) == ["hidden", "ready", "ready", "ready"]
     lan.put(A, json={"image_style": "Square pixel art."})
     lan.post(f"{A}/posts/{lan.get(A).json()['posts'][0]['id']}/redo")
