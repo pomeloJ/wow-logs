@@ -2336,7 +2336,7 @@ function studioOf(c, d) {
     }, "發文中…"));
     count();
     sec.append(el("h3", { class: "how", text: `草稿 ${c.drafts.length} 則` }));
-    for (const x of c.drafts) sec.append(draftOf(x, run, count));
+    for (const x of c.drafts) sec.append(draftOf(x, run, count, c, d));
     foot = el("div", { class: "studio-foot" }, el("label", { class: "how" }, all, " 全選"), what, paint);
   }
   if (c.dropped && c.dropped.length) {      // 已捨棄: a draft dropped by mistake is brought back from here
@@ -2371,7 +2371,28 @@ function styleOf(c, d, run) {
   return el("div", { class: "styles" }, pick("tone", "文字風格", d.tones, d.site.tone), pick("look", "圖片風格", d.looks, d.site.look), pairs,
     el("small", { class: "how", text: "之後的新貼文和草稿都會用這個；已經發出去的不會變（補一句、換風格都照那則原本的風格）。" }));
 }
-function draftOf(x, run, count) {
+const toneWant = new Map();                  // a draft's tone chosen and not yet written in (kept while the panel is drawn again)
+// a draft's own ways: the tone it is written again in (with 重寫) and the look its picture is painted in when it goes up
+function draftStyle(x, c, d, run, redo) {
+  const P = `/posts/${x.id}`, known = (list, v) => v && list.some(o => o.id === v);
+  const opts = list => [...list.map(o => el("option", { value: o.id, text: o.name, title: o.how || "" })), el("option", { value: "random", text: "隨機" })];
+  const tone = el("select", { "aria-label": "這則的文字風格" }, ...opts(d.tones));
+  const base = [x.tone, c.tone, d.site.tone_id].find(v => known(d.tones, v) || v === "random") || d.tones[0].id;
+  tone.value = toneWant.get(x.id) || base;
+  const siteLook = (d.looks.find(o => o.id === (c.look || d.site.look_id)) || {}).name || d.site.look;
+  const look = el("select", { "aria-label": "這則的圖片風格" }, el("option", { value: "", text: `跟角色一樣（${c.look === "random" ? "隨機" : siteLook}）` }), ...opts(d.looks));
+  look.value = x.look || "";
+  const pairs = el("div", { class: "pairs" });
+  const pairUp = () => pairsOf(pairs, d, tone.value, look.value || c.look || d.site.look_id,
+    id => run(() => ask("PUT", P + "/look", { look: id }), "換好了，發文畫圖時會用這個。"));
+  tone.addEventListener("change", () => { tone.value === base ? toneWant.delete(x.id) : toneWant.set(x.id, tone.value); pairUp(); redo(); });
+  look.addEventListener("change", () => run(() => ask("PUT", P + "/look", { look: look.value }), "換好了，發文畫圖時會用這個。"));
+  tone.disabled = look.disabled = x.working;
+  pairUp();
+  return { tone, base, box: el("div", { class: "styles" },
+    el("label", null, el("span", { text: "文字風格" }), tone), el("label", null, el("span", { text: "圖片風格" }), look), pairs) };
+}
+function draftOf(x, run, count, c, d) {
   const t = when(x.started_at), ready = x.state === "draft";
   const pick = el("input", { type: "checkbox", class: "pick", "aria-label": "選這則畫圖" });
   pick.checked = picked.has(x.id);
@@ -2394,9 +2415,14 @@ function draftOf(x, run, count) {
   input.addEventListener("input", () => typing.set(x.id, input.value));
   const b = (text, cls, fn) => { const k = el("button", { type: "button", class: cls, text }); k.disabled = x.working; k.addEventListener("click", fn); return k; };
   // 交給 AI 重寫 (teal, as on the feed): only the words are written again, nothing goes out
-  wrap.append(el("div", { class: "redo" }, el("div", { class: "tray" }, "✦ 交給 AI 重寫", el("span", { text: "只重寫文字，不會發出去" })),
-    input, ideas(x.angles, input),
-    b(ready ? "✦ 照補充重寫" : "✦ 再寫一次", "ai", () => { typing.delete(x.id); doing.set(x.id, "write"); run(() => ask("POST", P + "/write", { text: input.value }), "重寫中…"); })));
+  let go = null;
+  const label = () => { if (go) go.textContent = st.tone.value !== st.base ? "✦ 用這個風格重寫" : ready ? "✦ 照補充重寫" : "✦ 再寫一次"; };
+  const st = draftStyle(x, c, d, run, label);
+  go = b("", "ai", () => { typing.delete(x.id); toneWant.delete(x.id); doing.set(x.id, "write");
+    run(() => ask("POST", P + "/write", { text: input.value, tone: st.tone.value }), "重寫中…"); });
+  label();
+  wrap.append(el("div", { class: "redo" }, el("div", { class: "tray" }, "✦ 交給 AI 重寫", el("span", { text: "只重寫文字，不會發出去；圖片風格在發文畫圖時才用" })),
+    st.box, input, ideas(x.angles, input), go));
   // its own foot: screenshots to go with it, and whether 發文 paints it first (AI 畫圖) or puts it up as it is (不附圖)
   let pic = null;
   if (ready) {

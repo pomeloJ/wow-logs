@@ -504,6 +504,21 @@ def test_each_character_is_told_and_painted_its_own_way(tmp_path):
     assert any(t[1] in asked[-1] for t in feed.TONES.values())
     web.post(f"{S}/posts/{left[1]}/paint", headers=AUTH)
     assert painted[-1].startswith("the site's own words")
+    # a draft's own ways: written again in a tone chosen for it, painted in a look chosen for it (its character's otherwise)
+    D = f"{S}/posts/{left[0]}"
+    assert web.post(D + "/write", headers=AUTH, json={"text": "", "tone": "shouting"}).status_code == 422
+    assert web.put(D + "/look", headers=AUTH, json={"look": "shouting"}).status_code == 422
+    assert web.put(D + "/look", headers=READ, json={"look": "film"}).status_code == 403
+    web.post(D + "/write", headers=AUTH, json={"text": "", "tone": "crescent"})
+    assert feed.TONES["crescent"][1] in asked[-1]
+    assert web.put(D + "/look", headers=AUTH, json={"look": "impression"}).json() == {"look": "impression"}
+    web.post(D + "/write", headers=AUTH, json={"text": "", "tone": "crescent"})          # written again: the look chosen stays
+    d0 = next(x for x in web.get(S, headers=AUTH).json()["characters"][0]["drafts"] if x["id"] == left[0])
+    assert (d0["tone"], d0["look"]) == ("crescent", "impression")
+    web.post(D + "/paint", headers=AUTH)
+    assert painted[-1].startswith(feed.LOOKS["impression"][1])
+    up = web.get(f"/api/v1/feed/posts/{left[0]}", headers=AUTH).json()
+    assert (up["tone"], up["look"]) == ("crescent", "impression")
     # 換風格 on a post that is up: the words only (the picture kept), the picture only (the words kept), or both
     P = f"/api/v1/feed/posts/{one}"
     was = web.get(P, headers=AUTH).json()

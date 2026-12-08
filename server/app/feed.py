@@ -224,6 +224,14 @@ class NoteIn(BaseModel):
     text: str = Field(max_length=300)
 
 
+class DraftWriteIn(NoteIn):
+    tone: Optional[str] = Field(None, max_length=20)     # a key of TONES, or random; left out: its character's
+
+
+class DraftLookIn(BaseModel):
+    look: Optional[str] = Field(None, max_length=20)     # a key of LOOKS, or random; empty: its character's
+
+
 class RestyleIn(BaseModel):
     tone: Optional[str] = Field(None, max_length=20)     # a key of TONES, or random; empty: the words kept
     look: Optional[str] = Field(None, max_length=20)     # a key of LOOKS, or random; empty: the picture kept
@@ -1061,7 +1069,7 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                 name, scene, hard, look = row["image"], row["image_prompt"] or scene, row["complex"], row["look"]
             else:
                 name = save_picture(cfg, scene, hard, row["kind"]) if picture else None
-                look = look_of(cfg) if picture else None
+                look = look_of(cfg) if picture else row["look"]      # a draft: the look chosen for it, if one was
             with db() as conn:
                 old = conn.execute("SELECT image FROM feed_posts WHERE id=?", (post_id,)).fetchone()
                 now = _z(datetime.now(timezone.utc))
@@ -1100,8 +1108,8 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
     def paint_draft(post_id: str) -> None:
         """A draft's picture, painted from the scene written with it; then it is up."""
         with db() as conn:
-            row = conn.execute("SELECT image_prompt, complex, kind, character_id FROM feed_posts WHERE id=? AND state='draft'", (post_id,)).fetchone()
-            cfg = styled(conn, row["character_id"]) if row else config(conn)
+            row = conn.execute("SELECT image_prompt, complex, kind, character_id, tone, look FROM feed_posts WHERE id=? AND state='draft'", (post_id,)).fetchone()
+            cfg = styled(conn, row["character_id"], None, row["look"], row["tone"]) if row else config(conn)
         try:
             if row is None or not row["image_prompt"]:
                 raise RuntimeError("這則草稿沒有畫面的描述")
@@ -1833,7 +1841,7 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
         return {"painter": who, "cheap": who != cfg["feed_image_model"], "id": r["id"], "kind": r["kind"], "kind_name": KINDS.get(r["kind"], r["kind"]), "title": r["title"], "started_at": r["started_at"],
                 "ended_at": r["ended_at"], "caption": r["caption"], "tags": json.loads(r["tags"] or "[]"), "state": r["state"],
                 "note": r["note"], "angles": json.loads(r["angles"] or "[]"), "working": bool(r["redo"]) or (r["state"] == "writing" and busy.locked() and not r["error"]), "error": r["error"],
-                "shots": [x["shot"] for x in shots_of(r)]}
+                "shots": [x["shot"] for x in shots_of(r)], "tone": r["tone"], "look": r["look"]}
 
     @app.get("/api/v1/feed/studio")
     def studio(mine: Optional[List[str]] = Depends(writer)):
@@ -1945,16 +1953,28 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
         return {"writing": len(ids)}
 
     @app.post("/api/v1/feed/studio/posts/{post_id}/write")
-    def studio_write(post_id: str, body: NoteIn, mine: Optional[List[str]] = Depends(writer)):
-        """A draft written again, with what the owner says really happened (empty: none)."""
+    def studio_write(post_id: str, body: DraftWriteIn, mine: Optional[List[str]] = Depends(writer)):
+        """A draft written again, with what the owner says really happened (empty: none), in `tone` if one is given."""
+        if body.tone and body.tone != RANDOM and body.tone not in TONES:
+            raise HTTPException(422, "no such tone")
         text = " ".join(body.text.split())
         with db() as conn:
             r = draft_of(conn, post_id, mine)
             if r["redo"]:
                 raise HTTPException(409, "這一則還在處理")
             conn.execute("UPDATE feed_posts SET note=?, redo=1, error=NULL WHERE id=?", (text or None, post_id))
-        later(make, post_id, False)
+        later(make, post_id, False, body.tone or None)
         return {"working": True}
+
+    @app.put("/api/v1/feed/studio/posts/{post_id}/look")
+    def studio_look(post_id: str, body: DraftLookIn, mine: Optional[List[str]] = Depends(writer)):
+        """The look a draft's picture is to be painted in when it goes up (nothing is painted now); empty: its character's."""
+        if body.look and body.look != RANDOM and body.look not in LOOKS:
+            raise HTTPException(422, "no such look")
+        with db() as conn:
+            draft_of(conn, post_id, mine)
+            conn.execute("UPDATE feed_posts SET look=? WHERE id=?", (body.look or None, post_id))
+        return {"look": body.look or None}
 
     @app.post("/api/v1/feed/studio/posts/{post_id}/paint")
     def studio_paint(post_id: str, mine: Optional[List[str]] = Depends(writer)):
