@@ -675,6 +675,9 @@ def facts(conn, s: Dict[str, Any], d: Dict[str, Any], me: str, tz: float, world=
             add(t, ("進入副本：" if kind == "INSTANCE_ENTERED" else "離開副本：") + str(e.get("name") or ""))
         elif kind in ("GROUP_MEMBER_JOINED", "GROUP_MEMBER_LEFT") and e.get("name") and t > start + timedelta(seconds=5):
             add(t, f"{e['name']} " + ("加入隊伍" if kind == "GROUP_MEMBER_JOINED" else "離開隊伍"))
+    noted = conn.execute("SELECT note FROM narration_notes WHERE character_id=? AND group_id=?",
+                        (cid, s.get("whole_group_id") or s["group_id"])).fetchone()
+    note = ["## 錄的人的補充（資料看不出來的事，以這個為準；只講時間落在這一場裡的）", noted["note"], ""] if noted and noted["note"].strip() else []
     for t, text in sayings(d.get("timeline") or [], me, tz):           # NPC talk and quest items: what was being done
         add(t, text)
     inside, went_in = [], None                                           # long stretches with no fighting in an instance
@@ -690,8 +693,9 @@ def facts(conn, s: Dict[str, Any], d: Dict[str, Any], me: str, tz: float, world=
         blows = [r["ts"] for r in conn.execute("SELECT ts FROM combat_hits WHERE character_id=? AND ts>=? AND ts<=? AND way IN ('in','out') "
                                                "AND guid LIKE 'Creature-%' ORDER BY ts", (cid, a, b))]       # a fall or the like is no fight
         for x, y in lulls(blows, inside):
-            add(x, f"在副本裡 {round((y - x).total_seconds() / 60)} 分鐘沒有打任何怪（到 {stamp(y, tz)}）：資料看不出在做什麼，"
-                   "可能是找路、等人或處理任務；同一段時間有任務物品、NPC 說話或錄的人的補充，就照那些講，都沒有就輕輕帶過")
+            add(x, f"在副本裡 {round((y - x).total_seconds() / 60)} 分鐘沒有打任何怪（到 {stamp(y, tz)}）："
+                   + ("「錄的人的補充」有講這段在做什麼，照補充講" if note else
+                      "資料看不出在做什麼，可能是找路、等人或處理任務；同一段時間有任務物品、NPC 說話，就照那些講，都沒有就輕輕帶過"))
     for h in d.get("highlights") or []:
         if h.get("timestamp") and h["type"] in ("LEVEL_UP", "GROUP_MEMBER_LEVEL_UP"):
             add(_at(h["timestamp"]), f"{h.get('name') or me} 升到 {h.get('level')} 級")
@@ -803,9 +807,6 @@ def facts(conn, s: Dict[str, Any], d: Dict[str, Any], me: str, tz: float, world=
         gear = sorted((i for i in items if i.get("kind") == "gear"), key=lambda i: -(i.get("value") or 0))[:3]
         if gear:
             out.append(f"- {name} 拿到：" + "、".join(i["name"] for i in gear))
-    noted = conn.execute("SELECT note FROM narration_notes WHERE character_id=? AND group_id=?",
-                        (cid, s.get("whole_group_id") or s["group_id"])).fetchone()
-    note = ["## 錄的人的補充（資料看不出來的事，以這個為準；只講時間落在這一場裡的）", noted["note"], ""] if noted and noted["note"].strip() else []
     return {"head": head, "events": events, "numbers": out, "background": background(conn, d, world), "fights": fights, "note": note,
             "start": start, "end": end, "asides": max(4, round((d.get("duration") or 0) / 180)), "tz": tz}
 
