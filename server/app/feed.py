@@ -116,6 +116,18 @@ LOOKS = {            # key: (name, what the painter is told before the scene)
                               "halftone dot shading, punchy primary colors, dramatic action lines and impact bursts (without any lettering)."),
     "clay": ("黏土動畫", "Square 1:1 stop-motion claymation still: characters and set sculpted from plasticine with visible fingerprints and "
                          "tool marks, slightly lumpy handmade shapes, miniature set lighting with soft shadows, big googly expressive eyes, cozy and goofy."),
+    "impression": ("印象油畫", "Square 1:1 romantic impressionist oil painting: loose visible brushstrokes, shimmering dappled light on water and "
+                               "sky, glowing sunset or moonlit clouds and stars, soft dreamy pastel and gold colors, figures small in a vast poetic "
+                               "landscape, a tender and wistful mood."),
+    "film": ("底片日常", "Square 1:1 quiet slice-of-life moment as if shot on 35mm film: soft natural light, gentle film grain, faded warm "
+                         "muted colors, slightly washed-out highlights, a calm off-center composition with lots of empty space and small "
+                         "everyday details, candid and unposed, calm and a little melancholic."),
+    "press": ("新聞照片", "Square 1:1 on-the-spot news photograph, as if snapped by a press photographer who ran to the scene: harsh "
+                          "on-camera flash or flat daylight, slightly tilted urgent framing, a little motion blur, bystanders reacting, "
+                          "realistic gritty detail, the absurd moment treated with total seriousness."),
+    "soap": ("狗血劇照", "Square 1:1 still from an over-the-top melodramatic TV soap opera: extreme close-ups of shocked or tearful faces, "
+                         "dramatic rim light and soft-focus glow, wind or rain blowing hair and cloaks, a pointing finger or a turned back "
+                         "frozen mid-moment, saturated warm colors, cheesy and tense."),
 }
 # said again after the scene: the scene's words (a hundred or so) otherwise pull the picture back to a plain cartoon
 LOCKS = {
@@ -131,6 +143,17 @@ LOCKS = {
     "ghibli": "a hand-painted Studio Ghibli film still with lush painted backgrounds and soft natural light",
     "herocomic": "an American superhero comic book panel with heavy inks and halftone dots",
     "clay": "a stop-motion claymation still, everything sculpted from plasticine",
+    "impression": "a romantic impressionist oil painting with loose visible brushstrokes and glowing dreamy light",
+    "film": "a candid 35mm film photograph with soft grain, faded muted colors and quiet empty space",
+    "press": "a realistic on-the-spot press photograph with flash and urgent framing",
+    "soap": "a melodramatic TV soap opera still with dramatic close-ups and soft-focus glow",
+}
+# the looks that go with a way of telling, first the best: offered beside it, and what a random look is picked from
+PAIRS = {
+    "funny": ["comic", "chibi", "clay"], "brag": ["herocomic", "painting"], "chill": ["film", "chibi", "storybook"],
+    "hotblood": ["anime", "herocomic"], "literary": ["film", "storybook", "impression"], "news": ["press"],
+    "grumpy": ["comic", "clay"], "crescent": ["impression", "ghibli", "storybook"], "wuxia": ["ink"], "drama": ["soap"],
+    "stream": ["selfie", "pixel"],
 }
 RANDOM = "random"     # a character's style chosen anew for each post
 NO_TEXT = (" The picture fills the whole square: no border, no frame, no panel edges. No text, no letters, no speech bubbles, no UI, no watermark,"
@@ -883,19 +906,20 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
         except ValueError:
             return {}
 
-    def styled(conn, cid: str, tone: Optional[str] = None, look: Optional[str] = None) -> Dict[str, str]:
+    def styled(conn, cid: str, tone: Optional[str] = None, look: Optional[str] = None, told: Optional[str] = None) -> Dict[str, str]:
         """The settings a character's post is made with: the site's, with its own tone and look if its owner chose them
-        (a look chosen for it wins over the site's own words for the painter); random: one picked for this post.
-        `tone` / `look`: chosen for this one post (換風格), over the character's."""
+        (a look chosen for it wins over the site's own words for the painter); random: one picked for this post (a look:
+        one that goes with the tone, PAIRS). `tone` / `look`: chosen for this one post (換風格), over the character's;
+        `told`: the tone its words were written in, when only its picture is painted again."""
         cfg = config(conn)
         mine = styles(cfg).get(cid) or {}
         tone, look = tone or mine.get("tone"), look or mine.get("look")
         if tone == RANDOM:
             tone = random.choice(list(TONES))
-        if look == RANDOM:
-            look = random.choice(list(LOOKS))
         if tone in TONES:
             cfg["feed_tone"] = tone
+        if look == RANDOM:
+            look = random.choice(PAIRS.get(told or cfg["feed_tone"]) or list(LOOKS))
         if look in LOOKS:
             cfg["feed_look"], cfg["feed_image_style"] = look, ""
         return cfg
@@ -1056,8 +1080,8 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
     def repaint(post_id: str, look: str) -> None:
         """換風格, the picture only: a post that is up painted again in `look` from the scene it was painted from; its words stay."""
         with db() as conn:
-            row = conn.execute("SELECT image, image_prompt, complex, kind, character_id FROM feed_posts WHERE id=? AND state='ready'", (post_id,)).fetchone()
-            cfg = styled(conn, row["character_id"], None, look) if row else config(conn)
+            row = conn.execute("SELECT image, image_prompt, complex, kind, character_id, tone FROM feed_posts WHERE id=? AND state='ready'", (post_id,)).fetchone()
+            cfg = styled(conn, row["character_id"], None, look, row["tone"]) if row else config(conn)
         try:
             if row is None or not row["image_prompt"]:
                 raise RuntimeError("這則沒有畫面的描述，要連文字一起重寫")
@@ -1846,7 +1870,7 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                             "tone": (styles(cfg).get(cid) or {}).get("tone") or "", "look": (styles(cfg).get(cid) or {}).get("look") or ""})
         return {"characters": out, "making": busy.locked(), "server_looks": cfg["feed_auto"] == "1",
                 "every_minutes": EVERY // 60, "gap_minutes": GAP // 60, "batch": BATCH, "back_days": BACK,
-                "tones": [{"id": k, "name": v[0], "how": v[1]} for k, v in TONES.items()],
+                "tones": [{"id": k, "name": v[0], "how": v[1], "looks": PAIRS.get(k, [])} for k, v in TONES.items()],
                 "looks": [{"id": k, "name": v[0]} for k, v in LOOKS.items()],
                 "site": {"tone_id": cfg["feed_tone"] if cfg["feed_tone"] in TONES else "funny",
                          "look_id": "" if cfg["feed_image_style"].strip() else cfg["feed_look"] if cfg["feed_look"] in LOOKS else "comic",

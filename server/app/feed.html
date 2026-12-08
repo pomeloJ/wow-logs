@@ -629,6 +629,10 @@ dialog#shot-view::backdrop { background: rgba(0,0,0,.85); }
 .styles select { font: inherit; font-size: 13px; padding: 5px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); max-width: 100%; }
 .styles small { flex-basis: 100%; font-size: 12px; }
 .redo-row { display: flex; align-items: center; gap: 6px; }
+.pairs { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.pairs .pair { font: inherit; font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--ink); cursor: pointer; }
+.pairs .pair:hover { border-color: var(--accent); }
+.pairs .pair.on { border-color: var(--accent); color: var(--accent); }
 .styles label.redo { cursor: pointer; color: var(--ink); white-space: nowrap; }
 .redo input { margin: 0; accent-color: var(--accent, currentColor); }
 .draft { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; position: relative; background: var(--panel); }
@@ -1627,6 +1631,8 @@ function restyler(p, art) {
     }
     const was = { tone: tone.value, look: look.value };
     const redoText = el("input", { type: "checkbox" }), redoPic = el("input", { type: "checkbox" });
+    const pairs = el("div", { class: "pairs" });
+    const pairUp = () => pairsOf(pairs, styleList, tone.value, look.value, id => { look.value = id; look.dispatchEvent(new Event("change")); });
     const go = el("button", { type: "button", text: "用這個風格重做" });
     const sync = () => {
       go.disabled = !redoText.checked && !redoPic.checked;
@@ -1635,8 +1641,8 @@ function restyler(p, art) {
         : redoText.checked ? "用選的語氣重寫文字，圖片不變。" : "用原本的畫面、選的畫風重畫，文字不變。";
     };
     // a style changed: that part is to be made again
-    tone.addEventListener("change", () => { redoText.checked = tone.value !== was.tone || redoText.checked; sync(); });
-    look.addEventListener("change", () => { redoPic.checked = look.value !== was.look || redoPic.checked; sync(); });
+    tone.addEventListener("change", () => { redoText.checked = tone.value !== was.tone || redoText.checked; pairUp(); sync(); });
+    look.addEventListener("change", () => { redoPic.checked = look.value !== was.look || redoPic.checked; pairUp(); sync(); });
     redoText.addEventListener("change", sync); redoPic.addEventListener("change", sync);
     go.addEventListener("click", async () => {
       go.disabled = true;
@@ -1650,12 +1656,24 @@ function restyler(p, art) {
     });
     box.append(el("div", { class: "styles" },
         el("div", { class: "redo-row" }, el("label", { class: "redo" }, redoText, el("span", { text: "重寫文字" })), tone),
-        el("div", { class: "redo-row" }, el("label", { class: "redo" }, redoPic, el("span", { text: "重畫圖片" })), look)),
+        el("div", { class: "redo-row" }, el("label", { class: "redo" }, redoPic, el("span", { text: "重畫圖片" })), look), pairs),
       el("div", { class: "cap-do" }, go));
     box.append(say);
+    pairUp();
     sync();
   });
   return box;
+}
+// 推薦畫風: the looks that go with the tone chosen, one press to take one (the one chosen already: marked)
+function pairsOf(box, d, toneId, lookId, take) {
+  const t = (d.tones || []).find(x => x.id === toneId), names = Object.fromEntries((d.looks || []).map(x => [x.id, x.name]));
+  const ids = ((t && t.looks) || []).filter(id => names[id]);
+  box.replaceChildren(...(ids.length ? [el("span", { text: "搭配這個語氣：" }), ...ids.map(id => {
+    const b = el("button", { type: "button", class: "pair" + (id === lookId ? " on" : ""), text: names[id] });
+    b.addEventListener("click", () => take(id));
+    return b;
+  })] : []));
+  box.hidden = !ids.length;
 }
 // 修改中: the post misted over while what was sent is saved (the edit zone with it); give back the remover
 function masked(art, text) {
@@ -2346,7 +2364,11 @@ function styleOf(c, d, run) {
     sel.addEventListener("change", () => run(() => ask("PUT", "/style", { character_id: c.id, [key]: sel.value }), "換好了，之後寫的貼文會用這個。"));
     return el("label", null, el("span", { text: label }), sel);
   };
-  return el("div", { class: "styles" }, pick("tone", "文字風格", d.tones, d.site.tone), pick("look", "圖片風格", d.looks, d.site.look),
+  // the looks that go with its tone (the site's if it has none of its own); random tone: none to offer, a random look follows the tone anyway
+  const pairs = el("div", { class: "pairs" });
+  pairsOf(pairs, d, c.tone && c.tone !== "random" ? c.tone : c.tone ? "" : d.site.tone_id, c.look || d.site.look_id,
+    id => run(() => ask("PUT", "/style", { character_id: c.id, look: id }), "換好了，之後畫的圖會用這個。"));
+  return el("div", { class: "styles" }, pick("tone", "文字風格", d.tones, d.site.tone), pick("look", "圖片風格", d.looks, d.site.look), pairs,
     el("small", { class: "how", text: "之後的新貼文和草稿都會用這個；已經發出去的不會變（補一句、換風格都照那則原本的風格）。" }));
 }
 function draftOf(x, run, count) {

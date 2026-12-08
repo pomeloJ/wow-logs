@@ -478,6 +478,10 @@ def test_each_character_is_told_and_painted_its_own_way(tmp_path):
     got = web.get(S, headers=AUTH).json()
     assert (got["characters"][0]["tone"], got["characters"][0]["look"]) == ("", "") and got["site"] == {"tone": "幽默自嘲", "look": "後台自訂", "tone_id": "funny", "look_id": ""}
     assert {"news", "grumpy", "literary", "hotblood"} <= {t["id"] for t in got["tones"]} and {"pixel", "ink"} <= {x["id"] for x in got["looks"]}
+    # the looks that go with each tone: every tone has some, each a look there is (and each look goes with something)
+    assert set(feed.PAIRS) == set(feed.TONES) and all(v and set(v) <= set(feed.LOOKS) for v in feed.PAIRS.values())
+    assert {x for v in feed.PAIRS.values() for x in v} == set(feed.LOOKS)
+    assert next(t for t in got["tones"] if t["id"] == "crescent")["looks"][0] == "impression"
     # chosen for the character: its words and its picture are made that way (the look over the site's own words)
     c = web.put(S + "/style", headers=AUTH, json={"character_id": "c1", "tone": "news", "look": "pixel"}).json()["characters"][0]
     assert (c["tone"], c["look"]) == ("news", "pixel")
@@ -527,3 +531,9 @@ def test_each_character_is_told_and_painted_its_own_way(tmp_path):
     web.put(P + "/note", headers=AUTH, json={"text": "其實是我拉錯怪"})
     assert feed.TONES["literary"][1] in asked[-1] and painted[-1].startswith(feed.LOOKS["storybook"][1])
     assert (web.get(P, headers=AUTH).json()["tone"], web.get(P, headers=AUTH).json()["look"]) == ("literary", "storybook")
+    # a random look is one that goes with the words' tone (the picture alone painted again: the tone it was written in)
+    for _ in range(6):
+        web.post(P + "/restyle", headers=AUTH, json={"look": "random"})
+        assert web.get(P, headers=AUTH).json()["look"] in feed.PAIRS["literary"]
+    web.post(P + "/restyle", headers=AUTH, json={"tone": "wuxia", "look": "random"})
+    assert web.get(P, headers=AUTH).json()["look"] == "ink" and painted[-1].startswith(feed.LOOKS["ink"][1])
