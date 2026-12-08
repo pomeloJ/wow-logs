@@ -64,8 +64,8 @@ const CSS = `
 .si .si-gap { flex: 1; }
 .si-frames { flex-basis: 100%; display: flex; align-items: center; gap: 6px; padding-top: 6px; margin-top: 2px; border-top: 1px solid #22272e; order: 1; }
 .si-foot .si-share, .si-foot .si-note { order: 2; }   /* toggles and 分享, then the frame row, then the link */
-.si-share { flex-basis: 100%; display: flex; gap: 6px; margin-top: 4px; }
-.si-share input { flex: 1; min-width: 0; width: auto; font: inherit; font-size: 12px; padding: 4px 8px; border-radius: 6px;
+.si-share { flex-basis: 100%; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-top: 6px; }
+.si-share input { flex: 1 1 100%; min-width: 0; width: 100%; text-overflow: ellipsis; font: inherit; font-size: 12px; padding: 4px 8px; border-radius: 6px;
   border: 1px solid #2f3640; background: #0f1215; color: #d8dce2; margin: 0; }
 .si-note { flex-basis: 100%; font-size: 11.5px; color: #7d8794; }
 @media (max-width: 820px) { .si { width: 100%; max-width: 560px; } .si-map { max-height: 170px; } }
@@ -252,7 +252,7 @@ export function shareControl(sh, toggle) {
       copy.addEventListener("click", async () => { try { await navigator.clipboard.writeText(url); copy.textContent = "已複製"; } catch (e) { input.select(); } });
       const open = el("a", { href: url, target: "_blank", rel: "noopener", class: "si-btn", style: "text-decoration:none;font-size:12px;padding:3px 11px;border-radius:99px;background:#2b3440;color:#e6e9ed", text: "開啟" });
       parts.push(el("div", { class: "si-share" }, input, copy, open));
-      parts.push(el("div", { class: "si-note", text: note || "知道連結的人都看得到這張圖、拍攝地點與畫質（不含生命、公會、目標與隊伍）。分享中的截圖不會被自動刪除。" }));
+      parts.push(el("div", { class: "si-note", text: (note ? note + " " : "") + "公開圖、地點與畫質；分享中不會被自動刪除。" }));
     }
     btn.addEventListener("click", async () => {
       btn.disabled = true;
@@ -260,7 +260,7 @@ export function shareControl(sh, toggle) {
         const url = await toggle(!sh.share);
         sh.share = url || null;
         let msg = null;
-        if (url) { try { await navigator.clipboard.writeText(location.origin + url); msg = "連結已複製。知道連結的人都看得到這張圖、拍攝地點與畫質（不含生命、公會、目標與隊伍）。分享中的截圖不會被自動刪除。"; } catch (e) { /* shown to copy by hand */ } }
+        if (url) { try { await navigator.clipboard.writeText(location.origin + url); msg = "已複製連結。"; } catch (e) { /* shown to copy by hand */ } }
         draw(msg);
       } catch (e) {
         btn.disabled = false;
