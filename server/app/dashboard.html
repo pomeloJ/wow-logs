@@ -268,7 +268,10 @@ details.grow[open] > summary .wname { font-weight: 600; }
 .album .star.on { background: var(--ok); border-color: var(--ok); color: #fff; opacity: 1; }
 .album figure.starred { border-color: var(--ok); box-shadow: 0 0 0 1px var(--ok); }
 .albumbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 10px; font-size: 13px; color: var(--muted); }
-.albumbar label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; color: var(--ink); }
+.albumbar label { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 8px;
+  cursor: pointer; color: var(--ink); white-space: nowrap; flex: none; }
+.albumbar label input { width: 15px; height: 15px; margin: 0; padding: 0; flex: none; accent-color: var(--ok); cursor: pointer; }
+.albumbar > span:last-child { flex: 1 1 240px; min-width: 0; }
 .album.keptonly figure:not(.starred) { display: none; }
 .albumbar select { margin: 0; max-width: none; font: inherit; font-size: 13px; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
 .album figcaption b { display: block; color: var(--ink); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
