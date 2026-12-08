@@ -2347,7 +2347,7 @@ function styleOf(c, d, run) {
     return el("label", null, el("span", { text: label }), sel);
   };
   return el("div", { class: "styles" }, pick("tone", "文字風格", d.tones, d.site.tone), pick("look", "圖片風格", d.looks, d.site.look),
-    el("small", { class: "how", text: "之後寫的、重寫的、畫圖的都會用這個；已經發出去的不會變。" }));
+    el("small", { class: "how", text: "之後的新貼文和草稿都會用這個；已經發出去的不會變（補一句、換風格都照那則原本的風格）。" }));
 }
 function draftOf(x, run, count) {
   const t = when(x.started_at), ready = x.state === "draft";

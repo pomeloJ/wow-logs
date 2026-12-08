@@ -522,3 +522,8 @@ def test_each_character_is_told_and_painted_its_own_way(tmp_path):
     assert feed.TONES["literary"][1] in asked[-1] and painted[-1].startswith(feed.LOOKS["storybook"][1]) and len(painted) == 2
     last = web.get(P, headers=AUTH).json()
     assert last["image"] != after["image"] and (last["tone"], last["look"]) == ("literary", "storybook")
+    # 補一句 on it: written and painted again in its own ways, not in what its character is set to now (that is for new posts)
+    web.put(S + "/style", headers=AUTH, json={"character_id": "c1", "tone": "news", "look": "pixel"})
+    web.put(P + "/note", headers=AUTH, json={"text": "其實是我拉錯怪"})
+    assert feed.TONES["literary"][1] in asked[-1] and painted[-1].startswith(feed.LOOKS["storybook"][1])
+    assert (web.get(P, headers=AUTH).json()["tone"], web.get(P, headers=AUTH).json()["look"]) == ("literary", "storybook")

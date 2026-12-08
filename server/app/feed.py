@@ -1744,10 +1744,12 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                 return shown(r)
             conn.execute("UPDATE feed_posts SET note=?, redo=1, error=NULL WHERE id=?", (text or None, post_id))
             out = shown(one(conn, post_id, mine))
+        # in the ways it was made (what its character is set to now is for new posts); one made before they were kept: its character's
+        job = (post_id, True, r["tone"], r["look"])
         if wait_for_rewrites:
-            make(post_id)
+            make(*job)
         else:
-            threading.Thread(target=make, args=(post_id,), daemon=True).start()
+            threading.Thread(target=make, args=job, daemon=True).start()
         return out
 
     @app.get("/api/v1/feed/images/{name}")
