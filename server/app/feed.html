@@ -628,6 +628,9 @@ dialog#shot-view::backdrop { background: rgba(0,0,0,.85); }
 .styles label { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
 .styles select { font: inherit; font-size: 13px; padding: 5px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); max-width: 100%; }
 .styles small { flex-basis: 100%; font-size: 12px; }
+.redo-row { display: flex; align-items: center; gap: 6px; }
+.styles label.redo { cursor: pointer; color: var(--ink); white-space: nowrap; }
+.redo input { margin: 0; accent-color: var(--accent, currentColor); }
 .draft { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; position: relative; background: var(--panel); }
 .draft:has(input.pick:checked) { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
 .draft .redo { border: 1.5px dashed var(--edit); border-radius: 10px; padding: 8px 10px 10px; background: color-mix(in srgb, var(--edit) 12%, var(--bg));
@@ -1613,35 +1616,41 @@ function restyler(p, art) {
     const say = el("small", { role: "status", text: "載入風格中…" });
     box.append(say);
     try { styleList = styleList || await ask("GET", ""); } catch (e) { say.textContent = e.message; return; }
-    const pick = (label, list) => el("select", { "aria-label": label }, el("option", { value: "", text: "不換" }),
+    const pick = (label, list) => el("select", { "aria-label": label },
       ...list.map(x => el("option", { value: x.id, text: x.name, title: x.how || "" })), el("option", { value: "random", text: "隨機" }));
     const tone = pick("文字風格", styleList.tones), look = pick("圖片風格", styleList.looks);
-    // what was chosen last time is chosen again (kept in this browser)
-    let last = {};
-    try { last = JSON.parse(localStorage.getItem("feed-restyle") || "{}") || {}; } catch (e) { last = {}; }
-    for (const [sel, key] of [[tone, "tone"], [look, "look"]])
-      if (last[key] && [...sel.options].some(o => o.value === last[key])) sel.value = last[key];
-    const keep = () => { try { localStorage.setItem("feed-restyle", JSON.stringify({ tone: tone.value, look: look.value })); } catch (e) { /* not kept */ } };
+    // chosen at first: what this post was made in; one made before that was kept, its character's way or the site's
+    const mine = (styleList.characters || []).find(c => c.id === p.character_id) || {}, site = styleList.site || {};
+    for (const [sel, key] of [[tone, "tone"], [look, "look"]]) {
+      const known = v => v && v !== "random" && [...sel.options].some(o => o.value === v);
+      sel.value = [p[key], mine[key], site[key + "_id"]].find(known) || sel.options[0].value;
+    }
+    const was = { tone: tone.value, look: look.value };
+    const redoText = el("input", { type: "checkbox" }), redoPic = el("input", { type: "checkbox" });
     const go = el("button", { type: "button", text: "用這個風格重做" });
     const sync = () => {
-      keep();
-      go.disabled = !tone.value && !look.value;
-      say.textContent = !tone.value && !look.value ? "選要換的：文字、圖片，或兩個都換。"
-        : tone.value && look.value ? "文字和圖片都會重做（大約半分鐘）。"
-        : tone.value ? "照新的語氣重寫文字，圖片不變。" : "用原本的畫面、新的風格重畫，文字不變。";
+      go.disabled = !redoText.checked && !redoPic.checked;
+      say.textContent = go.disabled ? "勾選要重做的：文字、圖片，或兩個都重做。"
+        : redoText.checked && redoPic.checked ? "文字和圖片都會重做（大約半分鐘）。"
+        : redoText.checked ? "用選的語氣重寫文字，圖片不變。" : "用原本的畫面、選的畫風重畫，文字不變。";
     };
-    tone.addEventListener("change", sync); look.addEventListener("change", sync);
+    // a style changed: that part is to be made again
+    tone.addEventListener("change", () => { redoText.checked = tone.value !== was.tone || redoText.checked; sync(); });
+    look.addEventListener("change", () => { redoPic.checked = look.value !== was.look || redoPic.checked; sync(); });
+    redoText.addEventListener("change", sync); redoPic.addEventListener("change", sync);
     go.addEventListener("click", async () => {
       go.disabled = true;
       const unmask = masked(art, "送出中…");
       const r = await fetch(`/api/v1/feed/posts/${p.id}/restyle`, { method: "POST", headers: { ...auth, "content-type": "application/json" },
-        body: JSON.stringify({ tone: tone.value || null, look: look.value || null }) }).catch(() => null);
+        body: JSON.stringify({ tone: redoText.checked ? tone.value : null, look: redoPic.checked ? look.value : null }) }).catch(() => null);
       if (r && r.ok) return swap(art, card(await r.json()));        // shown as it is, 重寫中, till the new one is ready
       unmask();
       go.disabled = false;
       say.textContent = !r ? "連不上伺服器。" : r.status === 409 ? "這一則還在重寫，等一下再換。" : `沒有送出（${r.status}）。`;
     });
-    box.append(el("div", { class: "styles" }, el("label", null, el("span", { text: "文字風格" }), tone), el("label", null, el("span", { text: "圖片風格" }), look)),
+    box.append(el("div", { class: "styles" },
+        el("div", { class: "redo-row" }, el("label", { class: "redo" }, redoText, el("span", { text: "重寫文字" })), tone),
+        el("div", { class: "redo-row" }, el("label", { class: "redo" }, redoPic, el("span", { text: "重畫圖片" })), look)),
       el("div", { class: "cap-do" }, go));
     box.append(say);
     sync();

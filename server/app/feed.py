@@ -852,7 +852,8 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                      "picture TEXT, text TEXT NOT NULL, created_at TEXT NOT NULL)")
         conn.execute("CREATE INDEX IF NOT EXISTS ix_feed_comments_post ON feed_comments(post_id, created_at)")
         have = {r[1] for r in conn.execute("PRAGMA table_info(feed_posts)")}
-        for col, kind in (("note", "TEXT"), ("hook", "TEXT"), ("threads", "TEXT"), ("redo", "INTEGER NOT NULL DEFAULT 0"), ("complex", "INTEGER"), ("angles", "TEXT"), ("shots", "TEXT"), ("ready_at", "TEXT")):
+        for col, kind in (("note", "TEXT"), ("hook", "TEXT"), ("threads", "TEXT"), ("redo", "INTEGER NOT NULL DEFAULT 0"), ("complex", "INTEGER"), ("angles", "TEXT"), ("shots", "TEXT"), ("ready_at", "TEXT"),
+                          ("tone", "TEXT"), ("look", "TEXT")):
             if col not in have:                      # added after the first servers had the table
                 conn.execute(f"ALTER TABLE feed_posts ADD COLUMN {col} {kind}")
         conn.execute("UPDATE feed_posts SET redo=0 WHERE redo!=0")       # a rewrite the server stopped in the middle of
@@ -986,6 +987,10 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
             except OSError:
                 pass
 
+    def look_of(cfg: Dict[str, str]) -> Optional[str]:
+        """The look a picture is painted in, as kept with its post: a key of LOOKS; None: the back office's own words."""
+        return None if cfg["feed_image_style"].strip() else cfg["feed_look"] if cfg["feed_look"] in LOOKS else "comic"
+
     def make(post_id: str, picture: bool = True, tone: Optional[str] = None, look: Optional[str] = None, keep_picture: bool = False) -> None:
         """Write and paint one noted post. Without `picture`: written only, a draft its owner looks at first
         (state `draft`; one being written for the first time is `writing`). `tone` / `look`: this post's own (換風格);
@@ -1029,17 +1034,18 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
             angles = [str(a).strip()[:60] for a in (got.get("angles") or []) if str(a).strip()][:3] if isinstance(got.get("angles"), list) else []
             hard = None if not isinstance(got.get("complex"), bool) else int(got["complex"])
             if keep_picture:
-                name, scene, hard = row["image"], row["image_prompt"] or scene, row["complex"]
+                name, scene, hard, look = row["image"], row["image_prompt"] or scene, row["complex"], row["look"]
             else:
                 name = save_picture(cfg, scene, hard, row["kind"]) if picture else None
+                look = look_of(cfg) if picture else None
             with db() as conn:
                 old = conn.execute("SELECT image FROM feed_posts WHERE id=?", (post_id,)).fetchone()
                 now = _z(datetime.now(timezone.utc))
                 conn.execute("UPDATE feed_posts SET caption=?, tags=?, image_prompt=?, image=?, hook=?, angles=?, threads=?, state=?, redo=0, error=NULL, "
-                             "complex=?, updated_at=?, ready_at=CASE WHEN state='ready' OR ?='ready' THEN COALESCE(ready_at, ?) END WHERE id=?",
+                             "complex=?, tone=?, look=?, updated_at=?, ready_at=CASE WHEN state='ready' OR ?='ready' THEN COALESCE(ready_at, ?) END WHERE id=?",
                              (caption, json.dumps(tags, ensure_ascii=False), scene, name, hook, json.dumps(angles, ensure_ascii=False),
                               json.dumps(post["threads"], ensure_ascii=False), "ready" if picture else "draft",
-                              hard, now, "ready" if picture else "draft", now, post_id))
+                              hard, cfg["feed_tone"] if cfg["feed_tone"] in TONES else None, look, now, "ready" if picture else "draft", now, post_id))
             if old and old["image"] != name:
                 drop_picture(old["image"])
         except Exception as e:                       # kept with the post: the next look tries it again
@@ -1057,8 +1063,8 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                 raise RuntimeError("這則沒有畫面的描述，要連文字一起重寫")
             name = save_picture(cfg, row["image_prompt"], row["complex"], row["kind"])
             with db() as conn:
-                if not conn.execute("UPDATE feed_posts SET image=?, redo=0, error=NULL, updated_at=? WHERE id=? AND state='ready'",
-                                    (name, _z(datetime.now(timezone.utc)), post_id)).rowcount:
+                if not conn.execute("UPDATE feed_posts SET image=?, look=?, redo=0, error=NULL, updated_at=? WHERE id=? AND state='ready'",
+                                    (name, look_of(cfg), _z(datetime.now(timezone.utc)), post_id)).rowcount:
                     drop_picture(name)
                     return
             if row["image"] != name:
@@ -1077,8 +1083,8 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                 raise RuntimeError("這則草稿沒有畫面的描述")
             name = save_picture(cfg, row["image_prompt"], row["complex"], row["kind"])
             with db() as conn:
-                if not conn.execute("UPDATE feed_posts SET image=?, state='ready', redo=0, error=NULL, updated_at=?, ready_at=COALESCE(ready_at, ?) "
-                                    "WHERE id=? AND state='draft'", (name, _z(datetime.now(timezone.utc)), _z(datetime.now(timezone.utc)), post_id)).rowcount:
+                if not conn.execute("UPDATE feed_posts SET image=?, look=?, state='ready', redo=0, error=NULL, updated_at=?, ready_at=COALESCE(ready_at, ?) "
+                                    "WHERE id=? AND state='draft'", (name, look_of(cfg), _z(datetime.now(timezone.utc)), _z(datetime.now(timezone.utc)), post_id)).rowcount:
                     drop_picture(name)               # dropped while it was being painted
         except Exception as e:
             with db() as conn:
@@ -1160,6 +1166,7 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                 "friend": {"name": friend["name"], "picture": friend.get("picture")} if friend else None,
                 "rewriting": bool(r["redo"]) and own, "angles": json.loads(r["angles"] or "[]") if own else [],
                 "rewrite_error": r["error"] if own and r["state"] == "ready" else None,
+                "tone": r["tone"] if own else None, "look": r["look"] if own else None,      # what it was made in (None: not kept)
                 "shots": [{"image": pic(x["file"]), "thumb": pic(x.get("thumb") or x["file"]), "taken_at": x["taken_at"]} for x in shots_of(r)]}
 
     def shots_of(r) -> List[Dict[str, Any]]:
@@ -1839,7 +1846,9 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                 "every_minutes": EVERY // 60, "gap_minutes": GAP // 60, "batch": BATCH, "back_days": BACK,
                 "tones": [{"id": k, "name": v[0], "how": v[1]} for k, v in TONES.items()],
                 "looks": [{"id": k, "name": v[0]} for k, v in LOOKS.items()],
-                "site": {"tone": TONES.get(cfg["feed_tone"], TONES["funny"])[0],
+                "site": {"tone_id": cfg["feed_tone"] if cfg["feed_tone"] in TONES else "funny",
+                         "look_id": "" if cfg["feed_image_style"].strip() else cfg["feed_look"] if cfg["feed_look"] in LOOKS else "comic",
+                         "tone": TONES.get(cfg["feed_tone"], TONES["funny"])[0],
                          "look": "後台自訂" if cfg["feed_image_style"].strip() else LOOKS.get(cfg["feed_look"], LOOKS["comic"])[0]}}
 
     @app.put("/api/v1/feed/studio/style")

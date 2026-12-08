@@ -476,7 +476,7 @@ def test_each_character_is_told_and_painted_its_own_way(tmp_path):
     lan.put("/api/v1/admin/feed", json={"characters": ["c1"], "image_style": "the site's own words"})
     S = "/api/v1/feed/studio"
     got = web.get(S, headers=AUTH).json()
-    assert (got["characters"][0]["tone"], got["characters"][0]["look"]) == ("", "") and got["site"] == {"tone": "幽默自嘲", "look": "後台自訂"}
+    assert (got["characters"][0]["tone"], got["characters"][0]["look"]) == ("", "") and got["site"] == {"tone": "幽默自嘲", "look": "後台自訂", "tone_id": "funny", "look_id": ""}
     assert {"news", "grumpy", "literary", "hotblood"} <= {t["id"] for t in got["tones"]} and {"pixel", "ink"} <= {x["id"] for x in got["looks"]}
     # chosen for the character: its words and its picture are made that way (the look over the site's own words)
     c = web.put(S + "/style", headers=AUTH, json={"character_id": "c1", "tone": "news", "look": "pixel"}).json()["characters"][0]
@@ -503,6 +503,9 @@ def test_each_character_is_told_and_painted_its_own_way(tmp_path):
     # 換風格 on a post that is up: the words only (the picture kept), the picture only (the words kept), or both
     P = f"/api/v1/feed/posts/{one}"
     was = web.get(P, headers=AUTH).json()
+    assert was["look"] == "pixel" and was["tone"] in feed.TONES          # what it was made in is kept with it (換風格 starts there)
+    site = web.get(S, headers=AUTH).json()["site"]
+    assert site["tone_id"] in feed.TONES and site["look_id"] == ""      # the site paints in its own words here
     assert web.post(P + "/restyle", headers=AUTH, json={}).status_code == 422
     assert web.post(P + "/restyle", headers=AUTH, json={"tone": "shouting"}).status_code == 422
     assert web.post(P + "/restyle", headers=READ, json={"tone": "grumpy"}).status_code == 403
@@ -510,9 +513,12 @@ def test_each_character_is_told_and_painted_its_own_way(tmp_path):
     web.post(P + "/restyle", headers=AUTH, json={"tone": "grumpy"})
     now = web.get(P, headers=AUTH).json()
     assert feed.TONES["grumpy"][1] in asked[-1] and not painted and now["image"] == was["image"] and not now["rewriting"]
+    assert (now["tone"], now["look"]) == ("grumpy", "pixel")
     web.post(P + "/restyle", headers=AUTH, json={"look": "ink"})
     after = web.get(P, headers=AUTH).json()
     assert len(asked) == 1 and painted[-1].startswith(feed.LOOKS["ink"][1]) and after["image"] != was["image"] and after["caption"] == now["caption"]
+    assert (after["tone"], after["look"]) == ("grumpy", "ink")
     web.post(P + "/restyle", headers=AUTH, json={"tone": "literary", "look": "storybook"})
     assert feed.TONES["literary"][1] in asked[-1] and painted[-1].startswith(feed.LOOKS["storybook"][1]) and len(painted) == 2
-    assert web.get(P, headers=AUTH).json()["image"] != after["image"]
+    last = web.get(P, headers=AUTH).json()
+    assert last["image"] != after["image"] and (last["tone"], last["look"]) == ("literary", "storybook")
