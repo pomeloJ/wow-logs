@@ -23,7 +23,8 @@ const CLASS = { WARRIOR: "戰士", PALADIN: "聖騎士", HUNTER: "獵人", ROGUE
   WARLOCK: "術士", DRUID: "德魯伊", DEATHKNIGHT: "死亡騎士", MONK: "武僧" };
 const CLASS_COLOR = { WARRIOR: "#C69B6D", PALADIN: "#F48CBA", HUNTER: "#AAD372", ROGUE: "#E6D94C", PRIEST: "#C9CED6",
   SHAMAN: "#2E8BE6", MAGE: "#3FC7EB", WARLOCK: "#8788EE", DRUID: "#FF7C0A", DEATHKNIGHT: "#C41E3A", MONK: "#00FF98" };
-export const FRAMES = [["none", "無"], ["light", "白框"], ["dark", "黑框"]];
+// the frames: two camera watermarks, and some after the feed's tones (文青日記, 新月詩情 / 武俠說書, 新聞快報)
+export const FRAMES = [["none", "無"], ["light", "白框"], ["dark", "黑框"], ["polaroid", "文青"], ["poem", "詩意"], ["film", "底片"], ["news", "快報"]];
 const FRAME_KEY = "adventure-hub-shot-frame";
 const STATES = [["mounted", "騎乘"], ["on_taxi", "搭乘飛行"], ["flying", "飛行"], ["swimming", "游泳"], ["resting", "休息"],
   ["stealthed", "潛行"], ["dead", "死亡"], ["in_combat", "戰鬥中"]];
@@ -63,6 +64,7 @@ const CSS = `
 .si button.si-btn { background: #2b3440; color: #e6e9ed; } .si button.si-btn.on { background: #1f5c3a; color: #fff; }
 .si .si-gap { flex: 1; }
 .si-frames { flex-basis: 100%; display: flex; align-items: center; gap: 6px; padding-top: 6px; margin-top: 2px; border-top: 1px solid #22272e; order: 1; }
+.si-frames { flex-wrap: wrap; gap: 5px; } .si-frames button { white-space: nowrap; flex: none; } .si-frames .si-tog { padding: 3px 9px; }
 .si-foot .si-share, .si-foot .si-note { order: 2; }   /* toggles and 分享, then the frame row, then the link */
 .si-share { flex-basis: 100%; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-top: 6px; }
 .si-share input { flex: 1 1 100%; min-width: 0; width: 100%; text-overflow: ellipsis; font: inherit; font-size: 12px; padding: 4px 8px; border-radius: 6px;
@@ -304,24 +306,68 @@ function frameText(sh, who) {
   };
 }
 
-// The picture with a bar under it, as a camera app prints its watermark: the character on the left,
-// the graphics, place and time on the right, a mark in the class colour between. Everything is sized
-// from the picture's width, so a frame looks the same at any resolution. Returns an object address.
-export async function framed(sh, src, mode, who) {
-  const img = await loadImage(src);
+// ---- words for the frames that say something: chosen from the place, the hour and the weather, the
+// same each time for the same picture (picked by its id), so a frame does not change from one look to the next
+const SERIF = `"Noto Serif TC", "Source Han Serif TC", "Songti TC", "PMingLiU", "MingLiU", serif`;
+const KAI = `"BiauKai", "DFKai-SB", "標楷體", "Kaiti TC", "STKaiti", "KaiTi", serif`;
+function seedOf(sh) { let h = 2166136261; for (const ch of String(sh.id || sh.taken_at || "")) h = Math.imul(h ^ ch.charCodeAt(0), 16777619); return h >>> 0; }
+const pick = (list, seed, salt = 0) => list[(seed + salt * 7919) % list.length];
+function moment(sh) {
+  const c = sh.clean || {}, p = sh.place || {};
+  const hour = typeof c.game_time === "string" && /^\d+:/.test(c.game_time) ? +c.game_time.split(":")[0] : new Date(sh.taken_at).getHours();
+  const tod = hour < 5 ? "夜" : hour < 8 ? "晨" : hour < 12 ? "午前" : hour < 17 ? "午後" : hour < 19 ? "暮" : "夜";
+  const night = tod === "夜";
+  const zone = c.zone_name || p.zone || "", place = c.subzone || zone || "這裡";
+  return { tod, night, zone, place, weather: c.weather || null, sub: c.subzone || "" };
+}
+function literaryLine(sh) {
+  const m = moment(sh), seed = seedOf(sh);
+  const todWord = { 夜: "夜裡", 晨: "清晨", 午前: "上午", 午後: "午後", 暮: "黃昏" }[m.tod];
+  const w = m.weather === "rain" ? pick(["雨下得很輕", "雨一直沒有停", "雨打在葉子上"], seed)
+    : m.weather === "snow" ? pick(["雪落得很安靜", "雪一片一片地下"], seed)
+    : m.weather === "sandstorm" ? pick(["風沙很大", "沙子打在臉上"], seed)
+    : m.night ? pick(["天很清", "風很涼", "四周很安靜"], seed) : pick(["光線很好", "風很輕", "影子拉得很長"], seed);
+  return pick([`${m.zone || m.place}的${todWord}，${w}。`, `${todWord}走到${m.place}，停下來看了一會兒。`,
+    `那天在${m.place}，${w}，我沒有急著離開。`, `記得${m.place}的${todWord}，${w}。`], seed, 1);
+}
+function poemLines(sh) {
+  const m = moment(sh), seed = seedOf(sh);
+  const sky = m.weather === "rain" ? "雨" : m.weather === "snow" ? "雪" : m.weather === "sandstorm" ? "沙" : m.night ? "月" : "晴";
+  const head = (m.zone || "江湖").slice(0, 4) + ({ 夜: "夜", 晨: "晨", 午前: "晝", 午後: "晝", 暮: "暮" }[m.tod]) + sky;
+  const tail = m.weather === "rain" ? ["一燈聽雨聲", "細雨濕青衫", "簷前雨未休"]
+    : m.weather === "snow" ? ["雪落無聲處", "寒枝映雪明"]
+    : m.weather === "sandstorm" ? ["黃沙沒馬蹄", "風起滿天沙"]
+    : m.night ? ["月照獨行人", "星垂四野平", "清輝滿衣襟"] : ["風過萬重林", "雲淡遠山青", "日暖照征衣"];
+  return [head, pick(tail, seed)];
+}
+function headline(sh, name) {
+  const m = moment(sh), seed = seedOf(sh), at = m.sub || m.zone || "神秘地點";
+  const w = m.weather === "rain" ? "冒雨" : m.weather === "snow" ? "頂著風雪" : m.weather === "sandstorm" ? "在風沙中" : m.night ? "深夜" : "";
+  return pick([`獨家直擊！${name}${w}現身${at}`, `${name}出沒${at}　目擊畫面曝光`, `${m.zone || at}${m.night ? "夜間" : ""}驚見${name}　當地居民：很正常`,
+    `${name}${w}深入${at}　記者最新回報`], seed);
+}
+
+// ---- drawing: everything is sized from the picture's width (u = a thousandth of it), so a frame looks
+// the same at any resolution
+function canvas(w, h) { const cv = document.createElement("canvas"); cv.width = Math.round(w); cv.height = Math.round(h); return [cv, cv.getContext("2d")]; }
+function fitFont(x, text, weight, size, family, room) {
+  for (let i = 0; i < 12; i++) { x.font = `${weight} ${size}px ${family}`; if (x.measureText(text).width <= room) break; size *= 0.92; }
+  return size;
+}
+
+// A camera app's watermark: a bar under the picture, the character on the left, the graphics, place and
+// time on the right, a mark in the class colour between.
+function drawWatermark(img, sh, mode, who) {
   const W = img.naturalWidth, H0 = img.naturalHeight, bar = Math.round(W * 0.078), pad = Math.round(W * 0.028);
   const light = mode !== "dark";
   const ink = light ? "#1b1d20" : "#f2f3f5", sub = light ? "#8b9097" : "#8f969f", line = light ? "#d9dcdf" : "#3a3f46";
-  const cv = document.createElement("canvas");
-  cv.width = W; cv.height = H0 + bar;
-  const x = cv.getContext("2d");
+  const [cv, x] = canvas(W, H0 + bar);
   x.fillStyle = light ? "#ffffff" : "#121416";
   x.fillRect(0, 0, W, cv.height);
   x.drawImage(img, 0, 0, W, H0);
   const t = frameText(sh, who);
   const mid = H0 + bar / 2;
   x.textBaseline = "alphabetic";
-  // left: the character
   const big = Math.round(bar * 0.27), small = Math.round(bar * 0.18);
   x.font = `700 ${big}px ${FONT}`; x.fillStyle = ink; x.textAlign = "left";
   x.fillText(t.name, pad, mid - bar * 0.04);
@@ -329,9 +375,7 @@ export async function framed(sh, src, mode, who) {
   if (t.level) { x.font = `500 ${small}px ${FONT}`; x.fillStyle = sub; x.fillText(t.level, pad + nameW + bar * 0.12, mid - bar * 0.04); }
   x.font = `400 ${small}px ${FONT}`; x.fillStyle = sub;
   if (t.sub) x.fillText(t.sub, pad, mid + bar * 0.26);
-  x.font = `700 ${big}px ${FONT}`;
-  const leftW = Math.max(nameW + (t.level ? bar * 0.9 : 0), (x.font = `400 ${small}px ${FONT}`, x.measureText(t.sub || "").width));
-  // right: graphics or place on top, then place, spot and time; smaller when it would meet the left
+  const leftW = Math.max(nameW + (t.level ? bar * 0.9 : 0), x.measureText(t.sub || "").width);
   x.textAlign = "right";
   let top = Math.round(bar * 0.22), bot = Math.round(bar * 0.16);
   const room = W - pad * 2 - leftW - bar * 1.6;
@@ -345,7 +389,6 @@ export async function framed(sh, src, mode, who) {
   const topW = x.measureText(t.top).width;
   x.font = `400 ${bot}px ${FONT}`; x.fillStyle = sub; x.fillText(t.bottom, W - pad, mid + bar * 0.26);
   const rightW = Math.max(topW, x.measureText(t.bottom).width);
-  // the mark and a thin rule before the right block
   const ruleX = W - pad - rightW - bar * 0.28, r = bar * 0.2, cx = ruleX - bar * 0.28 - r;
   x.strokeStyle = line; x.lineWidth = Math.max(1, W / 1200);
   x.beginPath(); x.moveTo(ruleX, mid - bar * 0.25); x.lineTo(ruleX, mid + bar * 0.25); x.stroke();
@@ -354,6 +397,133 @@ export async function framed(sh, src, mode, who) {
     x.fillStyle = "#fff"; x.textAlign = "center"; x.textBaseline = "middle"; x.font = `700 ${Math.round(r * 1.05)}px ${FONT}`;
     x.fillText(t.mark, cx, mid + r * 0.05);
   }
+  return cv;
+}
+
+// 文青: an instant photo, cream paper with a wide foot, a line of prose in a book face, who and when small.
+function drawPolaroid(img, sh, mode, who) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000;
+  const side = 34 * u, top = 34 * u, foot = 150 * u;
+  const [cv, x] = canvas(W + side * 2, H0 + top + foot);
+  x.fillStyle = "#f5f1e8"; x.fillRect(0, 0, cv.width, cv.height);
+  x.drawImage(img, side, top, W, H0);
+  x.strokeStyle = "rgba(0,0,0,.08)"; x.lineWidth = Math.max(1, u); x.strokeRect(side, top, W, H0);
+  const t = frameText(sh, who), line = literaryLine(sh), base = top + H0;
+  x.textBaseline = "alphabetic"; x.textAlign = "left"; x.fillStyle = "#3b3631";
+  fitFont(x, line, 500, 38 * u, SERIF, W - 20 * u);
+  x.fillText(line, side + 6 * u, base + foot * 0.46);
+  x.font = `400 ${19 * u}px ${SERIF}`; x.fillStyle = "#8d867b";
+  x.fillText([t.name, t.sub].filter(Boolean).join("　"), side + 6 * u, base + foot * 0.78);
+  const when = new Date(sh.taken_at), pad = n => String(n).padStart(2, "0");
+  x.textAlign = "right"; x.font = `italic 400 ${19 * u}px ${SERIF}`;
+  x.fillText(`${when.getFullYear()}.${pad(when.getMonth() + 1)}.${pad(when.getDate())}`, side + W - 6 * u, base + foot * 0.78);
+  return cv;
+}
+
+// 詩意: rice paper and a thin rule round the picture, two lines of verse written down the right margin,
+// signed, and the name cut in a red seal.
+function drawPoem(img, sh, mode, who) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000;
+  const [l1, l2] = poemLines(sh), t = frameText(sh, who);
+  const m = 44 * u, size = Math.min(54 * u, (H0 - 40 * u) / (Math.max(l1.length, l2.length) * 1.18));
+  // the right margin holds two lines of verse, the signature and the seal, clear of the picture's rule
+  const margin = size * 3.3 + 64 * u + 60 * u;
+  const [cv, x] = canvas(W + m * 2 + margin, H0 + m * 2);
+  x.fillStyle = "#efe7d6"; x.fillRect(0, 0, cv.width, cv.height);
+  // a little unevenness, as paper has
+  const seed = seedOf(sh);
+  for (let i = 0; i < 260; i++) {
+    const r = ((seed + i * 2654435761) >>> 0) / 4294967296, q = ((seed ^ (i * 40503)) >>> 0) % 1000 / 1000;
+    x.fillStyle = `rgba(120,95,60,${0.025 + q * 0.03})`;
+    x.fillRect(r * cv.width, q * cv.height, (1 + q * 3) * u, (1 + r * 3) * u);
+  }
+  x.drawImage(img, m, m, W, H0);
+  x.strokeStyle = "#8c7b5e"; x.lineWidth = Math.max(1, 1.2 * u);
+  x.strokeRect(m - 8 * u, m - 8 * u, W + 16 * u, H0 + 16 * u);
+  const col = (text, cx, top, size, color, family = KAI, weight = 400) => {
+    x.font = `${weight} ${size}px ${family}`; x.fillStyle = color; x.textAlign = "center"; x.textBaseline = "top";
+    [...text].forEach((ch, i) => x.fillText(ch, cx, top + i * size * 1.18));
+    return top + text.length * size * 1.18;
+  };
+  const right = W + m * 2 + margin - 30 * u - size / 2;
+  col(l1, right, m + 6 * u, size, "#2a241c");                       // first line on the right, as written down
+  col(l2, right - size * 1.45, m + 6 * u + size * 1.2, size, "#2a241c");
+  const signX = right - size * 2.75, signTop = m + 6 * u + size * 2.4;
+  const after = col(t.name.slice(0, 6) + "題", signX, signTop, size * 0.5, "#5b5144");
+  // the seal: up to four characters of the name, white on red, right column first
+  const chars = [...t.name].slice(0, 4), s = 64 * u, sx = signX - s / 2, sy = Math.min(after + 12 * u, m + H0 - s);
+  x.fillStyle = "#b8332a"; x.fillRect(sx, sy, s, s);
+  x.strokeStyle = "#f3e9df"; x.lineWidth = 2 * u; x.strokeRect(sx + 4 * u, sy + 4 * u, s - 8 * u, s - 8 * u);
+  x.fillStyle = "#f8efe6"; x.textAlign = "center"; x.textBaseline = "middle";
+  const cells = chars.length <= 1 ? [[0.5, 0.5]] : chars.length === 2 ? [[0.5, 0.3], [0.5, 0.7]] : [[0.72, 0.3], [0.72, 0.7], [0.28, 0.3], [0.28, 0.7]];
+  const fs = chars.length <= 1 ? s * 0.55 : chars.length === 2 ? s * 0.36 : s * 0.34;
+  x.font = `700 ${fs}px ${KAI}`;
+  chars.forEach((ch, i) => x.fillText(ch, sx + s * cells[i][0], sy + s * cells[i][1]));
+  return cv;
+}
+
+// 底片: a strip of film with its sprocket holes and edge print, and the date burnt into the corner in orange.
+function drawFilm(img, sh, mode, who) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000;
+  const edge = 62 * u, side = 18 * u;
+  const [cv, x] = canvas(W + side * 2, H0 + edge * 2);
+  x.fillStyle = "#151311"; x.fillRect(0, 0, cv.width, cv.height);
+  x.drawImage(img, side, edge, W, H0);
+  const hole = (cx, cy) => { x.beginPath(); x.roundRect(cx, cy, 22 * u, 15 * u, 3 * u); x.fill(); };
+  x.fillStyle = "#e8e1d3";
+  for (let px = 14 * u; px < cv.width - 22 * u; px += 44 * u) { hole(px, 12 * u); hole(px, cv.height - 27 * u); }
+  const seed = seedOf(sh), n = 1 + seed % 36;
+  x.fillStyle = "#e0912e"; x.textBaseline = "middle"; x.font = `600 ${14 * u}px ui-monospace, Consolas, monospace`;
+  x.textAlign = "left"; x.fillText(`AZEROTH 400   ${n}`, 30 * u, edge - 17 * u);
+  x.textAlign = "right"; x.fillText(`▸ ${n}A`, cv.width - 30 * u, cv.height - edge + 17 * u);
+  x.textAlign = "left"; x.fillText(`${frameText(sh, who).name}`, 30 * u, cv.height - edge + 17 * u);
+  const when = new Date(sh.taken_at), pad = v => String(v).padStart(2, "0");
+  const stamp = `'${String(when.getFullYear()).slice(2)} ${pad(when.getMonth() + 1)} ${pad(when.getDate())}`;
+  x.font = `700 ${40 * u}px ui-monospace, Consolas, monospace`; x.textAlign = "right"; x.textBaseline = "alphabetic";
+  x.shadowColor = "rgba(255,120,20,.9)"; x.shadowBlur = 10 * u; x.fillStyle = "#ff8f2a";
+  x.fillText(stamp, side + W - 34 * u, edge + H0 - 30 * u);
+  x.shadowBlur = 0;
+  return cv;
+}
+
+// 快報: a television news caption over the foot of the picture: a red 快報 tag, a headline, and a line of
+// where, when and the weather under it; LIVE in the corner.
+function drawNews(img, sh, mode, who) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000;
+  const [cv, x] = canvas(W, H0);
+  x.drawImage(img, 0, 0, W, H0);
+  const t = frameText(sh, who), m = moment(sh), head = headline(sh, t.name);
+  const left = 40 * u, y0 = H0 - 150 * u, hH = 62 * u, tH = 34 * u, tag = 120 * u;
+  x.fillStyle = "#d32f2f"; x.fillRect(left, y0, tag, hH);
+  x.fillStyle = "rgba(255,255,255,.95)"; x.fillRect(left + tag, y0, W - left * 2 - tag, hH);
+  x.fillStyle = "rgba(20,24,30,.88)"; x.fillRect(left, y0 + hH, W - left * 2, tH);
+  x.textBaseline = "middle"; x.textAlign = "center"; x.fillStyle = "#fff"; x.font = `900 ${32 * u}px ${FONT}`;
+  x.fillText("快報", left + tag / 2, y0 + hH / 2);
+  x.textAlign = "left"; x.fillStyle = "#111";
+  fitFont(x, head, 800, 32 * u, FONT, W - left * 2 - tag - 40 * u);
+  x.fillText(head, left + tag + 20 * u, y0 + hH / 2);
+  const c = sh.clean || {}, when = new Date(sh.taken_at), pad = v => String(v).padStart(2, "0");
+  const wx = { clear: "晴", rain: "雨", snow: "雪", sandstorm: "沙塵暴" }[m.weather];
+  const ticker = [[m.zone, m.sub].filter(Boolean).join(" "), c.game_time ? "遊戲時間 " + c.game_time : null, wx ? "天氣 " + wx : null,
+    `${when.getFullYear()}/${pad(when.getMonth() + 1)}/${pad(when.getDate())} ${pad(when.getHours())}:${pad(when.getMinutes())}`].filter(Boolean).join("　｜　");
+  x.fillStyle = "#e9edf2"; x.font = `500 ${17 * u}px ${FONT}`; x.fillText(ticker, left + 20 * u, y0 + hH + tH / 2);
+  // LIVE in the top corner
+  x.fillStyle = "rgba(0,0,0,.55)"; x.beginPath(); x.roundRect(left, 34 * u, 230 * u, 44 * u, 6 * u); x.fill();
+  x.fillStyle = "#ff3b30"; x.beginPath(); x.arc(left + 26 * u, 56 * u, 9 * u, 0, Math.PI * 2); x.fill();
+  x.fillStyle = "#fff"; x.font = `800 ${20 * u}px ${FONT}`; x.fillText("LIVE  艾澤拉斯台", left + 46 * u, 57 * u);
+  return cv;
+}
+
+const DRAW = { light: drawWatermark, dark: drawWatermark, polaroid: drawPolaroid, poem: drawPoem, film: drawFilm, news: drawNews };
+
+// The picture in a frame (FRAMES), drawn here in the browser: the picture on the server is never
+// changed. Returns an object address of the JPEG.
+export async function framed(sh, src, mode, who) {
+  const img = await loadImage(src);
+  if (document.fonts && document.fonts.load) {            // a face the frame names, loaded before it is used
+    await Promise.all([`20px ${SERIF}`, `20px ${KAI}`].map(f => document.fonts.load(f).catch(() => null)));
+  }
+  const cv = (DRAW[mode] || drawWatermark)(img, sh, mode, who);
   const blob = await new Promise(ok => cv.toBlob(ok, "image/jpeg", 0.92));
   return URL.createObjectURL(blob);
 }
