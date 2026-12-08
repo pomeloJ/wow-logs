@@ -65,7 +65,11 @@ const CSS = `
 .si button.si-btn { background: #2b3440; color: #e6e9ed; } .si button.si-btn.on { background: #1f5c3a; color: #fff; }
 .si .si-gap { flex: 1; }
 .si-frames { flex-basis: 100%; display: flex; align-items: center; gap: 6px; padding-top: 6px; margin-top: 2px; border-top: 1px solid #22272e; order: 1; }
-.si-frames { flex-wrap: wrap; gap: 5px; } .si-frames button { white-space: nowrap; flex: none; } .si-frames .si-tog { padding: 3px 9px; }
+.si-frames button { white-space: nowrap; flex: none; }
+.si select.si-pick { font: inherit; font-size: 12px; min-width: 96px; width: auto; margin: 0; padding: 3px 26px 3px 10px; border-radius: 99px; cursor: pointer;
+  border: 1px solid #2f3640; background: #232830 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%238a94a1' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 10px center;
+  color: #e6e9ed; appearance: none; -webkit-appearance: none; }
+.si select.si-pick option { background: #1a1e23; color: #e6e9ed; }
 .si-foot .si-share, .si-foot .si-note { order: 2; }   /* toggles and 分享, then the frame row, then the link */
 .si-share { flex-basis: 100%; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-top: 6px; }
 .si-share input { flex: 1 1 100%; min-width: 0; width: 100%; text-overflow: ellipsis; font: inherit; font-size: 12px; padding: 4px 8px; border-radius: 6px;
@@ -219,16 +223,15 @@ export function infoPanel(sh, opts = {}) {
   }
   if (opts.frame) {
     const row = el("div", { class: "si-frames" }, el("span", { class: "si-lab", text: "框架" }));
-    for (const [m, t] of FRAMES) {
-      const b = el("button", { type: "button", class: "si-tog", text: t, "aria-pressed": String(opts.frame.mode === m) });
-      b.addEventListener("click", () => {
-        if (opts.frame.mode === m) return;
-        opts.frame.mode = m;
-        for (const x of row.querySelectorAll(".si-tog")) x.setAttribute("aria-pressed", String(x === b));
-        opts.frame.set(m);
-      });
-      row.append(b);
-    }
+    const pickFrame = el("select", { class: "si-pick", "aria-label": "框架" });
+    for (const [m, t] of FRAMES) pickFrame.append(el("option", { value: m, text: t }));
+    pickFrame.value = FRAMES.some(([m]) => m === opts.frame.mode) ? opts.frame.mode : "none";
+    pickFrame.addEventListener("change", () => {
+      if (opts.frame.mode === pickFrame.value) return;
+      opts.frame.mode = pickFrame.value;
+      opts.frame.set(pickFrame.value);
+    });
+    row.append(pickFrame);
     const dl = el("button", { type: "button", class: "si-btn", text: "下載" });
     dl.addEventListener("click", async () => { dl.disabled = true; try { await opts.frame.download(); } finally { dl.disabled = false; } });
     row.append(el("span", { class: "si-gap" }), dl);
