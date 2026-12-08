@@ -526,6 +526,8 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
                 t["template"] = model.get(t["style"]) == (s["character_id"], s["group_id"])
             lacks = [x["name"] for x in lacking(conn, d)]
             told_all = narration.told_parts(conn, s)
+            noted = conn.execute("SELECT note FROM narration_notes WHERE character_id=? AND group_id=?",
+                                 (s["character_id"], s.get("whole_group_id") or s["group_id"])).fetchone()
             base, whole = s["token"].partition("~")[0], s["whole_group_id"]
             told_parts: Dict[str, int] = {}
             for r in conn.execute("SELECT group_id, COUNT(*) AS n FROM group_narrations WHERE character_id=? AND group_id LIKE ? GROUP BY group_id",
@@ -544,7 +546,7 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
                 fitted = film.fit(t["lines"], movie) if movie else None
                 t["film"] = {"cut": fitted["cut"], "tight": len(fitted["tight"])} if fitted else None
         return {"token": s["token"], "base": base, "part": s.get("part"), "parts": parts, "default_part": info["default"],
-                "told": told_all,
+                "told": told_all, "note": noted["note"] if noted else "",
                 "film": round(movie.total, 1) if movie else None, "worked": sorted(steps - {""}), "music": music, "music_all": music_all, "lacking": lacks,
                 "started_at": s["started_at"], "ended_at": s["ended_at"],
                 "owner": d["owner"], "members": d["members"], "zones": d["zones"], "instances": d["instances"],
@@ -984,6 +986,22 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
             except OSError:
                 pass
         return {"removed": bool(r)}
+
+    class NoteIn(BaseModel):
+        note: str = Field("", max_length=4000)
+
+    @app.put("/api/v1/admin/narration/sessions/{token}/note", include_in_schema=False, dependencies=only)
+    def session_note(token: str, body: NoteIn):
+        """What the recorder adds about the session that its records do not show (one for the whole session and
+        all its parts), handed to the writer before the timeline. Empty removes it."""
+        with db() as conn:
+            s = by_token(conn, token)
+            key = (s["character_id"], s.get("whole_group_id") or s["group_id"])
+            if body.note.strip():
+                conn.execute("INSERT OR REPLACE INTO narration_notes VALUES (?,?,?,?)", (*key, body.note.strip(), narration._z(datetime.now(timezone.utc))))
+            else:
+                conn.execute("DELETE FROM narration_notes WHERE character_id=? AND group_id=?", key)
+        return {"note": body.note.strip()}
 
     @app.put("/api/v1/admin/narration/sessions/{token}/music", include_in_schema=False, dependencies=only)
     def session_music_on(token: str, on: bool = True):

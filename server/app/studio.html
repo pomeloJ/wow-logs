@@ -249,7 +249,15 @@ async function openSession(token, keepScroll) {
     d.lacking.length ? el("button", { class: "mini", disabled: jl && jl.state === "running", title: "請模型找出維基條目、抓下來、寫成草稿筆記。分步寫稿從頭開始時也會自動做", text: "補背景知識", onclick: fillLore(false) })
       : el("button", { class: "mini", disabled: jl && jl.state === "running", title: "之前找不到的名字也再試一次", text: "再找一次", onclick: fillLore(true) }), loreMsg);
   const blocks = STYLES.map(st => styleBlock(token, d, st));
-  box.replaceChildren(head, partsRow, ...(partNote ? [partNote] : []), info, lore, ...blocks);
+  // 補充: what the recorder knows and the records do not show, for the writer (one for the whole session and its parts)
+  const noteBox = el("textarea", { rows: 2, placeholder: "補充給寫稿的（紀錄看不出來的事，例如：打完尾王後找不到最後一波怎麼打、用地鼠挖藍葉薯解任務）", style: "width:100%;box-sizing:border-box" });
+  noteBox.value = d.note || "";
+  const noteMsg = el("span", { class: "msg", style: "margin:0" });
+  const noteRow = el("div", { class: "tools", style: "margin:8px 0 0;flex-direction:column;align-items:stretch" }, noteBox,
+    el("div", { class: "tools", style: "margin:4px 0 0" }, el("button", { class: "mini", text: "儲存補充", onclick: async () => {
+      try { await api(`/sessions/${token}/note`, { method: "PUT", body: JSON.stringify({ note: noteBox.value }) }); say(noteMsg, "存好了，下次寫稿會用到", "ok"); }
+      catch (e) { say(noteMsg, e.message, "err"); } } }), el("span", { class: "small muted", text: "整場和各段共用；寫稿時放在時間軸前面，以這個為準" }), noteMsg));
+  box.replaceChildren(head, partsRow, ...(partNote ? [partNote] : []), noteRow, info, lore, ...blocks);
   if (!keepScroll) box.scrollIntoView({ block: "start", behavior: "smooth" });
   if (Object.values(d.jobs).some(j => j.state === "running")) timer = setTimeout(() => openSession(token, true), 2000);
   else if (Object.keys(d.jobs).length) refreshRow(token);

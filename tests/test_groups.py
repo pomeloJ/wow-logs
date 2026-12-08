@@ -1439,3 +1439,24 @@ def test_a_group_told_left_only_at_the_next_log_in_ended_when_that_computer_was_
     assert (group["started_at"], group["ended_at"], group["ongoing"]) == (iso(), iso(minutes=30), False)
     solo = client.get("/api/v1/characters/c1/solo", headers=READ).json()["items"]
     assert any(s["started_at"] == iso(days=1) for s in solo)                       # no longer taken for the group's
+
+
+def test_what_npcs_say_and_quest_items_tell_what_was_being_done():
+    from datetime import datetime, timezone
+    from app import narration
+    ev = lambda s, **k: {"timestamp": f"2026-12-07T16:{s}Z", **k}                               # noqa: E731
+    tl = [ev("58:04", type="NPC_SPEECH", speaker="地鼠", kind="emote", text="地鼠從箱子裡慢慢地爬了出來。"),
+          ev("58:24", type="NPC_SPEECH", speaker="地鼠", kind="emote", text="地鼠貼著地面聞來聞去……"),
+          ev("58:41", type="NPC_SPEECH", speaker="地鼠", kind="emote", text="地鼠貼著地面聞來聞去……"),
+          ev("58:50", type="NPC_SPEECH", speaker="野豬人", kind="emote", text="野豬人充滿恐懼地想要轉身逃跑！"),
+          ev("58:57", type="ITEM_LOOTED", item_name="藍葉薯", count=1, sell_price=0),
+          ev("59:31", type="ITEM_LOOTED", item_name="藍葉薯", count=1, sell_price=0),
+          ev("59:40", type="ITEM_LOOTED", item_name="毛料", count=3, sell_price=33),
+          ev("59:50", type="NPC_SPEECH", speaker="威利克斯", kind="say", text="終於！")]
+    got = [text for _, text in narration.sayings(tl, "亞克", 8)]
+    assert "地鼠：「地鼠從箱子裡慢慢地爬了出來。」、「地鼠貼著地面聞來聞去……」×2（到 00:58:41）" in got
+    assert "亞克 撿到任務物品「藍葉薯」×2（到 00:59:31）" in got and "威利克斯說：「終於！」" in got
+    assert not [x for x in got if "逃跑" in x or "毛料" in x]
+    at = lambda m: datetime(2026, 12, 7, 16, m, tzinfo=timezone.utc)                           # noqa: E731
+    ms = lambda m: int(at(m).timestamp() * 1000)                                                 # noqa: E731
+    assert narration.lulls([ms(31), ms(33), ms(44), ms(46)], [(at(30), at(55))]) == [(at(33), at(44)), (at(46), at(55))]

@@ -214,6 +214,8 @@ def background(conn, d: Dict[str, Any], world) -> List[str]:
 
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS narration_notes (character_id TEXT NOT NULL, group_id TEXT NOT NULL, note TEXT NOT NULL, updated_at TEXT NOT NULL,
+    PRIMARY KEY (character_id, group_id));
 CREATE TABLE IF NOT EXISTS group_narrations (character_id TEXT NOT NULL, group_id TEXT NOT NULL, style TEXT NOT NULL,
     lines_json TEXT NOT NULL, overview TEXT, author TEXT, updated_at TEXT NOT NULL, PRIMARY KEY (character_id, group_id, style));
 CREATE TABLE IF NOT EXISTS narration_styles (style TEXT PRIMARY KEY, label TEXT NOT NULL, prompt TEXT NOT NULL,
@@ -536,6 +538,69 @@ def why_so(rows, pack: List[str], first: Dict[str, Any], died: Dict[str, int], b
     return out
 
 
+NOISE = re.compile(r"充滿恐懼地想要轉身逃跑|變得憤怒了|進入狂暴|陷入狂亂|發狂了")
+
+
+def sayings(timeline: List[Dict[str, Any]], me: str, tz: float = 8) -> List[tuple]:
+    """What the timeline's NPC talk and quest items tell, as (moment, text): a speaker's lines within three minutes
+    of each other told together (an escort's complaints, a gopher sniffing about), the same emote counted, and
+    things picked up that sell for nothing (quest items) counted the same way. Fleeing and enraged enemies left out."""
+    out: List[tuple] = []
+    talk: Dict[str, Dict[str, Any]] = {}
+    found: Dict[str, Dict[str, Any]] = {}
+    hm = lambda t: t.astimezone(timezone(timedelta(hours=tz))).strftime("%H:%M:%S")             # noqa: E731
+
+    def told(g):
+        lines = list(g["lines"].items())
+        if g["kind"] == "emote":
+            body = "、".join(f"「{x}」" + (f"×{n}" if n > 1 else "") for x, n in lines[:5])
+            out.append((g["t0"], f"{g['who']}：{body}" + (f"（到 {hm(g['t1'])}）" if g["t1"] > g["t0"] else "")))
+        else:
+            body = "".join(f"「{x}」" for x, _ in lines[:5]) + (f"……（共 {len(lines)} 句）" if len(lines) > 5 else "")
+            out.append((g["t0"], f"{g['who']}說：{body}"))
+
+    def picked(g):
+        out.append((g["t0"], f"{me} 撿到任務物品「{g['item']}」" + (f"×{g['n']}（到 {hm(g['t1'])}）" if g["n"] > 1 else "")))
+    for e in timeline:
+        t = _at(e["timestamp"])
+        if e["type"] == "NPC_SPEECH" and e.get("text") and e.get("speaker") and not NOISE.search(e["text"]):
+            g = talk.get(e["speaker"])
+            if g and (t - g["t1"]).total_seconds() > 180:
+                told(talk.pop(e["speaker"]))
+                g = None
+            if not g:
+                g = talk[e["speaker"]] = {"who": e["speaker"], "kind": e.get("kind") or "say", "t0": t, "t1": t, "lines": Counter()}
+            g["lines"][e["text"].strip()] += 1
+            g["t1"] = t
+        elif e["type"] == "ITEM_LOOTED" and e.get("item_name") and e.get("sell_price") == 0:
+            g = found.get(e["item_name"])
+            if g and (t - g["t1"]).total_seconds() > 600:
+                picked(found.pop(e["item_name"]))
+                g = None
+            if not g:
+                g = found[e["item_name"]] = {"item": e["item_name"], "t0": t, "t1": t, "n": 0}
+            g["n"] += e.get("count") or 1
+            g["t1"] = t
+    for g in talk.values():
+        told(g)
+    for g in found.values():
+        picked(g)
+    return out
+
+
+def lulls(stamps: List[int], inside: List[tuple], least: int = 240) -> List[tuple]:
+    """Stretches of `least` seconds or more without a blow while in an instance: (from, to) as datetimes.
+    `stamps` the combat rows' moments (ms, sorted), `inside` the (entered, left) datetimes."""
+    out = []
+    for a, b in inside:
+        lo, hi = int(a.timestamp() * 1000), int(b.timestamp() * 1000)
+        ts = [lo] + [x for x in stamps if lo < x < hi] + [hi]
+        for x, y in zip(ts, ts[1:]):
+            if y - x >= least * 1000:
+                out.append((datetime.fromtimestamp(x / 1000, timezone.utc), datetime.fromtimestamp(y / 1000, timezone.utc)))
+    return out
+
+
 def stamp(t: datetime, tz: float) -> str:
     return f"{_z(t)}（{t.astimezone(timezone(timedelta(hours=tz))).strftime('%H:%M:%S')}）"
 
@@ -610,6 +675,23 @@ def facts(conn, s: Dict[str, Any], d: Dict[str, Any], me: str, tz: float, world=
             add(t, ("進入副本：" if kind == "INSTANCE_ENTERED" else "離開副本：") + str(e.get("name") or ""))
         elif kind in ("GROUP_MEMBER_JOINED", "GROUP_MEMBER_LEFT") and e.get("name") and t > start + timedelta(seconds=5):
             add(t, f"{e['name']} " + ("加入隊伍" if kind == "GROUP_MEMBER_JOINED" else "離開隊伍"))
+    for t, text in sayings(d.get("timeline") or [], me, tz):           # NPC talk and quest items: what was being done
+        add(t, text)
+    inside, went_in = [], None                                           # long stretches with no fighting in an instance
+    for e in d.get("timeline") or []:
+        if e["type"] == "INSTANCE_ENTERED":
+            went_in = _at(e["timestamp"])
+        elif e["type"] == "INSTANCE_LEFT" and went_in:
+            inside.append((went_in, _at(e["timestamp"])))
+            went_in = None
+    if went_in:
+        inside.append((went_in, end))
+    if inside:
+        blows = [r["ts"] for r in conn.execute("SELECT ts FROM combat_hits WHERE character_id=? AND ts>=? AND ts<=? AND way IN ('in','out') "
+                                               "ORDER BY ts", (cid, a, b))]
+        for x, y in lulls(blows, inside):
+            add(x, f"在副本裡 {round((y - x).total_seconds() / 60)} 分鐘沒有打任何怪（到 {stamp(y, tz)}）：資料看不出在做什麼，"
+                   "可能是找路、等人或處理任務；同一段時間有任務物品、NPC 說話或錄的人的補充，就照那些講，都沒有就輕輕帶過")
     for h in d.get("highlights") or []:
         if h.get("timestamp") and h["type"] in ("LEVEL_UP", "GROUP_MEMBER_LEVEL_UP"):
             add(_at(h["timestamp"]), f"{h.get('name') or me} 升到 {h.get('level')} 級")
@@ -721,7 +803,10 @@ def facts(conn, s: Dict[str, Any], d: Dict[str, Any], me: str, tz: float, world=
         gear = sorted((i for i in items if i.get("kind") == "gear"), key=lambda i: -(i.get("value") or 0))[:3]
         if gear:
             out.append(f"- {name} 拿到：" + "、".join(i["name"] for i in gear))
-    return {"head": head, "events": events, "numbers": out, "background": background(conn, d, world), "fights": fights,
+    noted = conn.execute("SELECT note FROM narration_notes WHERE character_id=? AND group_id=?",
+                        (cid, s.get("whole_group_id") or s["group_id"])).fetchone()
+    note = ["## 錄的人的補充（資料看不出來的事，以這個為準；只講時間落在這一場裡的）", noted["note"], ""] if noted and noted["note"].strip() else []
+    return {"head": head, "events": events, "numbers": out, "background": background(conn, d, world), "fights": fights, "note": note,
             "start": start, "end": end, "asides": max(4, round((d.get("duration") or 0) / 180)), "tz": tz}
 
 
