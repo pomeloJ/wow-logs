@@ -221,3 +221,21 @@ def test_an_ai_screenshots_own_record_beats_a_nearer_one(client):
     assert put(client, "f12").status_code == 200
     place = client.get("/api/v1/characters/c1/screenshots/latest", headers=READ).json()["place"]
     assert (place["x"], place["facing"], place["source"]) == (42.0, 90, "ai_screenshot")
+
+
+def test_a_clean_screenshot_carries_its_notes_to_the_players_own_album(client):
+    events(client, "c1", [
+        (5, "LOCATION_SAMPLE", {"map_id": 1439, "x": 40.0, "y": 50.0}),
+        (5.03, "CLEAN_SCREENSHOT", {"map_id": 1439, "x": 42.0, "y": 51.0, "facing": 90, "zone_name": "黑海岸",
+                                    "graphics": {"graphicsQuality": "7", "screen_w": 2560, "screen_h": 1440},
+                                    "character": {"name": "亞克", "level": 24, "health": 900, "health_max": 1000},
+                                    "group": {}, "subzone": "", "game_time": "21:05", "local_ts": 1})])
+    assert put(client, "clean").status_code == 200
+    item = client.get("/api/v1/screenshots?character_id=c1", headers=AUTH).json()["items"][0]
+    assert (item["place"]["x"], item["place"]["facing"], item["place"]["source"]) == (42.0, 90, "clean_screenshot")
+    assert item["clean"] == {"graphics": {"graphicsQuality": "7", "screen_w": 2560, "screen_h": 1440},
+                             "character": {"name": "亞克", "level": 24, "health": 900, "health_max": 1000},
+                             "zone_name": "黑海岸", "game_time": "21:05"}       # empty ones and local_ts left out
+    # a read-only token (and so a friend or a sharing link) sees the picture, not the notes
+    assert "clean" not in client.get("/api/v1/screenshots?character_id=c1", headers=READ).json()["items"][0]
+    assert "clean" not in client.get("/api/v1/characters/c1/screenshots/latest", headers=AUTH).json()

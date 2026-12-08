@@ -62,7 +62,7 @@ BATCH = 5                     # posts one 開始製作 writes (the newest untold
 QUIET = 20                    # minutes a stretch with little in it must last to be told after a long silence
 SILENCE = 18 * 3600           # seconds since the last post after which such a stretch is told all the same
 IDLE = ("WEATHER_CHANGED", "CHAT_MESSAGE", "SESSION_START", "MAP_RECT", "MAP_SCREENSHOT", "AI_SCREENSHOT",
-        "TERRAIN")   # not play
+        "CLEAN_SCREENSHOT", "TERRAIN")   # not play
 KINDS = {"diary": "日記", "dungeon": "副本戰報", "level": "里程碑"}
 # 增益 a reader may give a post (the names of World of Warcraft's own buffs); the key is what is kept
 BUFFS = {"fortitude": "真言術：韌", "wild": "野性印記", "intellect": "秘法智慧", "kings": "王者祝福", "shout": "戰鬥怒吼",

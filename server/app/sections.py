@@ -82,7 +82,7 @@ EVENTS = {
                "GROUP_MEMBER_LEVEL_UP", "GROUP_METER", "GROUP_ENCOUNTER", "ENCOUNTER_END", "PARTY_LOOT", "PARTY_POSITIONS",
                "THREAT", "LOOT_ROLL"},
     "character": {"SPELL_LEARNED"},
-    "screenshots": {"MAP_SCREENSHOT"},
+    "screenshots": {"MAP_SCREENSHOT", "CLEAN_SCREENSHOT"},
 }
 PLACE = ("map_id", "x", "y", "zone_name", "sub_zone")      # taken out of event payloads when location is hidden
 

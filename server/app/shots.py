@@ -17,12 +17,17 @@ import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
-from fastapi import Depends, HTTPException, Query, Request
+from fastapi import Depends, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 ID = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 MAX_BYTES = 8 * 1024 * 1024
+# the addon's own record of a screenshot key press, and what place.source then says
+EXACT = {"AI_SCREENSHOT": "ai_screenshot", "CLEAN_SCREENSHOT": "clean_screenshot"}
+# what a clean screenshot's record keeps for the album
+CLEAN_KEYS = ("graphics", "character", "target", "group", "zone_name", "subzone", "indoors", "instance_name",
+              "game_time", "weather", "weather_intensity", "camera_zoom")
 MOMENTS = {"MOB_KILLED": lambda p: f"擊殺 {p.get('monster_name') or '怪物'}",
            "LEVEL_UP": lambda p: f"升到 {p.get('level')} 級",
            "QUEST_COMPLETED": lambda p: f"完成任務 {p.get('quest_name') or ''}",
@@ -77,8 +82,10 @@ class Shots:
     def path(self, shot_id: str, thumb: bool = False) -> str:
         return os.path.join(self.folder, f"{shot_id}{'.t' if thumb else ''}.jpg")
 
-    def describe(self, conn, row) -> Dict[str, Any]:
-        """A screenshot with the place and the moment it belongs to."""
+    def describe(self, conn, row, detail: bool = False) -> Dict[str, Any]:
+        """A screenshot with the place and the moment it belongs to. With detail (the player's own
+        album), a clean screenshot also carries what the addon noted with it (`clean`): the
+        graphics settings, the character, the target, the group, the time of day and the weather."""
         at = _dt(row["taken_at"])
         near = conn.execute(
             "SELECT event_type, timestamp, payload_json FROM events WHERE character_id=? AND timestamp>=? "
@@ -87,19 +94,24 @@ class Shots:
         place: Optional[Dict[str, Any]] = None
         moment: Optional[str] = None
         best_place = best_moment = None
+        clean: Optional[Dict[str, Any]] = None
+        best_clean = None
         zones: Dict[int, str] = {}
         for e in near:
             gap = abs((_dt(e["timestamp"]) - at).total_seconds())
             p = json.loads(e["payload_json"])
             if isinstance(p.get("map_id"), int) and p.get("zone_name"):
                 zones.setdefault(p["map_id"], p["zone_name"])
-            # an AI screenshot's own record is the exact moment; anything else only the nearest
-            exact = e["event_type"] == "AI_SCREENSHOT" and gap <= 5
+            # an AI or clean screenshot's own record is the exact moment; anything else only the nearest
+            exact = e["event_type"] in EXACT and gap <= 5
+            if exact and e["event_type"] == "CLEAN_SCREENSHOT" and (best_clean is None or gap < best_clean):
+                best_clean = gap
+                clean = {k: p[k] for k in CLEAN_KEYS if p.get(k) not in (None, "", [], {})}
             if isinstance(p.get("map_id"), int) and isinstance(p.get("x"), (int, float)) \
                     and (best_place is None or exact or gap < best_place) and best_place != -1:
                 best_place = -1 if exact else gap
                 place = {"map_id": p["map_id"], "zone": p.get("zone_name"), "x": p["x"], "y": p.get("y"),
-                         "facing": p.get("facing") if exact else None, "source": "ai_screenshot" if exact else "events",
+                         "facing": p.get("facing") if exact else None, "source": EXACT[e["event_type"]] if exact else "events",
                          "seconds_off": round(gap)}
             if e["event_type"] in MOMENTS and gap <= 90 and (best_moment is None or gap < best_moment):
                 best_moment = gap
@@ -109,8 +121,11 @@ class Shots:
             # the picture's own code: the very moment it was taken, before any saving
             place = {"map_id": row["map_id"], "zone": zones.get(row["map_id"]), "x": row["x"], "y": row["y"],
                      "facing": row["facing"], "source": "screenshot", "seconds_off": 0}
-        return {"id": row["id"], "taken_at": row["taken_at"], "width": row["width"], "height": row["height"],
-                "place": place, "moment": moment, "starred": bool("starred" in keys and row["starred"])}
+        out = {"id": row["id"], "taken_at": row["taken_at"], "width": row["width"], "height": row["height"],
+               "place": place, "moment": moment, "starred": bool("starred" in keys and row["starred"])}
+        if clean and detail:
+            out["clean"] = clean
+        return out
 
     def between(self, conn, character_id: str, start: str, end: str) -> List[Dict[str, Any]]:
         rows = conn.execute("SELECT * FROM screenshots WHERE character_id=? AND taken_at>=? AND taken_at<=? "
@@ -196,8 +211,9 @@ def register(app, db, can_read, can_write, claim, folder: str, keeper) -> Shots:
         return {"success": True}
 
     @app.get("/api/v1/screenshots")
-    def list_screenshots(character_id: Optional[str] = None, limit: int = Query(60, ge=1, le=300),
-                         before: Optional[datetime] = None, scope: Optional[str] = Depends(can_read)):
+    def list_screenshots(request: Request, character_id: Optional[str] = None, limit: int = Query(60, ge=1, le=300),
+                         before: Optional[datetime] = None, scope: Optional[str] = Depends(can_read),
+                         authorization: Optional[str] = Header(None)):
         """Newest first. Each has the place and moment it was taken, when known."""
         if scope is not None:
             character_id = scope
@@ -215,7 +231,13 @@ def register(app, db, can_read, can_write, claim, folder: str, keeper) -> Shots:
                                 + " ORDER BY taken_at DESC LIMIT ?", args + [limit]).fetchall()
             total = conn.execute("SELECT COUNT(*) FROM screenshots WHERE " + " AND ".join(where[:2] if character_id else where[:1]),
                                  args[:1] if character_id else []).fetchone()[0]
-            out = [shots.describe(conn, r) for r in rows]
+            # the clean screenshot's notes (health, guild, the group's names...) only for the player
+            # themself, the one who may keep their pictures: never a friend, a sharing link or a read token
+            try:
+                mine = keeper(request, authorization)
+            except HTTPException:
+                mine = frozenset()
+            out = [shots.describe(conn, r, mine is None or r["character_id"] in mine) for r in rows]
         if getattr(scope, "sections", None) is not None and "location" not in scope.sections:
             for s in out:                       # a sharing token that hides where the character goes
                 s["place"] = None
