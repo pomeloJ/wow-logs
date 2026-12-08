@@ -148,7 +148,7 @@ def test_the_server_tells_what_ended_once_and_only_to_the_person(tmp_path):
     assert tick(now=at(400)) == {"noted": 1, "made": 2}
     assert tick(now=at(400)) == {"noted": 0, "made": 0} and len(asked) == 5 and len(painted) == 4
     assert painted[0][0] == "nano-banana-2" and painted[0][1].startswith("Square 1:1 humorous cartoon") and painted[0][1].endswith("no severed heads or body parts. a bear in a prison The whole image must look like " + __import__("app.feed").feed.LOCKS["comic"] + ".")
-    assert "幽默、愛自嘲" in asked[0]
+    assert "邊講邊笑自己" in asked[0]
 
     posts = web.get("/api/v1/feed", headers=READ).json()["posts"]
     assert [(p["kind"], p["title"]) for p in posts] == [("diary", "濕地"), ("level", "升到 31 級"), ("dungeon", "暴風城監獄"), ("diary", "濕地")]   # by when the play began, newest first
