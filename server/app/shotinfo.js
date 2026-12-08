@@ -24,7 +24,8 @@ const CLASS = { WARRIOR: "戰士", PALADIN: "聖騎士", HUNTER: "獵人", ROGUE
 const CLASS_COLOR = { WARRIOR: "#C69B6D", PALADIN: "#F48CBA", HUNTER: "#AAD372", ROGUE: "#E6D94C", PRIEST: "#C9CED6",
   SHAMAN: "#2E8BE6", MAGE: "#3FC7EB", WARLOCK: "#8788EE", DRUID: "#FF7C0A", DEATHKNIGHT: "#C41E3A", MONK: "#00FF98" };
 // the frames: two camera watermarks, and some after the feed's tones (文青日記, 新月詩情 / 武俠說書, 新聞快報)
-export const FRAMES = [["none", "無"], ["light", "白框"], ["dark", "黑框"], ["polaroid", "文青"], ["poem", "詩意"], ["film", "底片"], ["news", "快報"]];
+export const FRAMES = [["none", "無"], ["light", "白框"], ["dark", "黑框"], ["polaroid", "文青"], ["poem", "詩意"], ["wuxia", "武俠"],
+  ["hotblood", "熱血"], ["film", "底片"], ["news", "快報"], ["drama", "八點檔"], ["chill", "碎念"], ["grumpy", "厭世"], ["brag", "吹牛"]];
 const FRAME_KEY = "adventure-hub-shot-frame";
 const STATES = [["mounted", "騎乘"], ["on_taxi", "搭乘飛行"], ["flying", "飛行"], ["swimming", "游泳"], ["resting", "休息"],
   ["stealthed", "潛行"], ["dead", "死亡"], ["in_combat", "戰鬥中"]];
@@ -347,6 +348,53 @@ function headline(sh, name) {
     `${name}${w}深入${at}　記者最新回報`], seed);
 }
 
+// the five kinds of sky the words are chosen by
+const skyOf = m => m.weather === "rain" ? "rain" : m.weather === "snow" ? "snow" : m.weather === "sandstorm" ? "sand" : m.night ? "night" : "day";
+function cnum(n) {
+  const d = "〇一二三四五六七八九";
+  return n < 10 ? d[n] : (n >= 20 ? d[Math.floor(n / 10)] : "") + "十" + (n % 10 ? d[n % 10] : "");
+}
+function wuxiaTitle(sh, name) {
+  const m = moment(sh), seed = seedOf(sh), sky = skyOf(m);
+  const go = { night: "夜闖", rain: "夜闖", snow: "孤身", sand: "獨行", day: m.tod === "晨" ? "晨訪" : m.tod === "暮" ? "暮入" : "獨上" }[sky];
+  const tail = { rain: ["細雨中拔劍問天", "雨幕下一戰成名"], snow: ["風雪裡獨守孤城", "雪夜中初露鋒芒"], sand: ["黃沙中斬敵三千", "狂沙裡誰與爭鋒"],
+    night: ["月下偶遇神秘高人", "星光下立誓江湖"], day: ["烈日下技驚四座", "林間巧得神兵"] }[sky];
+  return [`第${cnum(1 + seed % 60)}回`, `${name}${go}${m.place}`, pick(tail, seed, 1)];
+}
+function hotblood(sh) {
+  const m = moment(sh), seed = seedOf(sh), sky = skyOf(m);
+  const word = { rain: ["驟雨", "雨夜"], snow: ["霜雪", "寒冰"], sand: ["狂沙", "沙暴"], night: ["月影", "星落"], day: ["烈日", "蒼天"] }[sky];
+  const move = `${(m.zone || m.place).slice(0, 2)}流・${pick(word, seed)}${pick(["斬", "破", "一閃", "無雙", "煌刃", "天翔"], seed, 1)}`;
+  return [`「${move}」！`, pick(["（這股力量……難道是——）", "（我還……沒有倒下！）", "（大家……再等我一下！）",
+    "（這就是我的極限？不，還沒！）", "（封印……正在鬆動……！）"], seed, 2)];
+}
+function dramaLines(sh, name) {
+  const m = moment(sh), seed = seedOf(sh), at = m.place, zone = m.zone || at;
+  const sky = { rain: "雨", snow: "雪", sand: "風沙", night: "夜", day: "天空" }[skyOf(m)];
+  return [pick([`艾澤拉斯的眼淚`, `愛在${zone}`, `${zone}風雲`, `命運的${zone}`], seed),
+    pick([`${name}……你到底還瞞了我多少事！`, `${at}的${sky}，就跟我的心一樣冷！`, `原來這一切，都是${zone}的陰謀！`,
+      `今天不說清楚，誰都別想離開${at}！`, `你走！${at}再也沒有我的位置了！`], seed, 1)];
+}
+function chillLine(sh) {
+  const m = moment(sh), seed = seedOf(sh), at = m.place;
+  const base = { rain: [`${at}又在下雨 窩著不想動`, `聽著${at}的雨聲 背包又滿了`], snow: [`${at}好冷 手好冰`, `${at}下雪了 看一下就回來`],
+    sand: [`${at}風沙好大 眼睛睜不開`, `${at}沙子好多 鞋子裡都是`], night: [`半夜還在${at}晃`, `${at}好安靜 腳好痠`],
+    day: [`${at}天氣不錯 發呆一下`, `今天在${at}走了好多路 肚子餓`] }[skyOf(m)];
+  return pick(base, seed) + pick(["", " 嗯", " 先這樣", " 明天再說", " 晚安"], seed, 1);
+}
+function grumpyLines(sh) {
+  const m = moment(sh), seed = seedOf(sh);
+  return [`${m.place}。`, { rain: "雨，又在下。", snow: "雪。冷死。", sand: "沙，吃了滿嘴。", night: "半夜了，還在這。", day: "太陽很大。很煩。" }[skyOf(m)],
+    pick(["好喔。", "下班了沒。", "做完再說。", "誰設計的。", "我就站著。", "算了。"], seed, 1)];
+}
+function bragLine(sh, name) {
+  const m = moment(sh), seed = seedOf(sh), at = m.place, zone = m.zone || at;
+  const when = { rain: "冒雨", snow: "頂著風雪", sand: "在漫天風沙中", night: "深夜時分", day: "光天化日之下" }[skyOf(m)];
+  const feat = pick([`一個眼神讓整片${at}安靜了三秒`, `單手撐住了${zone}的天空`, "讓怪物自動排隊等著被打", "被路過的守衛要了簽名",
+    "讓天氣主動繞道而行", "走路帶風，連飛行管理員都想搭便車"], seed);
+  return `於${zone}${when}，${feat}，特頒此證。`;
+}
+
 // ---- drawing: everything is sized from the picture's width (u = a thousandth of it), so a frame looks
 // the same at any resolution
 function canvas(w, h) { const cv = document.createElement("canvas"); cv.width = Math.round(w); cv.height = Math.round(h); return [cv, cv.getContext("2d")]; }
@@ -354,6 +402,17 @@ function fitFont(x, text, weight, size, family, room) {
   for (let i = 0; i < 12; i++) { x.font = `${weight} ${size}px ${family}`; if (x.measureText(text).width <= room) break; size *= 0.92; }
   return size;
 }
+
+// paper with a little unevenness in it, as paper has
+function paper(x, cv, color, seed, u) {
+  x.fillStyle = color; x.fillRect(0, 0, cv.width, cv.height);
+  for (let i = 0; i < 260; i++) {
+    const r = ((seed + i * 2654435761) >>> 0) / 4294967296, q = ((seed ^ (i * 40503)) >>> 0) % 1000 / 1000;
+    x.fillStyle = `rgba(120,95,60,${0.025 + q * 0.03})`;
+    x.fillRect(r * cv.width, q * cv.height, (1 + q * 3) * u, (1 + r * 3) * u);
+  }
+}
+const ymd = (sh, sep = ".") => { const d = new Date(sh.taken_at), p = n => String(n).padStart(2, "0"); return [d.getFullYear(), p(d.getMonth() + 1), p(d.getDate())].join(sep); };
 
 // A camera app's watermark: a bar under the picture, the character on the left, the graphics, place and
 // time on the right, a mark in the class colour between.
@@ -429,14 +488,7 @@ function drawPoem(img, sh, mode, who) {
   // the right margin holds two lines of verse, the signature and the seal, clear of the picture's rule
   const margin = size * 3.3 + 64 * u + 60 * u;
   const [cv, x] = canvas(W + m * 2 + margin, H0 + m * 2);
-  x.fillStyle = "#efe7d6"; x.fillRect(0, 0, cv.width, cv.height);
-  // a little unevenness, as paper has
-  const seed = seedOf(sh);
-  for (let i = 0; i < 260; i++) {
-    const r = ((seed + i * 2654435761) >>> 0) / 4294967296, q = ((seed ^ (i * 40503)) >>> 0) % 1000 / 1000;
-    x.fillStyle = `rgba(120,95,60,${0.025 + q * 0.03})`;
-    x.fillRect(r * cv.width, q * cv.height, (1 + q * 3) * u, (1 + r * 3) * u);
-  }
+  paper(x, cv, "#efe7d6", seedOf(sh), u);
   x.drawImage(img, m, m, W, H0);
   x.strokeStyle = "#8c7b5e"; x.lineWidth = Math.max(1, 1.2 * u);
   x.strokeRect(m - 8 * u, m - 8 * u, W + 16 * u, H0 + 16 * u);
@@ -514,7 +566,179 @@ function drawNews(img, sh, mode, who) {
   return cv;
 }
 
-const DRAW = { light: drawWatermark, dark: drawWatermark, polaroid: drawPolaroid, poem: drawPoem, film: drawFilm, news: drawNews };
+// 武俠: an old storybook page, the picture in a double brown rule, a chapter heading and a two-part
+// chapter title under it, and the storyteller's 且聽下回分解.
+function drawWuxia(img, sh, mode, who) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000, side = 50 * u, top = 50 * u, foot = 200 * u;
+  const [cv, x] = canvas(W + side * 2, H0 + top + foot);
+  paper(x, cv, "#e8dcc2", seedOf(sh), u);
+  x.drawImage(img, side, top, W, H0);
+  x.strokeStyle = "#5a3a22"; x.lineWidth = 5 * u; x.strokeRect(side - 10 * u, top - 10 * u, W + 20 * u, H0 + 20 * u);
+  x.lineWidth = 1.5 * u; x.strokeRect(side - 20 * u, top - 20 * u, W + 40 * u, H0 + 40 * u);
+  const [head, a, b] = wuxiaTitle(sh, frameText(sh, who).name), base = top + H0 + 10 * u, cx = cv.width / 2;
+  x.textAlign = "center"; x.textBaseline = "middle";
+  x.font = `700 ${28 * u}px ${KAI}`; x.fillStyle = "#9a2b1f"; x.fillText(head, cx, base + foot * 0.24);
+  const hw = x.measureText(head).width / 2;
+  x.strokeStyle = "#9a2b1f"; x.lineWidth = 1.5 * u;
+  for (const k of [-1, 1]) { x.beginPath(); x.moveTo(cx + k * (hw + 24 * u), base + foot * 0.24); x.lineTo(cx + k * (hw + 190 * u), base + foot * 0.24); x.stroke(); }
+  const title = `${a}　${b}`;
+  fitFont(x, title, 700, 48 * u, KAI, W - 60 * u); x.fillStyle = "#2b1d12"; x.fillText(title, cx, base + foot * 0.52);
+  x.font = `400 ${21 * u}px ${KAI}`; x.fillStyle = "#7b6a55"; x.fillText("欲知後事如何，且聽下回分解", cx, base + foot * 0.78);
+  return cv;
+}
+
+// 熱血: a manga panel: a white page and a thick black border, focus lines rushing in at the picture,
+// the move's name shouted across the foot and the inner voice in a bubble.
+function drawHotblood(img, sh, mode, who) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000, g = 30 * u, foot = 46 * u;
+  const [cv, x] = canvas(W + g * 2, H0 + g * 2 + foot);
+  x.fillStyle = "#fff"; x.fillRect(0, 0, cv.width, cv.height);
+  x.drawImage(img, g, g, W, H0);
+  x.save(); x.beginPath(); x.rect(g, g, W, H0); x.clip();
+  const cx = g + W / 2, cy = g + H0 / 2, R = Math.hypot(W, H0), seed = seedOf(sh);
+  for (let i = 0; i < 140; i++) {
+    const r = ((seed + i * 2654435761) >>> 0) / 4294967296, a = i / 140 * Math.PI * 2 + r * 0.04, w = 0.003 + r * 0.009;
+    const inner = Math.min(W, H0) * (0.4 + r * 0.22);
+    x.fillStyle = i % 3 ? "rgba(255,255,255,.5)" : "rgba(0,0,0,.45)";
+    x.beginPath(); x.moveTo(cx + Math.cos(a) * inner, cy + Math.sin(a) * inner);
+    x.lineTo(cx + Math.cos(a - w) * R, cy + Math.sin(a - w) * R); x.lineTo(cx + Math.cos(a + w) * R, cy + Math.sin(a + w) * R); x.fill();
+  }
+  x.restore();
+  x.strokeStyle = "#111"; x.lineWidth = 8 * u; x.strokeRect(g, g, W, H0);
+  const t = frameText(sh, who), [shout, voice] = hotblood(sh);
+  x.save(); x.translate(g + 50 * u, g + H0 - 70 * u); x.rotate(-0.07);
+  const size = fitFont(x, shout, 900, 100 * u, FONT, W * 0.78);
+  x.font = `italic 900 ${size}px ${FONT}`; x.textAlign = "left"; x.textBaseline = "alphabetic"; x.lineJoin = "round";
+  x.strokeStyle = "#111"; x.lineWidth = size * 0.18; x.strokeText(shout, 0, 0);
+  const gr = x.createLinearGradient(0, -size, 0, 0); gr.addColorStop(0, "#fff36b"); gr.addColorStop(1, "#ff6a13");
+  x.fillStyle = gr; x.fillText(shout, 0, 0);
+  x.restore();
+  x.font = `700 ${30 * u}px ${FONT}`;
+  const bw = x.measureText(voice).width + 50 * u, bh = 66 * u, bx = g + W - bw - 34 * u, by = g + 34 * u;
+  x.fillStyle = "#fff"; x.strokeStyle = "#111"; x.lineWidth = 4 * u;
+  x.beginPath(); x.roundRect(bx, by, bw, bh, bh / 2); x.fill(); x.stroke();
+  x.fillStyle = "#111"; x.textAlign = "center"; x.textBaseline = "middle"; x.fillText(voice, bx + bw / 2, by + bh / 2);
+  x.font = `800 ${22 * u}px ${FONT}`; x.textBaseline = "middle";
+  x.textAlign = "left"; x.fillText(`— ${t.name}`, g, g * 2 + H0 + foot / 2 - 8 * u);
+  x.textAlign = "right"; x.fillText(`第 ${1 + seed % 99} 話`, g + W, g * 2 + H0 + foot / 2 - 8 * u);
+  return cv;
+}
+
+// 八點檔: a soap's still: the edges darkened, the show and episode in the corner, a line of dialogue in
+// big yellow subtitles, and 下集預告.
+function drawDrama(img, sh, mode, who) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000;
+  const [cv, x] = canvas(W, H0);
+  x.drawImage(img, 0, 0, W, H0);
+  const gr = x.createRadialGradient(W / 2, H0 / 2, Math.min(W, H0) * 0.3, W / 2, H0 / 2, Math.hypot(W, H0) / 2);
+  gr.addColorStop(0, "rgba(0,0,0,0)"); gr.addColorStop(1, "rgba(40,0,12,.62)");
+  x.fillStyle = gr; x.fillRect(0, 0, W, H0);
+  const t = frameText(sh, who), [show, line] = dramaLines(sh, t.name), n = 1 + seedOf(sh) % 300;
+  const left = 36 * u, tag = 70 * u, h = 44 * u, title = `《${show}》 第 ${n} 集`;
+  x.font = `800 ${22 * u}px ${FONT}`;
+  const tw = x.measureText(title).width + 30 * u;
+  x.fillStyle = "#c62828"; x.fillRect(left, 32 * u, tag, h);
+  x.fillStyle = "rgba(0,0,0,.55)"; x.fillRect(left + tag, 32 * u, tw, h);
+  x.textBaseline = "middle"; x.textAlign = "center"; x.fillStyle = "#fff"; x.fillText("首播", left + tag / 2, 32 * u + h / 2);
+  x.textAlign = "left"; x.fillText(title, left + tag + 15 * u, 32 * u + h / 2);
+  x.font = `800 ${20 * u}px ${FONT}`; x.textAlign = "right"; x.fillStyle = "rgba(255,255,255,.9)";
+  x.fillText("下集預告 ▶", W - left, 32 * u + h / 2);
+  const say = `「${line}」`, size = fitFont(x, say, 900, 48 * u, FONT, W - 120 * u);
+  x.font = `900 ${size}px ${FONT}`; x.textAlign = "center"; x.textBaseline = "alphabetic"; x.lineJoin = "round";
+  x.strokeStyle = "#000"; x.lineWidth = size * 0.2; x.strokeText(say, W / 2, H0 - 64 * u);
+  x.fillStyle = "#ffe14d"; x.fillText(say, W / 2, H0 - 64 * u);
+  return cv;
+}
+
+// 碎念: a post on a phone: who and where above the picture, a heart, a word bubble and a paper plane under
+// it, and a lazy line or two.
+function drawChill(img, sh, mode, who) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000, o = 24 * u, head = 100 * u, foot = 200 * u;
+  const [cv, x] = canvas(W + o * 2, H0 + head + foot + o * 2);
+  x.fillStyle = "#eceff3"; x.fillRect(0, 0, cv.width, cv.height);
+  x.fillStyle = "#fff"; x.beginPath(); x.roundRect(o, o, W, head + H0 + foot, 18 * u); x.fill();
+  const t = frameText(sh, who), m = moment(sh), seed = seedOf(sh), my = o + head / 2;
+  x.fillStyle = t.color; x.beginPath(); x.arc(o + 52 * u, my, 32 * u, 0, Math.PI * 2); x.fill();
+  x.fillStyle = "#fff"; x.textAlign = "center"; x.textBaseline = "middle"; x.font = `700 ${30 * u}px ${FONT}`; x.fillText(t.mark, o + 52 * u, my + u);
+  x.textAlign = "left"; x.fillStyle = "#111"; x.font = `700 ${26 * u}px ${FONT}`; x.fillText(t.name, o + 100 * u, my - 14 * u);
+  x.fillStyle = "#777"; x.font = `400 ${20 * u}px ${FONT}`; x.fillText([m.zone, m.sub].filter(Boolean).join(" · ") || "某個地方", o + 100 * u, my + 18 * u);
+  x.fillStyle = "#333"; x.textAlign = "right"; x.font = `700 ${32 * u}px ${FONT}`; x.fillText("⋯", o + W - 30 * u, my);
+  x.drawImage(img, o, o + head, W, H0);
+  const base = o + head + H0, iy = base + 46 * u, s = 36 * u;
+  x.fillStyle = "#ed4956"; x.beginPath();                                  // a heart, already given
+  const hx = o + 40 * u;
+  x.moveTo(hx, iy + s * 0.38); x.bezierCurveTo(hx - s * 0.7, iy - s * 0.05, hx - s * 0.35, iy - s * 0.6, hx, iy - s * 0.2);
+  x.bezierCurveTo(hx + s * 0.35, iy - s * 0.6, hx + s * 0.7, iy - s * 0.05, hx, iy + s * 0.38); x.fill();
+  x.strokeStyle = "#222"; x.lineWidth = 3 * u; x.lineJoin = "round";
+  const bx = o + 104 * u;                                                    // a word bubble
+  x.beginPath(); x.arc(bx, iy, s * 0.42, Math.PI * 0.75, Math.PI * 2.6); x.lineTo(bx - s * 0.42, iy + s * 0.42); x.closePath(); x.stroke();
+  const px = o + 160 * u;                                                    // a paper plane
+  x.beginPath(); x.moveTo(px - s * 0.4, iy - s * 0.05); x.lineTo(px + s * 0.45, iy - s * 0.42); x.lineTo(px + s * 0.1, iy + s * 0.42);
+  x.lineTo(px - s * 0.02, iy + s * 0.05); x.closePath(); x.stroke();
+  x.textAlign = "left"; x.fillStyle = "#111"; x.font = `700 ${22 * u}px ${FONT}`; x.fillText(`${12 + seed % 300} 個讚`, o + 24 * u, base + 98 * u);
+  const name = t.name + "  ", line = chillLine(sh);
+  x.font = `700 ${23 * u}px ${FONT}`; const nw = x.measureText(name).width;
+  x.fillText(name, o + 24 * u, base + 138 * u);
+  fitFont(x, line, 400, 23 * u, FONT, W - 48 * u - nw); x.fillText(line, o + 24 * u + nw, base + 138 * u);
+  const d = new Date(sh.taken_at);
+  x.fillStyle = "#999"; x.font = `400 ${18 * u}px ${FONT}`; x.fillText(`${d.getMonth() + 1}月${d.getDate()}日`, o + 24 * u, base + 174 * u);
+  return cv;
+}
+
+// 厭世: the colour drained a little, and a sticky note slapped on the corner with three flat lines on it.
+function drawGrumpy(img, sh, mode, who) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000;
+  const [cv, x] = canvas(W, H0);
+  x.filter = "saturate(.55) contrast(.95)"; x.drawImage(img, 0, 0, W, H0); x.filter = "none";
+  const s = Math.min(300 * u, H0 * 0.6), lines = grumpyLines(sh), t = frameText(sh, who);
+  x.save(); x.translate(W - s / 2 - 60 * u, H0 - s / 2 - 50 * u); x.rotate(0.05);
+  x.shadowColor = "rgba(0,0,0,.35)"; x.shadowBlur = 18 * u; x.shadowOffsetY = 6 * u;
+  x.fillStyle = "#fff27a"; x.fillRect(-s / 2, -s / 2, s, s);
+  x.shadowColor = "transparent";
+  x.save(); x.rotate(-0.08); x.fillStyle = "rgba(255,255,255,.55)"; x.fillRect(-60 * u, -s / 2 - 16 * u, 120 * u, 34 * u); x.restore();
+  x.fillStyle = "#33302a"; x.textAlign = "left"; x.textBaseline = "alphabetic";
+  lines.forEach((l, i) => { fitFont(x, l, 600, s * 0.12, FONT, s - 50 * u); x.fillText(l, -s / 2 + 25 * u, -s / 2 + s * (0.27 + i * 0.2)); });
+  x.font = `400 ${s * 0.075}px ${FONT}`; x.fillStyle = "#6b6450"; x.textAlign = "right";
+  x.fillText(`— ${t.name}`, s / 2 - 22 * u, s / 2 - 22 * u);
+  x.restore();
+  return cv;
+}
+
+// 吹牛: a certificate: cream paper, a double gold border, 艾澤拉斯最強認證 across the top, the citation
+// under the picture and a seal.
+function drawBrag(img, sh, mode, who) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000, side = 70 * u, top = 175 * u, foot = 230 * u;
+  const [cv, x] = canvas(W + side * 2, H0 + top + foot);
+  x.fillStyle = "#fbf5e4"; x.fillRect(0, 0, cv.width, cv.height);
+  const gold = "#b8912f";
+  x.strokeStyle = gold; x.lineWidth = 10 * u; x.strokeRect(20 * u, 20 * u, cv.width - 40 * u, cv.height - 40 * u);
+  x.lineWidth = 2 * u; x.strokeRect(38 * u, 38 * u, cv.width - 76 * u, cv.height - 76 * u);
+  x.fillStyle = gold;
+  for (const [px, py] of [[38, 38], [cv.width / u - 38, 38], [38, cv.height / u - 38], [cv.width / u - 38, cv.height / u - 38]]) {
+    x.save(); x.translate(px * u, py * u); x.rotate(Math.PI / 4); x.fillRect(-9 * u, -9 * u, 18 * u, 18 * u); x.restore();
+  }
+  const cx = cv.width / 2, t = frameText(sh, who);
+  x.textAlign = "center"; x.textBaseline = "middle";
+  const tg = x.createLinearGradient(cx - 300 * u, 0, cx + 300 * u, 0);
+  tg.addColorStop(0, "#8a6414"); tg.addColorStop(0.5, "#d9b44a"); tg.addColorStop(1, "#8a6414");
+  x.fillStyle = tg; x.font = `900 ${56 * u}px ${SERIF}`; x.fillText("艾澤拉斯最強認證", cx, top * 0.5);
+  x.fillStyle = "#a08a5a"; x.font = `600 ${16 * u}px ${SERIF}`; x.fillText("C E R T I F I E D   L E G E N D   O F   A Z E R O T H", cx, top * 0.8);
+  x.drawImage(img, side, top, W, H0);
+  x.strokeStyle = gold; x.lineWidth = 2 * u; x.strokeRect(side - 8 * u, top - 8 * u, W + 16 * u, H0 + 16 * u);
+  const base = top + H0, sealX = side + W - 80 * u, room = W - 360 * u;
+  x.fillStyle = "#3a2c14"; fitFont(x, `茲證明　${t.name}`, 800, 42 * u, SERIF, room); x.fillText(`茲證明　${t.name}`, cx, base + foot * 0.3);
+  const line = bragLine(sh, t.name);
+  x.fillStyle = "#5b4a2c"; fitFont(x, line, 500, 26 * u, SERIF, room); x.fillText(line, cx, base + foot * 0.55);
+  x.fillStyle = "#8c7a55"; x.font = `400 ${18 * u}px ${SERIF}`; x.fillText(ymd(sh, " . "), cx, base + foot * 0.72);
+  const r = 62 * u, sy = base + foot * 0.45;
+  x.fillStyle = "#b3261e"; x.beginPath(); x.arc(sealX, sy, r, 0, Math.PI * 2); x.fill();
+  x.strokeStyle = "#f5d77a"; x.lineWidth = 3 * u; x.beginPath(); x.arc(sealX, sy, r * 0.82, 0, Math.PI * 2); x.stroke();
+  x.fillStyle = "#f9e6b0"; x.font = `700 ${27 * u}px ${KAI}`; x.fillText("冒險", sealX, sy - 15 * u); x.fillText("公會", sealX, sy + 17 * u);
+  return cv;
+}
+
+const DRAW = { light: drawWatermark, dark: drawWatermark, polaroid: drawPolaroid, poem: drawPoem, film: drawFilm, news: drawNews,
+  wuxia: drawWuxia, hotblood: drawHotblood, drama: drawDrama, chill: drawChill, grumpy: drawGrumpy, brag: drawBrag };
 
 // The picture in a frame (FRAMES), drawn here in the browser: the picture on the server is never
 // changed. Returns an object address of the JPEG.

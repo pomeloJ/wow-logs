@@ -283,7 +283,7 @@ def test_a_picture_shared_has_its_own_page_and_shows_no_private_notes(make_clien
     share(True)
     assert client.get("/api/v1/shared/shot/" + url[3:]).json()["frame"] == "dark"
     assert client.put("/api/v1/screenshots/pic/share", headers=mine, json={"shared": True, "frame": "gold"}).status_code == 422
-    for frame in ("polaroid", "poem", "film", "news"):
+    for frame in ("polaroid", "poem", "film", "news", "wuxia", "hotblood", "drama", "chill", "grumpy", "brag"):
         assert client.put("/api/v1/screenshots/pic/share", headers=mine, json={"shared": True, "frame": frame}).json()["frame"] == frame
     assert share(False).json() == {"id": "pic", "shared": False, "url": None, "frame": None, "deleted": True, "pruned": 1}
     assert client.get("/api/v1/shared/shot/" + url[3:]).status_code == 404

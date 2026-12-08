@@ -50,7 +50,7 @@ KEEP_DEFAULT, KEEP_MAX = 50, 500
 
 class ShareIn(BaseModel):
     shared: bool
-    frame: Optional[str] = Field(None, pattern="^(none|light|dark|polaroid|poem|film|news)$")   # the watermark frame the page shows
+    frame: Optional[str] = Field(None, pattern="^(none|light|dark|polaroid|poem|film|news|wuxia|hotblood|drama|chill|grumpy|brag)$")   # the watermark frame the page shows
 
 
 class StarIn(BaseModel):
