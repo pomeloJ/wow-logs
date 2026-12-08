@@ -688,7 +688,7 @@ def facts(conn, s: Dict[str, Any], d: Dict[str, Any], me: str, tz: float, world=
         inside.append((went_in, end))
     if inside:
         blows = [r["ts"] for r in conn.execute("SELECT ts FROM combat_hits WHERE character_id=? AND ts>=? AND ts<=? AND way IN ('in','out') "
-                                               "ORDER BY ts", (cid, a, b))]
+                                               "AND guid LIKE 'Creature-%' ORDER BY ts", (cid, a, b))]       # a fall or the like is no fight
         for x, y in lulls(blows, inside):
             add(x, f"在副本裡 {round((y - x).total_seconds() / 60)} 分鐘沒有打任何怪（到 {stamp(y, tz)}）：資料看不出在做什麼，"
                    "可能是找路、等人或處理任務；同一段時間有任務物品、NPC 說話或錄的人的補充，就照那些講，都沒有就輕輕帶過")
