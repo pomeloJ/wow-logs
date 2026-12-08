@@ -243,6 +243,21 @@ details.grow[open] > summary .wname { font-weight: 600; }
 .album figure { margin: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; cursor: pointer; background: var(--bg); }
 .album img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; display: block; background: var(--line); }
 .album figcaption { padding: 6px 8px; font-size: 12px; color: var(--muted); }
+/* the album's overview: each continent small, a bubble per zone with how many pictures were taken there */
+.shotmap { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 12px; }
+.shotmap .cont { position: relative; flex: 1 1 300px; max-width: 460px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--bg); }
+.shotmap .cont img { display: block; width: 100%; height: auto; opacity: .55; filter: saturate(.6); }
+.shotmap .cont > b { position: absolute; left: 8px; top: 6px; font-size: 12px; color: var(--ink); text-shadow: 0 1px 2px var(--bg); }
+.shotmap .pin { position: absolute; transform: translate(-50%, -50%); min-width: 24px; height: 24px; padding: 0 6px; border-radius: 99px; border: 2px solid #fff;
+  background: var(--accent); color: #fff; font: inherit; font-size: 12px; font-weight: 700; line-height: 20px; cursor: pointer; box-shadow: 0 1px 4px rgb(0 0 0 / .45); }
+.shotmap .pin.big { min-width: 30px; height: 30px; line-height: 26px; font-size: 13px; }
+.shotmap .pin span { position: absolute; left: 50%; top: 100%; transform: translateX(-50%); margin-top: 2px; white-space: nowrap; font-size: 11px; font-weight: 600;
+  color: var(--ink); text-shadow: 0 0 3px var(--bg), 0 0 3px var(--bg); pointer-events: none; }
+.shotmap .pin.on { background: var(--ink); color: var(--bg); z-index: 2; }
+.shotmap .pin:hover { z-index: 3; filter: brightness(1.1); }
+.shotzones { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 0 12px; font-size: 12px; color: var(--muted); }
+.shotzones button { font: inherit; font-size: 12px; padding: 3px 10px; border-radius: 99px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); cursor: pointer; }
+.shotzones button.on { border-color: var(--accent); background: var(--accent-soft); }
 .album figcaption b { display: block; color: var(--ink); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lightbox { position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, .92); display: flex; flex-direction: column;
   align-items: center; justify-content: center; padding: 12px; gap: 10px; }
@@ -1717,6 +1732,98 @@ function picture(path) {
   }
   return pictureCache.get(path);
 }
+// The album's overview, a rough idea of where the pictures were taken: each continent small, a bubble per
+// zone (at the middle of its pictures) with how many; a picture in a dungeon or a map with no place in its
+// continent is a button below. Pressing one shows only that zone's pictures; pressing it again, all.
+const worldMaps = new Map();                       // map_id -> /world/map's answer (or null), once per page
+const worldMap = id => {
+  if (!worldMaps.has(id)) worldMaps.set(id, get("/world/map?map_id=" + id).catch(() => null));
+  return worldMaps.get(id);
+};
+async function albumOverview(items, mapBox, zoneBox, grid) {
+  const byZone = new Map();
+  for (const sh of items) {
+    const p = sh.place;
+    const key = p && p.map_id != null ? p.map_id : "";
+    if (!byZone.has(key)) byZone.set(key, []);
+    byZone.get(key).push(sh);
+  }
+  const ids = [...byZone.keys()].filter(k => k !== "");
+  const info = new Map(await Promise.all(ids.map(async id => [id, await worldMap(id)])));
+  const zones = [], conts = new Map();             // continent map_id -> its zones
+  for (const id of ids) {
+    const m = info.get(id), list = byZone.get(id);
+    let name = (m && m.name) || (list.find(sh => sh.place.zone) || { place: {} }).place.zone || "地圖 " + id;
+    if (m && m.type === "continent") name += "（移動中）";   // on a boat or a flight the game names the continent
+    const z = { id, name, n: list.length };
+    zones.push(z);
+    const cont = m && m.continent && m.world ? m.continent.map_id : null;
+    if (cont == null) continue;
+    // each picture's place in the world, then the middle of them
+    const w = m.world, pts = list.filter(sh => typeof sh.place.x === "number" && typeof sh.place.y === "number")
+      .map(sh => [w.x_max - sh.place.y / 100 * (w.x_max - w.x_min), w.y_max - sh.place.x / 100 * (w.y_max - w.y_min)]);
+    z.X = pts.length ? pts.reduce((a, p) => a + p[0], 0) / pts.length : (w.x_min + w.x_max) / 2;
+    z.Y = pts.length ? pts.reduce((a, p) => a + p[1], 0) / pts.length : (w.y_min + w.y_max) / 2;
+    if (!conts.has(cont)) conts.set(cont, []);
+    conts.get(cont).push(z);
+  }
+  let chosen = null;                               // the zone ids shown, joined; null for all
+  const pick = key => {
+    chosen = chosen === key ? null : key;
+    const want = chosen == null ? null : new Set(chosen.split(","));
+    for (const f of grid.children) f.hidden = want != null && !want.has(f.dataset.zone);
+    for (const b of [...mapBox.querySelectorAll(".pin"), ...zoneBox.querySelectorAll("button[data-zone]")])
+      b.classList.toggle("on", b.dataset.zone === chosen);
+    all.hidden = chosen == null;
+  };
+  const contBoxes = await Promise.all([...conts].map(async ([cid, list]) => {
+    const c = await worldMap(cid);
+    if (!c || !c.world || !c.image || !c.image.available) return null;
+    const w = c.world, img = el("img", { alt: c.name || "", loading: "lazy" });
+    picture(`/maps/${cid}/image`).then(src => { if (src) img.src = src; });
+    const box = el("div", { class: "cont" }, img, el("b", { text: c.name || "" }));
+    // zones whose bubbles would sit on one another are one bubble, the way a map app groups its pins
+    const at = list.map(z => ({ zs: [z], left: (w.y_max - z.Y) / (w.y_max - w.y_min) * 100, top: (w.x_max - z.X) / (w.x_max - w.x_min) * 100 }));
+    const ratio = c.image.width && c.image.height ? c.image.height / c.image.width : 2 / 3;
+    for (let merged = true; merged;) {
+      merged = false;
+      for (let a = 0; a < at.length && !merged; a++) for (let b = a + 1; b < at.length && !merged; b++) {
+        if (Math.hypot(at[a].left - at[b].left, (at[a].top - at[b].top) * ratio) > 7) continue;
+        const na = at[a].zs.reduce((t, z) => t + z.n, 0), nb = at[b].zs.reduce((t, z) => t + z.n, 0);
+        at[a] = { zs: [...at[a].zs, ...at[b].zs], left: (at[a].left * na + at[b].left * nb) / (na + nb), top: (at[a].top * na + at[b].top * nb) / (na + nb) };
+        at.splice(b, 1);
+        merged = true;
+      }
+    }
+    for (const g of at.sort((a, b) => a.zs.length - b.zs.length)) {
+      const n = g.zs.reduce((t, z) => t + z.n, 0), key = g.zs.map(z => z.id).join(",");
+      const label = g.zs.length > 1 ? `${g.zs.sort((a, b) => b.n - a.n)[0].name} 等 ${g.zs.length} 區` : g.zs[0].name;
+      const pin = el("button", { type: "button", class: "pin" + (n >= 10 ? " big" : ""), "data-zone": key,
+        title: g.zs.map(z => `${z.name}：${z.n} 張`).join("、"), style: `left:${Math.min(97, Math.max(3, g.left))}%;top:${Math.min(95, Math.max(5, g.top))}%` },
+        String(n), el("span", { text: label }));
+      pin.addEventListener("click", () => pick(key));
+      box.append(pin);
+    }
+    return box;
+  }));
+  const all = el("button", { type: "button", text: "顯示全部", hidden: true });
+  all.addEventListener("click", () => pick(chosen));
+  const chips = zones.sort((a, b) => b.n - a.n).map(z => {
+    const b = el("button", { type: "button", "data-zone": String(z.id), text: `${z.name} ${z.n}` });
+    b.addEventListener("click", () => pick(String(z.id)));
+    return b;
+  });
+  const none = (byZone.get("") || []).length;
+  // a picture whose place had no zone name (only the map) is named after its map now
+  const named = new Map(zones.map(z => [String(z.id), z.name]));
+  for (const f of grid.children) {
+    const b = f.querySelector("figcaption b");
+    if (b && b.textContent === "地點未知" && named.has(f.dataset.zone)) b.textContent = named.get(f.dataset.zone);
+  }
+  mapBox.replaceChildren(...contBoxes.filter(Boolean));
+  mapBox.hidden = !mapBox.childElementCount;
+  zoneBox.replaceChildren(...chips, ...(none ? [el("span", { text: `${none} 張沒有位置` })] : []), all);
+}
 const shotCaption = s => [new Date(s.taken_at).toLocaleString("zh-TW", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }),
   s.place && s.place.zone ? `${s.place.zone} ${s.place.x.toFixed(0)}, ${s.place.y.toFixed(0)}` : null, s.moment].filter(Boolean).join("　");
 
@@ -2717,9 +2824,7 @@ async function load(quiet) {
     questCard.classList.replace("c-half", "c-full");
 
     // ---- album: screenshots taken in the game, with where and when
-    const albumCard = el("section", { class: "card c-full" },
-      el("div", { class: "cardhead" }, el("h2", { text: "相簿" }), el("span", { class: "small", text: shots.total ? `${shots.total} 張` + (shots.total > shots.items.length ? `，顯示最新 ${shots.items.length} 張` : "") : "" })),
-      shots.items.length ? el("div", { class: "album" }, ...shots.items.map((sh, k) => {
+    const albumGrid = shots.items.length ? el("div", { class: "album" }, ...shots.items.map((sh, k) => {
         const img = el("img", { alt: shotCaption(sh), loading: "lazy" });
         picture(`/screenshots/${sh.id}/thumb`).then(src => { if (src) img.src = src; });
         const fig = el("figure", { tabindex: "0", role: "button" }, img, el("figcaption", null,
@@ -2728,9 +2833,15 @@ async function load(quiet) {
         const open = () => lightbox(shots.items, k, x => picture(`/screenshots/${x.id}/image`), shotCaption);
         fig.addEventListener("click", open);
         fig.addEventListener("keydown", ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); open(); } });
+        fig.dataset.zone = sh.place && sh.place.map_id != null ? sh.place.map_id : "";
         return fig;
-      })) : el("div", { class: "detail", text: "還沒有截圖。在遊戲裡按截圖鍵，同步程式會自動上傳，並配上當時的地點與發生的事。" }),
+      })) : el("div", { class: "detail", text: "還沒有截圖。在遊戲裡按截圖鍵，同步程式會自動上傳，並配上當時的地點與發生的事。" });
+    const shotMap = el("div", { class: "shotmap" }), shotZones = el("div", { class: "shotzones" });
+    const albumCard = el("section", { class: "card c-full" },
+      el("div", { class: "cardhead" }, el("h2", { text: "相簿" }), el("span", { class: "small", text: shots.total ? `${shots.total} 張` + (shots.total > shots.items.length ? `，顯示最新 ${shots.items.length} 張` : "") : "" })),
+      shotMap, shotZones, albumGrid,
       el("div", { class: "small", text: "截圖會拍到畫面上的所有東西，包含聊天視窗。相簿只有你自己登入時看得到，但組隊頁面會顯示那段時間的截圖。" }));
+    if (shots.items.length) albumOverview(shots.items, shotMap, shotZones, albumGrid);
 
     // ---- group sessions: each has its own page that can be shared with the party
     const groupCard = section("c-half", "組隊紀錄", groups.length ? groups.length + " 場 · 每場有獨立網址" : "", groups.map(g => {
