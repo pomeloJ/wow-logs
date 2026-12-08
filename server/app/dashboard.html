@@ -550,9 +550,9 @@ const SLOT = { 1: "頭部", 2: "頸部", 3: "肩部", 4: "襯衣", 5: "胸部", 
 const list = v => Array.isArray(v) ? v : [];
 const CLASS_COLOR = { WARRIOR: "#C69B6D", PALADIN: "#F48CBA", HUNTER: "#AAD372", ROGUE: "#E6D94C", PRIEST: "#C9CED6",
   SHAMAN: "#2E8BE6", MAGE: "#3FC7EB", WARLOCK: "#8788EE", DRUID: "#FF7C0A" };
-// The album (screenshots) is built further down but has no tab for now: hidden on request.
-// To bring it back, add ["album", "相簿"] to this list.
-const TABS = [["home", "總覽"], ["map", "地圖"], ["quests", "任務"], ["items", "物品"], ["char", "角色"], ["data", "資料"]];
+// The album (screenshots) has a tab only for one's own characters, signed in: not through a sharing
+// link, a link's token visited, or a friend's characters (see ownView).
+const TABS = [["home", "總覽"], ["map", "地圖"], ["quests", "任務"], ["items", "物品"], ["char", "角色"], ["album", "相簿"], ["data", "資料"]];
 const TAB_KEY = "adventure-hub-tab";
 const CHAR_KEY = "adventure-hub-character";      // the character last looked at, per browser
 const FOLD_KEY = "adventure-hub-folds";          // which long lists were opened in full, per browser
@@ -624,6 +624,7 @@ let knownWho = !!SHARED;                          // whether load() has asked wh
 const app = document.getElementById("app");
 // The parts a sharing token shows (null: everything); the page leaves out the rest.
 const has = part => !state.parts || state.parts.has(part);
+const ownView = () => !SHARED && !visiting && !state.friend;
 const state = { friend: null, mine: null, parts: null, charId: null, mapId: null, locs: [], maps: {}, filter: "activity", range: "today", tab: "home", pins: [], redraw: null };
 try { const t = localStorage.getItem(TAB_KEY); if (TABS.some(x => x[0] === t)) state.tab = t; } catch (e) { /* default tab */ }
 try { state.charId = localStorage.getItem(CHAR_KEY); } catch (e) { /* the one played last */ }
@@ -2406,7 +2407,7 @@ async function load(quiet) {
       want("activity", () => get(`/stats/activity?character_id=${cid}` + (since ? "&start_time=" + encodeURIComponent(since.toISOString()) : "")), NO_ACTIVITY),
       world,
       // screenshots are only fetched while the album has a tab: hidden means not loaded either
-      TABS.some(t => t[0] === "album") && has("screenshots") ? optional(get(`/screenshots?character_id=${cid}&limit=120`), { total: 0, items: [] }) : { total: 0, items: [] },
+      ownView() && has("screenshots") ? optional(get(`/screenshots?character_id=${cid}&limit=120`), { total: 0, items: [] }) : { total: 0, items: [] },
       fromSnapshot,
       want("trades", () => optional(get(`/characters/${encodeURIComponent(cid)}/trades?limit=100`).then(r => r.trades), []), []),
     ]);
@@ -2729,7 +2730,7 @@ async function load(quiet) {
         fig.addEventListener("keydown", ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); open(); } });
         return fig;
       })) : el("div", { class: "detail", text: "還沒有截圖。在遊戲裡按截圖鍵，同步程式會自動上傳，並配上當時的地點與發生的事。" }),
-      el("div", { class: "small", text: "截圖會拍到畫面上的所有東西，包含聊天視窗。分享連結與組隊頁面也看得到這些截圖。" }));
+      el("div", { class: "small", text: "截圖會拍到畫面上的所有東西，包含聊天視窗。相簿只有你自己登入時看得到，但組隊頁面會顯示那段時間的截圖。" }));
 
     // ---- group sessions: each has its own page that can be shared with the party
     const groupCard = section("c-half", "組隊紀錄", groups.length ? groups.length + " 場 · 每場有獨立網址" : "", groups.map(g => {
@@ -2831,7 +2832,7 @@ async function load(quiet) {
     const layout = { home: [...only("activity", summaryCard, evCard), ...only("location", nearCard), ...only("activity", monsterCard), ...(has("items") ? only("activity", itemCard) : []),
       ...only("groups", groupCard, soloCard)], map: only("location", mapCard, fpCard), quests: only("quests", questCard, zonesCard, zoneCard),
       items: [...only("items", equipCard, bagCard), ...only("bank", bankCard), ...only("trades", tradeCard)], char: [charCard, ...only("character", attrCard, profCard, spellCard, repCard)],
-      album: only("screenshots", albumCard), data: [W.ok ? searchCard() : null, ...only("activity", statCard), foot] };
+      album: ownView() ? only("screenshots", albumCard) : [], data: [W.ok ? searchCard() : null, ...only("activity", statCard), foot] };
     const cards = [];
     for (const [name, nodes] of Object.entries(layout)) for (const n of nodes) if (n) { n.dataset.tab = name; cards.push(n); }
     const bar = el("nav", { class: "tabs", role: "tablist", "aria-label": "區塊" });
