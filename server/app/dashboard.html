@@ -259,9 +259,11 @@ details.grow[open] > summary .wname { font-weight: 600; }
 .shotzones button { font: inherit; font-size: 12px; padding: 3px 10px; border-radius: 99px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); cursor: pointer; }
 .shotzones button.on { border-color: var(--accent); background: var(--accent-soft); }
 .album figure { position: relative; }
-/* keeping a picture: a save, not a favourite, so a plain "保留" tag rather than a star */
-.album .star { position: absolute; top: 6px; right: 6px; padding: 3px 10px; border-radius: 6px; border: 1px solid rgb(255 255 255 / .55); cursor: pointer;
-  background: rgb(0 0 0 / .5); color: #fff; font: inherit; font-size: 12px; font-weight: 700; line-height: 18px; opacity: .8; }
+/* keeping a picture: a save, not a favourite, so a bookmark (the way a social app saves a post) rather than a star */
+.album .star { position: absolute; top: 6px; right: 6px; width: 30px; height: 30px; padding: 0; display: grid; place-items: center; border-radius: 99px;
+  border: 0; cursor: pointer; background: rgb(0 0 0 / .5); color: #fff; opacity: .8; }
+.album .star svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
+.album .star.on svg { fill: currentColor; }
 .album .star:hover { opacity: 1; }
 .album .star.on { background: var(--ok); border-color: var(--ok); color: #fff; opacity: 1; }
 .album figure.starred { border-color: var(--ok); box-shadow: 0 0 0 1px var(--ok); }
@@ -2837,7 +2839,7 @@ async function load(quiet) {
     const starNote = el("span");
     const paintStars = () => {
       const n = shots.items.filter(x => x.starred).length;
-      starNote.textContent = n ? `已保留 ${n} 張（不會被刪除，也不算在同步程式的保留張數內）` : "按圖右上的「保留」，那張截圖就會一直留著，不會被刪除";
+      starNote.textContent = n ? `已保留 ${n} 張（不會被刪除，也不算在同步程式的保留張數內）` : "按圖右上的書籤圖示保留，那張截圖就會一直留著，不會被刪除";
     };
     for (const sh of shots.items) {
       const img = el("img", { alt: shotCaption(sh), loading: "lazy" });
@@ -2848,7 +2850,9 @@ async function load(quiet) {
         new Date(sh.taken_at).toLocaleString("zh-TW", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }) + (sh.moment ? "　" + sh.moment : "")));
       fig.shot = sh;
       const paint = () => {
-        star.textContent = sh.starred ? "✓ 已保留" : "保留";
+        star.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4.5L6 21z"/></svg>';
+        star.setAttribute("aria-label", sh.starred ? "已保留，按一下取消" : "保留這張");
+        star.setAttribute("aria-pressed", sh.starred ? "true" : "false");
         star.classList.toggle("on", !!sh.starred);
         fig.classList.toggle("starred", !!sh.starred);
         star.title = sh.starred ? "已保留：不會被刪除。再按一次取消保留" : "保留這張：一直留著，不會被刪除";
