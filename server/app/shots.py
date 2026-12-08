@@ -50,6 +50,7 @@ KEEP_DEFAULT, KEEP_MAX = 50, 500
 
 class ShareIn(BaseModel):
     shared: bool
+    frame: Optional[str] = Field(None, pattern="^(none|light|dark)$")   # the watermark frame the page shows
 
 
 class StarIn(BaseModel):
@@ -82,7 +83,8 @@ class Shots:
             # starred: the player's own choice in the album, kept and not counted in the newest N
             # share_token: the picture's own public address (/s/<token>) while the player shares it
             for col, kind in (("map_id", "INTEGER"), ("x", "REAL"), ("y", "REAL"), ("facing", "INTEGER"),
-                              ("starred", "INTEGER NOT NULL DEFAULT 0"), ("share_token", "TEXT")):
+                              ("starred", "INTEGER NOT NULL DEFAULT 0"), ("share_token", "TEXT"),
+                              ("share_frame", "TEXT")):
                 if col not in have:
                     conn.execute(f"ALTER TABLE screenshots ADD COLUMN {col} {kind}")
             conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ix_shots_share ON screenshots(share_token)")
@@ -175,6 +177,7 @@ class Shots:
                 place["spot"] = self.spot(place)
             token = row["share_token"] if "share_token" in keys else None
             out["share"] = f"/s/{token}" if token else None
+            out["share_frame"] = (row["share_frame"] if "share_frame" in keys else None) or "none"
         return out
 
     def between(self, conn, character_id: str, start: str, end: str) -> List[Dict[str, Any]]:
@@ -435,13 +438,16 @@ def register(app, db, can_read, can_write, claim, folder: str, keeper) -> Shots:
             if row is None or (mine is not None and row["character_id"] not in mine):
                 raise HTTPException(404, "no such screenshot")
             token = (row["share_token"] or secrets.token_urlsafe(9)) if body.shared else None
-            conn.execute("UPDATE screenshots SET share_token=? WHERE id=?", (token, shot_id))
+            conn.execute("UPDATE screenshots SET share_token=?, share_frame=COALESCE(?, share_frame) WHERE id=?",
+                         (token, body.frame if body.shared else None, shot_id))
+            if not body.shared:
+                conn.execute("UPDATE screenshots SET share_frame=NULL WHERE id=?", (shot_id,))
             owner = conn.execute("SELECT token FROM token_characters WHERE character_id=?", (row["character_id"],)).fetchone()
         gone = 0 if body.shared else prune(owner["token"] if owner else None)
         with db() as conn:
             still = conn.execute("SELECT 1 FROM screenshots WHERE id=?", (shot_id,)).fetchone() is not None
         return {"id": shot_id, "shared": bool(token) and still, "url": f"/s/{token}" if token and still else None,
-                "deleted": not still, "pruned": gone}
+                "frame": (body.frame or None) if token else None, "deleted": not still, "pruned": gone}
 
     def shared_row(token: str):
         if not SHARE.match(token):
@@ -465,7 +471,8 @@ def register(app, db, can_read, can_write, claim, folder: str, keeper) -> Shots:
                 if who.get(k) in (None, "") and ch[k] not in (None, ""):
                     who[k] = ch[k]
         out = {"taken_at": d["taken_at"], "width": d["width"], "height": d["height"], "moment": d["moment"],
-               "place": d["place"], "image": f"/s/{token}/image", "map": f"/s/{token}/map", "character": who}
+               "place": d["place"], "image": f"/s/{token}/image", "map": f"/s/{token}/map", "character": who,
+               "frame": d.get("share_frame") or "none"}
         if out["place"]:
             out["place"] = {k: v for k, v in out["place"].items() if k not in ("source", "seconds_off")}
         pub = {k: clean[k] for k in PUBLIC_CLEAN if k in clean}

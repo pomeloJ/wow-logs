@@ -266,6 +266,7 @@ def test_a_picture_shared_has_its_own_page_and_shows_no_private_notes(make_clien
     # anyone with the link, no token: the picture, the place, the graphics; not health, guild, target or group
     v = client.get("/api/v1/shared/shot/" + url[3:]).json()
     assert v["image"] == url + "/image" and v["place"]["zone"] == "黑海岸" and v["place"]["facing"] == 90
+    assert v["frame"] == "none"
     assert v["clean"] == {"graphics": {"graphicsQuality": "7"}, "zone_name": "黑海岸", "game_time": "21:05"}
     assert v["character"] == {"name": "亞克", "level": 24, "mounted": True}
     assert client.get(url + "/image").content == JPEG
@@ -276,7 +277,13 @@ def test_a_picture_shared_has_its_own_page_and_shows_no_private_notes(make_clien
     ids = {s["id"] for s in client.get("/api/v1/screenshots?character_id=c-mine", headers=mine).json()["items"]}
     assert ids == {"pic", "pic2"}
     # stopped: the address is gone, and the picture with it now that it is older than the newest 1
-    assert share(False).json() == {"id": "pic", "shared": False, "url": None, "deleted": True, "pruned": 1}
+    # the frame the page shows: chosen when sharing, kept until changed
+    assert client.put("/api/v1/screenshots/pic/share", headers=mine, json={"shared": True, "frame": "dark"}).json()["frame"] == "dark"
+    assert client.get("/api/v1/shared/shot/" + url[3:]).json()["frame"] == "dark"
+    share(True)
+    assert client.get("/api/v1/shared/shot/" + url[3:]).json()["frame"] == "dark"
+    assert client.put("/api/v1/screenshots/pic/share", headers=mine, json={"shared": True, "frame": "gold"}).status_code == 422
+    assert share(False).json() == {"id": "pic", "shared": False, "url": None, "frame": None, "deleted": True, "pruned": 1}
     assert client.get("/api/v1/shared/shot/" + url[3:]).status_code == 404
     assert client.get(url + "/image").status_code == 404
     assert client.get(url).status_code == 404

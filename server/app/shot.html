@@ -20,7 +20,7 @@
 <script type="module">
 // A screenshot the player shared: the picture and its camera-style card (shotinfo.js). The address
 // is the picture's own: /s/<token>.
-import { infoPanel } from "/assets/shotinfo.js";
+import { infoPanel, framed } from "/assets/shotinfo.js";
 const main = document.getElementById("main");
 const token = location.pathname.split("/").filter(Boolean)[1] || "";
 const msg = text => main.replaceChildren(Object.assign(document.createElement("div"), { className: "msg", textContent: text }));
@@ -28,7 +28,9 @@ try {
   const r = await fetch(`/api/v1/shared/shot/${encodeURIComponent(token)}`);
   if (!r.ok) throw new Error(r.status === 404 ? "這張截圖沒有分享，或已經停止分享。" : "載入失敗（HTTP " + r.status + "）");
   const sh = await r.json();
-  const img = Object.assign(document.createElement("img"), { src: sh.image, alt: "截圖" });
+  // drawn in the frame the player chose when sharing (the plain picture if that cannot be drawn)
+  const img = Object.assign(document.createElement("img"), { alt: "截圖" });
+  img.src = sh.frame && sh.frame !== "none" ? await framed(sh, sh.image, sh.frame).catch(() => sh.image) : sh.image;
   const panel = infoPanel(sh, { mapSrc: () => sh.map });
   const row = Object.assign(document.createElement("div"), { className: "row" });
   row.append(img, panel);

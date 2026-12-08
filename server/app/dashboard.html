@@ -277,11 +277,20 @@ details.grow[open] > summary .wname { font-weight: 600; }
 .album figcaption b { display: block; color: var(--ink); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lightbox { position: fixed; inset: 0; z-index: 50; background: rgba(0, 0, 0, .92); display: flex; flex-direction: column;
   align-items: center; justify-content: center; padding: 12px; gap: 10px; }
-.lightbox img { max-width: 100%; max-height: calc(100vh - 110px); border-radius: 6px; }
+.lightbox img { max-width: 100%; max-height: calc(100vh - 70px); border-radius: 6px; }
 .lightbox .cap { color: #eee; font-size: 14px; text-align: center; }
-.lightbox .bar { display: flex; gap: 10px; height: auto; overflow: visible; background: none; margin: 0; border-radius: 0; }   /* not the level .bar */
-.lightbox button { background: rgba(255, 255, 255, .14); color: #fff; border: 0; border-radius: 99px; padding: 7px 18px; font: inherit; cursor: pointer; }
-.lightbox > .cap, .lightbox > .bar { flex: none; }
+/* as a photo app shows one: the previous and next at the sides, close at the top right */
+.lightbox { padding: 12px 72px; }
+.lightbox .lbnav, .lightbox .lbclose { position: fixed; z-index: 2; display: grid; place-items: center; border: 0; padding: 0; margin: 0; cursor: pointer;
+  color: #fff; background: rgba(255, 255, 255, .12); border-radius: 50%; font: 400 30px/1 system-ui, sans-serif; transition: background .15s; }
+.lightbox .lbnav { top: 50%; width: 48px; height: 48px; transform: translateY(-50%); }
+.lightbox .lbnav:hover, .lightbox .lbclose:hover { background: rgba(255, 255, 255, .26); }
+.lightbox .lbnav.prev { left: 14px; } .lightbox .lbnav.next { right: 14px; }
+.lightbox .lbclose { top: 12px; right: 14px; width: 40px; height: 40px; font-size: 24px; }
+.lightbox .lbnav[hidden] { display: none; }
+.lightbox > .cap { flex: none; }
+@media (max-width: 820px) { .lightbox { padding: 56px 8px 12px; } .lightbox .lbnav { width: 40px; height: 40px; font-size: 24px; background: rgba(0, 0, 0, .45); }
+  .lightbox .lbnav.prev { left: 6px; } .lightbox .lbnav.next { right: 6px; } .lightbox .lbclose { top: 8px; right: 8px; } }
 .lightbox .lbrow { display: flex; gap: 14px; align-items: flex-start; justify-content: center; max-width: 100%; min-height: 0; flex: 0 1 auto; }
 .lightbox .lbrow img { min-width: 0; object-fit: contain; }
 @media (max-width: 820px) { .lightbox .lbrow { flex-direction: column; align-items: center; } .lightbox .lbrow .si { max-height: 38vh; } .lightbox .lbrow img { max-height: 40vh; } }
@@ -1720,24 +1729,29 @@ function searchCard() {
 }
 
 // A full-screen viewer for a list of pictures; srcOf(item) resolves to an image address.
-// sideOf(item), when given, returns a panel shown beside the picture (or null for none).
+// sideOf(item, again), when given, returns a panel shown beside the picture (or null for none); again()
+// shows the same picture once more (its address may have changed, e.g. framed).
 function lightbox(items, index, srcOf, captionOf, sideOf) {
   const img = el("img", { alt: "" }), cap = el("div", { class: "cap" }), row = el("div", { class: "lbrow" }, img);
-  const prev = el("button", { type: "button", text: "‹ 上一張" }), next = el("button", { type: "button", text: "下一張 ›" }), close = el("button", { type: "button", text: "關閉" });
-  const box = el("div", { class: "lightbox", role: "dialog", "aria-label": "截圖" }, row, cap, el("div", { class: "bar" }, prev, close, next));
+  const prev = el("button", { type: "button", class: "lbnav prev", text: "‹", "aria-label": "上一張", title: "上一張（←）" });
+  const next = el("button", { type: "button", class: "lbnav next", text: "›", "aria-label": "下一張", title: "下一張（→）" });
+  const close = el("button", { type: "button", class: "lbclose", text: "✕", "aria-label": "關閉", title: "關閉（Esc）" });
+  const box = el("div", { class: "lightbox", role: "dialog", "aria-label": "截圖" }, row, cap, prev, next, close);
   const narrow = () => matchMedia("(max-width: 820px)").matches;
   // the panel as tall as the picture beside it (its inside scrolls), below it on a narrow screen
   const fit = () => {
-    const panel = row.querySelector("aside");
-    if (panel) panel.style.height = narrow() || !img.naturalWidth ? "" : Math.round(img.getBoundingClientRect().height) + "px";
+    const panel = row.querySelector("aside"), r = img.getBoundingClientRect();
+    if (panel) panel.style.height = narrow() || !img.naturalWidth ? "" : Math.round(r.height) + "px";
+    // on a narrow screen the card is under the picture: the arrows sit at the picture's middle
+    prev.style.top = next.style.top = narrow() && r.height ? Math.round(r.top + r.height / 2) + "px" : "";
   };
   img.addEventListener("load", fit);
   const resized = () => fit();
   window.addEventListener("resize", resized);
   const side = () => {
-    const panel = sideOf ? sideOf(items[index]) : null;
+    const panel = sideOf ? sideOf(items[index], () => show(index)) : null;
     row.replaceChildren(img, ...(panel ? [panel] : []));
-    img.style.maxWidth = panel && !narrow() ? "calc(100vw - 350px)" : "";
+    img.style.maxWidth = panel && !narrow() ? "calc(100vw - 478px)" : "";
     fit();
   };
   const show = async k => {
@@ -1760,6 +1774,7 @@ function lightbox(items, index, srcOf, captionOf, sideOf) {
   document.body.append(box);
   show(index);
 }
+const framedCache = new Map();                  // "<id>:<frame>" -> the framed picture's object address
 // Pictures need the token too, so they are fetched and handed to <img> as object addresses.
 const pictureCache = new Map();
 function picture(path) {
@@ -2906,21 +2921,41 @@ async function load(quiet) {
       const open = async () => {
         const only = albumGrid.classList.contains("keptonly");
         const shown = [...albumGrid.children].filter(f => !f.hidden && (!only || f.classList.contains("starred"))).map(f => f.shot);
-        let side = null;
+        let side = null, si = null;
+        // the character as this page knows it, for a picture whose own notes do not say
+        const who = { name: d.name, level: d.level, race: RACE[d.race] || d.race, class: CLASS[d.class] || d.class, class_file: d.class };
+        const raw = x => picture(`/screenshots/${x.id}/image`);
+        const setShare = async (x, on, frame) => {
+          const r = await fetch(API + `/screenshots/${x.id}/share`, { method: "PUT", headers: { ...auth(), "Content-Type": "application/json" },
+            body: JSON.stringify(on ? { shared: true, frame } : { shared: false }) });
+          if (!r.ok) throw new Error("HTTP " + r.status);
+          const j = await r.json();
+          const f = [...albumGrid.children].find(n => n.shot === x);
+          if (f) f.classList.toggle("shared", !!j.shared);
+          x.share_frame = j.frame || "none";
+          return j.url;
+        };
         try {
-          const si = await import("/assets/shotinfo.js");
-          // the camera-style card: map, place, graphics and character, and sharing the picture
-          side = x => si.infoPanel(x, { mapSrc: id => picture(`/maps/${id}/image`), share: si.shareControl(x, async on => {
-            const r = await fetch(API + `/screenshots/${x.id}/share`, { method: "PUT", headers: { ...auth(), "Content-Type": "application/json" },
-              body: JSON.stringify({ shared: on }) });
-            if (!r.ok) throw new Error("HTTP " + r.status);
-            const j = await r.json();
-            const f = [...albumGrid.children].find(n => n.shot === x);
-            if (f) f.classList.toggle("shared", !!j.shared);
-            return j.url;
-          }) });
+          si = await import("/assets/shotinfo.js");
+          // the camera-style card: map, place, graphics and character, the watermark frame, sharing
+          side = (x, again) => si.infoPanel(x, { mapSrc: id => picture(`/maps/${id}/image`),
+            frame: { mode: si.frameMode(), download: async () => si.download(x, await raw(x), si.frameMode(), who),
+              set: m => {
+                si.setFrameMode(m);
+                if (x.share) setShare(x, true, m).catch(() => {});   // the shared page shows the same frame
+                again();
+              } },
+            share: si.shareControl(x, on => setShare(x, on, si.frameMode())) });
         } catch (e) { /* the picture alone */ }
-        lightbox(shown, Math.max(0, shown.indexOf(sh)), x => picture(`/screenshots/${x.id}/image`), shotCaption, side);
+        // the big picture framed as chosen (drawn here, once per picture and frame)
+        const src = async x => {
+          const url = await raw(x), mode = si ? si.frameMode() : "none";
+          if (mode === "none" || !url) return url;
+          const key = x.id + ":" + mode;
+          if (!framedCache.has(key)) framedCache.set(key, si.framed(x, url, mode, who).catch(() => url));
+          return framedCache.get(key);
+        };
+        lightbox(shown, Math.max(0, shown.indexOf(sh)), src, shotCaption, side);
       };
       fig.addEventListener("click", open);
       fig.addEventListener("keydown", ev => { if (ev.target === fig && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); open(); } });

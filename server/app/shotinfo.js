@@ -3,10 +3,12 @@
 // graphics settings and the character. Used by the album's big picture (dashboard.html) and a shared
 // picture's own page (shot.html).
 //
-// infoPanel(sh, { mapSrc, share }) -> <aside>
+// infoPanel(sh, { mapSrc, share, frame }) -> <aside>
 //   sh: a screenshot as the API gives it ({taken_at, place: {zone, x, y, facing, spot}, moment, clean, character})
 //   mapSrc(map_id): a promise of the map picture's address
 //   share: optional, the album's share control (a node put at the foot)
+//   frame: optional, { mode, set(mode), download() }: the watermark frame chosen, and saving the picture
+// framed(sh, src, mode, who) draws the picture with a camera-style watermark bar under it (FRAMES).
 // What the viewer shows (畫質, 人物) is remembered in this browser.
 
 const KEY = "adventure-hub-shot-info";
@@ -17,6 +19,12 @@ const GFX = [["graphicsShadowQuality", "陰影"], ["graphicsTextureResolution", 
   ["graphicsProjectedTextures", "投射材質"]];
 const POWER = { 0: "法力", 1: "怒氣", 2: "集中值", 3: "能量", 6: "符文能量" };
 const WEATHER = { clear: "晴", rain: "雨", snow: "雪", sandstorm: "沙塵暴" };
+const CLASS = { WARRIOR: "戰士", PALADIN: "聖騎士", HUNTER: "獵人", ROGUE: "盜賊", PRIEST: "牧師", SHAMAN: "薩滿", MAGE: "法師",
+  WARLOCK: "術士", DRUID: "德魯伊", DEATHKNIGHT: "死亡騎士", MONK: "武僧" };
+const CLASS_COLOR = { WARRIOR: "#C69B6D", PALADIN: "#F48CBA", HUNTER: "#AAD372", ROGUE: "#E6D94C", PRIEST: "#C9CED6",
+  SHAMAN: "#2E8BE6", MAGE: "#3FC7EB", WARLOCK: "#8788EE", DRUID: "#FF7C0A", DEATHKNIGHT: "#C41E3A", MONK: "#00FF98" };
+export const FRAMES = [["none", "無"], ["light", "白框"], ["dark", "黑框"]];
+const FRAME_KEY = "adventure-hub-shot-frame";
 const STATES = [["mounted", "騎乘"], ["on_taxi", "搭乘飛行"], ["flying", "飛行"], ["swimming", "游泳"], ["resting", "休息"],
   ["stealthed", "潛行"], ["dead", "死亡"], ["in_combat", "戰鬥中"]];
 
@@ -54,6 +62,8 @@ const CSS = `
 .si button.si-tog[aria-pressed="true"] { background: #23505a; color: #fff; }
 .si button.si-btn { background: #2b3440; color: #e6e9ed; } .si button.si-btn.on { background: #1f5c3a; color: #fff; }
 .si .si-gap { flex: 1; }
+.si-frames { flex-basis: 100%; display: flex; align-items: center; gap: 6px; padding-top: 6px; margin-top: 2px; border-top: 1px solid #22272e; order: 1; }
+.si-foot .si-share, .si-foot .si-note { order: 2; }   /* toggles and 分享, then the frame row, then the link */
 .si-share { flex-basis: 100%; display: flex; gap: 6px; margin-top: 4px; }
 .si-share input { flex: 1; min-width: 0; width: auto; font: inherit; font-size: 12px; padding: 4px 8px; border-radius: 6px;
   border: 1px solid #2f3640; background: #0f1215; color: #d8dce2; margin: 0; }
@@ -204,6 +214,23 @@ export function infoPanel(sh, opts = {}) {
     };
     foot.append(el("span", { class: "si-lab", text: "顯示" }), gfx ? toggle("graphics", "畫質") : null, people ? toggle("character", "人物") : null);
   }
+  if (opts.frame) {
+    const row = el("div", { class: "si-frames" }, el("span", { class: "si-lab", text: "框架" }));
+    for (const [m, t] of FRAMES) {
+      const b = el("button", { type: "button", class: "si-tog", text: t, "aria-pressed": String(opts.frame.mode === m) });
+      b.addEventListener("click", () => {
+        if (opts.frame.mode === m) return;
+        opts.frame.mode = m;
+        for (const x of row.querySelectorAll(".si-tog")) x.setAttribute("aria-pressed", String(x === b));
+        opts.frame.set(m);
+      });
+      row.append(b);
+    }
+    const dl = el("button", { type: "button", class: "si-btn", text: "下載" });
+    dl.addEventListener("click", async () => { dl.disabled = true; try { await opts.frame.download(); } finally { dl.disabled = false; } });
+    row.append(el("span", { class: "si-gap" }), dl);
+    foot.append(row);
+  }
   if (opts.share) foot.append(el("span", { class: "si-gap" }), opts.share);
   if (foot.children.length) panel.append(foot);
   return panel;
@@ -244,4 +271,100 @@ export function shareControl(sh, toggle) {
   };
   draw();
   return wrap;
+}
+
+// ------------------------------------------------------------------ the watermark frame
+export function frameMode() {
+  try { const m = localStorage.getItem(FRAME_KEY); return FRAMES.some(f => f[0] === m) ? m : "none"; } catch (e) { return "none"; }
+}
+export function setFrameMode(m) { try { localStorage.setItem(FRAME_KEY, m); } catch (e) { /* this visit only */ } }
+
+const FONT = `system-ui, -apple-system, "Segoe UI", "Microsoft JhengHei", "PingFang TC", sans-serif`;
+const loadImage = src => new Promise((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = bad; i.src = src; });
+
+// Who and what the bar says. who: the character as known elsewhere (the album's own), used where the
+// picture's notes say nothing.
+function frameText(sh, who) {
+  const c = sh.clean || {}, g = c.graphics || {}, p = sh.place || {};
+  const w = { ...(who || {}), ...(sh.character || {}), ...(c.character || {}) };
+  const cls = CLASS[w.class_file] || CLASS[w.class] || w.class;
+  const when = new Date(sh.taken_at);
+  const pad = n => String(n).padStart(2, "0");
+  const date = `${when.getFullYear()}.${pad(when.getMonth() + 1)}.${pad(when.getDate())} ${pad(when.getHours())}:${pad(when.getMinutes())}`;
+  const zone = [c.zone_name || p.zone, c.subzone].filter(has).join(" · ");
+  const xy = typeof p.x === "number" ? `${p.x.toFixed(1)}, ${(p.y ?? 0).toFixed(1)}` : null;
+  const gfx = [has(g.graphicsQuality) ? `畫質 ${g.graphicsQuality}/10` : null, g.screen_w && g.screen_h ? `${g.screen_w}×${g.screen_h}` : null,
+    has(g.renderScale) && !isNaN(+g.renderScale) ? `渲染 ${Math.round(+g.renderScale * 100)}%` : null].filter(Boolean);
+  return {
+    name: w.name || "冒險者", level: has(w.level) ? "Lv " + w.level : "",
+    sub: [w.race, cls].filter(has).join(" "),
+    color: CLASS_COLOR[w.class_file] || CLASS_COLOR[w.class] || "#9aa3ad", mark: (cls || w.name || "冒")[0],
+    top: gfx.length ? gfx.join("   ") : (zone || "地點未知"),
+    bottom: [gfx.length ? zone : null, xy, date].filter(has).join("   ·   "),
+  };
+}
+
+// The picture with a bar under it, as a camera app prints its watermark: the character on the left,
+// the graphics, place and time on the right, a mark in the class colour between. Everything is sized
+// from the picture's width, so a frame looks the same at any resolution. Returns an object address.
+export async function framed(sh, src, mode, who) {
+  const img = await loadImage(src);
+  const W = img.naturalWidth, H0 = img.naturalHeight, bar = Math.round(W * 0.078), pad = Math.round(W * 0.028);
+  const light = mode !== "dark";
+  const ink = light ? "#1b1d20" : "#f2f3f5", sub = light ? "#8b9097" : "#8f969f", line = light ? "#d9dcdf" : "#3a3f46";
+  const cv = document.createElement("canvas");
+  cv.width = W; cv.height = H0 + bar;
+  const x = cv.getContext("2d");
+  x.fillStyle = light ? "#ffffff" : "#121416";
+  x.fillRect(0, 0, W, cv.height);
+  x.drawImage(img, 0, 0, W, H0);
+  const t = frameText(sh, who);
+  const mid = H0 + bar / 2;
+  x.textBaseline = "alphabetic";
+  // left: the character
+  const big = Math.round(bar * 0.27), small = Math.round(bar * 0.18);
+  x.font = `700 ${big}px ${FONT}`; x.fillStyle = ink; x.textAlign = "left";
+  x.fillText(t.name, pad, mid - bar * 0.04);
+  const nameW = x.measureText(t.name).width;
+  if (t.level) { x.font = `500 ${small}px ${FONT}`; x.fillStyle = sub; x.fillText(t.level, pad + nameW + bar * 0.12, mid - bar * 0.04); }
+  x.font = `400 ${small}px ${FONT}`; x.fillStyle = sub;
+  if (t.sub) x.fillText(t.sub, pad, mid + bar * 0.26);
+  x.font = `700 ${big}px ${FONT}`;
+  const leftW = Math.max(nameW + (t.level ? bar * 0.9 : 0), (x.font = `400 ${small}px ${FONT}`, x.measureText(t.sub || "").width));
+  // right: graphics or place on top, then place, spot and time; smaller when it would meet the left
+  x.textAlign = "right";
+  let top = Math.round(bar * 0.22), bot = Math.round(bar * 0.16);
+  const room = W - pad * 2 - leftW - bar * 1.6;
+  for (let i = 0; i < 6; i++) {
+    x.font = `600 ${top}px ${FONT}`; const a = x.measureText(t.top).width;
+    x.font = `400 ${bot}px ${FONT}`; const b = x.measureText(t.bottom).width;
+    if (Math.max(a, b) <= room) break;
+    top = Math.round(top * 0.9); bot = Math.round(bot * 0.9);
+  }
+  x.font = `600 ${top}px ${FONT}`; x.fillStyle = ink; x.fillText(t.top, W - pad, mid - bar * 0.04);
+  const topW = x.measureText(t.top).width;
+  x.font = `400 ${bot}px ${FONT}`; x.fillStyle = sub; x.fillText(t.bottom, W - pad, mid + bar * 0.26);
+  const rightW = Math.max(topW, x.measureText(t.bottom).width);
+  // the mark and a thin rule before the right block
+  const ruleX = W - pad - rightW - bar * 0.28, r = bar * 0.2, cx = ruleX - bar * 0.28 - r;
+  x.strokeStyle = line; x.lineWidth = Math.max(1, W / 1200);
+  x.beginPath(); x.moveTo(ruleX, mid - bar * 0.25); x.lineTo(ruleX, mid + bar * 0.25); x.stroke();
+  if (cx - r > pad + leftW + bar * 0.3) {
+    x.fillStyle = t.color; x.beginPath(); x.arc(cx, mid, r, 0, Math.PI * 2); x.fill();
+    x.fillStyle = "#fff"; x.textAlign = "center"; x.textBaseline = "middle"; x.font = `700 ${Math.round(r * 1.05)}px ${FONT}`;
+    x.fillText(t.mark, cx, mid + r * 0.05);
+  }
+  const blob = await new Promise(ok => cv.toBlob(ok, "image/jpeg", 0.92));
+  return URL.createObjectURL(blob);
+}
+
+// Saves the picture (framed or not) as a JPEG named after who, where and when.
+export async function download(sh, src, mode, who) {
+  const url = mode && mode !== "none" ? await framed(sh, src, mode, who) : src;
+  const t = frameText(sh, who), when = new Date(sh.taken_at), pad = n => String(n).padStart(2, "0");
+  const zone = (sh.clean && sh.clean.zone_name) || (sh.place && sh.place.zone) || "";
+  const name = [t.name, zone, `${when.getFullYear()}${pad(when.getMonth() + 1)}${pad(when.getDate())}-${pad(when.getHours())}${pad(when.getMinutes())}`]
+    .filter(Boolean).join("-").replace(/[\\/:*?"<>|\s]+/g, "_") + (mode && mode !== "none" ? "-" + mode : "") + ".jpg";
+  const a = el("a", { href: url, download: name });
+  document.body.append(a); a.click(); a.remove();
 }
