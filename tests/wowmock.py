@@ -99,7 +99,9 @@ C_TaxiMap = { GetAllTaxiNodes = function() return {
     { nodeID = 1, name = "哨兵嶺", state = 0 }, { nodeID = 2, name = "暴風城", state = 1 },
     { nodeID = 3, name = "夜色鎮", state = 2 } } end }
 UIParent = { GetWidth = function() return 1000 end, GetHeight = function() return 500 end,
-             GetEffectiveScale = function() return 1 end }
+             GetEffectiveScale = function() return 1 end, shown = true,
+             IsShown = function(self) return self.shown end,
+             Hide = function(self) self.shown = false end, Show = function(self) self.shown = true end }
 MOCK.canvas = { 200, 800, 450, 50 }   -- left, right, top, bottom in UI units (origin bottom-left)
 WorldMapFrame = {
     shown = false,
