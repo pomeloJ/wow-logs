@@ -596,6 +596,13 @@ dialog#sure-box { width: min(360px, calc(100vw - 32px)); padding: 18px 18px 14px
 .shots button.framed img { object-fit: contain; }
 .shots.n1 button.framed { aspect-ratio: auto; }
 .shots.n1 button.framed img { height: auto; }
+/* one big (its frame whole, its own shape) and a row of small plain ones, the one shown edged */
+.shots.led .lead { aspect-ratio: auto; background: none; border-radius: 10px; overflow: hidden; }
+.shots.led .lead img { height: auto; max-height: 75vh; object-fit: contain; margin: 0 auto; width: auto; max-width: 100%; }
+.shots.led .row { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin-top: 6px; }
+.shots.led .row button { cursor: pointer; border-radius: 6px; overflow: hidden; aspect-ratio: 16 / 10; outline: 2px solid transparent; outline-offset: -2px; opacity: .6; transition: opacity .15s; }
+.shots.led .row button:hover { opacity: .9; }
+.shots.led .row button[aria-pressed="true"] { outline-color: var(--accent); opacity: 1; }
 .shots .lab { display: block; font-size: 12px; color: var(--muted); margin-top: 4px; }
 /* the picture viewer: its bar (zoom, what it is, ✕) on top, arrows where a post's are, zoomed by wheel, double tap, pinch or ＋/－, dragged about when zoomed */
 dialog#shot-view { padding: 0; border: 0; background: #000; width: min(1400px, 96vw); height: 94vh; max-width: none; max-height: none;
@@ -952,8 +959,10 @@ function shown(src, cls, alt) {
   else img.src = src;
   return img;
 }
-// 遊戲截圖 laid out large under a post's words (1 wide, 2 side by side, 3–4 a grid); tapped, opened at full size
+// 遊戲截圖 laid out large under a post's words (1 wide, 2 side by side, 3–6 a grid); tapped, opened at full size.
+// With a frame among them: one big as it is framed, and the rest a row of small plain ones under it to pick from
 function shotStrip(p) {
+  if (p.shots.some(x => x.frame && x.frame !== "none" && x.meta)) return shotLead(p);
   const n = Math.min(p.shots.length, 6), grid = el("div", { class: "grid" });
   const big = p.shots.map(x => ({ image: x.image || x.thumb, taken_at: x.taken_at }));
   p.shots.slice(0, 6).forEach((x, i) => {
@@ -965,6 +974,28 @@ function shotStrip(p) {
     grid.append(b);
   });
   return el("div", { class: `shots n${n}` }, grid, el("span", { class: "lab", text: `📷 遊戲截圖 ${p.shots.length} 張` }));
+}
+function shotLead(p) {
+  const list = p.shots.slice(0, 6), big = list.map(x => ({ image: x.image || x.thumb, taken_at: x.taken_at }));
+  const img = el("img", { alt: "遊戲截圖" }), lead = el("button", { type: "button", class: "lead", "aria-label": "放大這張遊戲截圖" }, img);
+  const row = el("div", { class: "row" });
+  let at = 0;
+  const show = i => {
+    at = i;
+    const x = list[i], framed = x.frame && x.frame !== "none" && x.meta;
+    img.alt = framed ? "遊戲截圖（加框）" : "遊戲截圖";
+    (framed ? framedSrc(x.meta, x.image || x.thumb, x.frame).then(u => u || plainSrc(x.image || x.thumb)) : plainSrc(x.image || x.thumb))
+      .then(u => { if (u && at === i) { img.src = u; if (framed) big[i].image = u; } });
+    [...row.children].forEach((b, k) => b.setAttribute("aria-pressed", String(k === i)));
+  };
+  lead.addEventListener("click", () => viewShot(big, at));
+  if (list.length > 1) list.forEach((x, i) => {
+    const b = el("button", { type: "button", "aria-label": `看第 ${i + 1} 張` }, shown(x.thumb || x.image, "", "遊戲截圖"));
+    b.addEventListener("click", () => show(i));
+    row.append(b);
+  });
+  show(0);
+  return el("div", { class: "shots led" }, lead, list.length > 1 ? row : null, el("span", { class: "lab", text: `📷 遊戲截圖 ${p.shots.length} 張` }));
 }
 // 框架 (shotinfo.js, the album's): a screenshot drawn in the frame chosen for it, here in the browser; a promise of the
 // picture's object address (null: it could not be drawn). Kept, so a frame is drawn once a visit.
