@@ -276,17 +276,49 @@ def test_a_picture_shared_has_its_own_page_and_shows_no_private_notes(make_clien
     assert put(client, "pic2", cid="c-mine", minutes=9, headers=mine).status_code == 200
     ids = {s["id"] for s in client.get("/api/v1/screenshots?character_id=c-mine", headers=mine).json()["items"]}
     assert ids == {"pic", "pic2"}
-    # stopped: the address is gone, and the picture with it now that it is older than the newest 1
-    # the frame the page shows: chosen when sharing, kept until changed
-    assert client.put("/api/v1/screenshots/pic/share", headers=mine, json={"shared": True, "frame": "dark"}).json()["frame"] == "dark"
-    assert client.get("/api/v1/shared/shot/" + url[3:]).json()["frame"] == "dark"
-    share(True)
-    assert client.get("/api/v1/shared/shot/" + url[3:]).json()["frame"] == "dark"
+    assert own["shares"] == [{"url": url, "frame": "none", "created_at": own["shares"][0]["created_at"]}]
+    # each frame (and style) its own fixed address: the same frame again gives it back, another frame a new one
+    dark = client.put("/api/v1/screenshots/pic/share", headers=mine, json={"shared": True, "frame": "dark"}).json()
+    assert dark["frame"] == "dark" and dark["url"] != url and len(dark["shares"]) == 2
+    assert client.put("/api/v1/screenshots/pic/share", headers=mine, json={"shared": True, "frame": "dark"}).json()["url"] == dark["url"]
+    assert client.get("/api/v1/shared/shot/" + url[3:]).json()["frame"] == "none"          # the first one is unchanged
+    assert client.get("/api/v1/shared/shot/" + dark["url"][3:]).json()["frame"] == "dark"
     assert client.put("/api/v1/screenshots/pic/share", headers=mine, json={"shared": True, "frame": "gold"}).status_code == 422
     assert client.put("/api/v1/screenshots/pic/share", headers=mine, json={"shared": True, "frame": "news:x"}).status_code == 422
     for frame in ("polaroid", "poem", "film", "news", "wuxia", "hotblood", "drama", "chill", "grumpy", "brag", "postcard", "quest", "wanted", "manga", "magazine", "pixel", "movie", "weather", "passport", "gfx", "vhs", "camera", "gfx:2", "news:7", "brag:0", "wanted:1"):
         assert client.put("/api/v1/screenshots/pic/share", headers=mine, json={"shared": True, "frame": frame}).json()["frame"] == frame
-    assert share(False).json() == {"id": "pic", "shared": False, "url": None, "frame": None, "deleted": True, "pruned": 1}
+    # the player's page of all they share: every share, in its frame, nothing private
+    g = v["gallery"]
+    assert g.startswith("/u/") and dark["gallery"] == g
+    page = client.get("/api/v1/shared/gallery/" + g[3:]).json()
+    assert len(page["items"]) == 28 and {i["frame"] for i in page["items"]} >= {"none", "dark", "news:7"}
+    assert [c["name"] for c in page["characters"]] == ["亞克"]
+    assert all(set(i) == {"url", "thumb", "frame", "taken_at", "zone", "subzone", "character", "width", "height"} for i in page["items"])
+    assert client.get(page["items"][0]["thumb"]).status_code == 200
+    assert "亞克 的截圖分享" in client.get(g).text
+    assert client.get("/u/nosuchpage1").status_code == 404
+    # stopping one frame leaves the others
+    left = client.put("/api/v1/screenshots/pic/share", headers=mine, json={"shared": False, "frame": "dark"}).json()
+    assert len(left["shares"]) == 27 and client.get("/api/v1/shared/shot/" + dark["url"][3:]).status_code == 404
+    assert client.get("/api/v1/shared/shot/" + url[3:]).status_code == 200
+    # stopped altogether: every address is gone, and the picture with it now that it is older than the newest 1
+    assert share(False).json() == {"id": "pic", "shared": False, "url": None, "frame": None, "shares": [], "deleted": True,
+                                   "pruned": 1, "gallery": None}
     assert client.get("/api/v1/shared/shot/" + url[3:]).status_code == 404
     assert client.get(url + "/image").status_code == 404
     assert client.get(url).status_code == 404
+    assert client.get("/api/v1/shared/gallery/" + g[3:]).json()["items"] == []
+
+
+def test_a_picture_shared_the_old_way_keeps_its_address_and_frame(make_client, tmp_path):
+    import sqlite3
+    client = make_client()
+    events(client, "c1", [(5.02, "CLEAN_SCREENSHOT", {"map_id": 1439, "x": 42.0, "y": 51.0, "zone_name": "黑海岸"})])
+    assert put(client, "old", minutes=5).status_code == 200
+    db = sqlite3.connect(tmp_path / "server.db")
+    with db:
+        db.execute("DELETE FROM shot_shares")
+        db.execute("UPDATE screenshots SET share_token='oldtoken123', share_frame='news:4' WHERE id='old'")
+    client2 = make_client()                    # started again: the old share moves to its own row
+    assert client2.get("/api/v1/shared/shot/oldtoken123").json()["frame"] == "news:4"
+    assert db.execute("SELECT share_token FROM screenshots WHERE id='old'").fetchone()[0] is None

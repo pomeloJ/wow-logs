@@ -2980,13 +2980,12 @@ async function load(quiet) {
         const raw = x => picture(`/screenshots/${x.id}/image`);
         const setShare = async (x, on, frame) => {
           const r = await fetch(API + `/screenshots/${x.id}/share`, { method: "PUT", headers: { ...auth(), "Content-Type": "application/json" },
-            body: JSON.stringify(on ? { shared: true, frame } : { shared: false }) });
+            body: JSON.stringify({ shared: on, frame }) });
           if (!r.ok) throw new Error("HTTP " + r.status);
           const j = await r.json();
           const f = [...albumGrid.children].find(n => n.shot === x);
-          if (f) f.classList.toggle("shared", !!j.shared);
-          x.share_frame = j.frame || "none";
-          return j.url;
+          if (f) f.classList.toggle("shared", (j.shares || []).length > 0);
+          return j;
         };
         try {
           si = await import("/assets/shotinfo.js");
@@ -2994,11 +2993,10 @@ async function load(quiet) {
           side = (x, again) => si.infoPanel(x, { mapSrc: id => picture(`/maps/${id}/image`),
             frame: { mode: si.frameMode(), download: async () => si.download(x, await raw(x), si.frameValue(x, si.frameMode()), who),
               set: m => {                                           // a frame, or the same frame in its next style (換一款)
-                si.setFrameMode(m);
-                if (x.share) setShare(x, true, si.frameValue(x, m)).catch(() => {});   // the shared page shows the same frame
+                si.setFrameMode(m);                                  // a share already made keeps its own frame
                 again();
               } },
-            share: si.shareControl(x, on => setShare(x, on, si.frameValue(x, si.frameMode()))) });
+            share: si.shareControl(x, () => si.frameValue(x, si.frameMode()), (on, frame) => setShare(x, on, frame)) });
         } catch (e) { /* the picture alone */ }
         // the big picture framed as chosen (drawn here, once per picture and frame)
         const src = async x => {

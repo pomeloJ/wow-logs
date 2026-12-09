@@ -259,37 +259,66 @@ export function infoPanel(sh, opts = {}) {
   return panel;
 }
 
-// The album's share control: off -> 分享 (makes the link and copies it); on -> the link, 複製 and 停止分享.
-// toggle(on) -> a promise of the new address (or null).
-export function shareControl(sh, toggle) {
+// A frame as people read it: "快報 · 報紙頭版", "無框".
+export function frameLabel(v) {
+  const [k, n] = parseFrame(v), name = (FRAMES.find(([m]) => m === k) || [, "無"])[1];
+  return k === "none" ? "無框" : STYLES[k] && n != null ? `${name} · ${styleName(k, n)}` : name;
+}
+
+// The album's share control. Each frame (and style) a picture is shared in has its own address, fixed
+// from then on: switching frames here changes none of them, and sharing the frame shown now either
+// gives its address again or makes a new one. current(): the frame shown now; act(on, frame) -> a
+// promise of the server's answer ({shares, gallery}); on false without a frame stops them all.
+export function shareControl(sh, current, act) {
   style();
   const wrap = el("span", { style: "display:contents" });
+  const copyBtn = url => {
+    const b = el("button", { type: "button", class: "si-btn", text: "複製" });
+    b.addEventListener("click", async () => { try { await navigator.clipboard.writeText(url); b.textContent = "已複製"; } catch (e) { prompt("複製這個連結", url); } });
+    return b;
+  };
+  const openLink = (url, text = "開啟") => el("a", { href: url, target: "_blank", rel: "noopener", class: "si-btn", style: "text-decoration:none;font-size:12px;padding:3px 11px;border-radius:99px;background:#2b3440;color:#e6e9ed", text });
+  const run = async (btn, on, frame) => {
+    btn.disabled = true;
+    try {
+      const j = await act(on, frame);
+      sh.shares = j.shares || []; sh.share = sh.shares.length ? sh.shares[0].url : null;
+      if (j.gallery !== undefined) sh.gallery = j.gallery;
+      let msg = null;
+      if (on && j.url) { try { await navigator.clipboard.writeText(location.origin + j.url); msg = "已複製連結。"; } catch (e) { /* copy by hand */ } }
+      draw(msg);
+    } catch (e) {
+      btn.disabled = false;
+      alert("分享沒有成功：" + (e.message === "HTTP 403" ? "只有角色的主人可以分享截圖" : e.message));
+    }
+  };
   const draw = (note) => {
-    const btn = el("button", { type: "button", class: "si-btn" + (sh.share ? " on" : ""), text: sh.share ? "已分享" : "分享" });
+    const now = current(), shares = sh.shares || [], mine = shares.find(x => x.frame === now), rest = shares.filter(x => x !== mine);
+    const btn = el("button", { type: "button", class: "si-btn" + (mine ? " on" : ""), text: mine ? "已分享這款" : "分享這款",
+      title: mine ? "這個框架已經有固定連結" : `用「${frameLabel(now)}」分享，產生一條固定連結` });
     const parts = [btn];
-    if (sh.share) {
-      const url = location.origin + sh.share;
+    if (!mine) btn.addEventListener("click", () => run(btn, true, now));
+    else {
+      const url = location.origin + mine.url;
       const input = el("input", { type: "text", readonly: true, value: url, "aria-label": "分享連結" });
       input.addEventListener("focus", () => input.select());
-      const copy = el("button", { type: "button", class: "si-btn", text: "複製" });
-      copy.addEventListener("click", async () => { try { await navigator.clipboard.writeText(url); copy.textContent = "已複製"; } catch (e) { input.select(); } });
-      const open = el("a", { href: url, target: "_blank", rel: "noopener", class: "si-btn", style: "text-decoration:none;font-size:12px;padding:3px 11px;border-radius:99px;background:#2b3440;color:#e6e9ed", text: "開啟" });
-      parts.push(el("div", { class: "si-share" }, input, copy, open));
-      parts.push(el("div", { class: "si-note", text: (note ? note + " " : "") + "公開圖、地點與畫質；分享中不會被自動刪除。" }));
+      const stop = el("button", { type: "button", class: "si-btn", text: "停止" });
+      stop.addEventListener("click", () => run(stop, false, now));
+      parts.push(el("div", { class: "si-share" }, input, copyBtn(url), openLink(url), stop));
     }
-    btn.addEventListener("click", async () => {
-      btn.disabled = true;
-      try {
-        const url = await toggle(!sh.share);
-        sh.share = url || null;
-        let msg = null;
-        if (url) { try { await navigator.clipboard.writeText(location.origin + url); msg = "已複製連結。"; } catch (e) { /* shown to copy by hand */ } }
-        draw(msg);
-      } catch (e) {
-        btn.disabled = false;
-        alert("分享沒有成功：" + (e.message === "HTTP 403" ? "只有角色的主人可以分享截圖" : e.message));
+    if (rest.length) {
+      parts.push(el("div", { class: "si-note", text: `這張還有 ${rest.length} 個其他框架的分享：` }));
+      for (const x of rest) {
+        const url = location.origin + x.url, stop = el("button", { type: "button", class: "si-btn", text: "停止" });
+        stop.addEventListener("click", () => run(stop, false, x.frame));
+        parts.push(el("div", { class: "si-share" }, el("span", { class: "si-lab", style: "flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap", text: frameLabel(x.frame) }),
+          copyBtn(url), openLink(url), stop));
       }
-    });
+    }
+    if (shares.length) {
+      parts.push(el("div", { class: "si-note" }, (note ? note + " " : "") + "每個框架各有一條固定連結，切換框架不會改到已分享的。公開圖、地點與畫質；分享中不會被自動刪除。",
+        sh.gallery ? el("span", null, " ", el("a", { href: sh.gallery, target: "_blank", rel: "noopener", style: "color:#8cc4ff", text: "我的分享頁 ↗" })) : null));
+    }
     wrap.replaceChildren(...parts);
   };
   draw();

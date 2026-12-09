@@ -88,6 +88,18 @@ class Shots:
                 if col not in have:
                     conn.execute(f"ALTER TABLE screenshots ADD COLUMN {col} {kind}")
             conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ix_shots_share ON screenshots(share_token)")
+            # a share: one picture in one frame (and style), fixed when it was shared, at its own address
+            # (/s/<token>); the same picture in another frame is another share. Switching frames in the
+            # album changes none of them.
+            conn.execute("CREATE TABLE IF NOT EXISTS shot_shares (token TEXT PRIMARY KEY, shot_id TEXT NOT NULL, "
+                         "frame TEXT NOT NULL, created_at TEXT NOT NULL)")
+            conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ix_shot_shares ON shot_shares(shot_id, frame)")
+            # the one share a picture had before (screenshots.share_token): kept at its address, in its frame
+            conn.execute("INSERT OR IGNORE INTO shot_shares SELECT share_token, id, COALESCE(share_frame, 'none'), uploaded_at "
+                         "FROM screenshots WHERE share_token IS NOT NULL")
+            conn.execute("UPDATE screenshots SET share_token=NULL, share_frame=NULL WHERE share_token IS NOT NULL")
+            # a person's page of everything they share (/u/<token>): owner is their token ("owner" for the server's own)
+            conn.execute("CREATE TABLE IF NOT EXISTS shot_galleries (owner TEXT PRIMARY KEY, token TEXT NOT NULL UNIQUE)")
             # what the sync program does, per token ("owner" for the server's own): one choice
             # for every character and computer that uploads with it
             conn.execute("CREATE TABLE IF NOT EXISTS sync_settings (token TEXT PRIMARY KEY, "
@@ -175,10 +187,18 @@ class Shots:
         if detail:
             if place:
                 place["spot"] = self.spot(place)
-            token = row["share_token"] if "share_token" in keys else None
-            out["share"] = f"/s/{token}" if token else None
-            out["share_frame"] = (row["share_frame"] if "share_frame" in keys else None) or "none"
+            out["shares"] = self.shares_of(conn, row["id"])
+            out["share"] = out["shares"][0]["url"] if out["shares"] else None
+            if out["shares"]:                    # the player's page of all they share
+                own = conn.execute("SELECT token FROM token_characters WHERE character_id=?", (row["character_id"],)).fetchone()
+                g = conn.execute("SELECT token FROM shot_galleries WHERE owner=?", (own["token"] if own else "owner",)).fetchone()
+                out["gallery"] = f"/u/{g['token']}" if g else None
         return out
+
+    @staticmethod
+    def shares_of(conn, shot_id: str) -> List[Dict[str, Any]]:
+        return [{"url": f"/s/{r['token']}", "frame": r["frame"], "created_at": r["created_at"]} for r in conn.execute(
+            "SELECT token, frame, created_at FROM shot_shares WHERE shot_id=? ORDER BY created_at, token", (shot_id,))]
 
     def between(self, conn, character_id: str, start: str, end: str) -> List[Dict[str, Any]]:
         rows = conn.execute("SELECT * FROM screenshots WHERE character_id=? AND taken_at>=? AND taken_at<=? "
@@ -256,6 +276,7 @@ def register(app, db, can_read, can_write, claim, folder: str, keeper) -> Shots:
         owned(writer, shot_id)
         with db() as conn:
             gone = conn.execute("DELETE FROM screenshots WHERE id=?", (shot_id,)).rowcount
+            conn.execute("DELETE FROM shot_shares WHERE shot_id=?", (shot_id,))
         for thumb in (False, True):
             if os.path.isfile(shots.path(shot_id, thumb)):
                 os.remove(shots.path(shot_id, thumb))
@@ -379,11 +400,12 @@ def register(app, db, can_read, can_write, claim, folder: str, keeper) -> Shots:
         with db() as conn:
             # a screenshot the AI notebook uses (knowledge.py), or one the player starred, is kept and not counted
             # a shared one too: its link would stop working
-            kept = " AND COALESCE(starred, 0)=0 AND share_token IS NULL" + (" AND COALESCE(kept, 0)=0" if "kept" in {
+            kept = " AND COALESCE(starred, 0)=0 AND NOT EXISTS (SELECT 1 FROM shot_shares h WHERE h.shot_id=screenshots.id)" + (" AND COALESCE(kept, 0)=0" if "kept" in {
                 r[1] for r in conn.execute("PRAGMA table_info(screenshots)")} else "")
             gone = [r["id"] for r in conn.execute(f"SELECT id FROM screenshots WHERE {where}{kept} ORDER BY taken_at DESC "
                                                   "LIMIT -1 OFFSET ?", (*args, keep))]
             conn.executemany("DELETE FROM screenshots WHERE id=?", [(i,) for i in gone])
+            conn.executemany("DELETE FROM shot_shares WHERE shot_id=?", [(i,) for i in gone])
         for shot_id in gone:
             for thumb in (False, True):
                 if os.path.isfile(shots.path(shot_id, thumb)):
@@ -427,58 +449,141 @@ def register(app, db, can_read, can_write, claim, folder: str, keeper) -> Shots:
             still = conn.execute("SELECT 1 FROM screenshots WHERE id=?", (shot_id,)).fetchone() is not None
         return {"id": shot_id, "starred": body.starred and still, "deleted": not still, "pruned": gone}
 
+    def owner_of(conn, character_id: str) -> str:
+        row = conn.execute("SELECT token FROM token_characters WHERE character_id=?", (character_id,)).fetchone()
+        return row["token"] if row else "owner"
+
+    def gallery_of(conn, owner: str) -> str:
+        row = conn.execute("SELECT token FROM shot_galleries WHERE owner=?", (owner,)).fetchone()
+        if row:
+            return row["token"]
+        token = secrets.token_urlsafe(9)
+        conn.execute("INSERT INTO shot_galleries VALUES (?,?)", (owner, token))
+        return token
+
     @app.put("/api/v1/screenshots/{shot_id}/share")
     def share_screenshot(shot_id: str, body: ShareIn, mine: Optional[frozenset] = Depends(keeper)):
-        """Share a screenshot with its own address (or stop): anyone with the link sees the picture, where it
-        was taken and, for a clean screenshot, its graphics settings and who took it (never health, guild,
-        target or group). A shared one is never deleted to keep the newest N. Only the player may."""
+        """Share a screenshot in a frame (or stop): each frame (and style) it is shared in has its own
+        address, fixed from then on; shared again in the same frame, the same address. Stopping with a frame
+        stops that one; without, every share of the picture. Anyone with a link sees the picture in that
+        frame, where it was taken and, for a clean screenshot, its graphics settings and who took it (never
+        health, guild, target or group). A shared one is never deleted to keep the newest N. Only the player may."""
         check_id(shot_id)
+        frame = body.frame or "none"
         with db() as conn:
-            row = conn.execute("SELECT character_id, share_token FROM screenshots WHERE id=?", (shot_id,)).fetchone()
+            row = conn.execute("SELECT character_id FROM screenshots WHERE id=?", (shot_id,)).fetchone()
             if row is None or (mine is not None and row["character_id"] not in mine):
                 raise HTTPException(404, "no such screenshot")
-            token = (row["share_token"] or secrets.token_urlsafe(9)) if body.shared else None
-            conn.execute("UPDATE screenshots SET share_token=?, share_frame=COALESCE(?, share_frame) WHERE id=?",
-                         (token, body.frame if body.shared else None, shot_id))
-            if not body.shared:
-                conn.execute("UPDATE screenshots SET share_frame=NULL WHERE id=?", (shot_id,))
+            url = None
+            if body.shared:
+                had = conn.execute("SELECT token FROM shot_shares WHERE shot_id=? AND frame=?", (shot_id, frame)).fetchone()
+                token = had["token"] if had else secrets.token_urlsafe(9)
+                if not had:
+                    conn.execute("INSERT INTO shot_shares VALUES (?,?,?,?)", (token, shot_id, frame, _fmt(datetime.now(timezone.utc))))
+                url = f"/s/{token}"
+                gallery_of(conn, owner_of(conn, row["character_id"]))
+            elif body.frame:
+                conn.execute("DELETE FROM shot_shares WHERE shot_id=? AND frame=?", (shot_id, frame))
+            else:
+                conn.execute("DELETE FROM shot_shares WHERE shot_id=?", (shot_id,))
+            left = shots.shares_of(conn, shot_id)
             owner = conn.execute("SELECT token FROM token_characters WHERE character_id=?", (row["character_id"],)).fetchone()
-        gone = 0 if body.shared else prune(owner["token"] if owner else None)
+        gone = 0 if left else prune(owner["token"] if owner else None)
         with db() as conn:
             still = conn.execute("SELECT 1 FROM screenshots WHERE id=?", (shot_id,)).fetchone() is not None
-        return {"id": shot_id, "shared": bool(token) and still, "url": f"/s/{token}" if token and still else None,
-                "frame": (body.frame or None) if token else None, "deleted": not still, "pruned": gone}
+            gallery = conn.execute("SELECT token FROM shot_galleries WHERE owner=?", (owner["token"] if owner else "owner",)).fetchone()
+        return {"id": shot_id, "shared": bool(url) and still, "url": url if still else None,
+                "frame": frame if url else None, "shares": left if still else [], "deleted": not still, "pruned": gone,
+                "gallery": f"/u/{gallery['token']}" if gallery and left and still else None}
 
     def shared_row(token: str):
         if not SHARE.match(token):
             raise HTTPException(404, "no such picture")
         with db() as conn:
-            row = conn.execute("SELECT * FROM screenshots WHERE share_token=?", (token,)).fetchone()
+            row = conn.execute("SELECT s.*, h.frame h_frame FROM shot_shares h JOIN screenshots s ON s.id=h.shot_id "
+                               "WHERE h.token=?", (token,)).fetchone()
         if row is None or not os.path.isfile(shots.path(row["id"])):
             raise HTTPException(404, "no such picture")
         return row
+
+    def public_who(conn, row, clean: Dict[str, Any]) -> Dict[str, Any]:
+        who = {k: v for k, v in (clean.get("character") or {}).items() if k in PUBLIC_CHARACTER}
+        ch = conn.execute("SELECT name, realm, race, class, level FROM characters WHERE id=?", (row["character_id"],)).fetchone()
+        if ch:
+            for k in ("name", "level", "race", "class"):
+                if who.get(k) in (None, "") and ch[k] not in (None, ""):
+                    who[k] = ch[k]
+        return who
 
     def shared_view(token: str) -> Dict[str, Any]:
         row = shared_row(token)
         with db() as conn:
             d = shots.describe(conn, row, True)
-            ch = conn.execute("SELECT name, realm, race, class, level FROM characters WHERE id=?",
-                              (row["character_id"],)).fetchone()
-        clean = d.get("clean") or {}
-        who = {k: v for k, v in (clean.get("character") or {}).items() if k in PUBLIC_CHARACTER}
-        if ch:
-            for k in ("name", "level", "race", "class"):
-                if who.get(k) in (None, "") and ch[k] not in (None, ""):
-                    who[k] = ch[k]
+            clean = d.get("clean") or {}
+            who = public_who(conn, row, clean)
+            gallery = gallery_of(conn, owner_of(conn, row["character_id"]))
         out = {"taken_at": d["taken_at"], "width": d["width"], "height": d["height"], "moment": d["moment"],
                "place": d["place"], "image": f"/s/{token}/image", "map": f"/s/{token}/map", "character": who,
-               "frame": d.get("share_frame") or "none"}
+               "frame": row["h_frame"] or "none", "gallery": f"/u/{gallery}"}
         if out["place"]:
             out["place"] = {k: v for k, v in out["place"].items() if k not in ("source", "seconds_off")}
         pub = {k: clean[k] for k in PUBLIC_CLEAN if k in clean}
         if pub:
             out["clean"] = pub
         return out
+
+    def gallery_view(token: str) -> Dict[str, Any]:
+        """Everything one person shares, newest first: each share's address, its small picture, its frame,
+        when and where, and which character. Nothing they have not shared."""
+        if not SHARE.match(token):
+            raise HTTPException(404, "no such page")
+        with db() as conn:
+            g = conn.execute("SELECT owner FROM shot_galleries WHERE token=?", (token,)).fetchone()
+            if g is None:
+                raise HTTPException(404, "no such page")
+            mine = ("s.character_id IN (SELECT character_id FROM token_characters WHERE token=?)", (g["owner"],)) \
+                if g["owner"] != "owner" else ("s.character_id NOT IN (SELECT character_id FROM token_characters)", ())
+            rows = conn.execute(f"SELECT s.*, h.token h_token, h.frame h_frame FROM shot_shares h JOIN screenshots s ON s.id=h.shot_id "
+                                f"WHERE {mine[0]} ORDER BY s.taken_at DESC, h.created_at DESC LIMIT 300", mine[1]).fetchall()
+            items, names = [], {}
+            for r in rows:
+                if not os.path.isfile(shots.path(r["id"])):
+                    continue
+                d = shots.describe(conn, r, True)
+                place = d.get("place") or {}
+                clean = d.get("clean") or {}
+                who = public_who(conn, r, clean)
+                if not (names.get(r["character_id"]) or {}).get("name"):
+                    names[r["character_id"]] = {k: who[k] for k in ("name", "level", "race", "class") if k in who}
+                items.append({"url": f"/s/{r['h_token']}", "thumb": f"/s/{r['h_token']}/thumb", "frame": r["h_frame"],
+                              "taken_at": d["taken_at"], "zone": clean.get("zone_name") or place.get("zone"),
+                              "subzone": clean.get("subzone"), "character": who.get("name"), "width": d["width"], "height": d["height"]})
+        return {"characters": [w for w in names.values()], "items": items}
+
+    @app.get("/api/v1/shared/gallery/{token}", include_in_schema=False)
+    def shared_gallery(token: str):
+        return gallery_view(token)
+
+    @app.get("/u/{token}", include_in_schema=False)
+    def shared_gallery_page(token: str):
+        heads = {"Cache-Control": "no-cache", "X-Robots-Tag": "noindex"}
+        with open(os.path.join(os.path.dirname(__file__), "gallery.html"), encoding="utf-8") as fh:
+            text = fh.read()
+        try:
+            v = gallery_view(token)
+        except HTTPException:
+            return HTMLResponse(text, status_code=404, headers=heads)
+        names = "、".join(c["name"] for c in v["characters"] if c.get("name")) or "冒險者"
+        title = html.escape(f"{names} 的截圖分享", quote=True)
+        return HTMLResponse(text.replace("<title>冒險截圖分享</title>", f"<title>{title}</title>\n"
+                                         f'<meta property="og:title" content="{title}">', 1), headers=heads)
+
+    @app.get("/s/{token}/thumb", include_in_schema=False)
+    def shared_shot_thumb(token: str):
+        row = shared_row(token)
+        path = shots.path(row["id"], True)
+        return FileResponse(path if os.path.isfile(path) else shots.path(row["id"]), media_type="image/jpeg",
+                            headers={"Cache-Control": "public, max-age=300", "X-Robots-Tag": "noindex"})
 
     @app.get("/api/v1/shared/shot/{token}", include_in_schema=False)
     def shared_shot(token: str):

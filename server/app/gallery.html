@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>冒險截圖分享</title>
+<style>
+  html, body { margin: 0; background: #0b0d10; color: #d8dce2; font-family: system-ui, -apple-system, "Segoe UI", "Microsoft JhengHei", "PingFang TC", sans-serif; }
+  main { max-width: 1180px; margin: 0 auto; padding: 28px 18px 40px; box-sizing: border-box; }
+  h1 { font-size: 22px; margin: 0 0 4px; color: #eef1f5; }
+  .sub { color: #7d8794; font-size: 13px; margin-bottom: 18px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; }
+  .chips button { font: inherit; font-size: 13px; padding: 4px 12px; border-radius: 99px; border: 1px solid #2c3440; background: #141920; color: #c9d0d9; cursor: pointer; }
+  .chips button.on { border-color: #8cc4ff; color: #8cc4ff; background: #13202e; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 14px; }
+  .card { display: block; text-decoration: none; color: inherit; border-radius: 10px; overflow: hidden; background: #141920; border: 1px solid #1f262f; transition: transform .12s, border-color .12s; }
+  .card:hover { transform: translateY(-2px); border-color: #3a4656; }
+  .pic { position: relative; aspect-ratio: 16 / 9; background: #0f1318; }
+  .pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .badge { position: absolute; left: 8px; top: 8px; font-size: 11px; padding: 2px 8px; border-radius: 99px; background: rgba(0,0,0,.65); color: #fff; }
+  .meta { padding: 8px 11px 10px; font-size: 13px; }
+  .meta b { display: block; font-weight: 600; color: #e6e9ed; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .meta span { color: #7d8794; font-size: 12px; }
+  footer { color: #6b7480; font-size: 12px; text-align: center; margin-top: 28px; }
+  .msg { color: #8a94a1; font-size: 15px; text-align: center; padding: 30vh 16px; }
+</style>
+</head>
+<body>
+<main id="main"><div class="msg">載入中…</div></main>
+<script type="module">
+// One player's page of the screenshots they share (/u/<token>): each share in its own frame, newest
+// first, a card linking to its page. Only what they chose to share; their adventures are not here.
+import { frameLabel } from "/assets/shotinfo.js";
+const main = document.getElementById("main");
+const token = location.pathname.split("/").filter(Boolean)[1] || "";
+const el = (tag, attrs = {}, ...kids) => { const n = Object.assign(document.createElement(tag), attrs); n.append(...kids.filter(k => k != null)); return n; };
+try {
+  const r = await fetch(`/api/v1/shared/gallery/${encodeURIComponent(token)}`);
+  if (!r.ok) throw new Error(r.status === 404 ? "找不到這個分享頁。" : "載入失敗（HTTP " + r.status + "）");
+  const d = await r.json();
+  const names = d.characters.map(c => c.name).filter(Boolean);
+  const head = el("h1", { textContent: `${names.join("、") || "冒險者"} 的截圖分享` });
+  const sub = el("div", { className: "sub" });
+  const grid = el("div", { className: "grid" });
+  let only = null;
+  const when = t => new Date(t).toLocaleString("zh-TW", { year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
+  const paint = () => {
+    const shown = d.items.filter(x => !only || x.character === only);
+    sub.textContent = shown.length ? `${shown.length} 張分享中的截圖` : "目前沒有分享中的截圖。";
+    grid.replaceChildren(...shown.map(x => el("a", { className: "card", href: x.url },
+      el("div", { className: "pic" }, el("img", { src: x.thumb, alt: "截圖", loading: "lazy" }),
+        x.frame && x.frame !== "none" ? el("span", { className: "badge", textContent: frameLabel(x.frame) }) : null),
+      el("div", { className: "meta" }, el("b", { textContent: [x.zone, x.subzone && x.subzone !== x.zone ? x.subzone : null].filter(Boolean).join(" · ") || "地點未知" }),
+        el("span", { textContent: [names.length > 1 ? x.character : null, when(x.taken_at)].filter(Boolean).join("　") })))));
+  };
+  const kids = [head, sub];
+  if (names.length > 1) {
+    const chips = el("div", { className: "chips" });
+    const chip = (label, who) => { const b = el("button", { type: "button", textContent: label, className: only === who ? "on" : "" });
+      b.addEventListener("click", () => { only = who; [...chips.children].forEach(c => c.classList.toggle("on", c === b)); paint(); }); return b; };
+    chips.append(chip("全部", null), ...names.map(n => chip(n, n)));
+    kids.push(chips);
+  }
+  paint();
+  main.replaceChildren(...kids, grid, el("footer", { textContent: "冒險紀錄 · 玩家分享的截圖（只有他選擇分享的，不含冒險經歷）" }));
+} catch (e) {
+  main.replaceChildren(el("div", { className: "msg", textContent: e.message }));
+}
+</script>
+</body>
+</html>
