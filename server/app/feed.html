@@ -600,7 +600,7 @@ dialog#shot-view[open] { display: flex; }
 dialog#shot-view::backdrop { background: rgba(0,0,0,.85); }
 .sv-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; touch-action: none; cursor: zoom-in; }
 .sv-stage.zoomed { cursor: grab; } .sv-stage.dragging { cursor: grabbing; }
-.sv-stage img { max-width: 100%; max-height: 100%; display: block; transform-origin: center; user-select: none; -webkit-user-drag: none; }
+.sv-stage img { position: absolute; inset: 0; margin: auto; max-width: 100%; max-height: 100%; display: block; transform-origin: center; user-select: none; -webkit-user-drag: none; }
 .sv-stage img.ease { transition: transform .18s ease-out; }
 #shot-view .go { top: calc(50% - 17px); display: grid; place-items: center; z-index: 2; }
 #shot-view .go[hidden] { display: none; }
@@ -627,18 +627,16 @@ dialog#shot-view::backdrop { background: rgba(0,0,0,.85); }
 .shot-head button.pending { border-color: var(--accent); color: var(--accent); }
 .shot-note { font-size: 12px; color: var(--muted); }
 .shot-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px; }
-.shot-grid .tile { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.fr-tools { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; font-size: 12px; }
-.fr-tools[hidden] { display: none; }
-.fr-tools select { flex: 1 1 90px; min-width: 0; font: inherit; padding: 2px 4px; }
-.fr-tools button { padding: 2px 8px; font-size: 12px; }
 .shot-grid img.framed { object-fit: contain; background: #111; }
-/* one ticked and framed: as wide as the list, the whole frame shown (from the picture as taken, so its words read) */
-.shot-grid { grid-auto-flow: row dense; }
-.shot-grid .tile.big { grid-column: 1 / -1; }
-.shot-grid .tile.big label { aspect-ratio: auto; background: #111; }
-.shot-grid .tile.big img { height: auto; max-height: 72vh; }
-.shot-grid .tile.big .fr-tools select { flex: 0 1 260px; }
+.shot-grid .fr-badge { position: absolute; left: 4px; bottom: 3px; max-width: calc(100% - 50px); font-size: 11px; color: #fff; background: rgba(0,0,0,.6);
+  padding: 1px 5px; border-radius: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.shot-grid .fr-badge[hidden] { display: none; }
+.sv-tools { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; padding: 8px 10px; color: #ccc; font-size: 13px;
+  border-bottom: 1px solid rgba(255,255,255,.08); }
+.sv-tools select { font: inherit; padding: 4px 6px; border-radius: 6px; max-width: 70vw; }
+.sv-tools button { font: inherit; height: 30px; padding: 0 12px; border-radius: 15px; border: 0; background: rgba(255,255,255,.14); color: #fff; cursor: pointer; }
+.sv-tools button[hidden] { display: none; }
+.sv-tools small { color: #999; }
 .shot-grid label { position: relative; cursor: pointer; border: 2px solid transparent; border-radius: 7px; overflow: hidden; aspect-ratio: 16 / 10; background: var(--bg); }
 .shot-grid label:has(input:checked) { border-color: var(--accent); }
 .shot-grid img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -986,7 +984,10 @@ function viewShot(list, i) {
   img.removeAttribute("src");
   img.alt = x.title || "遊戲截圖";
   svZoom(1, 0, 0, false);
-  if (TOKEN) fetch(x.image, { headers: auth }).then(r => r.ok ? r.blob() : null).then(b => { if (b && svList[svAt] === x) img.src = URL.createObjectURL(b); });
+  box.querySelector(".sv-tools")?.remove();
+  if (x.tools) box.querySelector(".sv-bar").after(x.tools());
+  if (x.load) x.load().then(u => { if (u && svList[svAt] === x) img.src = u; });
+  else if (TOKEN) fetch(x.image, { headers: auth }).then(r => r.ok ? r.blob() : null).then(b => { if (b && svList[svAt] === x) img.src = URL.createObjectURL(b); });
   else img.src = x.image;
   box.querySelector(".sv-say").textContent = `${t.getMonth() + 1}/${t.getDate()} ${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`
     + (x.title ? `・${x.title}` : "") + (list.length > 1 ? `　${i + 1} / ${list.length}` : "");
@@ -1086,52 +1087,58 @@ function shotChooser(id, onChange, start) {
     }
     if (!d.items.length) { say.textContent = "這段時間前後沒有遊戲截圖（要先在同步程式開啟截圖上傳）。"; return; }
     say.textContent = (d.items.some(x => x.during) ? "這段玩的時候拍的截圖：" : "這段玩的時候沒有拍，以下是時間最接近的：")
-      + "勾選的可以套上相簿的框架。";
-    const big = d.items.map(x => ({ image: x.image || x.thumb, taken_at: x.taken_at }));
+      + "按放大鏡看大圖，可以套上相簿的框架。";
+    const big = [];
     for (const [i, x] of d.items.entries()) {
       const t = when(x.taken_at), c = el("input", { type: "checkbox", "aria-label": "附上這張截圖" });
-      const zoom = el("button", { type: "button", class: "zoom", "aria-label": "放大看這張截圖", title: "放大看" });
+      const zoom = el("button", { type: "button", class: "zoom", "aria-label": "放大看這張截圖、選框", title: "放大看・選框" });
       zoom.append(drawn(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21M10.5 7.5v6M7.5 10.5h6"/></svg>`));
       const meta = { id: x.id, ...(x.meta || {}), taken_at: x.taken_at };
-      const frameOf = () => frm.get(x.id) || "none";
-      zoom.addEventListener("click", async e => {
-        e.preventDefault(); e.stopPropagation();
-        const f = pick.has(x.id) ? frameOf() : "none";
-        big[i].image = f !== "none" ? (await framedSrc(meta, x.image || x.thumb, f)) || x.image || x.thumb : x.image || x.thumb;
-        viewShot(big, i);
-      });
-      c.checked = pick.has(x.id);
-      // the frame: the album's kinds; a kind with styles (STYLES) stepped through with 換款
-      const kind = el("select", { "aria-label": "這張截圖的框架" });
-      for (const [k, name] of si.FRAMES) kind.append(el("option", { value: k, text: k === "none" ? "不加框" : "框：" + name }));
-      const next = el("button", { type: "button", class: "soft", text: "換款", title: "同一種框的下一款" });
-      const look = el("button", { type: "button", class: "soft", text: "放大看", title: "加了框的整張，放大看" });
-      look.addEventListener("click", () => zoom.click());
+      const full = x.image || x.thumb;
+      const frameOf = () => c.checked ? frm.get(x.id) || "none" : "none";
       const pic = el("img", { alt: "遊戲截圖", loading: "lazy" });
+      const badge = el("span", { class: "fr-badge" });
       let plain = null;
-      plainSrc(x.thumb).then(u => { plain = u; if (u && (!c.checked || frameOf() === "none")) pic.src = u; });
+      plainSrc(x.thumb).then(u => { plain = u; if (u && frameOf() === "none") pic.src = u; });
+      // the small one as it was, only with its frame drawn on (and named in its corner)
       const draw = () => {
-        const f = c.checked ? frameOf() : "none", [k] = si.parseFrame(f);
-        kind.value = k; next.hidden = !si.STYLES[k];
-        for (const o of kind.options) o.textContent = o.value === "none" ? "不加框" : "框：" + (o.value === k ? si.frameLabel(f) : si.frameLabel(o.value));
-        tools.hidden = !c.checked; pic.classList.toggle("framed", f !== "none"); look.hidden = f === "none";
-        tile.classList.toggle("big", f !== "none");
+        const f = frameOf();
+        badge.textContent = f === "none" ? "" : si.frameLabel(f); badge.hidden = f === "none";
+        pic.classList.toggle("framed", f !== "none");
         if (f === "none") { if (plain) pic.src = plain; return; }
-        framedSrc(meta, x.image || x.thumb, f).then(u => { if (u && frameOf() === f && c.checked) pic.src = u; });
+        framedSrc(meta, x.thumb, f).then(u => { if (u && frameOf() === f) pic.src = u; });
       };
-      kind.addEventListener("change", () => { frm.set(x.id, si.frameValue(meta, kind.value)); draw(); onChange && onChange(); });
-      next.addEventListener("click", () => {
-        const [k, n] = si.parseFrame(frameOf());
-        frm.set(x.id, `${k}:${((n ?? si.variantOf(meta, k)) + 1) % 10000}`); draw(); onChange && onChange();
-      });
+      const set = f => {
+        if (!c.checked) {
+          if (pick.size >= d.max) { say.textContent = `最多 ${d.max} 張。`; return false; }
+          c.checked = true; pick.add(x.id);
+        }
+        frm.set(x.id, f); draw(); onChange && onChange();
+        if (svList === big && svAt === i) viewShot(big, i);          // the big one drawn again in it
+        return true;
+      };
+      // 放大後選框: in the viewer, the frame of this one (choosing one ticks it)
+      const tools = () => {
+        const f = frameOf(), [k] = si.parseFrame(f);
+        const kind = el("select", { "aria-label": "這張截圖的框架" });
+        for (const [m, name] of si.FRAMES) kind.append(el("option", { value: m, text: m === "none" ? "不加框" : "框：" + (m === k ? si.frameLabel(f) : name) }));
+        kind.value = k;
+        kind.addEventListener("change", () => { if (!set(si.frameValue(meta, kind.value))) kind.value = k; });
+        const next = el("button", { type: "button", text: "換款", title: "同一種框的下一款" });
+        next.hidden = !si.STYLES[k];
+        next.addEventListener("click", () => { const [m, n] = si.parseFrame(frameOf()); set(`${m}:${((n ?? si.variantOf(meta, m)) + 1) % 10000}`); });
+        return el("div", { class: "sv-tools" }, kind, next,
+          el("small", { text: c.checked ? "已勾選，貼文裡就是這個樣子" : "選了框就會勾選這張" }));
+      };
+      big.push({ image: full, taken_at: x.taken_at, tools,
+        load: () => { const f = frameOf(); return f === "none" ? plainSrc(full) : framedSrc(meta, full, f).then(u => u || plainSrc(full)); } });
+      zoom.addEventListener("click", e => { e.preventDefault(); e.stopPropagation(); viewShot(big, i); });
+      c.checked = pick.has(x.id);
       c.addEventListener("change", () => {
         if (c.checked && pick.size >= d.max) { c.checked = false; say.textContent = `最多 ${d.max} 張。`; return; }
         c.checked ? pick.add(x.id) : pick.delete(x.id); draw(); onChange && onChange();
       });
-      const tools = el("div", { class: "fr-tools" }, kind, next, look);
-      const tile = el("div", { class: "tile" });
-      grid.append(tile);
-      tile.append(el("label", null, c, pic, zoom, el("small", { text: `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}` })), tools);
+      grid.append(el("label", null, c, pic, zoom, badge, el("small", { text: `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}` })));
       draw();
     }
     onChange && onChange();
