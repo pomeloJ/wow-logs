@@ -2435,7 +2435,16 @@ function studioOf(c, d) {
     };
     all.addEventListener("change", () => { for (const x of ready) all.checked ? picked.add(x.id) : picked.delete(x.id);
       sec.querySelectorAll("input.pick").forEach(i => { i.checked = all.checked; }); count(); });
-    paint.addEventListener("click", () => run(async () => {
+    // pressed: at once greyed out (and the ticks held), so a second press sends nothing twice; given back if it failed
+    paint.addEventListener("click", async () => {
+      if (paint.disabled) return;
+      paint.disabled = all.disabled = true; paint.textContent = "發文中…";
+      const held = [...sec.querySelectorAll("input.pick:not(:disabled)")];
+      held.forEach(i => { i.disabled = true; });
+      await go();
+      if (paint.isConnected) { all.disabled = !ready.length; held.forEach(i => { i.disabled = false; }); count(); }
+    });
+    const go = () => run(async () => {
       let up = 0;
       for (const x of ready.filter(x => picked.has(x.id))) {
         if (shotWant.has(x.id)) { await ask("PUT", `/posts/${x.id}/shots`, shotWant.get(x.id)); shotWant.delete(x.id); shotOpen.delete(x.id); }
@@ -2445,7 +2454,7 @@ function studioOf(c, d) {
       }
       keepNoPic();
       if (up) load(true);
-    }, "發文中…"));
+    }, "發文中…");
     count();
     sec.append(el("h3", { class: "how", text: `草稿 ${c.drafts.length} 則` }));
     for (const x of c.drafts) sec.append(draftOf(x, run, count, c, d));
