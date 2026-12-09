@@ -185,6 +185,10 @@ article.editing { position: fixed !important; z-index: 30; top: max(12px, env(sa
 .ed-form { display: flex; flex-direction: column; gap: 8px; }
 .ed-sub { font-size: 12px; font-weight: 700; color: var(--ink); display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; margin-top: 4px; }
 .ed-sub small { font-weight: 400; color: var(--muted); }
+.ed-self button.ed-fold { font-size: 12px; padding: 2px 10px; border-radius: 99px; border-color: var(--edit); color: var(--edit); }
+/* in the 編輯區 the tray is tinted: the chips of 換個重點 get an edge and a ground that show on it */
+.edit-zone .add .ideas button { border-color: color-mix(in srgb, var(--edit) 45%, var(--line)); background: var(--panel); }
+.edit-zone .add .ideas button:hover { border-color: var(--edit); color: var(--edit); }
 .ed-form textarea, .ed-form input[type=text] { font: inherit; line-height: 1.6; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg);
   color: var(--ink); width: 100%; box-sizing: border-box; }
 .ed-form textarea { resize: vertical; min-height: 8em; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }
@@ -1717,7 +1721,13 @@ function selfEditor(p, art) {
     const say = el("small", { class: "ed-say", role: "status" });
     const textChanged = () => text.value !== (p.caption || "") || JSON.stringify(tagList()) !== JSON.stringify(p.tags);
     const ch = shotChooser(p.id, () => mark());
+    // the screenshots folded to one line till opened, so a long list does not push the words away
+    const fold = el("button", { type: "button", class: "ed-fold", "aria-expanded": "false" });
+    ch.hidden = true;
+    const foldLabel = () => { fold.textContent = `${ch.hidden ? "▸" : "▾"} 已選 ${ch.chosen().length} 張・${ch.hidden ? "展開" : "收合"}`; };
+    fold.addEventListener("click", () => { ch.hidden = !ch.hidden; fold.setAttribute("aria-expanded", String(!ch.hidden)); foldLabel(); });
     const mark = () => {
+      foldLabel();
       const what = [textChanged() ? "文字" : "", ch.changed() ? `截圖（${ch.chosen().length} 張）` : ""].filter(Boolean);
       save.disabled = !what.length;
       say.className = "ed-say"; say.textContent = what.length ? `會存：${what.join("、")}` : "還沒有改動";
@@ -1726,7 +1736,7 @@ function selfEditor(p, art) {
     tags.addEventListener("input", mark);
     const form = el("div", { class: "ed-form" },
       el("span", { class: "ed-sub", text: "文字" }), text, tags,
-      el("span", { class: "ed-sub" }, "📷 截圖", el("small", { text: "這段遊玩時拍的，排在貼文文字下方，最多 4 張" })), ch,
+      el("span", { class: "ed-sub" }, "📷 截圖", fold, el("small", { text: "這段遊玩時拍的，排在貼文文字下方，最多 4 張" })), ch,
       el("div", { class: "ed-do" }, say, cancel, save));
     cancel.addEventListener("click", () => { form.remove(); done(); });
     save.addEventListener("click", async () => {
