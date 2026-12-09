@@ -26,7 +26,8 @@ const CLASS_COLOR = { WARRIOR: "#C69B6D", PALADIN: "#F48CBA", HUNTER: "#AAD372",
 // the frames: two camera watermarks, and some after the feed's tones (文青日記, 新月詩情 / 武俠說書, 新聞快報)
 export const FRAMES = [["none", "無"], ["light", "白框"], ["dark", "黑框"], ["polaroid", "文青"], ["poem", "詩意"], ["wuxia", "武俠"],
   ["hotblood", "熱血"], ["film", "底片"], ["news", "快報"], ["drama", "八點檔"], ["chill", "碎念"], ["grumpy", "厭世"], ["brag", "吹牛"],
-  ["postcard", "明信片"], ["quest", "任務"], ["wanted", "懸賞"], ["manga", "漫畫"], ["magazine", "雜誌"], ["pixel", "像素"], ["movie", "電影"], ["weather", "氣象"], ["passport", "護照"]];
+  ["postcard", "明信片"], ["quest", "任務"], ["wanted", "懸賞"], ["manga", "漫畫"], ["magazine", "雜誌"], ["pixel", "像素"], ["movie", "電影"], ["weather", "氣象"], ["passport", "護照"],
+  ["gfx", "畫質"], ["vhs", "錄影帶"], ["camera", "攝影機"]];
 const FRAME_KEY = "adventure-hub-shot-frame";
 // the styles each frame comes in: a picture gets one of them (and its own words) by itself, 換一款 steps on
 export const STYLES = { polaroid: ["拍立得", "牛皮紙", "極簡白"], poem: ["直書宣紙", "水墨橫幅"], wuxia: ["章回書頁", "卷軸"],
@@ -34,7 +35,8 @@ export const STYLES = { polaroid: ["拍立得", "牛皮紙", "極簡白"], poem:
   chill: ["貼文", "聊天"], grumpy: ["便利貼", "出勤卡"], brag: ["獎狀", "MVP"],
   postcard: ["明信片", "車票"], quest: ["任務完成", "成就解鎖"], wanted: ["通緝令", "尋人啟事"],
   manga: ["對話泡泡", "旁白格"], magazine: ["封面", "旅遊誌"], pixel: ["RPG 對話", "存檔點"],
-  movie: ["字幕", "海報"], weather: ["氣象播報", "天氣卡片"], passport: ["入境章", "簽證頁"] };
+  movie: ["字幕", "海報"], weather: ["氣象播報", "天氣卡片"], passport: ["入境章", "簽證頁"],
+  gfx: ["設定面板", "畫質對比", "跑分"], vhs: ["VHS", "老電視"], camera: ["觀景窗", "監視器"] };
 const VARIANT_KEY = "adventure-hub-shot-variant";
 const STATES = [["mounted", "騎乘"], ["on_taxi", "搭乘飛行"], ["flying", "飛行"], ["swimming", "游泳"], ["resting", "休息"],
   ["stealthed", "潛行"], ["dead", "死亡"], ["in_combat", "戰鬥中"]];
@@ -1686,12 +1688,267 @@ function drawVisa(img, sh, mode, who) {
   return cv;
 }
 
+// ---- 畫質, 錄影帶 and 攝影機: the picture as a screen shows it
+// the graphics settings the picture was taken with (the addon's notes), made up from its id when it has none
+const GFX_MAX = { graphicsShadowQuality: 5, graphicsTextureResolution: 2, graphicsViewDistance: 10, graphicsEnvironmentDetail: 10,
+  graphicsGroundClutter: 10, graphicsLiquidDetail: 3, graphicsParticleDensity: 5, graphicsSpellDensity: 5, graphicsSSAO: 4,
+  graphicsDepthEffects: 3, graphicsComputeEffects: 4, graphicsOutlineMode: 2, graphicsProjectedTextures: 1 };
+const QUALITY_WORD = ["最低", "低", "低", "中", "中", "良好", "良好", "高", "高", "極致"];
+function gfxOf(sh) {
+  const g = (sh.clean || {}).graphics || {}, seed = seedOf(sh), num = v => has(v) && !isNaN(+v) ? +v : null;
+  const real = num(g.graphicsQuality) != null;
+  const q = Math.min(10, Math.max(1, Math.round(real ? +g.graphicsQuality : 6 + seed % 5)));
+  const w = num(g.screen_w) || 2560, h = num(g.screen_h) || 1440, scale = num(g.renderScale) ?? 1;
+  const rows = GFX.filter(([k]) => GFX_MAX[k]).map(([k, n]) => {
+    const max = GFX_MAX[k], v = num(g[k]) ?? Math.round(max * q / 10);
+    return [n, Math.min(max, Math.max(0, v)), max];
+  });
+  return { real, q, w, h, scale, rows, word: QUALITY_WORD[q - 1] };
+}
+const resName = h => h >= 2160 ? "4K" : h >= 1440 ? "2K" : h >= 1080 ? "1080p" : h >= 720 ? "720p" : `${h}p`;
+// numbers that look random but are the same for the same picture
+function rng(seed) { let s = seed >>> 0 || 1; return () => { s = (s + 0x6D2B79F5) >>> 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t ^= t + Math.imul(t ^ (t >>> 7), 61 | t); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+const clock = (sh, secs) => { const d = new Date(sh.taken_at), p = n => String(n).padStart(2, "0"); return `${p(d.getHours())}:${p(d.getMinutes())}${secs ? ":" + p(d.getSeconds()) : ""}`; };
+const MONO = `"Consolas", "Courier New", monospace`;
+function scanlines(x, x0, y0, w, h, gap, alpha) { x.fillStyle = `rgba(0,0,0,${alpha})`; for (let y = y0; y < y0 + h; y += gap) x.fillRect(x0, y, w, gap / 2); }
+function osd(x, text, px, py, size, align, color = "#fff") {
+  x.font = `700 ${size}px ${MONO}`; x.textAlign = align; x.lineJoin = "round";
+  x.strokeStyle = "rgba(0,0,0,.7)"; x.lineWidth = size / 6; x.strokeText(text, px, py); x.fillStyle = color; x.fillText(text, px, py);
+}
+
+// 畫質 · 設定面板: the game's graphics settings opened over the picture, the real ones it was taken with.
+function drawGfxPanel(img, sh, mode, who) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000;
+  const [cv, x] = canvas(W, H0);
+  x.drawImage(img, 0, 0, W, H0);
+  const t = frameText(sh, who), G = gfxOf(sh), gold = "#f8d058";
+  const pw = Math.min(360 * u, W * 0.42), px = W - pw - 30 * u, py = 30 * u, ph = H0 - 60 * u;
+  x.fillStyle = "rgba(10,12,18,.86)"; x.beginPath(); x.roundRect(px, py, pw, ph, 10 * u); x.fill();
+  x.strokeStyle = "rgba(248,208,88,.55)"; x.lineWidth = 2 * u; x.stroke();
+  const L = px + 24 * u, R = px + pw - 24 * u;
+  x.textAlign = "left"; x.textBaseline = "middle";
+  x.fillStyle = gold; x.font = `800 ${22 * u}px ${FONT}`; x.fillText("系統 › 圖形", L, py + 34 * u);
+  x.fillStyle = "#fff"; x.font = `600 ${18 * u}px ${FONT}`; x.fillText("整體畫質", L, py + 76 * u);
+  x.textAlign = "right"; x.fillStyle = gold; x.fillText(`${G.q}　${G.word}`, R, py + 76 * u);
+  const sy = py + 106 * u;
+  x.fillStyle = "rgba(255,255,255,.18)"; x.fillRect(L, sy - 3 * u, R - L, 6 * u);
+  x.fillStyle = gold; x.fillRect(L, sy - 3 * u, (R - L) * (G.q - 1) / 9, 6 * u);
+  for (let i = 0; i < 10; i++) { x.fillStyle = "rgba(255,255,255,.5)"; x.fillRect(L + (R - L) * i / 9 - u, sy + 8 * u, 2 * u, 6 * u); }
+  x.fillStyle = "#fff"; x.beginPath(); x.arc(L + (R - L) * (G.q - 1) / 9, sy, 10 * u, 0, Math.PI * 2); x.fill();
+  const info = [["解析度", `${G.w}×${G.h}`], ["渲染比例", `${Math.round(G.scale * 100)}%`]];
+  let y = sy + 46 * u;
+  info.forEach(([k, v]) => {
+    x.textAlign = "left"; x.fillStyle = "#c9ccd6"; x.font = `500 ${17 * u}px ${FONT}`; x.fillText(k, L, y);
+    x.textAlign = "right"; x.fillStyle = "#fff"; x.font = `700 ${17 * u}px ${FONT}`; x.fillText(v, R, y); y += 32 * u;
+  });
+  y += 6 * u;
+  const foot = 56 * u, n = Math.max(0, Math.min(G.rows.length, Math.floor((py + ph - foot - y) / (30 * u))));
+  G.rows.slice(0, n).forEach(([k, v, max]) => {
+    x.textAlign = "left"; x.fillStyle = "#c9ccd6"; x.font = `500 ${16 * u}px ${FONT}`; x.fillText(k, L, y);
+    const bx = L + 110 * u, bw = R - bx, seg = bw / max;
+    for (let i = 0; i < max; i++) { x.fillStyle = i < v ? gold : "rgba(255,255,255,.15)"; x.fillRect(bx + i * seg + u, y - 5 * u, seg - 3 * u, 10 * u); }
+    y += 30 * u;
+  });
+  const by = py + ph - foot / 2 - 8 * u, bw2 = (R - L - 16 * u) / 2;
+  [["套用", true], ["取消", false]].forEach(([s, on], i) => {
+    const bx = L + i * (bw2 + 16 * u);
+    x.fillStyle = on ? "#8a1c1c" : "rgba(255,255,255,.1)"; x.beginPath(); x.roundRect(bx, by - 17 * u, bw2, 34 * u, 6 * u); x.fill();
+    x.strokeStyle = on ? gold : "rgba(255,255,255,.3)"; x.lineWidth = 1.5 * u; x.stroke();
+    x.fillStyle = on ? gold : "#ddd"; x.textAlign = "center"; x.font = `700 ${17 * u}px ${FONT}`; x.fillText(s, bx + bw2 / 2, by);
+  });
+  x.textAlign = "left"; x.textBaseline = "alphabetic";
+  osd(x, `${t.name}　${ymd(sh, ".")}`, 34 * u, H0 - 34 * u, 20 * u, "left");
+  return cv;
+}
+
+// 畫質 · 畫質對比: half the picture at the lowest setting, half as it was taken, a handle between.
+function drawGfxCompare(img, sh, mode, who) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000;
+  const [cv, x] = canvas(W, H0);
+  const G = gfxOf(sh), seed = seedOf(sh), mid = Math.round(W * (0.42 + (seed % 17) / 100));
+  x.filter = "saturate(.55) contrast(.85) brightness(.95)"; pixelate(x, img, W, H0, Math.max(10, Math.round(W / 110))); x.filter = "none";
+  x.save(); x.beginPath(); x.rect(mid, 0, W - mid, H0); x.clip(); x.drawImage(img, 0, 0, W, H0); x.restore();
+  x.fillStyle = "#fff"; x.fillRect(mid - 2 * u, 0, 4 * u, H0);
+  x.shadowColor = "rgba(0,0,0,.4)"; x.shadowBlur = 12 * u;
+  x.beginPath(); x.arc(mid, H0 / 2, 34 * u, 0, Math.PI * 2); x.fill(); x.shadowColor = "transparent";
+  x.fillStyle = "#333"; x.font = `900 ${22 * u}px ${FONT}`; x.textAlign = "center"; x.textBaseline = "middle"; x.fillText("◀ ▶", mid, H0 / 2 + u);
+  const pill = (text, px, align, bg) => {
+    x.font = `800 ${22 * u}px ${FONT}`; const w = x.measureText(text).width + 36 * u, bx = align === "left" ? px : px - w;
+    x.fillStyle = bg; x.beginPath(); x.roundRect(bx, 30 * u, w, 46 * u, 23 * u); x.fill();
+    x.fillStyle = "#fff"; x.textAlign = "center"; x.fillText(text, bx + w / 2, 54 * u);
+  };
+  pill("畫質 1　最低　·　240p", 30 * u, "left", "rgba(0,0,0,.6)");
+  pill(`畫質 ${G.q}　${G.word}　·　${resName(G.h)}`, W - 30 * u, "right", "rgba(200,50,60,.85)");
+  x.textBaseline = "alphabetic";
+  osd(x, pick(["同一個地方，不同的世界。", "這就是升級顯卡的理由。", "左邊是記憶，右邊是現場。", "畫質開滿，風景才算數。"], seed), W / 2, H0 - 36 * u, 26 * u, "center");
+  return cv;
+}
+
+// 畫質 · 跑分: a benchmark's result under the picture: a score, the frames a second drawn as a line, the settings.
+function drawBench(img, sh, mode, who) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000, foot = 250 * u;
+  const [cv, x] = canvas(W, H0 + foot);
+  const t = frameText(sh, who), G = gfxOf(sh), seed = seedOf(sh), r = rng(seed);
+  x.fillStyle = "#0b0d14"; x.fillRect(0, 0, cv.width, cv.height);
+  x.drawImage(img, 0, 0, W, H0);
+  const g = x.createLinearGradient(0, H0, W, H0); g.addColorStop(0, "#21d4fd"); g.addColorStop(1, "#b721ff");
+  x.fillStyle = g; x.fillRect(0, H0, W, 5 * u);
+  const fps = Math.round(600 / (G.q + 2) * Math.sqrt(2560 * 1440 / (G.w * G.h * G.scale * G.scale)) * (0.8 + r() * 0.4));
+  const score = Math.round(G.q * 1180 + G.w * G.h * G.scale / 2200 + fps * 9 + (seed % 900));
+  const beat = Math.min(99, 40 + G.q * 5 + seed % 9);
+  const base = H0 + 5 * u, L = 40 * u;
+  x.textAlign = "left"; x.textBaseline = "alphabetic";
+  x.fillStyle = "#8a90a8"; x.font = `700 ${18 * u}px ${FONT}`; x.fillText("冒險跑分　ADVENTURE MARK", L, base + 48 * u);
+  x.fillStyle = g; x.font = `900 ${92 * u}px ${FONT}`; x.fillText(score.toLocaleString("en-US"), L - 4 * u, base + 140 * u);
+  x.fillStyle = "#e8ebf5"; x.font = `600 ${20 * u}px ${FONT}`; x.fillText(`超越 ${beat}% 的冒險者`, L, base + 185 * u);
+  x.fillStyle = "#5c6278"; x.font = `500 ${15 * u}px ${FONT}`; x.fillText(`${t.name}　·　${ymd(sh, ".")}`, L, base + 222 * u);
+  const gx = 400 * u, gw = 300 * u, gy = base + 40 * u, gh = 150 * u, pts = 40;
+  x.strokeStyle = "rgba(255,255,255,.08)"; x.lineWidth = u;
+  for (let i = 0; i <= 3; i++) { x.beginPath(); x.moveTo(gx, gy + gh * i / 3); x.lineTo(gx + gw, gy + gh * i / 3); x.stroke(); }
+  const vals = []; let v = fps;
+  for (let i = 0; i < pts; i++) { v = Math.max(fps * 0.5, Math.min(fps * 1.4, v + (r() - 0.5) * fps * 0.25)); vals.push(v); }
+  const top = fps * 1.5, at = i => [gx + gw * i / (pts - 1), gy + gh - gh * vals[i] / top];
+  const fill = x.createLinearGradient(0, gy, 0, gy + gh); fill.addColorStop(0, "rgba(33,212,253,.35)"); fill.addColorStop(1, "rgba(33,212,253,0)");
+  x.beginPath(); x.moveTo(gx, gy + gh); vals.forEach((_, i) => x.lineTo(...at(i))); x.lineTo(gx + gw, gy + gh); x.closePath(); x.fillStyle = fill; x.fill();
+  x.beginPath(); vals.forEach((_, i) => i ? x.lineTo(...at(i)) : x.moveTo(...at(i))); x.strokeStyle = "#21d4fd"; x.lineWidth = 3 * u; x.stroke();
+  x.fillStyle = "#8a90a8"; x.font = `600 ${15 * u}px ${FONT}`; x.fillText(`平均 ${fps} FPS`, gx, gy - 12 * u);
+  const specs = [["畫質", `${G.q}/10　${G.word}`], ["解析度", `${G.w}×${G.h}`], ["渲染", `${Math.round(G.scale * 100)}%`], ["地點", moment(sh).place]];
+  specs.forEach(([k, val], i) => {
+    const sy = base + 62 * u + i * 44 * u, sx = 750 * u;
+    x.textAlign = "left"; x.fillStyle = "#5c6278"; x.font = `600 ${15 * u}px ${FONT}`; x.fillText(k, sx, sy);
+    x.fillStyle = "#e8ebf5"; fitFont(x, val, 700, 19 * u, FONT, W - sx - 70 * u - L); x.fillText(val, sx + 70 * u, sy);
+  });
+  return cv;
+}
+
+// 錄影帶 · VHS: the picture as an old tape plays it: soft, the red slipped aside, lines, snow, a torn band, PLAY.
+function drawVhs(img, sh, mode, who) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000, seed = seedOf(sh), r = rng(seed);
+  const [cv, x] = canvas(W, H0);
+  const [soft, s] = canvas(W, H0), [lo, l] = canvas(Math.max(1, W / 3), H0);
+  l.filter = "saturate(1.35) contrast(1.1) brightness(1.05)"; l.drawImage(img, 0, 0, lo.width, lo.height);
+  s.drawImage(lo, 0, 0, W, H0);
+  const chan = (color, dx) => { const [c, cx] = canvas(W, H0); cx.drawImage(soft, 0, 0); cx.globalCompositeOperation = "multiply"; cx.fillStyle = color; cx.fillRect(0, 0, W, H0); x.drawImage(c, dx, 0); };
+  x.fillStyle = "#000"; x.fillRect(0, 0, W, H0); x.globalCompositeOperation = "lighter";
+  chan("#00ffff", 0); chan("#ff0000", 7 * u); x.globalCompositeOperation = "source-over";
+  const band = H0 * (0.3 + r() * 0.3), bh = 26 * u;
+  for (let y = band; y < band + bh; y += 3 * u) { const dx = (r() - 0.3) * 40 * u; x.drawImage(cv, 0, y, W, 3 * u, dx, y, W, 3 * u); }
+  x.fillStyle = "rgba(255,255,255,.35)"; for (let i = 0; i < 70; i++) x.fillRect(r() * W, band + r() * bh, (10 + r() * 60) * u, 1.5 * u);
+  scanlines(x, 0, 0, W, H0, 4 * u, 0.16);
+  x.fillStyle = "rgba(255,255,255,.08)"; for (let i = 0; i < 1600; i++) x.fillRect(r() * W, r() * H0, 2 * u, 1.5 * u);
+  const vg = x.createRadialGradient(W / 2, H0 / 2, H0 * 0.4, W / 2, H0 / 2, W * 0.7); vg.addColorStop(0, "rgba(0,0,0,0)"); vg.addColorStop(1, "rgba(0,0,0,.45)");
+  x.fillStyle = vg; x.fillRect(0, 0, W, H0);
+  const d = new Date(sh.taken_at), mon = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"][d.getMonth()];
+  const hr = d.getHours(), p = n => String(n).padStart(2, "0");
+  x.textBaseline = "alphabetic";
+  osd(x, "PLAY ▶", 50 * u, 80 * u, 40 * u, "left");
+  osd(x, "SP", W - 50 * u, 80 * u, 40 * u, "right");
+  osd(x, `${hr < 12 ? "AM" : "PM"} ${p(hr % 12 || 12)}:${p(d.getMinutes())}`, 50 * u, H0 - 96 * u, 34 * u, "left");
+  osd(x, `${mon}. ${d.getDate()} ${d.getFullYear()}`, 50 * u, H0 - 50 * u, 34 * u, "left");
+  osd(x, `0:${p(seed % 60)}:${p((seed >>> 6) % 60)}`, W - 50 * u, H0 - 50 * u, 34 * u, "right");
+  return cv;
+}
+
+// 錄影帶 · 老電視: the picture on the round screen of an old television, the set around it, knobs and a grille.
+function drawTv(img, sh, mode, who) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000, o = 70 * u, panel = 230 * u, legs = 50 * u;
+  const [cv, x] = canvas(W + o * 2 + panel, H0 + o * 2 + legs);
+  const t = frameText(sh, who), seed = seedOf(sh), bw = cv.width, bh = H0 + o * 2;
+  x.fillStyle = "#e6dfd0"; x.fillRect(0, 0, bw, cv.height);
+  x.fillStyle = "#3a2516";
+  [[bw * 0.12, bw * 0.16], [bw * 0.84, bw * 0.88]].forEach(([a, b]) => { x.beginPath(); x.moveTo(a, bh - 5 * u); x.lineTo(b, bh - 5 * u); x.lineTo(b + (a < bw / 2 ? -30 : 30) * u, cv.height); x.lineTo(a + (a < bw / 2 ? -10 : 10) * u, cv.height); x.closePath(); x.fill(); });
+  const wood = x.createLinearGradient(0, 0, 0, bh); wood.addColorStop(0, "#8a5a34"); wood.addColorStop(1, "#5a3820");
+  x.fillStyle = wood; x.beginPath(); x.roundRect(0, 0, bw, bh, 36 * u); x.fill();
+  x.strokeStyle = "rgba(0,0,0,.18)"; x.lineWidth = 2 * u;
+  for (let y = 14 * u; y < bh; y += 22 * u) { x.beginPath(); x.moveTo(0, y); x.bezierCurveTo(bw * 0.3, y + 6 * u, bw * 0.6, y - 6 * u, bw, y + 3 * u); x.stroke(); }
+  x.fillStyle = "#1a1a1a"; x.beginPath(); x.roundRect(o - 22 * u, o - 22 * u, W + 44 * u, H0 + 44 * u, 70 * u); x.fill();
+  x.save(); x.beginPath(); x.roundRect(o, o, W, H0, 60 * u); x.clip();
+  x.filter = "saturate(1.25) contrast(1.1)"; x.drawImage(img, o, o, W, H0); x.filter = "none";
+  scanlines(x, o, o, W, H0, 4 * u, 0.2);
+  const vg = x.createRadialGradient(o + W / 2, o + H0 / 2, H0 * 0.3, o + W / 2, o + H0 / 2, W * 0.62); vg.addColorStop(0, "rgba(0,0,0,0)"); vg.addColorStop(1, "rgba(0,0,0,.65)");
+  x.fillStyle = vg; x.fillRect(o, o, W, H0);
+  const gl = x.createLinearGradient(o, o, o + W * 0.5, o + H0 * 0.6); gl.addColorStop(0, "rgba(255,255,255,.16)"); gl.addColorStop(1, "rgba(255,255,255,0)");
+  x.fillStyle = gl; x.beginPath(); x.ellipse(o + W * 0.3, o + H0 * 0.2, W * 0.35, H0 * 0.22, -0.3, 0, Math.PI * 2); x.fill();
+  x.textBaseline = "alphabetic";
+  osd(x, `CH ${String(2 + seed % 11).padStart(2, "0")}`, o + W - 60 * u, o + 80 * u, 44 * u, "right", "#7dff7a");
+  x.restore();
+  const px = o * 2 + W - 22 * u + 10 * u, pc = px + (bw - px) / 2 - 10 * u;
+  x.fillStyle = "#d8c49a"; x.font = `800 ${22 * u}px ${SERIF}`; x.textAlign = "center"; x.fillText("冒險牌", pc, o + 30 * u);
+  [o + 110 * u, o + 250 * u].forEach((ky, i) => {
+    x.fillStyle = "#222"; x.beginPath(); x.arc(pc, ky, 48 * u, 0, Math.PI * 2); x.fill();
+    x.fillStyle = "#555"; x.beginPath(); x.arc(pc, ky, 38 * u, 0, Math.PI * 2); x.fill();
+    const a = -Math.PI / 2 + (((seed >>> (i * 5)) % 12) / 12) * Math.PI * 2;
+    x.strokeStyle = "#ddd"; x.lineWidth = 6 * u; x.lineCap = "round"; x.beginPath(); x.moveTo(pc, ky); x.lineTo(pc + Math.cos(a) * 30 * u, ky + Math.sin(a) * 30 * u); x.stroke();
+  });
+  x.fillStyle = "rgba(0,0,0,.45)";
+  for (let gy = o + 330 * u; gy < bh - o + 10 * u; gy += 16 * u) x.fillRect(pc - 70 * u, gy, 140 * u, 7 * u);
+  x.fillStyle = "#e9d9b4"; x.font = `500 ${16 * u}px ${FONT}`; x.fillText(`${t.name}　${ymd(sh, ".")}`, o + W / 2, bh - 22 * u);
+  return cv;
+}
+
+// 攝影機 · 觀景窗: the picture as a camera's viewfinder shows it: REC, the time code, brackets, the focus, the numbers.
+function drawViewfinder(img, sh, mode, who) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000;
+  const [cv, x] = canvas(W, H0);
+  x.drawImage(img, 0, 0, W, H0);
+  const G = gfxOf(sh), seed = seedOf(sh), m = moment(sh), p = n => String(n).padStart(2, "0");
+  x.strokeStyle = "rgba(255,255,255,.22)"; x.lineWidth = 1.2 * u;
+  for (let i = 1; i < 3; i++) { x.beginPath(); x.moveTo(W * i / 3, 0); x.lineTo(W * i / 3, H0); x.moveTo(0, H0 * i / 3); x.lineTo(W, H0 * i / 3); x.stroke(); }
+  const c = 40 * u, k = 60 * u;
+  x.strokeStyle = "#fff"; x.lineWidth = 4 * u;
+  [[c, c, 1, 1], [W - c, c, -1, 1], [c, H0 - c, 1, -1], [W - c, H0 - c, -1, -1]].forEach(([a, b, sx, sy]) => { x.beginPath(); x.moveTo(a + sx * k, b); x.lineTo(a, b); x.lineTo(a, b + sy * k); x.stroke(); });
+  const fx = W * (0.4 + (seed % 20) / 100), fy = H0 * (0.42 + ((seed >>> 5) % 16) / 100), f = 50 * u;
+  x.strokeStyle = "#5dff7a"; x.lineWidth = 3 * u;
+  [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([sx, sy]) => { x.beginPath(); x.moveTo(fx + sx * f, fy + sy * f * 0.55); x.lineTo(fx + sx * f, fy + sy * f); x.lineTo(fx + sx * f * 0.55, fy + sy * f); x.stroke(); });
+  x.textBaseline = "middle";
+  x.fillStyle = "#ff2d2d"; x.beginPath(); x.arc(c + 30 * u, c + 46 * u, 11 * u, 0, Math.PI * 2); x.fill();
+  osd(x, "REC", c + 50 * u, c + 47 * u, 28 * u, "left");
+  osd(x, `${p((seed >>> 3) % 24)}:${p(seed % 60)}:${p((seed >>> 8) % 60)}:${p(seed % 30)}`, W / 2, c + 47 * u, 28 * u, "center");
+  const bx = W - c - 80 * u, by = c + 34 * u;
+  x.strokeStyle = "#fff"; x.lineWidth = 3 * u; x.strokeRect(bx, by, 60 * u, 26 * u); x.fillStyle = "#fff"; x.fillRect(bx + 60 * u, by + 8 * u, 6 * u, 10 * u);
+  x.fillRect(bx + 5 * u, by + 5 * u, 50 * u * (0.3 + (seed % 7) / 10), 16 * u);
+  osd(x, `${resName(G.h)}　${pick([24, 30, 60, 120], seed, 2)}p`, bx - 20 * u, by + 13 * u, 26 * u, "right");
+  osd(x, `ISO ${pick([100, 200, 400, 800, 1600], seed, 3)}`, c + 20 * u, H0 / 2, 22 * u, "left");
+  osd(x, `畫質 ${G.q}/10`, W - c - 20 * u, H0 / 2, 22 * u, "right");
+  const bottom = `F${pick(["1.8", "2.8", "4.0", "5.6"], seed, 4)}　1/${pick([60, 125, 250, 500], seed, 5)}　WB ${m.night ? "3200" : "5600"}K　${m.place}`;
+  osd(x, bottom, c + 20 * u, H0 - c - 30 * u, fitFont(x, bottom, 700, 24 * u, MONO, W - 2 * c - 260 * u), "left");
+  for (let ch = 0; ch < 2; ch++) for (let i = 0; i < 12; i++) {
+    const lit = i < 5 + ((seed >>> (ch * 4 + 2)) % 6);
+    x.fillStyle = !lit ? "rgba(255,255,255,.2)" : i > 9 ? "#ff4040" : i > 7 ? "#ffd040" : "#5dff7a";
+    x.fillRect(W - c - 210 * u + i * 16 * u, H0 - c - 44 * u + ch * 16 * u, 12 * u, 10 * u);
+  }
+  return cv;
+}
+
+// 攝影機 · 監視器: the picture as a security camera saw it: grey and green, coarse, the camera's name and the second.
+function drawCctv(img, sh, mode, who) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000;
+  const [cv, x] = canvas(W, H0);
+  const t = frameText(sh, who), m = moment(sh), seed = seedOf(sh), r = rng(seed);
+  x.filter = "grayscale(1) contrast(1.25) brightness(1.1)"; pixelate(x, img, W, H0, Math.max(2, Math.round(W / 480))); x.filter = "none";
+  x.fillStyle = "rgba(40,120,60,.18)"; x.fillRect(0, 0, W, H0);
+  scanlines(x, 0, 0, W, H0, 3 * u, 0.18);
+  x.fillStyle = "rgba(255,255,255,.07)"; for (let i = 0; i < 2200; i++) x.fillRect(r() * W, r() * H0, 2 * u, 2 * u);
+  const vg = x.createRadialGradient(W / 2, H0 / 2, H0 * 0.35, W / 2, H0 / 2, W * 0.66); vg.addColorStop(0, "rgba(0,0,0,0)"); vg.addColorStop(1, "rgba(0,0,0,.6)");
+  x.fillStyle = vg; x.fillRect(0, 0, W, H0);
+  x.textBaseline = "alphabetic";
+  const cam = `CAM ${String(1 + seed % 16).padStart(2, "0")}`, where = m.zone && m.place !== m.zone ? `${m.zone} ${m.place}` : m.place;
+  osd(x, cam, 40 * u, 70 * u, 34 * u, "left");
+  osd(x, where, 40 * u, 110 * u, fitFont(x, where, 700, 24 * u, MONO, W * 0.5), "left");
+  osd(x, `${ymd(sh, "-")}  ${clock(sh, true)}`, W - 40 * u, 70 * u, 30 * u, "right");
+  x.fillStyle = "#ff3030"; x.beginPath(); x.arc(52 * u, H0 - 58 * u, 10 * u, 0, Math.PI * 2); x.fill();
+  osd(x, "REC", 72 * u, H0 - 48 * u, 28 * u, "left");
+  osd(x, pick([`偵測到移動：${t.name}`, `可疑人物：${t.name}`, `${t.name} 又出現了`, `目標：${t.name}`], seed), W - 40 * u, H0 - 48 * u, 26 * u, "right", "#ffe066");
+  return cv;
+}
+
 const DRAW = { light: [drawWatermark], dark: [drawWatermark], polaroid: [drawPolaroid, drawKraft, drawPlain], poem: [drawPoem, drawInk],
   wuxia: [drawWuxia, drawScroll], hotblood: [drawHotblood, drawFinisher], film: [drawFilm, drawSlide], news: [drawNews, drawPaper, drawExtra],
   drama: [drawDrama, drawFlashback], chill: [drawChill, drawChat], grumpy: [drawGrumpy, drawTimecard], brag: [drawBrag, drawMvp],
   postcard: [drawPostcard, drawTicket], quest: [drawQuest, drawAchievement], wanted: [drawWanted, drawMissing],
   manga: [drawManga, drawNarration], magazine: [drawMagazine, drawTravel], pixel: [drawRpg, drawSave],
-  movie: [drawSubtitle, drawPoster], weather: [drawForecast, drawWeatherCard], passport: [drawPassport, drawVisa] };
+  movie: [drawSubtitle, drawPoster], weather: [drawForecast, drawWeatherCard], passport: [drawPassport, drawVisa],
+  gfx: [drawGfxPanel, drawGfxCompare, drawBench], vhs: [drawVhs, drawTv], camera: [drawViewfinder, drawCctv] };
 
 // The picture in a frame (FRAMES), drawn here in the browser: the picture on the server is never
 // changed. Returns an object address of the JPEG.
