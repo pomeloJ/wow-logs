@@ -976,7 +976,10 @@ function shotStrip(p) {
   return el("div", { class: `shots n${n}` }, grid, el("span", { class: "lab", text: `📷 遊戲截圖 ${p.shots.length} 張` }));
 }
 function shotLead(p) {
-  const list = p.shots.slice(0, 6), big = list.map(x => ({ image: x.image || x.thumb, taken_at: x.taken_at }));
+  // in the viewer each is drawn in its own frame as it is come to, not only the ones already shown big here
+  const pictureOf = x => x.frame && x.frame !== "none" && x.meta
+    ? framedSrc(x.meta, x.image || x.thumb, x.frame).then(u => u || plainSrc(x.image || x.thumb)) : plainSrc(x.image || x.thumb);
+  const list = p.shots.slice(0, 6), big = list.map(x => ({ image: x.image || x.thumb, taken_at: x.taken_at, load: () => pictureOf(x) }));
   const img = el("img", { alt: "遊戲截圖" }), lead = el("button", { type: "button", class: "lead", "aria-label": "放大這張遊戲截圖" }, img);
   const row = el("div", { class: "row" });
   let at = 0;
@@ -984,8 +987,7 @@ function shotLead(p) {
     at = i;
     const x = list[i], framed = x.frame && x.frame !== "none" && x.meta;
     img.alt = framed ? "遊戲截圖（加框）" : "遊戲截圖";
-    (framed ? framedSrc(x.meta, x.image || x.thumb, x.frame).then(u => u || plainSrc(x.image || x.thumb)) : plainSrc(x.image || x.thumb))
-      .then(u => { if (u && at === i) { img.src = u; if (framed) big[i].image = u; } });
+    pictureOf(x).then(u => { if (u && at === i) img.src = u; });
     [...row.children].forEach((b, k) => b.setAttribute("aria-pressed", String(k === i)));
   };
   lead.addEventListener("click", () => viewShot(big, at));
