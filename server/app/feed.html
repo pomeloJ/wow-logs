@@ -588,6 +588,10 @@ dialog#sure-box { width: min(360px, calc(100vw - 32px)); padding: 18px 18px 14px
 .shots button { display: block; width: 100%; padding: 0; border: 0; cursor: zoom-in; background: var(--line); aspect-ratio: 16 / 10; max-width: 100%; }
 .shots.n1 button, .shots.n3 button:first-child { aspect-ratio: 16 / 9; }
 .shots img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.shots button.framed { background: #111; }
+.shots button.framed img { object-fit: contain; }
+.shots.n1 button.framed { aspect-ratio: auto; }
+.shots.n1 button.framed img { height: auto; }
 .shots .lab { display: block; font-size: 12px; color: var(--muted); margin-top: 4px; }
 /* the picture viewer: its bar (zoom, what it is, ✕) on top, arrows where a post's are, zoomed by wheel, double tap, pinch or ＋/－, dragged about when zoomed */
 dialog#shot-view { padding: 0; border: 0; background: #000; width: min(1400px, 96vw); height: 94vh; max-width: none; max-height: none;
@@ -623,6 +627,12 @@ dialog#shot-view::backdrop { background: rgba(0,0,0,.85); }
 .shot-head button.pending { border-color: var(--accent); color: var(--accent); }
 .shot-note { font-size: 12px; color: var(--muted); }
 .shot-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px; }
+.shot-grid .tile { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.fr-tools { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; font-size: 12px; }
+.fr-tools[hidden] { display: none; }
+.fr-tools select { flex: 1 1 90px; min-width: 0; font: inherit; padding: 2px 4px; }
+.fr-tools button { padding: 2px 8px; font-size: 12px; }
+.shot-grid img.framed { object-fit: contain; background: #111; }
 .shot-grid label { position: relative; cursor: pointer; border: 2px solid transparent; border-radius: 7px; overflow: hidden; aspect-ratio: 16 / 10; background: var(--bg); }
 .shot-grid label:has(input:checked) { border-color: var(--accent); }
 .shot-grid img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -937,12 +947,30 @@ function shown(src, cls, alt) {
 // 遊戲截圖 laid out large under a post's words (1 wide, 2 side by side, 3–4 a grid); tapped, opened at full size
 function shotStrip(p) {
   const n = Math.min(p.shots.length, 4), grid = el("div", { class: "grid" });
+  const big = p.shots.map(x => ({ image: x.image || x.thumb, taken_at: x.taken_at }));
   p.shots.slice(0, 4).forEach((x, i) => {
-    const b = el("button", { type: "button", "aria-label": `放大第 ${i + 1} 張遊戲截圖` }, shown(x.image || x.thumb, "", "遊戲截圖"));
-    b.addEventListener("click", () => viewShot(p.shots, i));
+    const framed = x.frame && x.frame !== "none" && x.meta;
+    const img = framed ? el("img", { alt: "遊戲截圖（加框）" }) : shown(x.image || x.thumb, "", "遊戲截圖");
+    const b = el("button", { type: "button", class: framed ? "framed" : null, "aria-label": `放大第 ${i + 1} 張遊戲截圖` }, img);
+    if (framed) framedSrc(x.meta, x.image || x.thumb, x.frame).then(u => { if (u) { img.src = big[i].image = u; } else img.replaceWith(shown(x.image || x.thumb, "", "遊戲截圖")); });
+    b.addEventListener("click", () => viewShot(big, i));
     grid.append(b);
   });
   return el("div", { class: `shots n${n}` }, grid, el("span", { class: "lab", text: `📷 遊戲截圖 ${p.shots.length} 張` }));
+}
+// 框架 (shotinfo.js, the album's): a screenshot drawn in the frame chosen for it, here in the browser; a promise of the
+// picture's object address (null: it could not be drawn). Kept, so a frame is drawn once a visit.
+let shotinfo = null;
+const siLoad = () => shotinfo || (shotinfo = import("/assets/shotinfo.js"));
+const framedMade = new Map();
+function plainSrc(src) {
+  return TOKEN ? fetch(src, { headers: auth }).then(r => r.ok ? r.blob() : null).then(b => b ? URL.createObjectURL(b) : null) : Promise.resolve(src);
+}
+function framedSrc(meta, src, frame) {
+  const key = `${src}|${frame}`;
+  if (!framedMade.has(key)) framedMade.set(key, Promise.all([siLoad(), plainSrc(src)])
+    .then(([si, u]) => u ? si.framed(meta, u, frame) : null).catch(() => null));
+  return framedMade.get(key);
 }
 // the picture viewer: `list` of {image, taken_at, title?}, the i-th shown; ‹ › (or ← →, or a swipe) to the others
 let svList = [], svAt = 0, sv = { s: 1, x: 0, y: 0 };
@@ -1039,30 +1067,68 @@ function svAbout(s, px, py, ease) {
 function shotChooser(id, onChange, start) {
   const box = el("div", { class: "shot-choose" }), say = el("span", { class: "how", text: "找截圖中…" }), grid = el("div", { class: "shot-grid" });
   box.append(say, grid);
-  let d = { items: [], chosen: [], max: 4 }, pick = new Set(), first = "";
+  let d = { items: [], chosen: [], frames: {}, max: 4 }, pick = new Set(), first = "", frm = new Map(), si = null;
+  const state = () => JSON.stringify([...pick].sort().map(i => [i, frm.get(i) || "none"]));
   box.ready = (async () => {
-    try { d = await ask("GET", `/posts/${id}/shots`); } catch (e) { say.textContent = e.message; return; }
-    first = JSON.stringify([...d.chosen].sort());
-    pick = new Set(start ? start.filter(i => d.items.some(x => x.id === i)) : d.chosen);   // `start`: ticked before, not saved yet
+    try { [d, si] = await Promise.all([ask("GET", `/posts/${id}/shots`), siLoad()]); } catch (e) { say.textContent = e.message; return; }
+    frm = new Map(Object.entries(d.frames || {}));
+    pick = new Set(d.chosen);
+    first = state();
+    if (start) {                                    // `start`: ticked (and framed) before, not saved yet
+      pick = new Set(start.shots.filter(i => d.items.some(x => x.id === i)));
+      for (const [i, f] of Object.entries(start.frames || {})) frm.set(i, f);
+    }
     if (!d.items.length) { say.textContent = "這段時間前後沒有遊戲截圖（要先在同步程式開啟截圖上傳）。"; return; }
-    say.textContent = d.items.some(x => x.during) ? "這段玩的時候拍的截圖：" : "這段玩的時候沒有拍，以下是時間最接近的：";
+    say.textContent = (d.items.some(x => x.during) ? "這段玩的時候拍的截圖：" : "這段玩的時候沒有拍，以下是時間最接近的：")
+      + "勾選的可以套上相簿的框架。";
     const big = d.items.map(x => ({ image: x.image || x.thumb, taken_at: x.taken_at }));
     for (const [i, x] of d.items.entries()) {
       const t = when(x.taken_at), c = el("input", { type: "checkbox", "aria-label": "附上這張截圖" });
       const zoom = el("button", { type: "button", class: "zoom", "aria-label": "放大看這張截圖", title: "放大看" });
       zoom.append(drawn(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21M10.5 7.5v6M7.5 10.5h6"/></svg>`));
-      zoom.addEventListener("click", e => { e.preventDefault(); e.stopPropagation(); viewShot(big, i); });
+      const meta = { id: x.id, ...(x.meta || {}), taken_at: x.taken_at };
+      const frameOf = () => frm.get(x.id) || "none";
+      zoom.addEventListener("click", async e => {
+        e.preventDefault(); e.stopPropagation();
+        const f = pick.has(x.id) ? frameOf() : "none";
+        big[i].image = f !== "none" ? (await framedSrc(meta, x.image || x.thumb, f)) || x.image || x.thumb : x.image || x.thumb;
+        viewShot(big, i);
+      });
       c.checked = pick.has(x.id);
+      // the frame: the album's kinds; a kind with styles (STYLES) stepped through with 換款
+      const kind = el("select", { "aria-label": "這張截圖的框架" });
+      for (const [k, name] of si.FRAMES) kind.append(el("option", { value: k, text: k === "none" ? "不加框" : "框：" + name }));
+      const next = el("button", { type: "button", class: "soft", text: "換款", title: "同一種框的下一款" });
+      const pic = el("img", { alt: "遊戲截圖", loading: "lazy" });
+      let plain = null;
+      plainSrc(x.thumb).then(u => { plain = u; if (u && (!c.checked || frameOf() === "none")) pic.src = u; });
+      const draw = () => {
+        const f = c.checked ? frameOf() : "none", [k] = si.parseFrame(f);
+        kind.value = k; next.hidden = !si.STYLES[k];
+        for (const o of kind.options) o.textContent = o.value === "none" ? "不加框" : "框：" + (o.value === k ? si.frameLabel(f) : si.frameLabel(o.value));
+        tools.hidden = !c.checked; pic.classList.toggle("framed", f !== "none");
+        if (f === "none") { if (plain) pic.src = plain; return; }
+        framedSrc(meta, x.thumb, f).then(u => { if (u && frameOf() === f && c.checked) pic.src = u; });
+      };
+      kind.addEventListener("change", () => { frm.set(x.id, si.frameValue(meta, kind.value)); draw(); onChange && onChange(); });
+      next.addEventListener("click", () => {
+        const [k, n] = si.parseFrame(frameOf());
+        frm.set(x.id, `${k}:${((n ?? si.variantOf(meta, k)) + 1) % 10000}`); draw(); onChange && onChange();
+      });
       c.addEventListener("change", () => {
         if (c.checked && pick.size >= d.max) { c.checked = false; say.textContent = `最多 ${d.max} 張。`; return; }
-        c.checked ? pick.add(x.id) : pick.delete(x.id); onChange && onChange();
+        c.checked ? pick.add(x.id) : pick.delete(x.id); draw(); onChange && onChange();
       });
-      grid.append(el("label", null, c, shown(x.thumb, "", "遊戲截圖"), zoom, el("small", { text: `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}` })));
+      const tools = el("div", { class: "fr-tools" }, kind, next);
+      grid.append(el("div", { class: "tile" }, el("label", null, c, pic, zoom, el("small", { text: `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}` })), tools));
+      draw();
     }
     onChange && onChange();
   })();
   box.chosen = () => d.items.map(x => x.id).filter(i => pick.has(i));
-  box.changed = () => JSON.stringify([...pick].sort()) !== first;
+  box.frames = () => Object.fromEntries(box.chosen().map(i => [i, frm.get(i) || "none"]));
+  box.want = () => ({ shots: box.chosen(), frames: box.frames() });
+  box.changed = () => state() !== first;
   box.max = () => d.max;
   return box;
 }
@@ -1072,7 +1138,7 @@ const shotWant = new Map();                  // draft id → the screenshots tic
 const shotOpen = new Set();                  // drafts whose screenshots are open
 function shotPicker(id, chosen, onPending) {
   const box = el("div", { class: "shot-pick" });
-  const label = () => shotWant.has(id) ? `📷 截圖（選了 ${shotWant.get(id).length} 張・發文時一起存）`
+  const label = () => shotWant.has(id) ? `📷 截圖（選了 ${shotWant.get(id).shots.length} 張・發文時一起存）`
     : chosen.length ? `📷 截圖（已附 ${chosen.length} 張）` : "📷 附上截圖";
   const open = el("button", { type: "button", class: "soft" + (shotWant.has(id) ? " pending" : ""), text: label() });
   // one line on what it does, beside the button while it is closed: where they go, how many
@@ -1081,7 +1147,7 @@ function shotPicker(id, chosen, onPending) {
   const show = () => {
     note.hidden = true;
     const ch = shotChooser(id, () => {
-      ch.changed() ? shotWant.set(id, ch.chosen()) : shotWant.delete(id);
+      ch.changed() ? shotWant.set(id, ch.want()) : shotWant.delete(id);
       open.textContent = label(); open.classList.toggle("pending", shotWant.has(id));
       onPending && onPending();
     }, shotWant.get(id));
@@ -1750,7 +1816,7 @@ function selfEditor(p, art) {
             body: JSON.stringify({ caption: text.value, tags: tagList() }) }).catch(() => null);
           if (!r || !r.ok) throw new Error(!r ? "連不上伺服器。" : r.status === 409 ? "這一則還在重寫，等一下再改。" : `文字沒有存到（${r.status}）。`);
         }
-        if (ch.changed()) await ask("PUT", `/posts/${p.id}/shots`, { shots: ch.chosen() });
+        if (ch.changed()) await ask("PUT", `/posts/${p.id}/shots`, ch.want());
         const r = await fetch("/api/v1/feed/posts/" + p.id, { headers: auth }).catch(() => null);
         if (r && r.ok) swap(art, card(await r.json()));
         else { unmask(); alertNote("存好了，重新整理頁面就會看到"); done(); }
@@ -2354,7 +2420,7 @@ function studioOf(c, d) {
     paint.addEventListener("click", () => run(async () => {
       let up = 0;
       for (const x of ready.filter(x => picked.has(x.id))) {
-        if (shotWant.has(x.id)) { await ask("PUT", `/posts/${x.id}/shots`, { shots: shotWant.get(x.id) }); shotWant.delete(x.id); shotOpen.delete(x.id); }
+        if (shotWant.has(x.id)) { await ask("PUT", `/posts/${x.id}/shots`, shotWant.get(x.id)); shotWant.delete(x.id); shotOpen.delete(x.id); }
         if (noPic.has(x.id)) { await ask("POST", `/posts/${x.id}/publish`); noPic.delete(x.id); up++; }
         else { doing.set(x.id, "paint"); await ask("POST", `/posts/${x.id}/paint`); }
         picked.delete(x.id);

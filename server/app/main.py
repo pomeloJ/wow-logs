@@ -1247,5 +1247,5 @@ def create_app(
 
     app.state.feed_tick = feed.register(app, db, feed_reader, os.path.join(os.path.dirname(os.path.abspath(db_path)), "feed-images"),
                                         narration_llm, feed_painter, feed_writer, wait_for_rewrites=feed_painter is not None,
-                                        friends=feed_friends, owner=feed_owner, giver=feed_giver, shot_path=shots.path)
+                                        friends=feed_friends, owner=feed_owner, giver=feed_giver, shot_path=shots.path, shot_meta=shots.public)
     return app

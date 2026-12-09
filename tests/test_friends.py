@@ -603,8 +603,18 @@ def test_game_screenshots_go_with_ones_own_post_as_copies_of_its_own(tmp_path):
     assert hua.put(f"{S}/p-h1/shots", json={"shots": ["m-a"]}).status_code == 404         # nor another's screenshot
     assert hua.put(f"{S}/p-h1/shots", json={"shots": ["h-a", "h-b", "h-far", "h-a", "x", "y"]}).status_code == 422
     # put with it in the order taken; read by whoever reads the post, and kept when the screenshot itself is gone
-    assert hua.put(f"{S}/p-h1/shots", json={"shots": ["h-a", "h-b"]}).json() == {"chosen": ["h-b", "h-a"]}
+    assert hua.put(f"{S}/p-h1/shots", json={"shots": ["h-a", "h-b"]}).json() == {"chosen": ["h-b", "h-a"], "frames": {"h-b": "none", "h-a": "none"}}
     mine = hua.get("/api/v1/feed/posts/p-h1").json()["shots"]
+    assert all("frame" not in x and "meta" not in x for x in mine)                           # no frame: as it was taken
+    # 框架: one drawn over a screenshot where the post is shown, with what the frame may say of it (never its owner's key)
+    assert hua.put(f"{S}/p-h1/shots", json={"shots": ["h-a", "h-b"], "frames": {"h-a": "rm -rf"}}).status_code == 422
+    assert hua.put(f"{S}/p-h1/shots", json={"shots": ["h-a", "h-b"], "frames": {"h-a": "news:7"}}).json()["frames"] == {"h-b": "none", "h-a": "news:7"}
+    assert hua.get(f"{S}/p-h1/shots").json()["frames"] == {"h-b": "none", "h-a": "news:7"}
+    framed = hua.get("/api/v1/feed/posts/p-h1").json()["shots"]
+    assert framed[1]["frame"] == "news:7" and framed[1]["meta"]["taken_at"] == "2026-12-01T11:05:00Z" and "frame" not in framed[0]
+    assert set(framed[1]["meta"]) <= {"taken_at", "width", "height", "moment", "place", "character", "clean"}
+    assert next(p for p in ming.get("/api/v1/feed").json()["posts"] if p["id"] == "p-h1")["shots"][1]["frame"] == "news:7"
+    assert hua.put(f"{S}/p-h1/shots", json={"shots": ["h-a", "h-b"]}).json()["frames"]["h-a"] == "news:7"   # left out: kept
     assert [x["taken_at"] for x in mine] == ["2026-12-01T10:58:00Z", "2026-12-01T11:05:00Z"]
     assert hua.get(mine[0]["image"]).content == jpeg and hua.get(mine[0]["thumb"]).content == thumb
     album = hua.get("/api/v1/feed/side").json()["album"]                                  # 相簿: the screenshots too, newest first
@@ -622,9 +632,9 @@ def test_game_screenshots_go_with_ones_own_post_as_copies_of_its_own(tmp_path):
     assert hua.get(mine[0]["image"]).content == jpeg
     assert hua.get(f"{S}/p-h1/shots").json()["chosen"] == ["h-b", "h-a"]
     # one taken off is deleted; the rest stay
-    assert hua.put(f"{S}/p-h1/shots", json={"shots": ["h-a"]}).json() == {"chosen": ["h-a"]}
+    assert hua.put(f"{S}/p-h1/shots", json={"shots": ["h-a"]}).json()["chosen"] == ["h-a"]
     assert hua.get(mine[0]["image"]).status_code == 404 and hua.get(mine[1]["image"]).content == jpeg
-    assert hua.put(f"{S}/p-h1/shots", json={"shots": []}).json() == {"chosen": []}
+    assert hua.put(f"{S}/p-h1/shots", json={"shots": []}).json() == {"chosen": [], "frames": {}}
     assert hua.get("/api/v1/feed/posts/p-h1").json()["shots"] == [] and hua.get(mine[1]["image"]).status_code == 404
 
 

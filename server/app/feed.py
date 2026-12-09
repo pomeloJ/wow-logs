@@ -46,7 +46,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from fastapi import Depends, HTTPException, Query
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from . import narration
 from .admin import local_only
@@ -281,8 +281,20 @@ class CaptionIn(BaseModel):
 SHOTS_MAX, SHOTS_NEAR = 4, 12          # screenshots with a post at most; offered when none was taken while it was played
 
 
+SHOT_FRAME = re.compile(r"^(none|light|dark|polaroid|poem|film|news|wuxia|hotblood|drama|chill|grumpy|brag|postcard|quest|wanted|manga|"
+                        r"magazine|pixel|movie|weather|passport|gfx|vhs|camera)(:[0-9]{1,4})?$")
+
+
 class ShotsIn(BaseModel):
     shots: List[str] = Field(default_factory=list, max_length=SHOTS_MAX)
+    frames: Optional[Dict[str, str]] = None      # a screenshot's frame (shotinfo.js), drawn over it where the post is shown; left out: unchanged
+
+    @field_validator("frames")
+    @classmethod
+    def _frames(cls, v):
+        if v is not None and (len(v) > 12 or any(not SHOT_FRAME.match(f or "") for f in v.values())):
+            raise ValueError("bad frame")
+        return v
 
 
 class StyleIn(BaseModel):
@@ -874,11 +886,12 @@ def as_jpeg(data: bytes, side: int = 1080) -> bytes:
 def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = None, painter: Optional[Callable] = None,
              writer: Optional[Callable] = None, wait_for_rewrites: bool = False, friends: Optional[Callable] = None,
              owner: Optional[Callable] = None, giver: Optional[Callable] = None,
-             shot_path: Optional[Callable] = None) -> Callable:
+             shot_path: Optional[Callable] = None, shot_meta: Optional[Callable] = None) -> Callable:
     """`reader`: a dependency giving the characters a request may read the feed of (None: every one); `writer`:
     the same for the one who may add a word to their posts; `friends`: a dependency giving the friends' characters a
     request may read too, each with whose it is ({} by default); `owner`: whose 個人頁 a writer's is (the person's key).
-    `shot_path`: where a game screenshot's file is (shots.py), for the ones its owner puts with a post.
+    `shot_path`: where a game screenshot's file is (shots.py), for the ones its owner puts with a post; `shot_meta`: what
+    a frame may say of it to anyone (Shots.public), kept with it when it is put with a post.
     `wait_for_rewrites`: a note's rewrite is done before
     the answer (tests).
     Returns `tick`, one look for stretches to tell (the server takes it by itself every few minutes)."""
@@ -1228,7 +1241,13 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                 "rewriting": bool(r["redo"]) and own, "angles": json.loads(r["angles"] or "[]") if own else [],
                 "rewrite_error": r["error"] if own and r["state"] == "ready" else None,
                 "tone": r["tone"] if own else None, "look": r["look"] if own else None,      # what it was made in (None: not kept)
-                "shots": [{"image": pic(x["file"]), "thumb": pic(x.get("thumb") or x["file"]), "taken_at": x["taken_at"]} for x in shots_of(r)]}
+                "shots": [shot_out(x, pic) for x in shots_of(r)]}
+
+    def shot_out(x: Dict[str, Any], pic: Callable[[str], str]) -> Dict[str, Any]:
+        out = {"image": pic(x["file"]), "thumb": pic(x.get("thumb") or x["file"]), "taken_at": x["taken_at"]}
+        if x.get("frame") and x["frame"] != "none" and x.get("meta"):
+            out.update(frame=x["frame"], meta=x["meta"])
+        return out
 
     def shots_of(r) -> List[Dict[str, Any]]:
         try:
@@ -2052,19 +2071,22 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
         with db() as conn:
             r = mine_post(conn, post_id, mine)
             start, end = _at(r["started_at"]), _at(r["ended_at"])
-            rows = conn.execute("SELECT id, taken_at FROM screenshots WHERE character_id=? AND taken_at>=? AND taken_at<=? ORDER BY taken_at",
+            rows = conn.execute("SELECT * FROM screenshots WHERE character_id=? AND taken_at>=? AND taken_at<=? ORDER BY taken_at",
                                 (r["character_id"], _z(start - timedelta(minutes=15)), _z(end + timedelta(minutes=15)))).fetchall() \
                 if conn.execute("SELECT 1 FROM sqlite_master WHERE name='screenshots'").fetchone() else []
             during = {x["id"] for x in rows}
             if not rows and conn.execute("SELECT 1 FROM sqlite_master WHERE name='screenshots'").fetchone():
-                near = conn.execute("SELECT id, taken_at FROM screenshots WHERE character_id=? AND taken_at>=? AND taken_at<=?",
+                near = conn.execute("SELECT * FROM screenshots WHERE character_id=? AND taken_at>=? AND taken_at<=?",
                                     (r["character_id"], _z(start - timedelta(days=1)), _z(end + timedelta(days=1)))).fetchall()
                 mid = start + (end - start) / 2
                 rows = sorted(sorted(near, key=lambda x: abs((_at(x["taken_at"]) - mid).total_seconds()))[:SHOTS_NEAR], key=lambda x: x["taken_at"])
             chosen = [x["shot"] for x in shots_of(r)]
-        return {"items": [{"id": x["id"], "taken_at": x["taken_at"], "during": x["id"] in during,
-                           "thumb": f"/api/v1/feed/studio/shots/{x['id']}", "image": f"/api/v1/feed/studio/shots/{x['id']}?full=1"} for x in rows if shot_path and os.path.isfile(shot_path(x["id"]))],
-                "chosen": chosen, "max": SHOTS_MAX}
+            frames = {x["shot"]: x.get("frame") or "none" for x in shots_of(r)}
+            items = [{"id": x["id"], "taken_at": x["taken_at"], "during": x["id"] in during,
+                      "thumb": f"/api/v1/feed/studio/shots/{x['id']}", "image": f"/api/v1/feed/studio/shots/{x['id']}?full=1",
+                      "meta": shot_meta(conn, x) if shot_meta else {"taken_at": x["taken_at"]}}
+                     for x in rows if shot_path and os.path.isfile(shot_path(x["id"]))]
+        return {"items": items, "chosen": chosen, "frames": frames, "max": SHOTS_MAX}
 
     @app.get("/api/v1/feed/studio/shots/{shot_id}")
     def shot_image(shot_id: str, mine: Optional[List[str]] = Depends(writer), full: bool = False):
@@ -2087,18 +2109,26 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
             r = mine_post(conn, post_id, mine)
             have = {x["shot"]: x for x in shots_of(r)}
             want = list(dict.fromkeys(body.shots))
-            rows = {x["id"]: x for x in conn.execute(f"SELECT id, character_id, taken_at FROM screenshots WHERE id IN ({','.join('?' * len(want))})",
+            rows = {x["id"]: x for x in conn.execute(f"SELECT * FROM screenshots WHERE id IN ({','.join('?' * len(want))})",
                                                      want)} if want else {}
             if any(i not in have and (i not in rows or rows[i]["character_id"] != r["character_id"]) for i in want):
                 raise HTTPException(404, "no such screenshot")
             out, made = [], []
+            frames = body.frames or {}
             for i in want:
                 if i in have:
-                    out.append(have[i])
+                    x = have[i]
+                    if i in frames:
+                        x["frame"] = frames[i]
+                    if x.get("frame", "none") != "none" and not x.get("meta") and shot_meta and i in rows:
+                        x["meta"] = shot_meta(conn, rows[i])
+                    out.append(x)
                     continue
                 if not shot_path or not os.path.isfile(shot_path(i)):
                     raise HTTPException(404, "no such screenshot")
-                x = {"shot": i, "taken_at": rows[i]["taken_at"], "file": uuid.uuid4().hex + ".jpg"}
+                x = {"shot": i, "taken_at": rows[i]["taken_at"], "file": uuid.uuid4().hex + ".jpg", "frame": frames.get(i, "none")}
+                if shot_meta:
+                    x["meta"] = shot_meta(conn, rows[i])
                 os.makedirs(folder, exist_ok=True)
                 shutil.copyfile(shot_path(i), os.path.join(folder, x["file"]))
                 made.append(x["file"])
@@ -2114,7 +2144,7 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                 for name in (x["file"], x.get("thumb")):
                     if name and os.path.isfile(os.path.join(folder, name)):
                         os.remove(os.path.join(folder, name))
-        return {"chosen": [x["shot"] for x in out]}
+        return {"chosen": [x["shot"] for x in out], "frames": {x["shot"]: x.get("frame") or "none" for x in out}}
 
     @app.post("/api/v1/feed/studio/posts/{post_id}/restore")
     def studio_restore(post_id: str, mine: Optional[List[str]] = Depends(writer)):

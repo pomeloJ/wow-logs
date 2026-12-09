@@ -141,6 +141,30 @@ class Shots:
     def path(self, shot_id: str, thumb: bool = False) -> str:
         return os.path.join(self.folder, f"{shot_id}{'.t' if thumb else ''}.jpg")
 
+    @staticmethod
+    def public_who(conn, row, clean: Dict[str, Any]) -> Dict[str, Any]:
+        who = {k: v for k, v in (clean.get("character") or {}).items() if k in PUBLIC_CHARACTER}
+        ch = conn.execute("SELECT name, realm, race, class, level FROM characters WHERE id=?", (row["character_id"],)).fetchone()
+        if ch:
+            for k in ("name", "level", "race", "class"):
+                if who.get(k) in (None, "") and ch[k] not in (None, ""):
+                    who[k] = ch[k]
+        return who
+
+    def public(self, conn, row) -> Dict[str, Any]:
+        """What a frame may say of a picture shown to anyone (a share, a post's screenshot): when, where, the
+        moment, who took it and the public part of its clean notes; never the event source or the owner."""
+        d = self.describe(conn, row, True)
+        clean = d.get("clean") or {}
+        out = {"taken_at": d["taken_at"], "width": d["width"], "height": d["height"], "moment": d["moment"],
+               "place": d["place"], "character": self.public_who(conn, row, clean)}
+        if out["place"]:
+            out["place"] = {k: v for k, v in out["place"].items() if k not in ("source", "seconds_off")}
+        pub = {k: clean[k] for k in PUBLIC_CLEAN if k in clean}
+        if pub:
+            out["clean"] = pub
+        return out
+
     def describe(self, conn, row, detail: bool = False) -> Dict[str, Any]:
         """A screenshot with the place and the moment it belongs to. With detail (the player's own
         album), a clean screenshot also carries what the addon noted with it (`clean`): the
@@ -506,30 +530,12 @@ def register(app, db, can_read, can_write, claim, folder: str, keeper) -> Shots:
             raise HTTPException(404, "no such picture")
         return row
 
-    def public_who(conn, row, clean: Dict[str, Any]) -> Dict[str, Any]:
-        who = {k: v for k, v in (clean.get("character") or {}).items() if k in PUBLIC_CHARACTER}
-        ch = conn.execute("SELECT name, realm, race, class, level FROM characters WHERE id=?", (row["character_id"],)).fetchone()
-        if ch:
-            for k in ("name", "level", "race", "class"):
-                if who.get(k) in (None, "") and ch[k] not in (None, ""):
-                    who[k] = ch[k]
-        return who
-
     def shared_view(token: str) -> Dict[str, Any]:
         row = shared_row(token)
         with db() as conn:
-            d = shots.describe(conn, row, True)
-            clean = d.get("clean") or {}
-            who = public_who(conn, row, clean)
+            out = shots.public(conn, row)
             gallery = gallery_of(conn, owner_of(conn, row["character_id"]))
-        out = {"taken_at": d["taken_at"], "width": d["width"], "height": d["height"], "moment": d["moment"],
-               "place": d["place"], "image": f"/s/{token}/image", "map": f"/s/{token}/map", "character": who,
-               "frame": row["h_frame"] or "none", "gallery": f"/u/{gallery}"}
-        if out["place"]:
-            out["place"] = {k: v for k, v in out["place"].items() if k not in ("source", "seconds_off")}
-        pub = {k: clean[k] for k in PUBLIC_CLEAN if k in clean}
-        if pub:
-            out["clean"] = pub
+        out.update({"image": f"/s/{token}/image", "map": f"/s/{token}/map", "frame": row["h_frame"] or "none", "gallery": f"/u/{gallery}"})
         return out
 
     def gallery_view(token: str) -> Dict[str, Any]:
@@ -552,7 +558,7 @@ def register(app, db, can_read, can_write, claim, folder: str, keeper) -> Shots:
                 d = shots.describe(conn, r, True)
                 place = d.get("place") or {}
                 clean = d.get("clean") or {}
-                who = public_who(conn, r, clean)
+                who = shots.public_who(conn, r, clean)
                 if not (names.get(r["character_id"]) or {}).get("name"):
                     names[r["character_id"]] = {k: who[k] for k in ("name", "level", "race", "class") if k in who}
                 items.append({"url": f"/s/{r['h_token']}", "thumb": f"/s/{r['h_token']}/thumb", "frame": r["h_frame"],
