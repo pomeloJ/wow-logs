@@ -278,7 +278,7 @@ class CaptionIn(BaseModel):
     tags: Optional[List[str]] = Field(None, max_length=5)     # left out: unchanged
 
 
-SHOTS_MAX, SHOTS_NEAR = 4, 12          # screenshots with a post at most; offered when none was taken while it was played
+SHOTS_MAX, SHOTS_NEAR = 6, 12          # screenshots with a post at most; offered when none was taken while it was played
 
 
 SHOT_FRAME = re.compile(r"^(none|light|dark|polaroid|poem|film|news|wuxia|hotblood|drama|chill|grumpy|brag|postcard|quest|wanted|manga|"

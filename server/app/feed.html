@@ -584,6 +584,10 @@ dialog#sure-box { width: min(360px, calc(100vw - 32px)); padding: 18px 18px 14px
 .shots { margin: 8px 0 4px; }
 .shots .grid { display: grid; gap: 4px; border-radius: 10px; overflow: hidden; }
 .shots.n2 .grid, .shots.n3 .grid, .shots.n4 .grid { grid-template-columns: 1fr 1fr; }
+/* 5: two over three; 6: two rows of three */
+.shots.n5 .grid { grid-template-columns: repeat(6, 1fr); }
+.shots.n5 .grid button { grid-column: span 2; } .shots.n5 .grid button:nth-child(-n+2) { grid-column: span 3; }
+.shots.n6 .grid { grid-template-columns: repeat(3, 1fr); }
 .shots.n3 .grid button:first-child { grid-column: span 2; }
 .shots button { display: block; width: 100%; padding: 0; border: 0; cursor: zoom-in; background: var(--line); aspect-ratio: 16 / 10; max-width: 100%; }
 .shots.n1 button, .shots.n3 button:first-child { aspect-ratio: 16 / 9; }
@@ -950,9 +954,9 @@ function shown(src, cls, alt) {
 }
 // 遊戲截圖 laid out large under a post's words (1 wide, 2 side by side, 3–4 a grid); tapped, opened at full size
 function shotStrip(p) {
-  const n = Math.min(p.shots.length, 4), grid = el("div", { class: "grid" });
+  const n = Math.min(p.shots.length, 6), grid = el("div", { class: "grid" });
   const big = p.shots.map(x => ({ image: x.image || x.thumb, taken_at: x.taken_at }));
-  p.shots.slice(0, 4).forEach((x, i) => {
+  p.shots.slice(0, 6).forEach((x, i) => {
     const framed = x.frame && x.frame !== "none" && x.meta;
     const img = framed ? el("img", { alt: "遊戲截圖（加框）" }) : shown(x.image || x.thumb, "", "遊戲截圖");
     const b = el("button", { type: "button", class: framed ? "framed" : null, "aria-label": `放大第 ${i + 1} 張遊戲截圖` }, img);
@@ -1074,7 +1078,7 @@ function svAbout(s, px, py, ease) {
 function shotChooser(id, onChange, start) {
   const box = el("div", { class: "shot-choose" }), say = el("span", { class: "how", text: "找截圖中…" }), grid = el("div", { class: "shot-grid" });
   box.append(say, grid);
-  let d = { items: [], chosen: [], frames: {}, max: 4 }, pick = new Set(), first = "", frm = new Map(), si = null;
+  let d = { items: [], chosen: [], frames: {}, max: 6 }, pick = new Set(), first = "", frm = new Map(), si = null;
   const state = () => JSON.stringify([...pick].sort().map(i => [i, frm.get(i) || "none"]));
   box.ready = (async () => {
     try { [d, si] = await Promise.all([ask("GET", `/posts/${id}/shots`), siLoad()]); } catch (e) { say.textContent = e.message; return; }
@@ -1095,7 +1099,7 @@ function shotChooser(id, onChange, start) {
       zoom.append(drawn(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21M10.5 7.5v6M7.5 10.5h6"/></svg>`));
       const meta = { id: x.id, ...(x.meta || {}), taken_at: x.taken_at };
       const full = x.image || x.thumb;
-      const frameOf = () => c.checked ? frm.get(x.id) || "none" : "none";
+      const frameOf = () => frm.get(x.id) || "none";
       const pic = el("img", { alt: "遊戲截圖", loading: "lazy" });
       const badge = el("span", { class: "fr-badge" });
       let plain = null;
@@ -1108,12 +1112,14 @@ function shotChooser(id, onChange, start) {
         if (f === "none") { if (plain) pic.src = plain; return; }
         framedSrc(meta, x.thumb, f).then(u => { if (u && frameOf() === f) pic.src = u; });
       };
+      // a frame is chosen whether or not it can be ticked; ticked too while there is room, else told so
       const set = f => {
-        if (!c.checked) {
-          if (pick.size >= d.max) { say.textContent = `最多 ${d.max} 張。`; return false; }
-          c.checked = true; pick.add(x.id);
+        frm.set(x.id, f);
+        if (!c.checked && f !== "none") {
+          if (pick.size >= d.max) alertNote(`最多附 ${d.max} 張截圖，這張的框記下了；要附這張，先取消別張。`);
+          else { c.checked = true; pick.add(x.id); }
         }
-        frm.set(x.id, f); draw(); onChange && onChange();
+        draw(); onChange && onChange();
         if (svList === big && svAt === i) viewShot(big, i);          // the big one drawn again in it
         return true;
       };
@@ -1123,19 +1129,19 @@ function shotChooser(id, onChange, start) {
         const kind = el("select", { "aria-label": "這張截圖的框架" });
         for (const [m, name] of si.FRAMES) kind.append(el("option", { value: m, text: m === "none" ? "不加框" : "框：" + (m === k ? si.frameLabel(f) : name) }));
         kind.value = k;
-        kind.addEventListener("change", () => { if (!set(si.frameValue(meta, kind.value))) kind.value = k; });
+        kind.addEventListener("change", () => set(si.frameValue(meta, kind.value)));
         const next = el("button", { type: "button", text: "換款", title: "同一種框的下一款" });
         next.hidden = !si.STYLES[k];
         next.addEventListener("click", () => { const [m, n] = si.parseFrame(frameOf()); set(`${m}:${((n ?? si.variantOf(meta, m)) + 1) % 10000}`); });
         return el("div", { class: "sv-tools" }, kind, next,
-          el("small", { text: c.checked ? "已勾選，貼文裡就是這個樣子" : "選了框就會勾選這張" }));
+          el("small", { text: c.checked ? "已勾選，貼文裡就是這個樣子" : pick.size >= d.max ? `沒勾選（已經選滿 ${d.max} 張）` : "選了框就會勾選這張" }));
       };
       big.push({ image: full, taken_at: x.taken_at, tools,
         load: () => { const f = frameOf(); return f === "none" ? plainSrc(full) : framedSrc(meta, full, f).then(u => u || plainSrc(full)); } });
       zoom.addEventListener("click", e => { e.preventDefault(); e.stopPropagation(); viewShot(big, i); });
       c.checked = pick.has(x.id);
       c.addEventListener("change", () => {
-        if (c.checked && pick.size >= d.max) { c.checked = false; say.textContent = `最多 ${d.max} 張。`; return; }
+        if (c.checked && pick.size >= d.max) { c.checked = false; say.textContent = `最多 ${d.max} 張。`; alertNote(`最多附 ${d.max} 張截圖，要附這張，先取消別張。`); return; }
         c.checked ? pick.add(x.id) : pick.delete(x.id); draw(); onChange && onChange();
       });
       grid.append(el("label", null, c, pic, zoom, badge, el("small", { text: `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}` })));
@@ -1160,7 +1166,7 @@ function shotPicker(id, chosen, onPending) {
     : chosen.length ? `📷 截圖（已附 ${chosen.length} 張）` : "📷 附上截圖";
   const open = el("button", { type: "button", class: "soft" + (shotWant.has(id) ? " pending" : ""), text: label() });
   // one line on what it does, beside the button while it is closed: where they go, how many
-  const note = el("small", { class: "shot-note", text: "這段遊玩時拍的，排在貼文文字下方，最多 4 張" });
+  const note = el("small", { class: "shot-note", text: "這段遊玩時拍的，排在貼文文字下方，最多 6 張" });
   box.append(el("div", { class: "shot-head" }, open, note));
   const show = () => {
     note.hidden = true;
@@ -1820,7 +1826,7 @@ function selfEditor(p, art) {
     tags.addEventListener("input", mark);
     const form = el("div", { class: "ed-form" },
       el("span", { class: "ed-sub", text: "文字" }), text, tags,
-      el("span", { class: "ed-sub" }, "📷 截圖", fold, el("small", { text: "這段遊玩時拍的，排在貼文文字下方，最多 4 張" })), ch,
+      el("span", { class: "ed-sub" }, "📷 截圖", fold, el("small", { text: "這段遊玩時拍的，排在貼文文字下方，最多 6 張" })), ch,
       el("div", { class: "ed-do" }, say, cancel, save));
     cancel.addEventListener("click", () => { form.remove(); done(); });
     save.addEventListener("click", async () => {
@@ -2327,7 +2333,7 @@ async function noticeGo(x) {
 }
 function alertNote(text) {
   const n = el("div", { class: "toast", role: "status", text });
-  document.body.append(n);
+  (document.querySelector("dialog[open]") || document.body).append(n);      // over a picture being looked at, too
   setTimeout(() => n.remove(), 3200);
 }
 $("bell").addEventListener("click", e => { e.stopPropagation(); noticesShow($("notices").hidden); });
