@@ -283,6 +283,8 @@ details.grow[open] > summary .wname { font-weight: 600; }
 .lightbox { padding: 52px 20px 12px; overscroll-behavior: contain; }
 .lightbox > .cap { flex: none; }
 .lightbox .lbrow { display: flex; gap: 14px; align-items: flex-start; justify-content: center; max-width: 100%; min-height: 0; flex: 0 1 auto; }
+/* a stage of a fixed size the picture is centred in: the arrows stay where they are whatever its shape */
+.lightbox .lbstage { position: relative; flex: none; display: flex; align-items: center; justify-content: center; max-width: 100%; }
 .lightbox .lbpic { position: relative; flex: none; overflow: hidden; border-radius: 6px; touch-action: none; }
 .lightbox .lbpic img { transform-origin: 0 0; user-select: none; -webkit-user-drag: none; }
 .lightbox .lbpic.zoomed { cursor: grab; } .lightbox .lbpic.dragging { cursor: grabbing; }
@@ -1742,14 +1744,15 @@ function lightbox(items, index, srcOf, captionOf, sideOf) {
   const prev = el("button", { type: "button", class: "lbnav prev", text: "‹", "aria-label": "上一張", title: "上一張（←）" });
   const next = el("button", { type: "button", class: "lbnav next", text: "›", "aria-label": "下一張", title: "下一張（→）" });
   const zoomTag = el("button", { type: "button", class: "lbzoom", hidden: true, title: "按一下回到原大小" });
-  const pic = el("div", { class: "lbpic" }, img, prev, next, zoomTag), row = el("div", { class: "lbrow" }, pic);
+  const pic = el("div", { class: "lbpic" }, img, zoomTag), stage = el("div", { class: "lbstage" }, pic, prev, next);
+  const row = el("div", { class: "lbrow" }, stage);
   const close = el("button", { type: "button", class: "lbclose", text: "✕", "aria-label": "關閉", title: "關閉（Esc）" });
   const box = el("div", { class: "lightbox", role: "dialog", "aria-label": "截圖" }, row, cap, close);
   const narrow = () => matchMedia("(max-width: 820px)").matches;
   // the panel as tall as the picture beside it (its inside scrolls), below it on a narrow screen
   const fit = () => {
     const panel = row.querySelector("aside");
-    if (panel) panel.style.height = narrow() || !img.naturalWidth ? "" : Math.round(pic.getBoundingClientRect().height) + "px";
+    if (panel) panel.style.height = narrow() || !img.naturalWidth ? "" : Math.round(stage.getBoundingClientRect().height) + "px";
   };
   // zoom: the wheel over the picture (about the pointer), a double click, dragging to look around
   let z = { s: 1, x: 0, y: 0 };
@@ -1792,8 +1795,10 @@ function lightbox(items, index, srcOf, captionOf, sideOf) {
   window.addEventListener("resize", resized);
   const side = () => {
     const panel = sideOf ? sideOf(items[index], () => show(index)) : null;
-    row.replaceChildren(pic, ...(panel ? [panel] : []));
-    img.style.maxWidth = narrow() ? "calc(100vw - 16px)" : panel ? "calc(100vw - 354px)" : "calc(100vw - 40px)";
+    row.replaceChildren(stage, ...(panel ? [panel] : []));
+    const w = narrow() ? "calc(100vw - 16px)" : panel ? "calc(100vw - 354px)" : "calc(100vw - 40px)";
+    img.style.maxWidth = stage.style.width = w;
+    stage.style.height = narrow() ? "40vh" : "calc(100vh - 100px)";
     fit();
   };
   const show = async k => {

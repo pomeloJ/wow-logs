@@ -26,13 +26,14 @@ const CLASS_COLOR = { WARRIOR: "#C69B6D", PALADIN: "#F48CBA", HUNTER: "#AAD372",
 // the frames: two camera watermarks, and some after the feed's tones (文青日記, 新月詩情 / 武俠說書, 新聞快報)
 export const FRAMES = [["none", "無"], ["light", "白框"], ["dark", "黑框"], ["polaroid", "文青"], ["poem", "詩意"], ["wuxia", "武俠"],
   ["hotblood", "熱血"], ["film", "底片"], ["news", "快報"], ["drama", "八點檔"], ["chill", "碎念"], ["grumpy", "厭世"], ["brag", "吹牛"],
-  ["postcard", "明信片"], ["quest", "任務"], ["wanted", "懸賞"]];
+  ["postcard", "明信片"], ["quest", "任務"], ["wanted", "懸賞"], ["manga", "漫畫"], ["magazine", "雜誌"], ["pixel", "像素"]];
 const FRAME_KEY = "adventure-hub-shot-frame";
 // the styles each frame comes in: a picture gets one of them (and its own words) by itself, 換一款 steps on
 export const STYLES = { polaroid: ["拍立得", "牛皮紙", "極簡白"], poem: ["直書宣紙", "水墨橫幅"], wuxia: ["章回書頁", "卷軸"],
   hotblood: ["集中線", "必殺技"], film: ["底片條", "幻燈片"], news: ["電視快報", "報紙頭版", "號外"], drama: ["八點檔", "回憶殺"],
   chill: ["貼文", "聊天"], grumpy: ["便利貼", "出勤卡"], brag: ["獎狀", "MVP"],
-  postcard: ["明信片", "車票"], quest: ["任務完成", "成就解鎖"], wanted: ["通緝令", "尋人啟事"] };
+  postcard: ["明信片", "車票"], quest: ["任務完成", "成就解鎖"], wanted: ["通緝令", "尋人啟事"],
+  manga: ["對話泡泡", "旁白格"], magazine: ["封面", "旅遊誌"], pixel: ["RPG 對話", "存檔點"] };
 const VARIANT_KEY = "adventure-hub-shot-variant";
 const STATES = [["mounted", "騎乘"], ["on_taxi", "搭乘飛行"], ["flying", "飛行"], ["swimming", "游泳"], ["resting", "休息"],
   ["stealthed", "潛行"], ["dead", "死亡"], ["in_combat", "戰鬥中"]];
@@ -1137,7 +1138,7 @@ function drawTicket(img, sh, mode, who) {
   const fw = x.measureText(from).width;
   x.font = `700 ${44 * u}px ${FONT}`; x.fillText("→", L + fw + 24 * u, top + 108 * u);
   fitFont(x, dest, 900, 64 * u, SERIF, room); x.fillText(dest, L + fw + 90 * u, top + 108 * u);
-  const fields = [["日期", ymd(sh, ".")], ["車次", String(100 + seed % 900)], ["車廂", `${1 + seed % 12}`], ["座位", `${1 + (seed >> 4) % 20}${"ABCD"[seed % 4]}`],
+  const fields = [["日期", ymd(sh, ".")], ["車次", String(100 + seed % 900)], ["車廂", `${1 + seed % 12}`], ["座位", `${1 + (seed >>> 4) % 20}${"ABCD"[seed % 4]}`],
     ["票價", `${5 + seed % 60} 金`]];
   const fx = (stub - L - 30 * u) / fields.length;
   fields.forEach(([k, v], i) => {
@@ -1148,7 +1149,7 @@ function drawTicket(img, sh, mode, who) {
   x.fillStyle = ink; x.font = `700 ${22 * u}px ${FONT}`; fitFont(x, t.name, 700, 24 * u, FONT, bw); x.fillText(t.name, bx, top + 46 * u);
   let at = bx;
   for (let i = 0; at < bx + bw; i++) {
-    const w = (1 + ((seed >> (i % 24)) ^ i * 7) % 3) * 3 * u;
+    const w = (1 + (((seed >>> (i % 24)) ^ i * 7) >>> 0) % 3) * 3 * u;
     if (i % 2 === 0) x.fillRect(at, top + 80 * u, w, 120 * u);
     at += w;
   }
@@ -1286,10 +1287,200 @@ function drawMissing(img, sh, mode, who) {
   return cv;
 }
 
+// ---- 漫畫, 雜誌 and 像素: the words
+function mangaText(sh, name) {
+  const m = moment(sh), seed = seedOf(sh), sky = skyOf(m), at = m.place;
+  return { say: pick([`這裡就是……${at}嗎？`, "終於……到了！", "等等，剛剛那是什麼聲音？", `${name}，別回頭！`, "不會吧……又迷路了？"], seed),
+    sfx: { rain: "嘩啦", snow: "簌簌", sand: "呼——", night: "唰——", day: "鏘！" }[sky],
+    narrate: [pick([`與此同時——${m.zone || at}。`, `${m.tod === "夜" ? "深夜" : "這天"}，${at}。`, `${at}，風很安靜。`], seed, 1),
+      pick([`${name}並不知道，這只是故事的開始。`, "有人正在遠處看著這一切。", `${name}還不知道，背包已經滿了。`, "誰也沒想到，接下來會發生那件事。"], seed, 2)] };
+}
+function magazineText(sh, name, cls) {
+  const m = moment(sh), seed = seedOf(sh), zone = m.zone || m.place;
+  return [`專訪｜${name}：「${pick(["我只是路過。", "風景會自己說話。", "下一站還沒想好。", "背包永遠不夠大。"], seed)}」`,
+    `${zone}必去的 ${3 + seed % 5} 個角落`, `${cls || "冒險者"}的${pick(["本季穿搭", "旅行裝備", "一日行程"], seed, 1)}特輯`];
+}
+function travelTip(sh) {
+  const m = moment(sh), seed = seedOf(sh);
+  return { rain: ["記得帶傘，雨天的這裡更好看。", "雨停之後，空氣特別乾淨。"], snow: ["多穿一件，手會凍僵。", "雪地很滑，慢慢走。"],
+    sand: ["戴上面罩，沙子無孔不入。", "風沙大的時候，先找地方躲。"], night: ["晚上很安靜，適合發呆。", "天黑後怪會變多，結伴同行。"],
+    day: ["白天光線好，適合拍照。", "走累了就找塊石頭坐一下。"] }[skyOf(m)][seed % 2];
+}
+function rpgLine(sh) {
+  const m = moment(sh), seed = seedOf(sh), at = m.place;
+  return pick([`這裡是${at}。……好像什麼事都沒發生。`, `${at}的風吹過來了。你感到很平靜。`, `你在${at}四處張望。沒有找到寶箱。`,
+    `${at}${m.weather === "rain" ? "下著雨" : m.night ? "夜深了" : "陽光正好"}。HP 和 MP 都回滿了！`], seed);
+}
+
+// a picture drawn chunky, as an old game draws one
+function pixelate(x, img, W, H0, k) {
+  const [s, sx] = canvas(Math.max(1, W / k), Math.max(1, H0 / k));
+  sx.drawImage(img, 0, 0, s.width, s.height);
+  x.imageSmoothingEnabled = false; x.drawImage(s, 0, 0, W, H0); x.imageSmoothingEnabled = true;
+}
+
+// 漫畫: a manga panel: the picture in black and white, a white gutter, a word bubble and a sound written big.
+function drawManga(img, sh, mode, who) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000, o = 36 * u;
+  const [cv, x] = canvas(W + o * 2, H0 + o * 2);
+  const t = frameText(sh, who), seed = seedOf(sh), mt = mangaText(sh, t.name);
+  x.fillStyle = "#fff"; x.fillRect(0, 0, cv.width, cv.height);
+  x.filter = "grayscale(1) contrast(1.25)"; x.drawImage(img, o, o, W, H0); x.filter = "none";
+  x.save(); x.beginPath(); x.rect(o, o, W, H0); x.clip();
+  x.fillStyle = "rgba(0,0,0,.55)";                                                   // a screen of dots in a corner
+  for (let r = 0; r < 18; r++) for (let c = 0; c < 18; c++) {
+    const d = (18 - Math.hypot(r, c)) / 18; if (d <= 0) continue;
+    x.beginPath(); x.arc(o + W - c * 16 * u, o + H0 - r * 16 * u, d * 6 * u, 0, Math.PI * 2); x.fill();
+  }
+  x.restore();
+  x.strokeStyle = "#000"; x.lineWidth = 8 * u; x.strokeRect(o, o, W, H0);
+  x.font = `800 ${34 * u}px ${FONT}`;
+  const bw = Math.min(x.measureText(mt.say).width + 110 * u, W * 0.55), bh = 150 * u, bx = o + 60 * u + bw / 2, by = o + 50 * u + bh / 2;
+  x.fillStyle = "#fff"; x.strokeStyle = "#000"; x.lineWidth = 4 * u;
+  x.beginPath(); x.moveTo(bx - 20 * u, by + bh * 0.4); x.lineTo(bx + 30 * u, by + bh * 0.95); x.lineTo(bx + 40 * u, by + bh * 0.38); x.closePath(); x.fill(); x.stroke();
+  x.beginPath(); x.ellipse(bx, by, bw / 2, bh / 2, 0, 0, Math.PI * 2); x.fill(); x.stroke();
+  x.fillStyle = "#fff"; x.beginPath(); x.ellipse(bx, by, bw / 2 - 2 * u, bh / 2 - 2 * u, 0, 0, Math.PI * 2); x.fill();
+  x.fillStyle = "#000"; x.textAlign = "center"; x.textBaseline = "middle";
+  fitFont(x, mt.say, 800, 34 * u, FONT, bw - 90 * u); x.fillText(mt.say, bx, by);
+  x.save(); x.translate(o + W - 200 * u, o + H0 * 0.42); x.rotate(-0.18);
+  x.font = `900 ${130 * u}px ${FONT}`; x.lineJoin = "round";
+  x.strokeStyle = "#000"; x.lineWidth = 18 * u; x.strokeText(mt.sfx, 0, 0);
+  x.fillStyle = "#fff"; x.fillText(mt.sfx, 0, 0);
+  x.restore();
+  return cv;
+}
+
+// 漫畫 · 旁白格: the picture in colour, yellow narration boxes at two corners, as a comic tells a story.
+function drawNarration(img, sh, mode, who) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000, o = 30 * u;
+  const [cv, x] = canvas(W + o * 2, H0 + o * 2);
+  const t = frameText(sh, who), [a, b] = mangaText(sh, t.name).narrate;
+  x.fillStyle = "#fff"; x.fillRect(0, 0, cv.width, cv.height);
+  x.drawImage(img, o, o, W, H0);
+  x.strokeStyle = "#111"; x.lineWidth = 7 * u; x.strokeRect(o, o, W, H0);
+  const box = (text, left, top) => {
+    x.font = `italic 700 ${30 * u}px ${FONT}`;
+    const w = Math.min(x.measureText(text).width + 50 * u, W * 0.7), h = 64 * u, bx = left ? o + 30 * u : o + W - 30 * u - w, by = top ? o + 30 * u : o + H0 - 30 * u - h;
+    x.shadowColor = "rgba(0,0,0,.6)"; x.shadowOffsetX = 6 * u; x.shadowOffsetY = 6 * u;
+    x.fillStyle = "#ffe14d"; x.fillRect(bx, by, w, h); x.shadowColor = "transparent";
+    x.strokeStyle = "#111"; x.lineWidth = 4 * u; x.strokeRect(bx, by, w, h);
+    x.fillStyle = "#111"; x.textAlign = "left"; x.textBaseline = "middle";
+    fitFont(x, text, "italic 700", 30 * u, FONT, w - 50 * u); x.fillText(text, bx + 25 * u, by + h / 2 + u);
+  };
+  box(a, true, true); box(b, false, false);
+  return cv;
+}
+
+// 雜誌: a magazine cover: the masthead over the sky, the lines down the left, the issue and a bar code.
+function drawMagazine(img, sh, mode, who) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000;
+  const [cv, x] = canvas(W, H0);
+  x.drawImage(img, 0, 0, W, H0);
+  const g = x.createLinearGradient(0, 0, 0, H0);
+  g.addColorStop(0, "rgba(0,0,0,.5)"); g.addColorStop(0.3, "rgba(0,0,0,0)"); g.addColorStop(0.65, "rgba(0,0,0,0)"); g.addColorStop(1, "rgba(0,0,0,.6)");
+  x.fillStyle = g; x.fillRect(0, 0, W, H0);
+  const t = frameText(sh, who), seed = seedOf(sh), d = new Date(sh.taken_at), L = 50 * u;
+  const cls = t.sub.split(" ").pop();
+  x.textAlign = "left"; x.textBaseline = "alphabetic"; x.fillStyle = "#fff";
+  x.font = `900 ${150 * u}px ${SERIF}`; x.shadowColor = "rgba(0,0,0,.35)"; x.shadowBlur = 12 * u;
+  x.fillText("冒險生活", L, 175 * u); x.shadowBlur = 0;
+  x.fillStyle = "#ff4d5e"; x.font = `800 ${24 * u}px ${FONT}`; x.fillText("A D V E N T U R E   L I F E", L + 6 * u, 218 * u);
+  x.textAlign = "right"; x.fillStyle = "#fff"; x.font = `700 ${22 * u}px ${FONT}`;
+  x.fillText(`${d.getFullYear()} · ${["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"][d.getMonth()]}`, W - L, 70 * u);
+  x.fillText(`VOL. ${100 + seed % 400}`, W - L, 100 * u);
+  const lines = magazineText(sh, t.name, cls);
+  x.textAlign = "left";
+  lines.forEach((l, i) => {
+    const y = H0 - 250 * u + i * 70 * u;
+    x.fillStyle = i === 0 ? "#ffd84d" : "#fff"; fitFont(x, l, i === 0 ? 900 : 700, (i === 0 ? 40 : 30) * u, FONT, W * 0.62);
+    x.shadowColor = "rgba(0,0,0,.6)"; x.shadowBlur = 8 * u; x.fillText(l, L, y); x.shadowBlur = 0;
+  });
+  const bw = 150 * u, bh = 90 * u, bx = W - L - bw, by = H0 - L - bh;
+  x.fillStyle = "#fff"; x.fillRect(bx, by, bw, bh); x.fillStyle = "#111";
+  for (let at = bx + 12 * u, i = 0; at < bx + bw - 14 * u; i++) { const w = (1 + (((seed >>> (i % 24)) ^ i * 7) >>> 0) % 3) * 2 * u; if (i % 2 === 0) x.fillRect(at, by + 10 * u, w, bh - 34 * u); at += w; }
+  x.font = `500 ${13 * u}px ${FONT}`; x.textAlign = "center"; x.fillText(`NT$ ${99 + seed % 200}`, bx + bw / 2, by + bh - 9 * u);
+  return cv;
+}
+
+// 雜誌 · 旅遊誌: a page of a travel guide: the zone as a heading, the picture, then stars, the best hour and a tip.
+function drawTravel(img, sh, mode, who) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000, side = 60 * u, top = 190 * u, foot = 250 * u;
+  const [cv, x] = canvas(W + side * 2, H0 + top + foot);
+  const t = frameText(sh, who), m = moment(sh), seed = seedOf(sh), green = "#2f6b4f";
+  x.fillStyle = "#fdfcf8"; x.fillRect(0, 0, cv.width, cv.height);
+  x.fillStyle = green; x.fillRect(0, 0, 18 * u, cv.height);
+  x.textAlign = "left"; x.textBaseline = "alphabetic";
+  x.fillStyle = green; x.font = `800 ${22 * u}px ${FONT}`; x.fillText(`TRAVEL GUIDE　·　${m.zone || "AZEROTH"}`, side, 64 * u);
+  const head = `${m.place}　${pick(["一日小旅行", "散步地圖", "私房景點", "慢遊提案"], seed)}`;
+  x.fillStyle = "#1d2a24"; fitFont(x, head, 900, 66 * u, SERIF, W); x.fillText(head, side, 150 * u);
+  x.drawImage(img, side, top, W, H0);
+  const base = top + H0, col = W / 3;
+  const cells = [["推薦指數", "★★★★★".slice(0, 3 + seed % 3) + "☆☆".slice(0, 2 - seed % 3)], ["最佳時段", { 夜: "深夜", 晨: "清晨", 午前: "上午", 午後: "午後", 暮: "黃昏" }[m.tod]],
+    ["旅人小提醒", travelTip(sh)]];
+  cells.forEach(([k, v], i) => {
+    const cx = side + i * col;
+    x.fillStyle = green; x.font = `800 ${20 * u}px ${FONT}`; x.fillText(k, cx, base + 62 * u);
+    x.fillStyle = i === 0 ? "#e0a020" : "#222"; fitFont(x, v, 700, (i === 2 ? 24 : 34) * u, i === 0 ? FONT : SERIF, (i === 2 ? col * 1 : col) - 30 * u);
+    x.fillText(v, cx, base + 112 * u);
+  });
+  x.strokeStyle = "#d8d4c6"; x.lineWidth = 1.5 * u; x.beginPath(); x.moveTo(side, base + 150 * u); x.lineTo(side + W, base + 150 * u); x.stroke();
+  x.fillStyle = "#777"; x.font = `400 ${20 * u}px ${SERIF}`; x.fillText(`文・攝影　${t.name}　${ymd(sh, ".")}`, side, base + 200 * u);
+  x.textAlign = "right"; x.fillStyle = green; x.font = `800 ${26 * u}px ${FONT}`; x.fillText(String(10 + seed % 180), side + W, base + 200 * u);
+  return cv;
+}
+
+// 像素: the picture chunky as an old game, an RPG's box of words at the foot with who speaks and ▼.
+function drawRpg(img, sh, mode, who) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000;
+  const [cv, x] = canvas(W, H0);
+  pixelate(x, img, W, H0, Math.max(4, Math.round(W / 320)));
+  const t = frameText(sh, who), line = rpgLine(sh), PIX = `"Courier New", ${FONT}`;
+  const bx = 40 * u, bh = 210 * u, by = H0 - bh - 36 * u, bw = W - 80 * u;
+  x.fillStyle = "rgba(8,10,40,.92)"; x.fillRect(bx, by, bw, bh);
+  x.strokeStyle = "#fff"; x.lineWidth = 6 * u; x.strokeRect(bx + 8 * u, by + 8 * u, bw - 16 * u, bh - 16 * u);
+  x.strokeStyle = "#8890b8"; x.lineWidth = 2 * u; x.strokeRect(bx + 16 * u, by + 16 * u, bw - 32 * u, bh - 32 * u);
+  x.textAlign = "left"; x.textBaseline = "alphabetic";
+  x.fillStyle = "#ffe066"; x.font = `700 ${34 * u}px ${PIX}`; x.fillText(`${t.name}`, bx + 46 * u, by + 70 * u);
+  x.fillStyle = "#fff"; fitFont(x, line, 700, 36 * u, PIX, bw - 120 * u); x.fillText(line, bx + 46 * u, by + 130 * u);
+  x.font = `700 ${30 * u}px ${PIX}`; x.textAlign = "right"; x.fillText("▼", bx + bw - 40 * u, by + bh - 34 * u);
+  return cv;
+}
+
+// 像素 · 存檔點: the picture chunky, where you are in a box at the top, asked in the middle whether to save here.
+function drawSave(img, sh, mode, who) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000;
+  const [cv, x] = canvas(W, H0);
+  pixelate(x, img, W, H0, Math.max(5, Math.round(W / 240)));
+  x.fillStyle = "rgba(0,0,0,.25)"; x.fillRect(0, 0, W, H0);
+  const t = frameText(sh, who), m = moment(sh), seed = seedOf(sh), PIX = `"Courier New", ${FONT}`;
+  const win = (bx, by, bw, bh) => {
+    x.fillStyle = "rgba(8,10,40,.94)"; x.fillRect(bx, by, bw, bh);
+    x.strokeStyle = "#fff"; x.lineWidth = 6 * u; x.strokeRect(bx + 7 * u, by + 7 * u, bw - 14 * u, bh - 14 * u);
+  };
+  x.font = `700 ${30 * u}px ${PIX}`;
+  const where = m.zone ? `${m.zone}${m.sub && m.sub !== m.zone ? " · " + m.sub : ""}` : m.place, ww = x.measureText(where).width + 70 * u;
+  win(40 * u, 40 * u, ww, 80 * u);
+  x.fillStyle = "#fff"; x.textAlign = "left"; x.textBaseline = "middle"; x.fillText(where, 75 * u, 81 * u);
+  const bw = Math.min(620 * u, W * 0.8), bh = 300 * u, bx = (W - bw) / 2, by = (H0 - bh) / 2;
+  win(bx, by, bw, bh);
+  const ask = `要在${m.place}存檔嗎？`;
+  x.fillStyle = "#fff"; x.textAlign = "center"; fitFont(x, ask, 700, 36 * u, PIX, bw - 80 * u); x.fillText(ask, W / 2, by + 70 * u);
+  x.font = `700 ${34 * u}px ${PIX}`; x.textAlign = "left";
+  x.fillStyle = "#ffe066"; x.fillText("▶ 是", W / 2 - 120 * u, by + 140 * u);
+  x.fillStyle = "#fff"; x.fillText("　 否", W / 2 + 20 * u, by + 140 * u);
+  const play = `${String(10 + seed % 290).padStart(3, "0")}:${String(seed % 60).padStart(2, "0")}`;
+  x.fillStyle = "#aab0d8"; x.font = `700 ${24 * u}px ${PIX}`; x.textAlign = "center";
+  const info = `${t.name}　${t.level || ""}　遊玩時間 ${play}`;
+  fitFont(x, info, 700, 24 * u, PIX, bw - 80 * u); x.fillText(info, W / 2, by + 215 * u);
+  x.font = `700 ${20 * u}px ${PIX}`; x.fillText(ymd(sh, "/"), W / 2, by + 252 * u);
+  return cv;
+}
+
 const DRAW = { light: [drawWatermark], dark: [drawWatermark], polaroid: [drawPolaroid, drawKraft, drawPlain], poem: [drawPoem, drawInk],
   wuxia: [drawWuxia, drawScroll], hotblood: [drawHotblood, drawFinisher], film: [drawFilm, drawSlide], news: [drawNews, drawPaper, drawExtra],
   drama: [drawDrama, drawFlashback], chill: [drawChill, drawChat], grumpy: [drawGrumpy, drawTimecard], brag: [drawBrag, drawMvp],
-  postcard: [drawPostcard, drawTicket], quest: [drawQuest, drawAchievement], wanted: [drawWanted, drawMissing] };
+  postcard: [drawPostcard, drawTicket], quest: [drawQuest, drawAchievement], wanted: [drawWanted, drawMissing],
+  manga: [drawManga, drawNarration], magazine: [drawMagazine, drawTravel], pixel: [drawRpg, drawSave] };
 
 // The picture in a frame (FRAMES), drawn here in the browser: the picture on the server is never
 // changed. Returns an object address of the JPEG.
