@@ -598,7 +598,7 @@ dialog#shot-view { padding: 0; border: 0; background: #000; width: min(1400px, 9
   border-radius: 10px; overflow: hidden; display: none; flex-direction: column; }
 dialog#shot-view[open] { display: flex; }
 dialog#shot-view::backdrop { background: rgba(0,0,0,.85); }
-.sv-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; display: grid; place-items: center; touch-action: none; cursor: zoom-in; }
+.sv-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; touch-action: none; cursor: zoom-in; }
 .sv-stage.zoomed { cursor: grab; } .sv-stage.dragging { cursor: grabbing; }
 .sv-stage img { max-width: 100%; max-height: 100%; display: block; transform-origin: center; user-select: none; -webkit-user-drag: none; }
 .sv-stage img.ease { transition: transform .18s ease-out; }
