@@ -2987,20 +2987,20 @@ async function load(quiet) {
           si = await import("/assets/shotinfo.js");
           // the camera-style card: map, place, graphics and character, the watermark frame, sharing
           side = (x, again) => si.infoPanel(x, { mapSrc: id => picture(`/maps/${id}/image`),
-            frame: { mode: si.frameMode(), download: async () => si.download(x, await raw(x), si.frameMode(), who),
-              set: m => {
+            frame: { mode: si.frameMode(), download: async () => si.download(x, await raw(x), si.frameValue(x, si.frameMode()), who),
+              set: m => {                                           // a frame, or the same frame in its next style (換一款)
                 si.setFrameMode(m);
-                if (x.share) setShare(x, true, m).catch(() => {});   // the shared page shows the same frame
+                if (x.share) setShare(x, true, si.frameValue(x, m)).catch(() => {});   // the shared page shows the same frame
                 again();
               } },
-            share: si.shareControl(x, on => setShare(x, on, si.frameMode())) });
+            share: si.shareControl(x, on => setShare(x, on, si.frameValue(x, si.frameMode()))) });
         } catch (e) { /* the picture alone */ }
         // the big picture framed as chosen (drawn here, once per picture and frame)
         const src = async x => {
           const url = await raw(x), mode = si ? si.frameMode() : "none";
           if (mode === "none" || !url) return url;
-          const key = x.id + ":" + mode;
-          if (!framedCache.has(key)) framedCache.set(key, si.framed(x, url, mode, who).catch(() => url));
+          const value = si.frameValue(x, mode), key = x.id + ":" + value;
+          if (!framedCache.has(key)) framedCache.set(key, si.framed(x, url, value, who).catch(() => url));
           return framedCache.get(key);
         };
         lightbox(shown, Math.max(0, shown.indexOf(sh)), src, shotCaption, side);

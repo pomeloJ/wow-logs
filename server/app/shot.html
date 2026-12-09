@@ -20,7 +20,7 @@
 <script type="module">
 // A screenshot the player shared: the picture and its camera-style card (shotinfo.js). The address
 // is the picture's own: /s/<token>.
-import { infoPanel, framed } from "/assets/shotinfo.js";
+import { infoPanel, framed, download, frameValue, parseFrame } from "/assets/shotinfo.js";
 const main = document.getElementById("main");
 const token = location.pathname.split("/").filter(Boolean)[1] || "";
 const msg = text => main.replaceChildren(Object.assign(document.createElement("div"), { className: "msg", textContent: text }));
@@ -28,21 +28,28 @@ try {
   const r = await fetch(`/api/v1/shared/shot/${encodeURIComponent(token)}`);
   if (!r.ok) throw new Error(r.status === 404 ? "這張截圖沒有分享，或已經停止分享。" : "載入失敗（HTTP " + r.status + "）");
   const sh = await r.json();
-  // drawn in the frame the player chose when sharing (the plain picture if that cannot be drawn)
+  // first in the frame the player chose when sharing; whoever looks may pick another, here only
+  // (the plain picture if a frame cannot be drawn)
   const img = Object.assign(document.createElement("img"), { alt: "截圖" });
-  img.src = sh.frame && sh.frame !== "none" ? await framed(sh, sh.image, sh.frame).catch(() => sh.image) : sh.image;
-  const panel = infoPanel(sh, { mapSrc: () => sh.map });
-  const row = Object.assign(document.createElement("div"), { className: "row" });
-  row.append(img, panel);
+  let kind = parseFrame(sh.frame)[0];
+  const value = () => kind === "none" ? "none" : frameValue(sh, kind);
+  const draw = async () => { img.src = kind === "none" ? sh.image : await framed(sh, sh.image, value()).catch(() => sh.image); };
+  await draw();
   const narrow = () => matchMedia("(max-width: 820px)").matches;
   const fit = () => {
     const p = row.querySelector("aside");
     if (p) p.style.height = narrow() ? "" : Math.round(img.getBoundingClientRect().height) + "px";
   };
+  const panelOf = () => infoPanel(sh, { mapSrc: () => sh.map, frame: { mode: kind,
+    download: () => download(sh, sh.image, value()),
+    set: async m => { kind = m; await draw(); row.querySelector("aside").replaceWith(panelOf()); fit(); } } });
+  const row = Object.assign(document.createElement("div"), { className: "row" });
+  row.append(img, panelOf());
   img.addEventListener("load", fit);
   addEventListener("resize", fit);
   const foot = Object.assign(document.createElement("footer"), { textContent: "冒險紀錄 · 玩家分享的截圖" });
   main.replaceChildren(row, foot);
+  if (img.complete) fit();
 } catch (e) {
   msg(e.message);
 }

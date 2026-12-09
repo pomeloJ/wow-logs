@@ -25,8 +25,15 @@ const CLASS_COLOR = { WARRIOR: "#C69B6D", PALADIN: "#F48CBA", HUNTER: "#AAD372",
   SHAMAN: "#2E8BE6", MAGE: "#3FC7EB", WARLOCK: "#8788EE", DRUID: "#FF7C0A", DEATHKNIGHT: "#C41E3A", MONK: "#00FF98" };
 // the frames: two camera watermarks, and some after the feed's tones (文青日記, 新月詩情 / 武俠說書, 新聞快報)
 export const FRAMES = [["none", "無"], ["light", "白框"], ["dark", "黑框"], ["polaroid", "文青"], ["poem", "詩意"], ["wuxia", "武俠"],
-  ["hotblood", "熱血"], ["film", "底片"], ["news", "快報"], ["drama", "八點檔"], ["chill", "碎念"], ["grumpy", "厭世"], ["brag", "吹牛"]];
+  ["hotblood", "熱血"], ["film", "底片"], ["news", "快報"], ["drama", "八點檔"], ["chill", "碎念"], ["grumpy", "厭世"], ["brag", "吹牛"],
+  ["postcard", "明信片"], ["quest", "任務"], ["wanted", "懸賞"]];
 const FRAME_KEY = "adventure-hub-shot-frame";
+// the styles each frame comes in: a picture gets one of them (and its own words) by itself, 換一款 steps on
+export const STYLES = { polaroid: ["拍立得", "牛皮紙", "極簡白"], poem: ["直書宣紙", "水墨橫幅"], wuxia: ["章回書頁", "卷軸"],
+  hotblood: ["集中線", "必殺技"], film: ["底片條", "幻燈片"], news: ["電視快報", "報紙頭版", "號外"], drama: ["八點檔", "回憶殺"],
+  chill: ["貼文", "聊天"], grumpy: ["便利貼", "出勤卡"], brag: ["獎狀", "MVP"],
+  postcard: ["明信片", "車票"], quest: ["任務完成", "成就解鎖"], wanted: ["通緝令", "尋人啟事"] };
+const VARIANT_KEY = "adventure-hub-shot-variant";
 const STATES = [["mounted", "騎乘"], ["on_taxi", "搭乘飛行"], ["flying", "飛行"], ["swimming", "游泳"], ["resting", "休息"],
   ["stealthed", "潛行"], ["dead", "死亡"], ["in_combat", "戰鬥中"]];
 
@@ -65,7 +72,7 @@ const CSS = `
 .si button.si-btn { background: #2b3440; color: #e6e9ed; } .si button.si-btn.on { background: #1f5c3a; color: #fff; }
 .si .si-gap { flex: 1; }
 .si-frames { flex-basis: 100%; display: flex; align-items: center; gap: 6px; padding-top: 6px; margin-top: 2px; border-top: 1px solid #22272e; order: 1; }
-.si-frames button { white-space: nowrap; flex: none; }
+.si-frames { flex-wrap: wrap; } .si-frames button { white-space: nowrap; flex: none; }
 .si select.si-pick { font: inherit; font-size: 12px; min-width: 96px; width: auto; margin: 0; padding: 3px 26px 3px 10px; border-radius: 99px; cursor: pointer;
   border: 1px solid #2f3640; background: #232830 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%238a94a1' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 10px center;
   color: #e6e9ed; appearance: none; -webkit-appearance: none; }
@@ -219,7 +226,7 @@ export function infoPanel(sh, opts = {}) {
       });
       return b;
     };
-    foot.append(el("span", { class: "si-lab", text: "顯示" }), gfx ? toggle("graphics", "畫質") : null, people ? toggle("character", "人物") : null);
+    foot.append(...[el("span", { class: "si-lab", text: "顯示" }), gfx ? toggle("graphics", "畫質") : null, people ? toggle("character", "人物") : null].filter(Boolean));
   }
   if (opts.frame) {
     const row = el("div", { class: "si-frames" }, el("span", { class: "si-lab", text: "框架" }));
@@ -232,6 +239,12 @@ export function infoPanel(sh, opts = {}) {
       opts.frame.set(pickFrame.value);
     });
     row.append(pickFrame);
+    if (STYLES[opts.frame.mode]) {
+      const kind = opts.frame.mode, n = variantOf(sh, kind);
+      const again = el("button", { type: "button", class: "si-tog", text: `${styleName(kind, n)} ↻`, title: "換一款：同一種框架的另一種樣式和文字" });
+      again.addEventListener("click", () => { setVariant(sh, kind, n + 1); opts.frame.set(kind); });
+      row.append(again);
+    }
     const dl = el("button", { type: "button", class: "si-btn", text: "下載" });
     dl.addEventListener("click", async () => { dl.disabled = true; try { await opts.frame.download(); } finally { dl.disabled = false; } });
     row.append(el("span", { class: "si-gap" }), dl);
@@ -310,11 +323,34 @@ function frameText(sh, who) {
   };
 }
 
+// A frame as kept and shared: "news:4" is 快報 in its style 4 % 3 with the words of 4. The kind alone means
+// the picture's own choice.
+export function parseFrame(v) {
+  const [k, n] = String(v || "none").split(":");
+  return [FRAMES.some(([m]) => m === k) ? k : "none", n != null && /^\d{1,4}$/.test(n) ? +n : null];
+}
+function variants() { try { return JSON.parse(localStorage.getItem(VARIANT_KEY) || "{}") || {}; } catch (e) { return {}; } }
+export function variantOf(sh, kind) {
+  const own = variants()[`${sh.id || sh.taken_at}:${kind}`];
+  if (Number.isInteger(own)) return own;
+  for (const f of [sh.share_frame, sh.frame]) { const [k, n] = parseFrame(f); if (k === kind && n != null) return n; }
+  return baseSeed(sh) % 1000;
+}
+export function setVariant(sh, kind, n) {
+  const all = variants(), keys = Object.keys(all);
+  all[`${sh.id || sh.taken_at}:${kind}`] = n % 10000;
+  if (keys.length > 400) delete all[keys[0]];
+  try { localStorage.setItem(VARIANT_KEY, JSON.stringify(all)); } catch (e) { /* this visit only */ }
+}
+export function frameValue(sh, kind) { return STYLES[kind] ? `${kind}:${variantOf(sh, kind)}` : kind; }
+export const styleName = (kind, n) => STYLES[kind] ? STYLES[kind][n % STYLES[kind].length] : "";
+
 // ---- words for the frames that say something: chosen from the place, the hour and the weather, the
 // same each time for the same picture (picked by its id), so a frame does not change from one look to the next
 const SERIF = `"Noto Serif TC", "Source Han Serif TC", "Songti TC", "PMingLiU", "MingLiU", serif`;
 const KAI = `"BiauKai", "DFKai-SB", "標楷體", "Kaiti TC", "STKaiti", "KaiTi", serif`;
-function seedOf(sh) { let h = 2166136261; for (const ch of String(sh.id || sh.taken_at || "")) h = Math.imul(h ^ ch.charCodeAt(0), 16777619); return h >>> 0; }
+function baseSeed(sh) { let h = 2166136261; for (const ch of String(sh.taken_at || sh.id || "")) h = Math.imul(h ^ ch.charCodeAt(0), 16777619); return h >>> 0; }
+function seedOf(sh) { return (baseSeed(sh) + (sh._k || 0) * 2654435761) >>> 0; }
 const pick = (list, seed, salt = 0) => list[(seed + salt * 7919) % list.length];
 function moment(sh) {
   const c = sh.clean || {}, p = sh.place || {};
@@ -740,8 +776,520 @@ function drawBrag(img, sh, mode, who) {
   return cv;
 }
 
-const DRAW = { light: drawWatermark, dark: drawWatermark, polaroid: drawPolaroid, poem: drawPoem, film: drawFilm, news: drawNews,
-  wuxia: drawWuxia, hotblood: drawHotblood, drama: drawDrama, chill: drawChill, grumpy: drawGrumpy, brag: drawBrag };
+// ---- the other styles of each frame (STYLES): the first of each is drawn above
+
+// 文青 · 牛皮紙: the print taped to brown paper, the line written under it.
+function drawKraft(img, sh, mode, who) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000, side = 60 * u, top = 70 * u, foot = 160 * u, b = 14 * u;
+  const [cv, x] = canvas(W + side * 2, H0 + top + foot);
+  paper(x, cv, "#c9a878", seedOf(sh), u);
+  x.shadowColor = "rgba(60,40,10,.35)"; x.shadowBlur = 14 * u; x.shadowOffsetY = 4 * u;
+  x.fillStyle = "#fbf8f1"; x.fillRect(side - b, top - b, W + b * 2, H0 + b * 2);
+  x.shadowColor = "transparent";
+  x.drawImage(img, side, top, W, H0);
+  const tape = (cx, cy, a) => { x.save(); x.translate(cx, cy); x.rotate(a); x.fillStyle = "rgba(240,232,205,.78)"; x.fillRect(-70 * u, -18 * u, 140 * u, 36 * u); x.restore(); };
+  tape(side + 30 * u, top - 4 * u, -0.6); tape(side + W - 30 * u, top - 4 * u, 0.6);
+  const t = frameText(sh, who), line = literaryLine(sh), base = top + H0 + b;
+  x.textAlign = "left"; x.textBaseline = "alphabetic"; x.fillStyle = "#3a2a17";
+  fitFont(x, line, 600, 36 * u, KAI, W - 260 * u); x.fillText(line, side, base + foot * 0.5);
+  x.textAlign = "right"; x.fillStyle = "#5e4728"; x.font = `400 ${22 * u}px ${KAI}`;
+  x.fillText(`${t.name}　${ymd(sh, ".")}`, side + W, base + foot * 0.5);
+  return cv;
+}
+
+// 文青 · 極簡白: white all round, the line centred under it, a short rule, who and when spaced out.
+function drawPlain(img, sh, mode, who) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000, side = 60 * u, top = 60 * u, foot = 190 * u;
+  const [cv, x] = canvas(W + side * 2, H0 + top + foot);
+  x.fillStyle = "#fff"; x.fillRect(0, 0, cv.width, cv.height);
+  x.drawImage(img, side, top, W, H0);
+  const t = frameText(sh, who), line = literaryLine(sh), base = top + H0, cx = cv.width / 2;
+  x.textAlign = "center"; x.textBaseline = "middle"; x.fillStyle = "#2b2b2b";
+  fitFont(x, line, 400, 34 * u, SERIF, W - 80 * u); x.fillText(line, cx, base + foot * 0.36);
+  x.fillStyle = "#c9c9c9"; x.fillRect(cx - 30 * u, base + foot * 0.58, 60 * u, Math.max(1, 1.5 * u));
+  x.fillStyle = "#9a9a9a"; x.font = `400 ${17 * u}px ${SERIF}`;
+  x.fillText([t.name, ymd(sh, ".")].join("   ·   ").split("").join(" "), cx, base + foot * 0.76);
+  return cv;
+}
+
+// 詩意 · 水墨橫幅: ink-dark paper, the verse in gold across the foot, signed and sealed.
+function drawInk(img, sh, mode, who) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000, m = 50 * u, foot = 170 * u;
+  const [cv, x] = canvas(W + m * 2, H0 + m + foot);
+  x.fillStyle = "#1c1d21"; x.fillRect(0, 0, cv.width, cv.height);
+  const g = x.createRadialGradient(cv.width / 2, cv.height, 0, cv.width / 2, cv.height, cv.width * 0.7);
+  g.addColorStop(0, "rgba(90,80,60,.35)"); g.addColorStop(1, "rgba(0,0,0,0)"); x.fillStyle = g; x.fillRect(0, 0, cv.width, cv.height);
+  x.drawImage(img, m, m, W, H0);
+  x.strokeStyle = "rgba(216,192,138,.6)"; x.lineWidth = 1.2 * u; x.strokeRect(m - 10 * u, m - 10 * u, W + 20 * u, H0 + 20 * u);
+  const [l1, l2] = poemLines(sh), t = frameText(sh, who), base = m + H0, cy = base + foot * 0.52;
+  const verse = `${l1}，${l2}。`;
+  x.textAlign = "center"; x.textBaseline = "middle"; x.fillStyle = "#d8c08a";
+  const size = fitFont(x, verse, 400, 50 * u, KAI, W - 360 * u);
+  x.font = `400 ${size}px ${KAI}`; x.fillText(verse, cv.width / 2, cy);
+  const s = 58 * u, sx = m + W - s, sy = cy - s / 2;
+  x.fillStyle = "#b8332a"; x.fillRect(sx, sy, s, s);
+  x.fillStyle = "#f8efe6"; x.font = `700 ${s * 0.36}px ${KAI}`;
+  const ch = [...t.name].slice(0, 2);
+  ch.forEach((c, i) => x.fillText(c, sx + s / 2, sy + s * (ch.length === 1 ? 0.5 : 0.3 + i * 0.4)));
+  x.textAlign = "right"; x.fillStyle = "#9c8f74"; x.font = `400 ${22 * u}px ${KAI}`; x.fillText(`${t.name}題`, sx - 14 * u, cy);
+  return cv;
+}
+
+// 武俠 · 卷軸: a hanging scroll held between two wooden rollers, the chapter across its foot.
+function drawScroll(img, sh, mode, who) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000, rod = 44 * u, pad = 46 * u, top = 70 * u, foot = 140 * u;
+  const [cv, x] = canvas(W + (rod + pad) * 2, H0 + top + foot);
+  x.fillStyle = "#2a1c12"; x.fillRect(0, 0, cv.width, cv.height);
+  const px = rod, pw = cv.width - rod * 2;
+  const pc = canvas(pw, cv.height); paper(pc[1], pc[0], "#eadfc6", seedOf(sh), u); x.drawImage(pc[0], px, 0);
+  for (const rx of [0, cv.width - rod]) {
+    const g = x.createLinearGradient(rx, 0, rx + rod, 0);
+    g.addColorStop(0, "#3b2414"); g.addColorStop(0.45, "#8a5a32"); g.addColorStop(1, "#2e1b0e");
+    x.fillStyle = g; x.fillRect(rx, 0, rod, cv.height);
+    x.fillStyle = "#c9a24a"; x.fillRect(rx - 4 * u, 0, rod + 8 * u, 16 * u); x.fillRect(rx - 4 * u, cv.height - 16 * u, rod + 8 * u, 16 * u);
+  }
+  const ix = rod + pad;
+  x.drawImage(img, ix, top, W, H0);
+  x.strokeStyle = "#6b4a2a"; x.lineWidth = 2 * u; x.strokeRect(ix - 8 * u, top - 8 * u, W + 16 * u, H0 + 16 * u);
+  const [head, a, b] = wuxiaTitle(sh, frameText(sh, who).name), cx = cv.width / 2;
+  x.textAlign = "center"; x.textBaseline = "middle";
+  x.fillStyle = "#9a2b1f"; x.font = `700 ${24 * u}px ${KAI}`; x.fillText(head, cx, top / 2);
+  const title = `${a}，${b}`;
+  x.fillStyle = "#2b1d12"; fitFont(x, title, 700, 44 * u, KAI, W - 80 * u); x.fillText(title, cx, top + H0 + foot * 0.5);
+  return cv;
+}
+
+// 熱血 · 必殺技: the picture full, a red streak torn across it with the move on it, 必殺技 above, the inner voice on top.
+function drawFinisher(img, sh, mode, who) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000;
+  const [cv, x] = canvas(W, H0);
+  x.drawImage(img, 0, 0, W, H0);
+  const vg = x.createRadialGradient(W / 2, H0 / 2, Math.min(W, H0) * 0.3, W / 2, H0 / 2, Math.hypot(W, H0) / 2);
+  vg.addColorStop(0, "rgba(0,0,0,0)"); vg.addColorStop(1, "rgba(120,0,0,.55)"); x.fillStyle = vg; x.fillRect(0, 0, W, H0);
+  const [shout, voice] = hotblood(sh), t = frameText(sh, who), y = H0 * 0.68, bh = 130 * u;
+  x.save(); x.translate(0, y); x.rotate(-0.06);
+  x.fillStyle = "#111"; x.fillRect(-20 * u, -bh / 2 - 8 * u, W + 80 * u, bh + 16 * u);
+  x.fillStyle = "#d62828"; x.fillRect(-20 * u, -bh / 2, W + 80 * u, bh);
+  const size = fitFont(x, shout, 900, 96 * u, FONT, W * 0.86);
+  x.font = `italic 900 ${size}px ${FONT}`; x.textAlign = "center"; x.textBaseline = "middle"; x.lineJoin = "round";
+  x.strokeStyle = "#111"; x.lineWidth = size * 0.16; x.strokeText(shout, W / 2, 4 * u);
+  x.fillStyle = "#fff"; x.fillText(shout, W / 2, 4 * u);
+  x.fillStyle = "#ffd60a"; x.fillRect(60 * u, -bh / 2 - 52 * u, 150 * u, 44 * u);
+  x.fillStyle = "#111"; x.font = `900 ${28 * u}px ${FONT}`; x.fillText("必殺技", 135 * u, -bh / 2 - 30 * u);
+  x.restore();
+  x.textAlign = "center"; x.textBaseline = "middle"; x.lineJoin = "round";
+  const vs = fitFont(x, voice, 800, 34 * u, FONT, W - 120 * u);
+  x.font = `800 ${vs}px ${FONT}`; x.strokeStyle = "#000"; x.lineWidth = vs * 0.22; x.strokeText(voice, W / 2, 70 * u);
+  x.fillStyle = "#fff"; x.fillText(voice, W / 2, 70 * u);
+  x.textAlign = "right"; x.font = `800 ${22 * u}px ${FONT}`; x.lineWidth = 5 * u; x.strokeText(t.name, W - 34 * u, H0 - 34 * u); x.fillText(t.name, W - 34 * u, H0 - 34 * u);
+  return cv;
+}
+
+// 底片 · 幻燈片: a slide in its white card mount, the round-cornered window, the lab's print on the card.
+function drawSlide(img, sh, mode, who) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000, m = 110 * u;
+  const [cv, x] = canvas(W + m * 2, H0 + m * 2);
+  x.fillStyle = "#e9e5dc"; x.fillRect(0, 0, cv.width, cv.height);
+  x.fillStyle = "#f6f3ec"; x.beginPath(); x.roundRect(14 * u, 14 * u, cv.width - 28 * u, cv.height - 28 * u, 30 * u); x.fill();
+  x.save(); x.beginPath(); x.roundRect(m, m, W, H0, 22 * u); x.clip(); x.drawImage(img, m, m, W, H0); x.restore();
+  x.strokeStyle = "rgba(0,0,0,.25)"; x.lineWidth = 3 * u; x.beginPath(); x.roundRect(m, m, W, H0, 22 * u); x.stroke();
+  const t = frameText(sh, who), n = 1 + seedOf(sh) % 36;
+  x.fillStyle = "#3a3a3a"; x.textBaseline = "middle"; x.textAlign = "left"; x.font = `800 ${26 * u}px ui-monospace, Consolas, monospace`;
+  x.fillText("AZEROTH CHROME", m, m / 2);
+  x.textAlign = "right"; x.font = `600 ${22 * u}px ui-monospace, Consolas, monospace`; x.fillStyle = "#c0392b"; x.fillText(`No. ${n}`, m + W, m / 2);
+  x.textAlign = "left"; x.fillStyle = "#444"; x.font = `500 ${26 * u}px ${FONT}`;
+  x.fillText([t.name, moment(sh).place].filter(Boolean).join("　·　"), m, m + H0 + m / 2);
+  x.textAlign = "right"; x.font = `600 ${24 * u}px ui-monospace, Consolas, monospace`; x.fillText(ymd(sh, "."), m + W, m + H0 + m / 2);
+  return cv;
+}
+
+// 快報 · 報紙頭版: newsprint, the masthead and the date line, the headline in a heavy serif, the picture and its caption.
+function drawPaper(img, sh, mode, who) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000, side = 60 * u, head = 300 * u, foot = 110 * u;
+  const [cv, x] = canvas(W + side * 2, H0 + head + foot);
+  paper(x, cv, "#f1ede3", seedOf(sh), u);
+  const t = frameText(sh, who), m = moment(sh), cx = cv.width / 2, seed = seedOf(sh);
+  x.textAlign = "center"; x.textBaseline = "middle"; x.fillStyle = "#151515";
+  x.font = `900 ${84 * u}px ${SERIF}`; x.fillText("艾澤拉斯日報", cx, 80 * u);
+  x.fillRect(side, 140 * u, W, 3 * u); x.fillRect(side, 147 * u, W, 1 * u);
+  const d = new Date(sh.taken_at), wk = "日一二三四五六"[d.getDay()];
+  x.font = `500 ${18 * u}px ${SERIF}`; x.fillStyle = "#333";
+  x.textAlign = "left"; x.fillText(`${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日　星期${wk}`, side, 166 * u);
+  x.textAlign = "center"; x.fillText(`第 ${1000 + seed % 9000} 號`, cx, 166 * u);
+  x.textAlign = "right"; x.fillText("每份 一銀幣", side + W, 166 * u);
+  x.fillStyle = "#151515"; x.fillRect(side, 184 * u, W, 1 * u);
+  const h = headline(sh, t.name);
+  x.textAlign = "center"; fitFont(x, h, 900, 64 * u, SERIF, W); x.fillText(h, cx, 240 * u);
+  x.drawImage(img, side, head, W, H0);
+  const wx = { rain: "雨中", snow: "雪中", sandstorm: "風沙中" }[m.weather] || "";
+  const cap = `▲ ${[m.zone, m.sub].filter(Boolean).join("")}${wx}，${t.name}的身影被拍下。（本報記者攝）`;
+  x.textAlign = "left"; x.fillStyle = "#444"; fitFont(x, cap, 400, 22 * u, SERIF, W); x.fillText(cap, side, head + H0 + foot * 0.45);
+  return cv;
+}
+
+// 快報 · 號外: a red 號外 burst in the corner, the headline on a yellow band across the foot.
+function drawExtra(img, sh, mode, who) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000;
+  const [cv, x] = canvas(W, H0);
+  x.drawImage(img, 0, 0, W, H0);
+  const t = frameText(sh, who), h = headline(sh, t.name), cx = 130 * u, cy = 130 * u, r = 96 * u;
+  x.fillStyle = "#d50000"; x.beginPath();
+  for (let i = 0; i < 32; i++) { const a = i / 32 * Math.PI * 2, rr = i % 2 ? r * 0.8 : r; x.lineTo(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr); }
+  x.closePath(); x.fill();
+  x.fillStyle = "#fff"; x.textAlign = "center"; x.textBaseline = "middle"; x.font = `900 ${50 * u}px ${KAI}`;
+  x.fillText("號", cx, cy - 26 * u); x.fillText("外", cx, cy + 28 * u);
+  const bh = 100 * u, by = H0 - bh - 40 * u;
+  x.save(); x.translate(0, by + bh / 2); x.rotate(-0.025);
+  x.fillStyle = "#111"; x.fillRect(-10 * u, -bh / 2 - 6 * u, W + 20 * u, bh + 12 * u);
+  x.fillStyle = "#ffd600"; x.fillRect(-10 * u, -bh / 2, W + 20 * u, bh);
+  x.fillStyle = "#111"; fitFont(x, h + "！", 900, 52 * u, FONT, W - 100 * u); x.fillText(h + "！", W / 2, 2 * u);
+  x.restore();
+  return cv;
+}
+
+// 八點檔 · 回憶殺: faded to sepia, the edges washed white, 回憶 in the corner and the line said softly.
+function drawFlashback(img, sh, mode, who) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000;
+  const [cv, x] = canvas(W, H0);
+  x.filter = "sepia(.8) brightness(1.2) contrast(.9)"; x.drawImage(img, 0, 0, W, H0); x.filter = "none";
+  const g = x.createRadialGradient(W / 2, H0 / 2, Math.min(W, H0) * 0.35, W / 2, H0 / 2, Math.hypot(W, H0) / 2);
+  g.addColorStop(0, "rgba(255,248,235,0)"); g.addColorStop(1, "rgba(255,248,235,.85)"); x.fillStyle = g; x.fillRect(0, 0, W, H0);
+  const t = frameText(sh, who), [, line] = dramaLines(sh, t.name), m = moment(sh);
+  x.fillStyle = "#5b4630"; x.textAlign = "left"; x.textBaseline = "middle"; x.font = `italic 600 ${30 * u}px ${SERIF}`;
+  x.fillText("— 回憶 —", 50 * u, 60 * u);
+  x.font = `400 ${22 * u}px ${SERIF}`; x.fillText(`那一年，${m.zone || m.place}。`, 50 * u, 100 * u);
+  const say = `「${line}」`;
+  x.textAlign = "center"; x.shadowColor = "rgba(0,0,0,.6)"; x.shadowBlur = 8 * u; x.fillStyle = "#fffaf0";
+  fitFont(x, say, 500, 40 * u, SERIF, W - 160 * u); x.font = x.font.replace("500", "italic 500"); x.fillText(say, W / 2, H0 - 70 * u);
+  x.shadowBlur = 0;
+  return cv;
+}
+
+// 碎念 · 聊天: a chat: the picture sent as a message, a friend asking, the answer in a green bubble.
+function drawChat(img, sh, mode, who) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000, o = 30 * u, head = 90 * u, foot = 260 * u;
+  const [cv, x] = canvas(W + o * 2, H0 + head + foot + o);
+  x.fillStyle = "#b8cde0"; x.fillRect(0, 0, cv.width, cv.height);
+  x.fillStyle = "#2d3a4a"; x.fillRect(0, 0, cv.width, head);
+  const t = frameText(sh, who), seed = seedOf(sh);
+  x.fillStyle = "#fff"; x.textBaseline = "middle"; x.textAlign = "left"; x.font = `400 ${44 * u}px ${FONT}`; x.fillText("‹", o, head / 2);
+  x.font = `700 ${28 * u}px ${FONT}`; x.fillText(t.name, o + 50 * u, head / 2 - 2 * u);
+  x.save(); x.beginPath(); x.roundRect(o, head + o, W, H0, 24 * u); x.clip(); x.drawImage(img, o, head + o, W, H0); x.restore();
+  const base = head + o + H0, ask = pick(["你在哪？", "現在在幹嘛", "還在線上喔？", "今天打到哪了"], seed, 3), say = chillLine(sh);
+  const bubble = (text, right, y, fill, ink) => {
+    x.font = `400 ${26 * u}px ${FONT}`;
+    const w = Math.min(x.measureText(text).width + 44 * u, W * 0.8), h = 62 * u, bx = right ? o + W - w : o;
+    x.fillStyle = fill; x.beginPath(); x.roundRect(bx, y, w, h, 28 * u); x.fill();
+    x.fillStyle = ink; x.textAlign = "left"; fitFont(x, text, 400, 26 * u, FONT, w - 44 * u); x.fillText(text, bx + 22 * u, y + h / 2);
+    return [bx, w, h];
+  };
+  bubble(ask, false, base + 36 * u, "#fff", "#222");
+  const [bx, , bh] = bubble(say, true, base + 124 * u, "#8de07a", "#14240f");
+  const d = new Date(sh.taken_at), pad = v => String(v).padStart(2, "0");
+  x.fillStyle = "#4f6276"; x.font = `400 ${17 * u}px ${FONT}`; x.textAlign = "right";
+  x.fillText(`已讀　${pad(d.getHours())}:${pad(d.getMinutes())}`, bx - 12 * u, base + 124 * u + bh - 12 * u);
+  return cv;
+}
+
+// 厭世 · 出勤卡: the colour drained, a time card clipped on the side with a red stamp across it.
+function drawTimecard(img, sh, mode, who) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000;
+  const [cv, x] = canvas(W, H0);
+  x.filter = "saturate(.5) contrast(.95)"; x.drawImage(img, 0, 0, W, H0); x.filter = "none";
+  const t = frameText(sh, who), m = moment(sh), seed = seedOf(sh), c = sh.clean || {};
+  const cw = Math.min(300 * u, W * 0.3), ch = Math.min(400 * u, H0 * 0.8), cx = 60 * u, cy = H0 - ch - 50 * u;
+  x.save(); x.translate(cx + cw / 2, cy + ch / 2); x.rotate(-0.04);
+  x.shadowColor = "rgba(0,0,0,.4)"; x.shadowBlur = 16 * u; x.shadowOffsetY = 5 * u;
+  x.fillStyle = "#f3eedf"; x.fillRect(-cw / 2, -ch / 2, cw, ch); x.shadowColor = "transparent";
+  x.fillStyle = "#2f2f2f"; x.textAlign = "center"; x.textBaseline = "middle"; x.font = `800 ${ch * 0.07}px ${FONT}`; x.fillText("出 勤 卡", 0, -ch / 2 + ch * 0.09);
+  x.fillRect(-cw / 2 + 18 * u, -ch / 2 + ch * 0.16, cw - 36 * u, 2 * u);
+  const rows = [["姓名", t.name], ["地點", m.place], ["上班", "09:00"], ["下班", c.game_time || "——"], ["加班", "∞"]];
+  x.font = `500 ${ch * 0.05}px ${FONT}`;
+  rows.forEach(([k, v], i) => {
+    const ry = -ch / 2 + ch * (0.25 + i * 0.12);
+    x.textAlign = "left"; x.fillStyle = "#777"; x.fillText(k, -cw / 2 + 22 * u, ry);
+    x.textAlign = "right"; x.fillStyle = "#222"; fitFont(x, String(v), 600, ch * 0.05, FONT, cw * 0.62); x.fillText(String(v), cw / 2 - 22 * u, ry);
+    x.font = `500 ${ch * 0.05}px ${FONT}`;
+    x.fillStyle = "#ddd6c4"; x.fillRect(-cw / 2 + 18 * u, ry + ch * 0.05, cw - 36 * u, 1 * u);
+  });
+  const stamp = pick(["不想上班", "已讀不回", "人在心不在", "準時下班"], seed, 4);
+  x.save(); x.translate(0, ch * 0.4); x.rotate(-0.2);
+  x.strokeStyle = "rgba(200,30,30,.85)"; x.lineWidth = 4 * u; x.font = `900 ${ch * 0.075}px ${FONT}`;
+  const sw = x.measureText(stamp).width + 30 * u; x.strokeRect(-sw / 2, -ch * 0.06, sw, ch * 0.12);
+  x.fillStyle = "rgba(200,30,30,.85)"; x.textAlign = "center"; x.fillText(stamp, 0, 2 * u);
+  x.restore(); x.restore();
+  return cv;
+}
+
+// 吹牛 · MVP: the foot darkened, MVP in huge gold, the name and the deed under it, five stars.
+function drawMvp(img, sh, mode, who) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000;
+  const [cv, x] = canvas(W, H0);
+  x.drawImage(img, 0, 0, W, H0);
+  const g = x.createLinearGradient(0, H0 * 0.45, 0, H0); g.addColorStop(0, "rgba(0,0,0,0)"); g.addColorStop(1, "rgba(0,0,0,.82)");
+  x.fillStyle = g; x.fillRect(0, 0, W, H0);
+  const t = frameText(sh, who), m = moment(sh), left = 60 * u;
+  const gold = x.createLinearGradient(0, H0 - 330 * u, 0, H0 - 180 * u);
+  gold.addColorStop(0, "#fff3b0"); gold.addColorStop(0.5, "#e2b23c"); gold.addColorStop(1, "#9c6b12");
+  x.textAlign = "left"; x.textBaseline = "alphabetic";
+  x.font = `italic 900 ${190 * u}px ${FONT}`; x.shadowColor = "rgba(255,200,60,.7)"; x.shadowBlur = 30 * u;
+  x.fillStyle = gold; x.fillText("MVP", left, H0 - 180 * u); x.shadowBlur = 0;
+  x.fillStyle = "#ffd34d"; x.font = `400 ${36 * u}px ${FONT}`; x.fillText("★★★★★", left + 8 * u, H0 - 400 * u);
+  x.fillStyle = "#fff"; x.font = `900 ${56 * u}px ${FONT}`; x.fillText(t.name, left + 8 * u, H0 - 110 * u);
+  const line = bragLine(sh, t.name).replace(/，特頒此證。$/, "。");
+  x.fillStyle = "rgba(255,255,255,.85)"; fitFont(x, line, 500, 26 * u, FONT, W - left * 2); x.fillText(line, left + 8 * u, H0 - 60 * u);
+  x.textAlign = "right"; x.fillStyle = "rgba(255,255,255,.7)"; x.font = `700 ${22 * u}px ${FONT}`;
+  x.fillText(`本場最佳　${m.zone || ""}　${ymd(sh, ".")}`, W - left, 70 * u);
+  return cv;
+}
+
+// ---- 明信片, 任務 and 懸賞: the words
+function postcardNote(sh) {
+  const m = moment(sh), seed = seedOf(sh);
+  const sky = { rain: "這裡在下雨", snow: "這裡下雪了", sand: "這裡風沙很大", night: "這裡的夜很安靜", day: "這裡天氣很好" }[skyOf(m)];
+  return [pick(["給你：", "嗨，", "見字如面，", "親愛的你："], seed), `我在${m.place}，${sky}。`,
+    pick(["想起你也許會喜歡。", "下次一起來吧。", "我很好，別擔心。", "風景替我說了想說的話。"], seed, 1)];
+}
+function questText(sh) {
+  const m = moment(sh), seed = seedOf(sh), at = m.place, zone = m.zone || at;
+  const sky = { rain: "在雨裡多站一會兒", snow: "在雪地裡留下腳印", sand: "穿過一場風沙", night: "等到天黑", day: "曬一下太陽" }[skyOf(m)];
+  return { title: pick([`${zone}的風景`, `${at}的一刻`, `走訪${at}`, `${zone}觀光指南`], seed),
+    goals: [`抵達${at}`, sky, "拍下這一刻"], reward: `${10 + seed % 90} 金　·　一張好看的截圖` };
+}
+function achievement(sh) {
+  const m = moment(sh), seed = seedOf(sh), at = m.place, zone = m.zone || at;
+  const own = { rain: ["雨中漫步", `在下雨的${at}拍下一張截圖。`], snow: ["雪地留影", `在下雪的${at}拍下一張截圖。`],
+    sand: ["沙中望遠", `在風沙裡的${at}拍下一張截圖。`], night: ["夜貓子", `深夜還在${at}閒晃。`], day: [`${at}觀光客`, `在${at}停下來看風景。`] }[skyOf(m)];
+  return pick([own, [`${zone}攝影師`, `在${zone}拍下一張截圖。`], ["說走就走", `一時興起跑到了${at}。`], own], seed);
+}
+function wantedText(sh) {
+  const m = moment(sh), seed = seedOf(sh), at = m.place, zone = m.zone || at;
+  return { bounty: ((5 + seed % 95) * 1000).toLocaleString("en-US"),
+    crime: pick([`在${at}長時間站著發呆`, `擅自欣賞${zone}的風景`, `在${at}拍照不打招呼`, `讓${zone}的怪物排隊等候`,
+      `把${at}的天空看得太久`, `在${at}走路太帥`], seed, 1) };
+}
+
+// 明信片: the picture on a card, the back of it under: a note, an address, a stamp and a postmark.
+function drawPostcard(img, sh, mode, who) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000, o = 40 * u, foot = 300 * u;
+  const [cv, x] = canvas(W + o * 2, H0 + o * 2 + foot);
+  const t = frameText(sh, who), m = moment(sh), seed = seedOf(sh), top = o * 2 + H0, mid = o + W * 0.58, ink = "#2b3a55";
+  paper(x, cv, "#f6f0e2", seed, u);
+  x.drawImage(img, o, o, W, H0);
+  x.strokeStyle = "#cdbf9f"; x.lineWidth = 2 * u; x.beginPath(); x.moveTo(mid, top + 16 * u); x.lineTo(mid, cv.height - o); x.stroke();
+  x.fillStyle = ink; x.textAlign = "left"; x.textBaseline = "alphabetic";
+  postcardNote(sh).forEach((l, i) => { fitFont(x, l, 400, 34 * u, KAI, mid - o - 50 * u); x.fillText(l, o + 20 * u, top + 60 * u + i * 58 * u); });
+  x.font = `400 ${26 * u}px ${KAI}`; x.textAlign = "right"; x.fillText(`— ${t.name}`, mid - 30 * u, top + foot - 46 * u);
+  const ax = mid + 40 * u, aend = o + W - 10 * u;
+  x.strokeStyle = "#bfb39a"; x.lineWidth = 1.5 * u;
+  [top + 190 * u, top + 248 * u].forEach(y => { x.beginPath(); x.moveTo(ax, y); x.lineTo(aend, y); x.stroke(); });
+  x.textAlign = "left"; x.fillStyle = ink;
+  const to = pick(["寄給：未來的自己", "寄給：一起冒險的你", "寄給：還沒來過這裡的人"], seed, 2);
+  fitFont(x, to, 400, 28 * u, KAI, aend - ax); x.fillText(to, ax + 6 * u, top + 182 * u);
+  x.font = `400 ${28 * u}px ${KAI}`; x.fillText(m.zone || "艾澤拉斯", ax + 6 * u, top + 240 * u);
+  const sw = 104 * u, shh = 128 * u, sx = o + W - sw - 6 * u, sy = top + 6 * u;          // the stamp, its edge perforated
+  x.fillStyle = "#fff"; x.fillRect(sx, sy, sw, shh);
+  x.fillStyle = "#f6f0e2";
+  for (let i = 0; i <= 8; i++) { for (const [px, py] of [[sx + sw * i / 8, sy], [sx + sw * i / 8, sy + shh], [sx, sy + shh * i / 8], [sx + sw, sy + shh * i / 8]]) {
+    x.beginPath(); x.arc(px, py, 5 * u, 0, Math.PI * 2); x.fill(); } }
+  const sg = x.createLinearGradient(0, sy, 0, sy + shh); sg.addColorStop(0, t.color); sg.addColorStop(1, "#2a2f3a");
+  x.fillStyle = sg; x.fillRect(sx + 12 * u, sy + 12 * u, sw - 24 * u, shh - 24 * u);
+  x.fillStyle = "#fff"; x.textAlign = "center"; x.textBaseline = "middle"; x.font = `700 ${48 * u}px ${SERIF}`; x.fillText(t.mark, sx + sw / 2, sy + shh / 2 - 6 * u);
+  x.font = `700 ${16 * u}px ${FONT}`; x.fillText(`${(1 + seed % 9) * 5}`, sx + sw / 2, sy + shh - 26 * u);
+  const px = sx - 10 * u, py = sy + 78 * u, r = 56 * u;                                      // the postmark over its corner
+  x.strokeStyle = "rgba(40,40,60,.6)"; x.fillStyle = "rgba(40,40,60,.6)"; x.lineWidth = 3 * u;
+  x.beginPath(); x.arc(px, py, r, 0, Math.PI * 2); x.stroke();
+  x.lineWidth = 1.5 * u; x.beginPath(); x.arc(px, py, r - 8 * u, 0, Math.PI * 2); x.stroke();
+  x.font = `700 ${15 * u}px ${FONT}`; x.fillText(ymd(sh, "."), px, py);
+  fitFont(x, m.zone || "艾澤拉斯", 700, 15 * u, FONT, r * 1.3); x.fillText(m.zone || "艾澤拉斯", px, py - 22 * u);
+  x.font = `700 ${15 * u}px ${FONT}`; x.fillText(m.tod, px, py + 22 * u);
+  x.lineWidth = 3 * u;
+  for (let i = 0; i < 4; i++) {
+    x.beginPath();
+    for (let k = 0; k <= 40; k++) { const wx = px - r - 190 * u + k * 4.5 * u, wy = py - 30 * u + i * 20 * u + Math.sin(k / 3) * 5 * u; k ? x.lineTo(wx, wy) : x.moveTo(wx, wy); }
+    x.stroke();
+  }
+  return cv;
+}
+
+// 明信片 · 車票: the picture on a ticket, torn along a dotted line, from here to somewhere, a seat and a bar code.
+function drawTicket(img, sh, mode, who) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000, o = 34 * u, foot = 270 * u;
+  const [cv, x] = canvas(W + o * 2, H0 + foot + o * 2);
+  const t = frameText(sh, who), m = moment(sh), seed = seedOf(sh), ink = "#3b2f22", red = "#b23a2e";
+  x.fillStyle = "#2a2d33"; x.fillRect(0, 0, cv.width, cv.height);
+  x.save(); x.beginPath(); x.roundRect(o, o, W, H0 + foot, 18 * u); x.clip();
+  x.fillStyle = "#f1e6c8"; x.fillRect(o, o, W, H0 + foot);
+  x.drawImage(img, o, o, W, H0);
+  x.fillStyle = red; x.fillRect(o, o + H0, W, 12 * u);
+  x.restore();
+  const top = o + H0 + 12 * u, stub = o + W * 0.78;
+  x.fillStyle = "#2a2d33";
+  for (const cx of [o, o + W]) { x.beginPath(); x.arc(cx, top + foot / 2, 22 * u, 0, Math.PI * 2); x.fill(); }
+  x.strokeStyle = "#a8997a"; x.lineWidth = 2 * u; x.setLineDash([8 * u, 8 * u]);
+  x.beginPath(); x.moveTo(stub, top + 20 * u); x.lineTo(stub, o + H0 + foot - 20 * u); x.stroke(); x.setLineDash([]);
+  const L = o + 50 * u;
+  x.fillStyle = red; x.textAlign = "left"; x.textBaseline = "alphabetic"; x.font = `800 ${22 * u}px ${FONT}`;
+  x.fillText(pick(["冒險號　單程", "觀光號　單程", "夜行號　單程", "冒險號　來回"], seed, 2), L, top + 46 * u);
+  const from = m.place, dest = pick(["下一站", "遠方", "回家", "任何地方"], seed, 3), room = (stub - L - 120 * u) / 2;
+  x.fillStyle = ink; x.textBaseline = "middle";
+  fitFont(x, from, 900, 64 * u, SERIF, room); x.fillText(from, L, top + 108 * u);
+  const fw = x.measureText(from).width;
+  x.font = `700 ${44 * u}px ${FONT}`; x.fillText("→", L + fw + 24 * u, top + 108 * u);
+  fitFont(x, dest, 900, 64 * u, SERIF, room); x.fillText(dest, L + fw + 90 * u, top + 108 * u);
+  const fields = [["日期", ymd(sh, ".")], ["車次", String(100 + seed % 900)], ["車廂", `${1 + seed % 12}`], ["座位", `${1 + (seed >> 4) % 20}${"ABCD"[seed % 4]}`],
+    ["票價", `${5 + seed % 60} 金`]];
+  const fx = (stub - L - 30 * u) / fields.length;
+  fields.forEach(([k, v], i) => {
+    x.fillStyle = "#8a7b5e"; x.font = `500 ${18 * u}px ${FONT}`; x.fillText(k, L + i * fx, top + 172 * u);
+    x.fillStyle = ink; fitFont(x, v, 700, 28 * u, FONT, fx - 12 * u); x.fillText(v, L + i * fx, top + 210 * u);
+  });
+  const bx = stub + 34 * u, bw = o + W - 40 * u - bx;                                         // the stub: a bar code and who
+  x.fillStyle = ink; x.font = `700 ${22 * u}px ${FONT}`; fitFont(x, t.name, 700, 24 * u, FONT, bw); x.fillText(t.name, bx, top + 46 * u);
+  let at = bx;
+  for (let i = 0; at < bx + bw; i++) {
+    const w = (1 + ((seed >> (i % 24)) ^ i * 7) % 3) * 3 * u;
+    if (i % 2 === 0) x.fillRect(at, top + 80 * u, w, 120 * u);
+    at += w;
+  }
+  x.font = `500 ${16 * u}px ${FONT}`; x.fillText(String(seed).padStart(10, "0"), bx, top + 222 * u);
+  return cv;
+}
+
+// 任務: the picture over parchment, written up as a finished quest: what was asked, all ticked, and the reward.
+function drawQuest(img, sh, mode, who) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000, o = 44 * u, foot = 330 * u;
+  const [cv, x] = canvas(W + o * 2, H0 + o * 2 + foot);
+  const t = frameText(sh, who), seed = seedOf(sh), q = questText(sh), brown = "#5a3a16", gold = "#a87a24";
+  paper(x, cv, "#eadbb4", seed, u);
+  const vg = x.createRadialGradient(cv.width / 2, cv.height / 2, cv.height * 0.3, cv.width / 2, cv.height / 2, cv.width * 0.75);
+  vg.addColorStop(0, "rgba(120,80,30,0)"); vg.addColorStop(1, "rgba(120,80,30,.35)"); x.fillStyle = vg; x.fillRect(0, 0, cv.width, cv.height);
+  x.drawImage(img, o, o, W, H0);
+  x.strokeStyle = brown; x.lineWidth = 4 * u; x.strokeRect(o - 6 * u, o - 6 * u, W + 12 * u, H0 + 12 * u);
+  x.strokeStyle = gold; x.lineWidth = 1.5 * u; x.strokeRect(o - 14 * u, o - 14 * u, W + 28 * u, H0 + 28 * u);
+  const top = o * 2 + H0, L = o + 10 * u, right = o + W * 0.62;
+  x.textAlign = "left"; x.textBaseline = "alphabetic";
+  x.fillStyle = gold; x.font = `800 ${24 * u}px ${FONT}`; x.fillText("✦ 任務完成", L, top + 40 * u);
+  x.fillStyle = brown; fitFont(x, q.title, 900, 50 * u, SERIF, right - L - 30 * u); x.fillText(q.title, L, top + 104 * u);
+  x.font = `500 ${27 * u}px ${SERIF}`;
+  q.goals.forEach((g, i) => {
+    const y = top + 160 * u + i * 50 * u;
+    x.strokeStyle = brown; x.lineWidth = 2.5 * u; x.strokeRect(L, y - 24 * u, 26 * u, 26 * u);
+    x.strokeStyle = "#2f7a2a"; x.lineWidth = 5 * u; x.beginPath(); x.moveTo(L + 4 * u, y - 12 * u); x.lineTo(L + 12 * u, y - 2 * u); x.lineTo(L + 30 * u, y - 30 * u); x.stroke();
+    x.fillStyle = brown; x.fillText(`${g}　1/1`, L + 46 * u, y);
+  });
+  x.strokeStyle = "rgba(90,58,22,.35)"; x.lineWidth = 2 * u; x.beginPath(); x.moveTo(right, top + 20 * u); x.lineTo(right, top + foot - 30 * u); x.stroke();
+  const R = right + 40 * u, rw = o + W - R;
+  x.fillStyle = gold; x.font = `800 ${24 * u}px ${FONT}`; x.fillText("獎勵", R, top + 40 * u);
+  const cy = top + 112 * u, cr = 34 * u;
+  const cg = x.createRadialGradient(R + cr * 0.7, cy - cr * 0.3, 2 * u, R + cr, cy, cr); cg.addColorStop(0, "#fff1a8"); cg.addColorStop(1, "#c08a1c");
+  x.fillStyle = cg; x.beginPath(); x.arc(R + cr, cy, cr, 0, Math.PI * 2); x.fill();
+  x.strokeStyle = "#8a5f10"; x.lineWidth = 2 * u; x.stroke();
+  x.fillStyle = brown; fitFont(x, q.reward, 600, 26 * u, SERIF, rw - cr * 2 - 24 * u); x.fillText(q.reward, R + cr * 2 + 18 * u, cy + 9 * u);
+  x.font = `500 ${22 * u}px ${SERIF}`; x.fillStyle = "#7a5a30";
+  fitFont(x, `完成者　${t.name}`, 500, 24 * u, SERIF, rw); x.fillText(`完成者　${t.name}`, R, top + 200 * u);
+  x.font = `500 ${22 * u}px ${SERIF}`; x.fillText(ymd(sh, " . "), R, top + 244 * u);
+  return cv;
+}
+
+// 任務 · 成就解鎖: the picture as it is, an achievement popping up over the foot of it.
+function drawAchievement(img, sh, mode, who) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000;
+  const [cv, x] = canvas(W, H0);
+  x.drawImage(img, 0, 0, W, H0);
+  const t = frameText(sh, who), seed = seedOf(sh), [title, desc] = achievement(sh);
+  const bw = Math.min(700 * u, W * 0.9), bh = 132 * u, bx = (W - bw) / 2, by = H0 - bh - 56 * u;
+  x.shadowColor = "rgba(0,0,0,.6)"; x.shadowBlur = 24 * u;
+  const bg = x.createLinearGradient(0, by, 0, by + bh); bg.addColorStop(0, "rgba(38,30,18,.94)"); bg.addColorStop(1, "rgba(14,11,7,.94)");
+  x.fillStyle = bg; x.beginPath(); x.roundRect(bx, by, bw, bh, 18 * u); x.fill(); x.shadowColor = "transparent";
+  const gold = x.createLinearGradient(bx, 0, bx + bw, 0); gold.addColorStop(0, "#8a6414"); gold.addColorStop(0.5, "#f0cf6a"); gold.addColorStop(1, "#8a6414");
+  x.strokeStyle = gold; x.lineWidth = 3 * u; x.stroke();
+  const is = 96 * u, ix = bx + 18 * u, iy = by + (bh - is) / 2;                               // the icon: the class colour and its mark
+  const ig = x.createLinearGradient(0, iy, 0, iy + is); ig.addColorStop(0, t.color); ig.addColorStop(1, "#1d1a14");
+  x.fillStyle = ig; x.beginPath(); x.roundRect(ix, iy, is, is, 12 * u); x.fill();
+  x.strokeStyle = "#d9b44a"; x.lineWidth = 3 * u; x.stroke();
+  x.fillStyle = "#fff"; x.textAlign = "center"; x.textBaseline = "middle"; x.font = `800 ${50 * u}px ${SERIF}`; x.fillText(t.mark, ix + is / 2, iy + is / 2 + 2 * u);
+  const sx = bx + bw - 64 * u, sy = by + bh / 2, ss = 40 * u, pts = pick([5, 10, 10, 15, 25], seed, 2);  // the points, on a shield
+  x.fillStyle = "#3b2f1a"; x.beginPath(); x.moveTo(sx - ss * 0.8, sy - ss); x.lineTo(sx + ss * 0.8, sy - ss); x.lineTo(sx + ss * 0.8, sy);
+  x.quadraticCurveTo(sx + ss * 0.7, sy + ss * 0.7, sx, sy + ss * 1.05); x.quadraticCurveTo(sx - ss * 0.7, sy + ss * 0.7, sx - ss * 0.8, sy); x.closePath(); x.fill();
+  x.strokeStyle = "#d9b44a"; x.lineWidth = 2.5 * u; x.stroke();
+  x.fillStyle = "#f6e7b0"; x.font = `800 ${30 * u}px ${FONT}`; x.fillText(String(pts), sx, sy - 2 * u);
+  const tx = ix + is + 26 * u, room = sx - ss - tx - 16 * u;
+  x.textAlign = "left"; x.textBaseline = "alphabetic";
+  x.fillStyle = "#e9c25a"; x.font = `700 ${21 * u}px ${FONT}`; x.fillText("成就解鎖", tx, by + 38 * u);
+  x.fillStyle = "#fff"; fitFont(x, title, 800, 38 * u, FONT, room); x.fillText(title, tx, by + 82 * u);
+  x.fillStyle = "rgba(255,255,255,.72)"; fitFont(x, desc, 400, 21 * u, FONT, room); x.fillText(desc, tx, by + 114 * u);
+  return cv;
+}
+
+// 懸賞: a wanted poster: old paper burnt at the edges, the picture gone brown, a bounty and what was done.
+function drawWanted(img, sh, mode, who) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000, side = 80 * u, top = 250 * u, foot = 320 * u;
+  const [cv, x] = canvas(W + side * 2, H0 + top + foot);
+  const t = frameText(sh, who), seed = seedOf(sh), w = wantedText(sh), ink = "#3a2410", cx = cv.width / 2;
+  paper(x, cv, "#e6cf9c", seed, u);
+  const vg = x.createRadialGradient(cx, cv.height / 2, cv.height * 0.25, cx, cv.height / 2, Math.hypot(cx, cv.height / 2));
+  vg.addColorStop(0, "rgba(110,60,15,0)"); vg.addColorStop(0.8, "rgba(110,60,15,.25)"); vg.addColorStop(1, "rgba(70,35,8,.7)");
+  x.fillStyle = vg; x.fillRect(0, 0, cv.width, cv.height);
+  x.textAlign = "center"; x.textBaseline = "middle"; x.fillStyle = ink;
+  x.font = `900 ${130 * u}px ${SERIF}`; x.fillText("WANTED", cx, top * 0.42);
+  x.fillRect(side, top * 0.74, W, 3 * u); x.fillRect(side, top * 0.74 + 8 * u, W, 1.5 * u);
+  x.font = `800 ${34 * u}px ${SERIF}`; x.fillText("懸　賞　通　緝", cx, top * 0.88);
+  x.filter = "sepia(.7) contrast(1.08) brightness(.95)"; x.drawImage(img, side, top, W, H0); x.filter = "none";
+  x.strokeStyle = ink; x.lineWidth = 6 * u; x.strokeRect(side, top, W, H0);
+  const base = top + H0;
+  fitFont(x, t.name, 900, 76 * u, SERIF, W - 40 * u); x.fillText(t.name, cx, base + 72 * u);
+  x.fillStyle = "#7a1d10"; x.font = `900 ${58 * u}px ${SERIF}`; x.fillText(`賞金　${w.bounty} 金`, cx, base + 158 * u);
+  x.fillStyle = ink; const crime = `罪名：${w.crime}`;
+  fitFont(x, crime, 600, 30 * u, SERIF, W - 40 * u); x.fillText(crime, cx, base + 228 * u);
+  x.fillStyle = "#6b4a24"; x.font = `500 ${20 * u}px ${SERIF}`; x.fillText(`活捉優先　·　見者請報冒險公會　·　${ymd(sh, ".")}`, cx, base + 276 * u);
+  for (const [px, py] of [[side / 2, side / 2], [cv.width - side / 2, side / 2], [side / 2, cv.height - side / 2], [cv.width - side / 2, cv.height - side / 2]]) {
+    const ng = x.createRadialGradient(px - 3 * u, py - 3 * u, 1 * u, px, py, 11 * u); ng.addColorStop(0, "#d8d8d8"); ng.addColorStop(1, "#4a4a4a");
+    x.fillStyle = ng; x.beginPath(); x.arc(px, py, 11 * u, 0, Math.PI * 2); x.fill();
+  }
+  return cv;
+}
+
+// 懸賞 · 尋人啟事: a flyer on a wall: 尋人啟事 in red, the picture, where they were last seen, and tabs to
+// tear off along the foot, one already gone.
+function drawMissing(img, sh, mode, who) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000, mg = 30 * u, side = 60 * u, top = 190 * u, info = 290 * u, tabs = 190 * u;
+  const pw = W + side * 2, ph = top + H0 + info;
+  const [cv, x] = canvas(pw + mg * 2, ph + tabs + mg * 2);
+  const t = frameText(sh, who), m = moment(sh), seed = seedOf(sh), cx = cv.width / 2;
+  x.fillStyle = "#7d848c"; x.fillRect(0, 0, cv.width, cv.height);
+  x.shadowColor = "rgba(0,0,0,.35)"; x.shadowBlur = 14 * u; x.shadowOffsetY = 4 * u;
+  x.fillStyle = "#fbfaf6"; x.fillRect(mg, mg, pw, ph);
+  const n = 8, tw = pw / n, gone = 2 + seed % 5;
+  for (let i = 0; i < n; i++) if (i !== gone) x.fillRect(mg + i * tw, mg + ph - 1, tw, tabs);
+  x.shadowColor = "transparent";
+  x.textAlign = "center"; x.textBaseline = "middle"; x.fillStyle = "#c62828"; x.font = `900 ${104 * u}px ${FONT}`; x.fillText("尋 人 啟 事", cx, mg + top * 0.5);
+  x.drawImage(img, mg + side, mg + top, W, H0);
+  x.strokeStyle = "#222"; x.lineWidth = 2 * u; x.strokeRect(mg + side, mg + top, W, H0);
+  const sky = { rain: "，當時在下雨", snow: "，當時在下雪", sand: "，當時風沙很大", night: "，深夜", day: "" }[skyOf(m)];
+  const lines = [`姓名：${t.name}${[t.sub, t.level].filter(Boolean).length ? "　（" + [t.sub, t.level].filter(Boolean).join(" ") + "）" : ""}`,
+    `最後出現：${ymd(sh, ".")}　${m.place}${sky}`,
+    pick(["他說只是去看一下風景。", "看到請告訴他：該回家吃飯了。", "如有消息請通知公會，必有薄酬。", "他走的時候，背包還是滿的。"], seed, 1)];
+  x.textAlign = "left"; x.fillStyle = "#222";
+  lines.forEach((l, i) => { fitFont(x, l, i === 2 ? 700 : 500, 32 * u, FONT, W); x.fillText(l, mg + side, mg + top + H0 + 62 * u + i * 66 * u); });
+  x.strokeStyle = "#aaa"; x.lineWidth = 1.5 * u; x.setLineDash([6 * u, 6 * u]);
+  x.beginPath(); x.moveTo(mg, mg + ph); x.lineTo(mg + pw, mg + ph); x.stroke();
+  for (let i = 1; i < n; i++) { x.beginPath(); x.moveTo(mg + i * tw, mg + ph); x.lineTo(mg + i * tw, mg + ph + tabs); x.stroke(); }
+  x.setLineDash([]);
+  const tel = `冒險公會 ${String(1000 + seed % 9000)}`;
+  x.fillStyle = "#333"; x.textAlign = "center";
+  for (let i = 0; i < n; i++) {
+    if (i === gone) continue;
+    x.save(); x.translate(mg + i * tw + tw / 2, mg + ph + tabs / 2); x.rotate(Math.PI / 2);
+    fitFont(x, tel, 600, 22 * u, FONT, tabs - 24 * u); x.fillText(tel, 0, 0); x.restore();
+  }
+  return cv;
+}
+
+const DRAW = { light: [drawWatermark], dark: [drawWatermark], polaroid: [drawPolaroid, drawKraft, drawPlain], poem: [drawPoem, drawInk],
+  wuxia: [drawWuxia, drawScroll], hotblood: [drawHotblood, drawFinisher], film: [drawFilm, drawSlide], news: [drawNews, drawPaper, drawExtra],
+  drama: [drawDrama, drawFlashback], chill: [drawChill, drawChat], grumpy: [drawGrumpy, drawTimecard], brag: [drawBrag, drawMvp],
+  postcard: [drawPostcard, drawTicket], quest: [drawQuest, drawAchievement], wanted: [drawWanted, drawMissing] };
 
 // The picture in a frame (FRAMES), drawn here in the browser: the picture on the server is never
 // changed. Returns an object address of the JPEG.
@@ -750,18 +1298,20 @@ export async function framed(sh, src, mode, who) {
   if (document.fonts && document.fonts.load) {            // a face the frame names, loaded before it is used
     await Promise.all([`20px ${SERIF}`, `20px ${KAI}`].map(f => document.fonts.load(f).catch(() => null)));
   }
-  const cv = (DRAW[mode] || drawWatermark)(img, sh, mode, who);
+  const [kind, given] = parseFrame(mode), k = given ?? variantOf(sh, kind), list = DRAW[kind] || DRAW.light;
+  const cv = list[k % list.length](img, { ...sh, _k: k }, kind, who);
   const blob = await new Promise(ok => cv.toBlob(ok, "image/jpeg", 0.92));
   return URL.createObjectURL(blob);
 }
 
 // Saves the picture (framed or not) as a JPEG named after who, where and when.
 export async function download(sh, src, mode, who) {
-  const url = mode && mode !== "none" ? await framed(sh, src, mode, who) : src;
+  const kind = parseFrame(mode)[0];
+  const url = kind !== "none" ? await framed(sh, src, mode, who) : src;
   const t = frameText(sh, who), when = new Date(sh.taken_at), pad = n => String(n).padStart(2, "0");
   const zone = (sh.clean && sh.clean.zone_name) || (sh.place && sh.place.zone) || "";
   const name = [t.name, zone, `${when.getFullYear()}${pad(when.getMonth() + 1)}${pad(when.getDate())}-${pad(when.getHours())}${pad(when.getMinutes())}`]
-    .filter(Boolean).join("-").replace(/[\\/:*?"<>|\s]+/g, "_") + (mode && mode !== "none" ? "-" + mode : "") + ".jpg";
+    .filter(Boolean).join("-").replace(/[\\/:*?"<>|\s]+/g, "_") + (kind !== "none" ? "-" + kind : "") + ".jpg";
   const a = el("a", { href: url, download: name });
   document.body.append(a); a.click(); a.remove();
 }
