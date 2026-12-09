@@ -26,14 +26,15 @@ const CLASS_COLOR = { WARRIOR: "#C69B6D", PALADIN: "#F48CBA", HUNTER: "#AAD372",
 // the frames: two camera watermarks, and some after the feed's tones (文青日記, 新月詩情 / 武俠說書, 新聞快報)
 export const FRAMES = [["none", "無"], ["light", "白框"], ["dark", "黑框"], ["polaroid", "文青"], ["poem", "詩意"], ["wuxia", "武俠"],
   ["hotblood", "熱血"], ["film", "底片"], ["news", "快報"], ["drama", "八點檔"], ["chill", "碎念"], ["grumpy", "厭世"], ["brag", "吹牛"],
-  ["postcard", "明信片"], ["quest", "任務"], ["wanted", "懸賞"], ["manga", "漫畫"], ["magazine", "雜誌"], ["pixel", "像素"]];
+  ["postcard", "明信片"], ["quest", "任務"], ["wanted", "懸賞"], ["manga", "漫畫"], ["magazine", "雜誌"], ["pixel", "像素"], ["movie", "電影"], ["weather", "氣象"], ["passport", "護照"]];
 const FRAME_KEY = "adventure-hub-shot-frame";
 // the styles each frame comes in: a picture gets one of them (and its own words) by itself, 換一款 steps on
 export const STYLES = { polaroid: ["拍立得", "牛皮紙", "極簡白"], poem: ["直書宣紙", "水墨橫幅"], wuxia: ["章回書頁", "卷軸"],
   hotblood: ["集中線", "必殺技"], film: ["底片條", "幻燈片"], news: ["電視快報", "報紙頭版", "號外"], drama: ["八點檔", "回憶殺"],
   chill: ["貼文", "聊天"], grumpy: ["便利貼", "出勤卡"], brag: ["獎狀", "MVP"],
   postcard: ["明信片", "車票"], quest: ["任務完成", "成就解鎖"], wanted: ["通緝令", "尋人啟事"],
-  manga: ["對話泡泡", "旁白格"], magazine: ["封面", "旅遊誌"], pixel: ["RPG 對話", "存檔點"] };
+  manga: ["對話泡泡", "旁白格"], magazine: ["封面", "旅遊誌"], pixel: ["RPG 對話", "存檔點"],
+  movie: ["字幕", "海報"], weather: ["氣象播報", "天氣卡片"], passport: ["入境章", "簽證頁"] };
 const VARIANT_KEY = "adventure-hub-shot-variant";
 const STATES = [["mounted", "騎乘"], ["on_taxi", "搭乘飛行"], ["flying", "飛行"], ["swimming", "游泳"], ["resting", "休息"],
   ["stealthed", "潛行"], ["dead", "死亡"], ["in_combat", "戰鬥中"]];
@@ -1476,11 +1477,221 @@ function drawSave(img, sh, mode, who) {
   return cv;
 }
 
+// ---- 電影, 氣象 and 護照: the words
+function movieLine(sh, name) {
+  const m = moment(sh), seed = seedOf(sh), at = m.place;
+  return pick([`有些路，只能一個人走。`, `${at}……我回來了。`, `如果那天沒有來${at}，現在會不會不一樣？`, `${name}，你還記得${at}的${m.night ? "夜" : "天空"}嗎？`,
+    `走吧，天${m.night ? "快亮" : "快黑"}了。`, `我們，終究會在${m.zone || at}再見。`], seed);
+}
+function tagline(sh) {
+  const m = moment(sh), seed = seedOf(sh);
+  return pick(["這一次，沒有人能回頭。", `${m.zone || m.place}，從來不只是一個地方。`, "所有的冒險，都從一張截圖開始。", "有些相遇，注定改變一切。"], seed, 1);
+}
+const SKY_WORD = { rain: "雨", snow: "雪", sand: "沙塵暴", night: "晴朗夜空", day: "晴" };
+function temperature(m, seed) { return { rain: 14, snow: -3, sand: 36, night: 12, day: 24 }[skyOf(m)] + seed % 7 - 3; }
+// a weather mark: sun, moon, cloud with rain or snow, a swirl of sand
+function weatherIcon(x, sky, cx, cy, s) {
+  x.save(); x.lineCap = "round";
+  const cloud = (fill) => { x.fillStyle = fill; x.beginPath(); x.arc(cx - s * 0.25, cy, s * 0.28, 0, Math.PI * 2); x.arc(cx + s * 0.05, cy - s * 0.15, s * 0.36, 0, Math.PI * 2);
+    x.arc(cx + s * 0.35, cy + s * 0.02, s * 0.26, 0, Math.PI * 2); x.rect(cx - s * 0.25, cy, s * 0.6, s * 0.28); x.fill(); };
+  if (sky === "day") {
+    x.fillStyle = "#ffcc33"; x.beginPath(); x.arc(cx, cy, s * 0.3, 0, Math.PI * 2); x.fill();
+    x.strokeStyle = "#ffcc33"; x.lineWidth = s * 0.07;
+    for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4; x.beginPath(); x.moveTo(cx + Math.cos(a) * s * 0.42, cy + Math.sin(a) * s * 0.42); x.lineTo(cx + Math.cos(a) * s * 0.56, cy + Math.sin(a) * s * 0.56); x.stroke(); }
+  } else if (sky === "night") {
+    x.fillStyle = "#f3e7b0"; x.beginPath(); x.arc(cx, cy, s * 0.36, 0, Math.PI * 2); x.fill();
+    x.globalCompositeOperation = "destination-out"; x.beginPath(); x.arc(cx + s * 0.18, cy - s * 0.12, s * 0.32, 0, Math.PI * 2); x.fill();
+  } else if (sky === "sand") {
+    x.strokeStyle = "#e0b060"; x.lineWidth = s * 0.08;
+    for (let i = 0; i < 3; i++) { x.beginPath(); x.moveTo(cx - s * 0.45, cy - s * 0.25 + i * s * 0.25); x.bezierCurveTo(cx - s * 0.1, cy - s * 0.4 + i * s * 0.25, cx + s * 0.15, cy - s * 0.1 + i * s * 0.25, cx + s * 0.45 - i * s * 0.1, cy - s * 0.25 + i * s * 0.25); x.stroke(); }
+  } else {
+    cloud("#e8eef5");
+    x.strokeStyle = sky === "rain" ? "#6ab0ff" : "#fff"; x.fillStyle = "#fff"; x.lineWidth = s * 0.07;
+    for (let i = 0; i < 3; i++) {
+      const dx = cx - s * 0.2 + i * s * 0.22, dy = cy + s * 0.48;
+      if (sky === "rain") { x.beginPath(); x.moveTo(dx, dy - s * 0.06); x.lineTo(dx - s * 0.06, dy + s * 0.14); x.stroke(); }
+      else { x.beginPath(); x.arc(dx, dy + s * 0.04, s * 0.06, 0, Math.PI * 2); x.fill(); }
+    }
+  }
+  x.restore();
+}
+const SKY_GROUND = { rain: ["#3f5d7d", "#22344a"], snow: ["#8aa4c0", "#4b6280"], sand: ["#c48a3a", "#7a4a1a"], night: ["#24306a", "#0e1430"], day: ["#3d8fe0", "#1c5aa8"] };
+
+// 電影 · 字幕: the picture between two black bars, as a film is shown, a line of it written under in white.
+function drawSubtitle(img, sh, mode, who) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000, bar = Math.round(H0 * 0.12);
+  const [cv, x] = canvas(W, H0 + bar * 2);
+  const t = frameText(sh, who), m = moment(sh);
+  x.fillStyle = "#000"; x.fillRect(0, 0, cv.width, cv.height);
+  x.filter = "contrast(1.08) saturate(1.1)"; x.drawImage(img, 0, bar, W, H0); x.filter = "none";
+  const line = movieLine(sh, t.name);
+  x.textAlign = "center"; x.textBaseline = "alphabetic"; x.lineJoin = "round";
+  fitFont(x, line, 600, 40 * u, FONT, W - 160 * u);
+  x.strokeStyle = "rgba(0,0,0,.85)"; x.lineWidth = 6 * u; x.strokeText(line, W / 2, bar + H0 - 46 * u);
+  x.fillStyle = "#fff8d8"; x.fillText(line, W / 2, bar + H0 - 46 * u);
+  x.fillStyle = "rgba(255,255,255,.55)"; x.font = `500 ${18 * u}px ${FONT}`; x.textBaseline = "middle";
+  x.textAlign = "left"; x.fillText(`${m.zone || m.place}　·　${ymd(sh, ".")}`, 40 * u, bar + H0 + bar / 2);
+  x.textAlign = "right"; x.fillText(`${t.name}　主演`, W - 40 * u, bar + H0 + bar / 2);
+  return cv;
+}
+
+// 電影 · 海報: a film poster: a line to draw one in above, the place as the title under, the credits small, the day it opens.
+function drawPoster(img, sh, mode, who) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000, side = 60 * u, top = 150 * u, foot = 380 * u;
+  const [cv, x] = canvas(W + side * 2, H0 + top + foot);
+  const t = frameText(sh, who), m = moment(sh), seed = seedOf(sh), cx = cv.width / 2, d = new Date(sh.taken_at);
+  x.fillStyle = "#0d0d10"; x.fillRect(0, 0, cv.width, cv.height);
+  x.textAlign = "center"; x.textBaseline = "middle";
+  x.fillStyle = "#d8c9a0"; x.font = `500 ${30 * u}px ${SERIF}`; x.fillText(tagline(sh), cx, top * 0.5);
+  x.drawImage(img, side, top, W, H0);
+  const fade = x.createLinearGradient(0, top + H0 * 0.7, 0, top + H0); fade.addColorStop(0, "rgba(13,13,16,0)"); fade.addColorStop(1, "rgba(13,13,16,1)");
+  x.fillStyle = fade; x.fillRect(side, top + H0 * 0.7, W, H0 * 0.3 + 1);
+  const base = top + H0, title = m.place;
+  x.fillStyle = "#f5efe0"; fitFont(x, title, 900, 110 * u, SERIF, W - 80 * u);
+  x.shadowColor = "rgba(255,220,150,.35)"; x.shadowBlur = 24 * u; x.fillText(title, cx, base + 40 * u); x.shadowBlur = 0;
+  x.fillStyle = "#b9a676"; x.font = `600 ${22 * u}px ${FONT}`; x.fillText(`${t.name}　主演`, cx, base + 130 * u);
+  const credits = `導演 ${t.name}　攝影 ${t.name}　剪輯 ${t.name}　音樂 ${m.zone || "艾澤拉斯"}的風　出品 冒險公會`;
+  x.fillStyle = "#77736a"; fitFont(x, credits, 400, 17 * u, FONT, W - 60 * u); x.fillText(credits, cx, base + 190 * u);
+  x.fillStyle = "#c8323c"; x.font = `800 ${40 * u}px ${FONT}`; x.fillText(`${d.getMonth() + 1}.${d.getDate()}　冒險上映`, cx, base + 270 * u);
+  x.fillStyle = "#55524c"; x.font = `500 ${15 * u}px ${FONT}`;
+  x.fillText(`普遍級　·　片長 ${90 + seed % 60} 分鐘　·　${pick(["IMAX", "4DX", "數位"], seed, 3)}同步`, cx, base + 330 * u);
+  return cv;
+}
+
+// 氣象: the evening weather: LIVE in the corner, the zone's weather on a blue strip at the foot, three days ahead.
+function drawForecast(img, sh, mode, who) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000;
+  const [cv, x] = canvas(W, H0);
+  x.drawImage(img, 0, 0, W, H0);
+  const m = moment(sh), seed = seedOf(sh), sky = skyOf(m), temp = temperature(m, seed), c = sh.clean || {};
+  const d = new Date(sh.taken_at), hm = typeof c.game_time === "string" ? c.game_time : `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  x.fillStyle = "#d4202c"; x.fillRect(W - 210 * u, 40 * u, 90 * u, 40 * u);
+  x.fillStyle = "rgba(0,0,0,.6)"; x.fillRect(W - 120 * u, 40 * u, 80 * u, 40 * u);
+  x.fillStyle = "#fff"; x.font = `800 ${22 * u}px ${FONT}`; x.textAlign = "center"; x.textBaseline = "middle";
+  x.fillText("LIVE", W - 165 * u, 61 * u); x.font = `600 ${20 * u}px ${FONT}`; x.fillText(hm, W - 80 * u, 61 * u);
+  const sh2 = 190 * u, sy = H0 - sh2 - 40 * u, sx = 40 * u, sw = W - 80 * u, [g1, g2] = SKY_GROUND[sky];
+  const g = x.createLinearGradient(0, sy, 0, sy + sh2); g.addColorStop(0, g1); g.addColorStop(1, g2);
+  x.globalAlpha = 0.93; x.fillStyle = g; x.beginPath(); x.roundRect(sx, sy, sw, sh2, 14 * u); x.fill(); x.globalAlpha = 1;
+  x.fillStyle = "#ffd23f"; x.fillRect(sx, sy, 10 * u, sh2);
+  weatherIcon(x, sky, sx + 110 * u, sy + sh2 / 2, 130 * u);
+  x.textAlign = "left"; x.textBaseline = "alphabetic"; x.fillStyle = "#fff";
+  const zone = `${m.zone || m.place}　天氣`;
+  fitFont(x, zone, 800, 34 * u, FONT, sw * 0.4); x.fillText(zone, sx + 200 * u, sy + 66 * u);
+  x.font = `900 ${84 * u}px ${FONT}`; x.fillText(`${temp}°`, sx + 196 * u, sy + 160 * u);
+  x.font = `600 ${26 * u}px ${FONT}`; x.fillStyle = "rgba(255,255,255,.85)"; x.fillText(SKY_WORD[sky], sx + 360 * u, sy + 150 * u);
+  const days = ["明天", "後天", "大後天"], skies = ["day", "rain", "night", "snow", "sand", "day"];
+  days.forEach((name, i) => {
+    const cx = sx + sw - 390 * u + i * 130 * u, k = skies[(seed >>> (i * 3)) % skies.length];
+    x.fillStyle = "rgba(255,255,255,.12)"; x.beginPath(); x.roundRect(cx - 55 * u, sy + 22 * u, 110 * u, sh2 - 44 * u, 10 * u); x.fill();
+    x.fillStyle = "#fff"; x.textAlign = "center"; x.font = `700 ${20 * u}px ${FONT}`; x.fillText(name, cx, sy + 55 * u);
+    weatherIcon(x, k, cx, sy + 100 * u, 52 * u);
+    x.font = `700 ${22 * u}px ${FONT}`; x.fillText(`${temperature({ ...m, weather: k === "day" || k === "night" ? null : { sand: "sandstorm" }[k] || k, night: k === "night" }, seed >>> i)}°`, cx, sy + 152 * u);
+  });
+  return cv;
+}
+
+// 氣象 · 天氣卡片: a phone's weather card on the corner: where, how warm, the sky, the high and the low.
+function drawWeatherCard(img, sh, mode, who) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000;
+  const [cv, x] = canvas(W, H0);
+  x.drawImage(img, 0, 0, W, H0);
+  const m = moment(sh), seed = seedOf(sh), sky = skyOf(m), temp = temperature(m, seed), [g1, g2] = SKY_GROUND[sky];
+  const cw = Math.min(380 * u, W * 0.45), ch = Math.min(230 * u, H0 * 0.5), cx = 44 * u, cy = 44 * u;
+  x.shadowColor = "rgba(0,0,0,.35)"; x.shadowBlur = 24 * u; x.shadowOffsetY = 6 * u;
+  const g = x.createLinearGradient(cx, cy, cx + cw, cy + ch); g.addColorStop(0, g1); g.addColorStop(1, g2);
+  x.fillStyle = g; x.beginPath(); x.roundRect(cx, cy, cw, ch, 32 * u); x.fill(); x.shadowColor = "transparent";
+  x.fillStyle = "#fff"; x.textAlign = "left"; x.textBaseline = "alphabetic";
+  const where = m.place;
+  fitFont(x, where, 700, 28 * u, FONT, cw - 150 * u); x.fillText(where, cx + 28 * u, cy + 50 * u);
+  x.font = `300 ${88 * u}px ${FONT}`; x.fillText(`${temp}°`, cx + 22 * u, cy + 140 * u);
+  weatherIcon(x, sky, cx + cw - 70 * u, cy + 70 * u, 80 * u);
+  x.font = `600 ${22 * u}px ${FONT}`; x.fillText(SKY_WORD[sky], cx + 28 * u, cy + ch - 52 * u);
+  x.font = `500 ${20 * u}px ${FONT}`; x.fillStyle = "rgba(255,255,255,.85)";
+  x.fillText(`高 ${temp + 2 + seed % 4}°　低 ${temp - 4 - seed % 5}°`, cx + 28 * u, cy + ch - 22 * u);
+  return cv;
+}
+
+// a page of a passport: pale paper with fine waves across it, as a passport's pages have
+function passportPaper(x, cv, seed, u) {
+  paper(x, cv, "#eef1e6", seed, u);
+  x.strokeStyle = "rgba(90,130,120,.13)"; x.lineWidth = 1.2 * u;
+  for (let y = -40 * u; y < cv.height + 40 * u; y += 18 * u) {
+    x.beginPath();
+    for (let k = 0; k <= 60; k++) { const px = k * cv.width / 60, py = y + Math.sin(k / 4 + y / (60 * u)) * 9 * u; k ? x.lineTo(px, py) : x.moveTo(px, py); }
+    x.stroke();
+  }
+}
+function stamp(x, kind, cx, cy, r, rot, color, lines, u) {
+  x.save(); x.translate(cx, cy); x.rotate(rot); x.strokeStyle = color; x.fillStyle = color; x.globalAlpha = 0.82;
+  x.textAlign = "center"; x.textBaseline = "middle";
+  if (kind === "circle") {
+    x.lineWidth = 5 * u; x.beginPath(); x.arc(0, 0, r, 0, Math.PI * 2); x.stroke();
+    x.lineWidth = 2 * u; x.beginPath(); x.arc(0, 0, r - 10 * u, 0, Math.PI * 2); x.stroke();
+  } else {
+    x.lineWidth = 5 * u; x.beginPath(); x.roundRect(-r * 1.3, -r * 0.7, r * 2.6, r * 1.4, 8 * u); x.stroke();
+    x.lineWidth = 2 * u; x.strokeRect(-r * 1.3 + 9 * u, -r * 0.7 + 9 * u, r * 2.6 - 18 * u, r * 1.4 - 18 * u);
+  }
+  const room = (kind === "circle" ? r * 1.4 : r * 2.3);
+  lines.forEach((l, i) => { fitFont(x, l, i === 1 ? 900 : 700, (i === 1 ? 30 : 17) * u, FONT, room); x.fillText(l, 0, (i - 1) * r * 0.42); });
+  x.restore();
+}
+
+// 護照: a page of a passport with the picture on it, stamped where it was taken: arrived at the zone, the place, the day.
+function drawPassport(img, sh, mode, who) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000, side = 60 * u, top = 110 * u, foot = 130 * u;
+  const [cv, x] = canvas(W + side * 2, H0 + top + foot);
+  const t = frameText(sh, who), m = moment(sh), seed = seedOf(sh);
+  passportPaper(x, cv, seed, u);
+  x.fillStyle = "#3d6b62"; x.textAlign = "left"; x.textBaseline = "middle"; x.font = `700 ${22 * u}px ${FONT}`;
+  x.fillText("簽證 VISAS　·　艾澤拉斯護照 PASSPORT", side, top / 2);
+  x.textAlign = "right"; x.fillText(String(2 + seed % 30), side + W, top / 2);
+  x.drawImage(img, side, top, W, H0);
+  x.strokeStyle = "rgba(40,60,55,.4)"; x.lineWidth = 2 * u; x.strokeRect(side, top, W, H0);
+  const inks = ["#b3262e", "#1f4f9a", "#2d7a3e", "#6a2d8a"], k = seed % inks.length, d = ymd(sh, ".");
+  stamp(x, "circle", side + W - 170 * u, top + H0 - 130 * u, 120 * u, -0.25 + (seed % 10) / 40, inks[k],
+    ["入境 ARRIVED", m.zone || "艾澤拉斯", d], u);
+  stamp(x, "rect", side + 230 * u, top + H0 + 10 * u, 80 * u, 0.12 - (seed % 7) / 40, inks[(k + 1) % inks.length],
+    [m.tod === "夜" ? "夜間通關" : "已通關", m.place, t.name], u);
+  x.fillStyle = "#6f8a83"; x.textAlign = "right"; x.font = `500 ${18 * u}px ${FONT}`;
+  x.fillText(`持照人　${t.name}`, side + W, top + H0 + foot * 0.6);
+  return cv;
+}
+
+// 護照 · 簽證頁: the page with who one is: a photo (the picture), the fields, and the two lines a machine reads.
+function drawVisa(img, sh, mode, who) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000, side = 60 * u, top = 110 * u, foot = 360 * u;
+  const [cv, x] = canvas(W + side * 2, H0 + top + foot);
+  const t = frameText(sh, who), m = moment(sh), seed = seedOf(sh), c = sh.clean || {};
+  passportPaper(x, cv, seed, u);
+  x.fillStyle = "#3d6b62"; x.textAlign = "left"; x.textBaseline = "middle"; x.font = `800 ${26 * u}px ${FONT}`;
+  x.fillText("艾澤拉斯　護照　PASSPORT", side, top / 2);
+  x.textAlign = "right"; x.font = `700 ${22 * u}px ${FONT}`; x.fillText(`No. AZ${String(seed % 10000000).padStart(7, "0")}`, side + W, top / 2);
+  x.drawImage(img, side, top, W, H0);
+  x.strokeStyle = "rgba(40,60,55,.4)"; x.lineWidth = 2 * u; x.strokeRect(side, top, W, H0);
+  const base = top + H0, w = { ...(who || {}), ...(sh.character || {}), ...(c.character || {}) };
+  const parts = t.sub.split(" ").filter(Boolean);
+  const fields = [["姓名 Name", t.name], ["種族 Race", parts[0] || "——"], ["職業 Class", parts[1] || parts[0] || "——"], ["等級 Level", t.level || "——"],
+    ["簽發地 Place of issue", m.zone || m.place], ["簽發日 Date of issue", ymd(sh, ".")], ["有效期 Valid until", "下次改版"], ["備註 Notes", "可自由飛行"]];
+  const colW = W / 4;
+  fields.forEach(([k, v], i) => {
+    const fx = side + (i % 4) * colW, fy = base + 50 * u + Math.floor(i / 4) * 95 * u;
+    x.textAlign = "left"; x.fillStyle = "#6f8a83"; x.font = `500 ${16 * u}px ${FONT}`; x.fillText(k, fx, fy);
+    x.fillStyle = "#1f2a27"; fitFont(x, String(v), 700, 28 * u, FONT, colW - 20 * u); x.fillText(String(v), fx, fy + 38 * u);
+  });
+  const name = (w.name || "ADVENTURER").toUpperCase().replace(/[^A-Z]/g, "") || "ADVENTURER";
+  const mrz1 = `P<AZE${name}<<${"<".repeat(40)}`.slice(0, 44);
+  const mrz2 = `AZ${String(seed % 10000000).padStart(7, "0")}<${ymd(sh, "").slice(2)}<${String(seed % 100000).padStart(5, "0")}${"<".repeat(40)}`.slice(0, 44);
+  x.fillStyle = "#1f2a27"; x.textAlign = "left";
+  [mrz1, mrz2].forEach((l, i) => { fitFont(x, l, 700, 30 * u, `"OCR B", "Courier New", monospace`, W); x.fillText(l, side, base + 265 * u + i * 44 * u); });
+  return cv;
+}
+
 const DRAW = { light: [drawWatermark], dark: [drawWatermark], polaroid: [drawPolaroid, drawKraft, drawPlain], poem: [drawPoem, drawInk],
   wuxia: [drawWuxia, drawScroll], hotblood: [drawHotblood, drawFinisher], film: [drawFilm, drawSlide], news: [drawNews, drawPaper, drawExtra],
   drama: [drawDrama, drawFlashback], chill: [drawChill, drawChat], grumpy: [drawGrumpy, drawTimecard], brag: [drawBrag, drawMvp],
   postcard: [drawPostcard, drawTicket], quest: [drawQuest, drawAchievement], wanted: [drawWanted, drawMissing],
-  manga: [drawManga, drawNarration], magazine: [drawMagazine, drawTravel], pixel: [drawRpg, drawSave] };
+  manga: [drawManga, drawNarration], magazine: [drawMagazine, drawTravel], pixel: [drawRpg, drawSave],
+  movie: [drawSubtitle, drawPoster], weather: [drawForecast, drawWeatherCard], passport: [drawPassport, drawVisa] };
 
 // The picture in a frame (FRAMES), drawn here in the browser: the picture on the server is never
 // changed. Returns an object address of the JPEG.
