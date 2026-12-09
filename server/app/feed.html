@@ -162,6 +162,12 @@ body.guest .edit-zone, body.guest .edit-open { display: none !important; }
 .edit-open:hover { background: color-mix(in srgb, var(--edit) 16%, var(--bg)); }
 .edit-wrap { display: flex; flex-direction: column; }
 article.editing > :not(.who):not(.edit-wrap):not(.busy-mask) { display: none !important; }
+/* editing, the post is a panel of its own over the page: the page behind is dimmed and stays still, only the panel scrolls */
+html:has(article.editing) { overflow: hidden; }
+article.editing { position: fixed !important; z-index: 30; top: max(12px, env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%);
+  width: min(552px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow-y: auto; overscroll-behavior: contain;
+  border: 1.5px dashed var(--edit) !important; border-radius: 12px !important; box-shadow: 0 12px 40px rgba(0, 0, 0, .35); }
+.ed-veil { position: fixed; inset: 0; z-index: 29; background: rgba(0, 0, 0, .55); }
 .ed-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--edit); font-weight: 600; }
 .ed-bar .ed-close { font: inherit; font-size: 12px; padding: 4px 12px; border-radius: 99px; border: 1px solid var(--edit); background: none; color: var(--edit); cursor: pointer; }
 .ed-self { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
@@ -1572,6 +1578,7 @@ function swap(old, art) {                      // a post written again: in its p
     const x = n.posts.find(v => v[1] === old);
     if (x) { x[1] = art; if (n.grow) { n.grow.unobserve(old); n.grow.observe(art); } }      // a night of one post has no card (nor its watcher)
   }
+  if (old.unhold) old.unhold();               // written again while open for editing: the panel's stand-in and veil go with it
   old.replaceWith(art);
 }
 
@@ -1798,16 +1805,27 @@ function noteForm(p, art) {
   // the zone opens with 直接編輯 ready; 取消 or a save folds it back
   const opener = el("button", { type: "button", class: "edit-open", text: "✎ 編輯這則貼文" });
   zone.hidden = true;
-  const shut = () => { zone.hidden = true; opener.hidden = false; art.classList.remove("editing"); };
+  // while open the post leaves its place for a panel over the page: a stand-in of its size keeps the page behind as it was
+  let hold = null, veil = null;
+  const shut = () => {
+    zone.hidden = true; opener.hidden = false; art.classList.remove("editing");
+    unhold();
+  };
+  const unhold = art.unhold = () => { if (hold) hold.remove(); if (veil) veil.remove(); hold = veil = null; };
   const bar = el("div", { class: "ed-bar" }, el("span", { text: "✎ 編輯中・上面的貼文先收起來" }),
     el("button", { type: "button", class: "ed-close", text: "結束編輯" }));
   bar.querySelector("button").addEventListener("click", shut);
   zone.prepend(bar);
   opener.addEventListener("click", () => {
+    const box = art.getBoundingClientRect();
+    hold = el("div", { "aria-hidden": "true" });
+    hold.style.cssText = `flex: 0 0 ${box.width}px; width: ${box.width}px; height: ${box.height}px;`;
+    art.before(hold);
+    veil = el("div", { class: "ed-veil" });
+    document.body.append(veil);
     opener.hidden = true; zone.hidden = false; art.classList.add("editing");
+    art.scrollTop = 0;
     self.open(shut);
-    const top = art.getBoundingClientRect().top;
-    if (top < 60) art.scrollIntoView({ block: "start", behavior: "smooth" });
   });
   return el("div", { class: "edit-wrap" }, opener, zone);
 }
