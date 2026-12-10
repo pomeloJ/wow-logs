@@ -91,6 +91,21 @@ body.guest .seeing { color: var(--muted); }
 .more.brief summary b { color: var(--accent); font-weight: 600; flex: none; }
 .more.brief summary span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .more.brief .det { display: flex; flex-direction: column; gap: 12px; margin-top: 10px; }
+/* 小卡: an older post, low; tapped, the whole post */
+.mini { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 8px 12px 8px 8px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 12px; cursor: pointer; transition: border-color .15s; }
+.mini:hover, .mini:focus-visible { border-color: var(--accent); outline: none; }
+.mini + .mini { margin-top: -12px; }
+.mini .mc-pic { width: 64px; height: 64px; border-radius: 8px; object-fit: cover; display: block; }
+.mini .mc-pic.none { display: grid; place-items: center; font-weight: 700; font-size: 22px; color: var(--c, var(--accent));
+  background: color-mix(in srgb, var(--c, var(--accent)) 14%, transparent); }
+.mini .mc-h { display: flex; align-items: baseline; gap: 7px; white-space: nowrap; overflow: hidden; }
+.mini .mc-h b { color: var(--c, var(--ink)); font-weight: 600; font-size: 14px; flex: none; }
+.mini .mc-k { font-size: 11px; color: var(--accent); border: 1px solid currentColor; border-radius: 99px; padding: 0 7px; flex: none; }
+.mini .mc-w { font-size: 14px; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.mini .mc-h small { margin-left: auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; flex: none; padding-left: 6px; }
+.mini p { margin: 3px 0 0; font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mini .mc-go { color: var(--muted); font-size: 12px; }
 /* 回顧: a week told between the weeks like a chapter break: lines either side of its name, its figures in a quiet line,
    its pictures small; not a card like the posts */
 .recap { margin-top: 26px; display: flex; flex-direction: column; align-items: center; gap: 7px; text-align: center; color: var(--muted); font-size: 12.5px; }
@@ -2019,7 +2034,7 @@ async function load(reset) {
     if (week && week.key !== wk) { const r = recap(week); if (r) list.append(r); week = null; }
     if (!week) week = { key: wk, posts: [] };
     week.posts.push(p);
-    const art = place(p, card(p));
+    const art = !editing() && older(p) ? miniCard(p) : place(p, card(p));
     if (art) { const h = dayHead(p); if (h) list.append(h); list.append(art); }
     counted(p);
   }
@@ -2065,6 +2080,31 @@ $("view-pick").addEventListener("click", e => {
   if (head.getBoundingClientRect().top < 0) head.scrollIntoView({ block: "start" });
   load(true);
 });
+
+// 小卡: posts of the days before yesterday are a small card each (a picture, what it was, a line of it), all there to see
+// but low; one tapped is opened to the whole post. Today's and yesterday's are whole. Not while editing one's own
+const WHOLE_DAYS = 2;
+const older = p => { const cut = new Date(new Date().toDateString()); cut.setDate(cut.getDate() - (WHOLE_DAYS - 1)); return when(p.started_at) < cut; };
+function miniCard(p) {
+  const a = when(p.started_at), f = p.facts, [, color] = CLASS[p.class] || [];
+  const shot = (p.shots || [])[0], src = p.image || (shot && (shot.thumb || shot.image));
+  const pic = src ? shown(src, "mc-pic", p.title || "") : el("span", { class: "mc-pic none", text: (p.name || "?")[0] });
+  const what = p.kind === "level" ? `升到 ${f.level_to} 級` : p.title || "";
+  const won = [...new Set((f.fights || []).filter(x => x.won).map(x => x.name))];
+  const line = p.kind === "dungeon" && won.length ? won.map(n => "✓ " + n).join("　") + (f.deaths.length ? `　躺了 ${f.deaths.length} 次` : "") : (p.caption || "");
+  const box = el("div", { class: "mini k-" + p.kind + (p.friend ? " friend" : ""), id: "post-" + p.id, role: "button", tabindex: "0",
+    "aria-label": `展開這則：${p.kind_name || ""} ${what}` }, pic,
+    el("div", { class: "mc-t" },
+      el("div", { class: "mc-h" }, el("b", { text: p.name || "?" }), el("span", { class: "mc-k", text: p.kind_name || "" }), el("span", { class: "mc-w", text: what }),
+        el("small", { text: `${String(a.getHours()).padStart(2, "0")}:${String(a.getMinutes()).padStart(2, "0")}` })),
+      el("p", { text: line })),
+    el("span", { class: "mc-go", text: "▾", "aria-hidden": "true" }));
+  if (color) box.style.setProperty("--c", color);
+  box.open = () => { const art = card(p); box.replaceWith(art); return art; };
+  box.addEventListener("click", () => box.open());
+  box.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); box.open().querySelector("button, a, [tabindex]")?.focus(); } });
+  return box;
+}
 
 // 回顧: after a week's posts (Monday to Sunday), the week in one card: how much was played, what came of it, its pictures.
 // Told from the posts shown (so for the character chosen), and only for a week of three posts or more
@@ -2219,6 +2259,7 @@ const hours = sec => { const h = Math.round(sec / 3600); return h >= 48 ? `${Mat
 async function goTo(sel, pages = 12) {
   for (let i = 0; i < pages && !document.querySelector(sel) && next; i++) await load(false);
   let x = document.querySelector(sel);
+  if (x && x.open) x = x.open();                       // a small card: opened to the post
   const box = x && x.closest(".night");
   if (box) {                                            // a post in a night's card: its tab is opened, the card scrolled to
     const n = [...nights.values()].find(v => v.box === box);
