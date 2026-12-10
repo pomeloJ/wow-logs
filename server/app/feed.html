@@ -2084,9 +2084,9 @@ $("view-pick").addEventListener("click", e => {
   load(true);
 });
 
-// 小卡: posts of five days ago and before are a small card each (a picture, what it was, a line of it), all there to see
-// but low; one tapped is opened to the whole post. The last five days (today and the four before) are whole. Not while editing one's own
-const WHOLE_DAYS = 5;
+// 小卡: posts of three days ago and before are a small card each (a picture, what it was, a line of it), all there to see
+// but low; one tapped is opened to the whole post. The last three days (today and the two before) are whole. Not while editing one's own
+const WHOLE_DAYS = 3;
 const older = p => { const cut = new Date(new Date().toDateString()); cut.setDate(cut.getDate() - (WHOLE_DAYS - 1)); return when(p.started_at) < cut; };
 function miniCard(p) {
   const a = when(p.started_at), f = p.facts, [, color] = CLASS[p.class] || [];
