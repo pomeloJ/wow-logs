@@ -91,16 +91,6 @@ body.guest .seeing { color: var(--muted); }
 .more.brief summary b { color: var(--accent); font-weight: 600; flex: none; }
 .more.brief summary span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .more.brief .det { display: flex; flex-direction: column; gap: 12px; margin-top: 10px; }
-/* 一天一則: the day's other posts, a line each */
-.day-fold { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: -4px; }
-.day-fold button { font: inherit; cursor: pointer; border-radius: 99px; border: 1px solid var(--line); background: var(--panel); color: var(--ink);
-  padding: 5px 12px; font-size: 13px; display: inline-flex; gap: 6px; align-items: baseline; max-width: 100%; }
-.day-fold button:hover { border-color: var(--accent); }
-.day-fold .df-all { border-color: var(--accent); color: var(--accent); font-weight: 600; }
-.day-fold .df-all::after { content: "▾"; }
-.day-fold .df-one small { color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
-.day-fold .df-one b { font-weight: 600; font-size: 12px; color: var(--accent); }
-.day-fold .df-one span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 回顧: a week told between the weeks like a chapter break: lines either side of its name, its figures in a quiet line,
    its pictures small; not a card like the posts */
 .recap { margin-top: 26px; display: flex; flex-direction: column; align-items: center; gap: 7px; text-align: center; color: var(--muted); font-size: 12.5px; }
@@ -1469,7 +1459,6 @@ function card(p) {
     el("span", { class: "kind", text: p.kind_name }));
   if (color) head.style.setProperty("--c", color);
   const art = el("article", { class: "k-" + kind + " sky-" + SKY(a.getHours()) + (p.friend ? " friend" : "") + (p.own ? " mine" : ""), id: "post-" + p.id }, head);
-  art.post = p;
   const body = el("div", { class: "body" });
   // 精簡: the words, pictures and one line of numbers; the rest of the night (its highlight, figures, awards, what was got)
   // a tap away under 看細節. 完整: all of it, as it always was
@@ -2035,7 +2024,6 @@ async function load(reset) {
     counted(p);
   }
   if (!got.next && week) { const r = recap(week); if (r) list.append(r); week = null; }
-  foldDays();
   if (reset) freshLoad(got, q);
   if (!list.childNodes.length) list.append(el("div", { class: "empty", text: "還沒有發出去的貼文。" }));
   next = got.next;
@@ -2077,49 +2065,6 @@ $("view-pick").addEventListener("click", e => {
   if (head.getBoundingClientRect().top < 0) head.scrollIntoView({ block: "start" });
   load(true);
 });
-
-// 一天一則: a day of several posts shows its best one (a level, a dungeon, an achievement, pictures, the longest play);
-// the others are a line each under it, opened one by one or all with a tap. Not while editing one's own
-const dayOpen = new Set(), byHand = new WeakSet();
-const postsIn = x => x.matches("section.night") ? ([...nights.values()].find(n => n.box === x)?.posts || []).map(v => v[0]) : x.post ? [x.post] : [];
-const worth = p => { const f = p.facts;
-  return (p.kind === "level" ? 6 : 0) + (p.kind === "dungeon" ? 5 : 0) + (f.achievements || []).length * 4 + (f.fights || []).filter(x => x.won).length * 2
-    + (p.image ? 2 : 0) + ((p.shots || []).length ? 2 : 0) + Math.min(3, (f.minutes || 0) / 40); };
-function foldDays() {
-  list.querySelectorAll(".day-fold").forEach(x => x.remove());
-  const unfold = x => { x.hidden = false; x.classList.remove("folded"); };
-  if (editing()) { list.querySelectorAll(".folded").forEach(unfold); return; }
-  const groups = [];
-  let g = null;
-  for (const x of list.children) {
-    if (x.classList.contains("day")) groups.push(g = { head: x, items: [] });
-    else if (g && x.matches("article, section.night")) g.items.push(x);
-  }
-  for (const { head, items } of groups) {
-    if (items.length < 2 || dayOpen.has(head.id)) { items.forEach(unfold); continue; }
-    let lead = items.find(x => x.classList.contains("lead"));
-    if (!lead) {
-      const score = x => Math.max(0, ...postsIn(x).map(worth));
-      lead = items.reduce((a, b) => score(b) > score(a) ? b : a);
-      lead.classList.add("lead");
-    }
-    const rest = items.filter(x => x !== lead && !byHand.has(x));
-    items.filter(x => !rest.includes(x)).forEach(unfold);
-    rest.forEach(x => { x.hidden = true; x.classList.add("folded"); });
-    if (!rest.length) continue;
-    const all = el("button", { type: "button", class: "df-all", text: `這天還有 ${rest.length} 則` });
-    all.addEventListener("click", () => { dayOpen.add(head.id); foldDays(); });
-    const chips = rest.map(x => {
-      const ps = postsIn(x), p = ps[0], t = when(p.started_at);
-      const b = el("button", { type: "button", class: "df-one k-" + p.kind },
-        el("small", { text: `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}` }),
-        el("b", { text: p.kind_name || "" }), el("span", { text: (p.kind === "level" ? `升到 ${p.facts.level_to} 級` : p.title || "") + (ps.length > 1 ? ` 等 ${ps.length} 則` : "") }));
-      b.addEventListener("click", () => { byHand.add(x); foldDays(); x.scrollIntoView({ behavior: "smooth", block: "nearest" }); });
-      return b;
-    });
-    items[items.length - 1].after(el("div", { class: "day-fold" }, all, ...chips));
-  }
-}
 
 // 回顧: after a week's posts (Monday to Sunday), the week in one card: how much was played, what came of it, its pictures.
 // Told from the posts shown (so for the character chosen), and only for a week of three posts or more
@@ -2274,7 +2219,6 @@ const hours = sec => { const h = Math.round(sec / 3600); return h >= 48 ? `${Mat
 async function goTo(sel, pages = 12) {
   for (let i = 0; i < pages && !document.querySelector(sel) && next; i++) await load(false);
   let x = document.querySelector(sel);
-  if (x && x.closest(".folded")) { byHand.add(x.closest(".folded")); foldDays(); }
   const box = x && x.closest(".night");
   if (box) {                                            // a post in a night's card: its tab is opened, the card scrolled to
     const n = [...nights.values()].find(v => v.box === box);
