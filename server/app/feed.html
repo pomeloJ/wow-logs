@@ -85,6 +85,26 @@ body.guest .seeing { color: var(--muted); }
 .feed-head { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; margin-top: 4px; }
 .feed-head h2 { margin: 0; font-size: 13px; font-weight: 600; color: var(--muted); letter-spacing: .12em; }
 .who-pick { display: flex; gap: 6px; flex-wrap: wrap; }
+.view-pick { display: flex; margin-left: auto; border: 1px solid var(--line); border-radius: 99px; overflow: hidden; }
+.view-pick button { font: inherit; font-size: 12px; padding: 3px 11px; border: 0; background: none; color: var(--muted); cursor: pointer; }
+.view-pick button[aria-pressed="true"] { background: var(--accent); color: var(--bg, #111); font-weight: 600; }
+.more.brief summary b { color: var(--accent); font-weight: 600; flex: none; }
+.more.brief summary span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.more.brief .det { display: flex; flex-direction: column; gap: 12px; margin-top: 10px; }
+/* 回顧: a week told in one card between the weeks, unlike the posts around it */
+.recap { margin-top: 22px; border: 1px dashed var(--accent); border-radius: 14px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 10%, transparent), transparent 60%); }
+.recap .rc-head { display: flex; align-items: baseline; gap: 4px 10px; flex-wrap: wrap; }
+.recap .rc-head small { font-size: 11px; letter-spacing: .14em; color: var(--accent); font-weight: 700; }
+.recap .rc-head b { font-size: 17px; }
+.recap .rc-head span { font-size: 12px; color: var(--muted); margin-left: auto; }
+.recap .rc-ms { display: flex; flex-wrap: wrap; gap: 6px; }
+.recap .rc-ms span { font-size: 12.5px; padding: 3px 10px; border-radius: 99px; border: 1px solid var(--line); }
+.recap .rc-ms span.up { border-color: var(--accent); color: var(--accent); }
+.recap .rc-pics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.recap .rc-pics button { padding: 0; border: 0; background: none; cursor: pointer; aspect-ratio: 1; border-radius: 8px; overflow: hidden; }
+.recap .rc-pics img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .2s; }
+.recap .rc-pics button:hover img { transform: scale(1.05); }
 .who-pick button { font: inherit; font-size: 13px; padding: 3px 12px; border-radius: 99px; border: 1px solid var(--line);
   background: var(--panel); color: var(--ink); cursor: pointer; }
 .who-pick button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
@@ -906,7 +926,7 @@ dialog#album-view::backdrop { background: rgba(0,0,0,.65); }
     <p class="how" id="sure-how">不會發出去，這段也不會再自動寫。之後可以在最下面的「已捨棄」救回。</p>
     <div class="sure-do"><button type="button" class="soft" id="sure-no">取消</button><button type="button" class="soft bad" id="sure-yes">捨棄</button></div>
   </dialog>
-  <div class="feed-head"><h2>動態</h2><div class="who-pick" id="pick" hidden></div></div>
+  <div class="feed-head"><h2>動態</h2><div class="who-pick" id="pick" hidden></div><div class="view-pick" id="view-pick" role="group" aria-label="每則貼文顯示多少"><button type="button" data-v="brief" title="文字、圖和一行數字；其餘點「看細節」">精簡</button><button type="button" data-v="full" title="每則全部攤開">完整</button></div></div>
   <div class="viewing" id="viewing" role="status" hidden></div>
   <div id="fresh" hidden></div>
   <div id="list"></div>
@@ -1421,6 +1441,11 @@ function weathered(p, img) {
 }
 // one post; each kind has a shape of its own: 日記 a picture post (a quiet one, or one without a picture, its words only),
 // 里程碑 a banner with the level, 副本戰報 a report of the run (bosses, who went)
+// 精簡／完整: how much of each post is laid out in the feed; kept in this browser
+const VIEW_KEY = "feed-view";
+let brief = (() => { try { return localStorage.getItem(VIEW_KEY) !== "full"; } catch (e) { return true; } })();
+const HL_NAME = { ach: "成就", rip: "陣亡紀錄", book: "學會的技能", map: "這晚的重點", tip: "精彩一刻", purse: "錢包", quest: "主線任務",
+  wanted: "懸賞", party: "同行的隊伍", trip: "旅程" };
 function card(p) {
   const f = p.facts, a = when(p.started_at), [cls, color] = CLASS[p.class] || [p.class || "", ""];
   const name = p.name || "?", kind = p.kind === "diary" && !p.image ? "text" : p.kind;
@@ -1433,6 +1458,9 @@ function card(p) {
   if (color) head.style.setProperty("--c", color);
   const art = el("article", { class: "k-" + kind + " sky-" + SKY(a.getHours()) + (p.friend ? " friend" : "") + (p.own ? " mine" : ""), id: "post-" + p.id }, head);
   const body = el("div", { class: "body" });
+  // 精簡: the words, pictures and one line of numbers; the rest of the night (its highlight, figures, awards, what was got)
+  // a tap away under 看細節. 完整: all of it, as it always was
+  const det = el("div", { class: "det" }), put = x => (brief ? det : body).append(x), noted = [];
   const words = () => {
     const cap = el("p", { class: "cap", text: p.caption || "" });
     const more = el("button", { type: "button", class: "cap-more", text: "…更多", hidden: "" });
@@ -1456,9 +1484,9 @@ function card(p) {
     const report = el("div", { class: "report" }, el("div", { class: "r-head" }, el("strong", { text: run ? run.name : p.title || "副本" }),
       el("span", { text: [run && run.times > 1 && `進去 ${run.times} 趟`, run && lasted(run.minutes), f.deaths.length && `躺了 ${f.deaths.length} 次`].filter(Boolean).join(" · ") })));
     if (bosses.size) report.append(el("div", { class: "bosses" }, ...[...bosses].map(([n, won]) => el("span", { class: won ? "won" : "lost", text: (won ? "✓ " : "✕ ") + n }))));
-    if (f.party.length) report.append(partyFrames(p));
     words();
     body.append(report);
+    if (f.party.length) { brief ? put(el("div", { class: "block" }, el("h3", { text: "隊伍" }), partyFrames(p))) : report.append(partyFrames(p)); if (brief) noted.push(`隊伍 ${f.party.length + 1} 人`); }
   } else {
     if (p.image) art.append(weathered(p, picture(p, "pic")));
     words();
@@ -1466,7 +1494,7 @@ function card(p) {
     if (pick) {
       lastHl = pick[0];
       recentHl.push(pick[0]);
-      body.append(pick[1](), statLine(f));
+      if (brief) { body.append(statLine(f)); put(pick[1]()); noted.unshift(HL_NAME[pick[0]] || "精彩一刻"); } else body.append(pick[1](), statLine(f));
     } else if (kind !== "text") {
       lastHl = null;
       const stats = el("div", { class: "stats" });
@@ -1475,17 +1503,17 @@ function card(p) {
       stats.append(stat(String(f.quests.length), "任務"));
       stats.append(f.deaths.length ? stat(String(f.deaths.length), "陣亡", "down")
         : stat((f.money > 0 ? "+" : f.money < 0 ? "−" : "") + coins(f.money), "金錢", f.money > 0 ? "up" : f.money < 0 ? "down" : ""));
-      body.append(stats);
+      brief ? body.append(statLine(f)) : body.append(stats);
     }
   }
   if ((p.threads || []).length) body.append(el("div", { class: "serial" }, ...p.threads.map(t => el("span", { text: t }))));
   if (p.note) body.append(el("div", { class: "said own" }, el("b", { text: "本人補充" }), p.note));   // the owner's alone: not in 瀏覽中
-  if (p.kind !== "diary" && (f.achievements || []).length) body.append(achBanner(f));
+  if (p.kind !== "diary" && (f.achievements || []).length) { put(achBanner(f)); if (brief) noted.push(`🏆 成就 ${f.achievements.length}`); }
   // the roles the party frames already show are not handed out again
   const framed = (p.kind === "dungeon" || lastHl === "party") && f.party.length;
   const given = (p.awards || []).filter(a => !(framed && ROLE_AWARDS.has(a.title)));
-  if (given.length) body.append(el("div", { class: "block" }, el("h3", { text: "本場頒獎" }),
-    el("div", { class: "awards" }, ...given.map(a => el("span", null, el("b", { text: a.title }), a.who)))));
+  if (given.length) { put(el("div", { class: "block" }, el("h3", { text: "本場頒獎" }),
+    el("div", { class: "awards" }, ...given.map(a => el("span", null, el("b", { text: a.title }), a.who))))); if (brief) noted.push(`頒獎 ${given.length}`); }
   // the rest of the night (what was got, where it went, who was along) folded away under one line
   const more = el("div"), said = [];
   if (f.loot.length && p.kind !== "level") {
@@ -1500,7 +1528,13 @@ function card(p) {
     more.append(el("div", { class: "block" }, el("h3", { text: "同行" }), partyFrames(p)));
     said.push(f.party.length > 1 ? `和${f.party[0].name}他們同行` : `和${f.party[0].name}同行`);
   }
-  if (said.length) body.append(el("details", { class: "more" }, el("summary", { text: said.join(" · ") }), more));
+  if (brief) {
+    det.append(...more.childNodes);
+    if (det.childNodes.length) {
+      const sum = el("summary", null, el("b", { text: "看細節" }), el("span", { text: [...noted, ...said].join(" · ") }));
+      body.append(el("details", { class: "more brief" }, sum, det));
+    }
+  } else if (said.length) body.append(el("details", { class: "more" }, el("summary", { text: said.join(" · ") }), more));
   body.append(buffRow(p), talkBox(p));
   art.append(body);
   if (p.own) art.append(noteForm(p, art));               // a friend's post, or one on a 個人頁: to read only
@@ -1964,7 +1998,7 @@ function noteForm(p, art) {
 }
 
 async function load(reset) {
-  if (reset) { if (freshLook) freshLook.disconnect(); fresh.replaceChildren(); fresh.hidden = true; list.replaceChildren(); next = null; today = null; nights.clear(); lastHl = null; recentHl = []; }
+  if (reset) { if (freshLook) freshLook.disconnect(); fresh.replaceChildren(); fresh.hidden = true; list.replaceChildren(); next = null; today = null; week = null; nights.clear(); lastHl = null; recentHl = []; }
   const q = new URLSearchParams({ limit: "10" });
   if (next) q.set("before", next);
   if (editing()) {                           // 編輯模式: one's own posts only (one of one's own characters, if one is chosen)
@@ -1979,10 +2013,15 @@ async function load(reset) {
   }
   const got = await r.json();
   for (const p of got.posts) {
+    const wk = weekOf(when(p.started_at));
+    if (week && week.key !== wk) { const r = recap(week); if (r) list.append(r); week = null; }
+    if (!week) week = { key: wk, posts: [] };
+    week.posts.push(p);
     const art = place(p, card(p));
     if (art) { const h = dayHead(p); if (h) list.append(h); list.append(art); }
     counted(p);
   }
+  if (!got.next && week) { const r = recap(week); if (r) list.append(r); week = null; }
   if (reset) freshLoad(got, q);
   if (!list.childNodes.length) list.append(el("div", { class: "empty", text: "還沒有發出去的貼文。" }));
   next = got.next;
@@ -2012,6 +2051,61 @@ async function load(reset) {
   }
 }
 $("more").addEventListener("click", () => load(false));
+const viewPick = () => { for (const b of $("view-pick").children) b.setAttribute("aria-pressed", String((b.dataset.v === "brief") === brief)); };
+viewPick();
+$("view-pick").addEventListener("click", e => {
+  const v = e.target.closest("button")?.dataset.v;
+  if (!v || (v === "brief") === brief) return;
+  brief = v === "brief";
+  try { localStorage.setItem(VIEW_KEY, v); } catch (er) { /* this time only */ }
+  viewPick();
+  const head = document.querySelector(".feed-head");
+  if (head.getBoundingClientRect().top < 0) head.scrollIntoView({ block: "start" });
+  load(true);
+});
+
+// 回顧: after a week's posts (Monday to Sunday), the week in one card: how much was played, what came of it, its pictures.
+// Told from the posts shown (so for the character chosen), and only for a week of three posts or more
+let week = null;
+const weekOf = d => { const m = new Date(d.getFullYear(), d.getMonth(), d.getDate() - (d.getDay() + 6) % 7); return ymd(m); };
+function recap(w) {
+  if (w.posts.length < 3) return null;
+  const nightsOf = new Map();                 // a night counted once: by its diary (which covers it all), else its first post
+  for (const p of w.posts) { const k = p.night || p.id, o = nightsOf.get(k); if (!o || (p.kind === "diary" && o.kind !== "diary")) nightsOf.set(k, p); }
+  const told = [...nightsOf.values()];
+  const minutes = told.reduce((a, p) => a + (p.facts.minutes || 0), 0), kills = told.reduce((a, p) => a + (p.facts.kills || 0), 0);
+  const quests = told.reduce((a, p) => a + p.facts.quests.length, 0), deaths = told.reduce((a, p) => a + p.facts.deaths.length, 0);
+  const days = new Set(w.posts.map(p => when(p.started_at).toDateString())).size;
+  const bosses = new Set(), runs = new Set(), lv = new Map(), ach = new Set();
+  for (const p of w.posts) {
+    const f = p.facts;
+    for (const x of f.fights || []) if (x.won) bosses.add(x.name);
+    for (const d of f.dungeons || []) runs.add(d.name);
+    for (const a of f.achievements || []) ach.add(String(a));
+    const c = lv.get(p.character_id) || { name: p.name || "?", from: f.level_from ?? f.level_to, to: f.level_to };
+    if (f.level_from != null && (c.from == null || f.level_from < c.from)) c.from = f.level_from;
+    if (f.level_to != null && (c.to == null || f.level_to > c.to)) c.to = f.level_to;
+    lv.set(p.character_id, c);
+  }
+  const first = new Date(w.key + "T00:00:00"), last = new Date(first.getFullYear(), first.getMonth(), first.getDate() + 6);
+  const now = weekOf(new Date()) === w.key, md = d => `${d.getMonth() + 1}/${d.getDate()}`;
+  const ms = [];
+  for (const c of lv.values()) if (c.from != null && c.to > c.from) ms.push(el("span", { class: "up", text: `${lv.size > 1 ? c.name + " " : ""}升到 ${c.to} 級（${c.from}→${c.to}）` }));
+  if (runs.size) ms.push(el("span", { text: "副本：" + [...runs].slice(0, 3).join("、") + (runs.size > 3 ? ` 等 ${runs.size} 個` : "") }));
+  if (ach.size) ms.push(el("span", { text: `🏆 成就 ${ach.size} 個` }));
+  const stats = el("div", { class: "stats" }, stat(lots(kills), "打倒"), stat(String(quests), "任務"),
+    stat(String(bosses.size), "首領"), stat(String(deaths), "陣亡", deaths ? "down" : ""));
+  const pics = w.posts.filter(p => p.image || (p.shots || []).length).slice(0, 4);
+  const strip = pics.length >= 2 ? el("div", { class: "rc-pics" }, ...pics.map(p => {
+    const b = el("button", { type: "button", "aria-label": `看這則：${p.title || ""}` }, shown(p.image || p.shots[0].thumb || p.shots[0].image, "", p.title || ""));
+    b.addEventListener("click", () => document.getElementById("post-" + p.id)?.scrollIntoView({ behavior: "smooth", block: "start", inline: "nearest" }));
+    return b;
+  })) : null;
+  return el("section", { class: "recap", "aria-label": "這週回顧" },
+    el("div", { class: "rc-head" }, el("small", { text: now ? "本週到目前" : "一週回顧" }), el("b", { text: `${md(first)} – ${md(last)}` }),
+      el("span", { text: [`玩了 ${days} 天`, minutes && lasted(minutes), `${w.posts.length} 則`].filter(Boolean).join(" · ") })),
+    stats, ms.length ? el("div", { class: "rc-ms" }, ...ms) : null, strip);
+}
 
 // 剛發的: a post may go up hours after the stretch it tells (written, painted, put up later), and by when it was played
 // it sits under newer ones, unseen. Those put up since one last looked are on top till each has been in view; then they
