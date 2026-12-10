@@ -618,7 +618,8 @@ dialog#sure-box { width: min(360px, calc(100vw - 32px)); padding: 18px 18px 14px
 .studio button.bad { color: var(--warn); border-color: var(--warn); }
 .studio button:disabled { opacity: .5; cursor: default; }
 /* 遊戲截圖: what the player took in the game, put with the post by its owner; a row of small ones, opened big */
-.shots { margin: 8px 0 4px; }
+/* kept small by default (about two thirds of the post's width, a low height) so the pictures don't outweigh the post; tapped, opened whole */
+.shots { margin: 8px 0 4px; max-width: min(300px, 76%); }
 .shots .grid { display: grid; gap: 4px; border-radius: 10px; overflow: hidden; }
 .shots.n2 .grid, .shots.n3 .grid, .shots.n4 .grid { grid-template-columns: 1fr 1fr; }
 /* 5: two over three; 6: two rows of three */
@@ -632,11 +633,13 @@ dialog#sure-box { width: min(360px, calc(100vw - 32px)); padding: 18px 18px 14px
 .shots button.framed { background: #111; }
 .shots button.framed img { object-fit: contain; }
 .shots.n1 button.framed { aspect-ratio: auto; }
-.shots.n1 button.framed img { height: auto; }
+.shots.n1 button.framed { width: auto; background: none; }
+.shots.n1 button.framed img { height: auto; width: auto; max-width: 100%; max-height: 220px; }
 /* one big (its frame whole, its own shape) and a row of small plain ones, the one shown edged */
 .shots.led .lead { aspect-ratio: auto; background: none; border-radius: 10px; overflow: hidden; }
-.shots.led .lead img { height: auto; max-height: 75vh; object-fit: contain; margin: 0 auto; width: auto; max-width: 100%; }
-.shots.led .row { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin-top: 6px; }
+.shots.led .lead { width: auto; max-width: 100%; }
+.shots.led .lead img { height: auto; max-height: 220px; object-fit: contain; margin: 0; width: auto; max-width: 100%; }
+.shots.led .row { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; margin-top: 4px; }
 .shots.led .row button { cursor: pointer; border-radius: 6px; overflow: hidden; aspect-ratio: 16 / 10; outline: 2px solid transparent; outline-offset: -2px; opacity: .6; transition: opacity .15s; }
 .shots.led .row button:hover { opacity: .9; }
 .shots.led .row button[aria-pressed="true"] { outline-color: var(--accent); opacity: 1; }
@@ -2081,9 +2084,9 @@ $("view-pick").addEventListener("click", e => {
   load(true);
 });
 
-// 小卡: posts of the days before yesterday are a small card each (a picture, what it was, a line of it), all there to see
-// but low; one tapped is opened to the whole post. Today's and yesterday's are whole. Not while editing one's own
-const WHOLE_DAYS = 2;
+// 小卡: posts of five days ago and before are a small card each (a picture, what it was, a line of it), all there to see
+// but low; one tapped is opened to the whole post. The last five days (today and the four before) are whole. Not while editing one's own
+const WHOLE_DAYS = 5;
 const older = p => { const cut = new Date(new Date().toDateString()); cut.setDate(cut.getDate() - (WHOLE_DAYS - 1)); return when(p.started_at) < cut; };
 function miniCard(p) {
   const a = when(p.started_at), f = p.facts, [, color] = CLASS[p.class] || [];
