@@ -25,6 +25,7 @@
 | Recast & Detour | 導航網格生成與尋路 | 與遊戲版本無關，但需要上面的地形資料 | zlib |
 | namigator | 以 Recast 為基礎，附 Python 綁定 | 只讀 MPQ（到 WotLK），2024 年後未更新 | MIT |
 | WoW Completionist 資料集 | 沒有找到公開資料 | — | — |
+| Wowhead（繁中：https://www.wowhead.com/tw/database） | 任務、NPC、物品、掉落等資料庫網頁，另有玩家留言／攻略、掉落機率統計 | 有魔獸永恆的資料 | **目前不使用**（2026-12-10 決定）。沒有公開下載或 API，只能爬網頁，使用條款一般不允許自動抓取；內容大多與 NorgannonDB 重複。先記下作為參考來源，需要時人工查證用 |
 
 ## 三、可行性結論
 
