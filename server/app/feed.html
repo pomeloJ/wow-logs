@@ -1123,7 +1123,7 @@ function shotChooser(id, onChange, start) {
       for (const [i, f] of Object.entries(start.frames || {})) frm.set(i, f);
     }
     if (!d.items.length) { say.textContent = "這段時間前後沒有遊戲截圖（要先在同步程式開啟截圖上傳）。"; return; }
-    say.textContent = (d.items.some(x => x.during) ? "這段玩的時候拍的截圖：" : "這段玩的時候沒有拍，以下是時間最接近的：")
+    say.textContent = (d.items.some(x => x.during) ? (d.items.every(x => x.during) ? "這段玩的時候拍的截圖：" : "這段玩的時候拍的，和前後不久拍的截圖：") : "這段玩的時候沒有拍，以下是時間最接近的：")
       + "按放大鏡看大圖，可以套上相簿的框架。";
     const big = [];
     for (const [i, x] of d.items.entries()) {
@@ -1177,7 +1177,7 @@ function shotChooser(id, onChange, start) {
         if (c.checked && pick.size >= d.max) { c.checked = false; say.textContent = `最多 ${d.max} 張。`; alertNote(`最多附 ${d.max} 張截圖，要附這張，先取消別張。`); return; }
         c.checked ? pick.add(x.id) : pick.delete(x.id); draw(); onChange && onChange();
       });
-      grid.append(el("label", null, c, pic, zoom, badge, el("small", { text: `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}` })));
+      grid.append(el("label", null, c, pic, zoom, badge, el("small", { text: `${x.side === "before" ? "玩前・" : x.side === "after" ? "玩後・" : ""}${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}` })));
       draw();
     }
     onChange && onChange();
@@ -1199,7 +1199,7 @@ function shotPicker(id, chosen, onPending) {
     : chosen.length ? `📷 截圖（已附 ${chosen.length} 張）` : "📷 附上截圖";
   const open = el("button", { type: "button", class: "soft" + (shotWant.has(id) ? " pending" : ""), text: label() });
   // one line on what it does, beside the button while it is closed: where they go, how many
-  const note = el("small", { class: "shot-note", text: "這段遊玩時拍的，排在貼文文字下方，最多 6 張" });
+  const note = el("small", { class: "shot-note", text: "這段遊玩時和前後拍的，排在貼文文字下方，最多 6 張" });
   box.append(el("div", { class: "shot-head" }, open, note));
   const show = () => {
     note.hidden = true;
@@ -1859,7 +1859,7 @@ function selfEditor(p, art) {
     tags.addEventListener("input", mark);
     const form = el("div", { class: "ed-form" },
       el("span", { class: "ed-sub", text: "文字" }), text, tags,
-      el("span", { class: "ed-sub" }, "📷 截圖", fold, el("small", { text: "這段遊玩時拍的，排在貼文文字下方，最多 6 張" })), ch,
+      el("span", { class: "ed-sub" }, "📷 截圖", fold, el("small", { text: "這段遊玩時和前後拍的，排在貼文文字下方，最多 6 張" })), ch,
       el("div", { class: "ed-do" }, say, cancel, save));
     cancel.addEventListener("click", () => { form.remove(); done(); });
     save.addEventListener("click", async () => {

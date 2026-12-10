@@ -278,7 +278,8 @@ class CaptionIn(BaseModel):
     tags: Optional[List[str]] = Field(None, max_length=5)     # left out: unchanged
 
 
-SHOTS_MAX, SHOTS_NEAR = 6, 12          # screenshots with a post at most; offered when none was taken while it was played
+SHOTS_MAX, SHOTS_NEAR = 6, 12          # screenshots with a post at most; offered besides those taken while it was played
+SHOTS_AROUND = timedelta(hours=3)      # how long before or after the play a screenshot is still offered with it (a dungeon's way there and back)
 
 
 SHOT_FRAME = re.compile(r"^(none|light|dark|polaroid|poem|film|news|wuxia|hotblood|drama|chill|grumpy|brag|postcard|quest|wanted|manga|"
@@ -2067,22 +2068,27 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
     @app.get("/api/v1/feed/studio/posts/{post_id}/shots")
     def shots_for(post_id: str, mine: Optional[List[str]] = Depends(writer)):
         """The screenshots that may go with a post: the character's taken while it was played (`during`), or else the ones
-        nearest to it (a day before or after, SHOTS_NEAR at most); and which are with it now (`chosen`, of SHOTS_MAX)."""
+        nearest to it before or after
+        (SHOTS_AROUND, or a day when none was; SHOTS_NEAR at most of those); and which are with it now (`chosen`, of SHOTS_MAX)."""
         with db() as conn:
             r = mine_post(conn, post_id, mine)
             start, end = _at(r["started_at"]), _at(r["ended_at"])
-            rows = conn.execute("SELECT * FROM screenshots WHERE character_id=? AND taken_at>=? AND taken_at<=? ORDER BY taken_at",
-                                (r["character_id"], _z(start - timedelta(minutes=15)), _z(end + timedelta(minutes=15)))).fetchall() \
-                if conn.execute("SELECT 1 FROM sqlite_master WHERE name='screenshots'").fetchone() else []
-            during = {x["id"] for x in rows}
-            if not rows and conn.execute("SELECT 1 FROM sqlite_master WHERE name='screenshots'").fetchone():
-                near = conn.execute("SELECT * FROM screenshots WHERE character_id=? AND taken_at>=? AND taken_at<=?",
-                                    (r["character_id"], _z(start - timedelta(days=1)), _z(end + timedelta(days=1)))).fetchall()
-                mid = start + (end - start) / 2
-                rows = sorted(sorted(near, key=lambda x: abs((_at(x["taken_at"]) - mid).total_seconds()))[:SHOTS_NEAR], key=lambda x: x["taken_at"])
+            have = conn.execute("SELECT 1 FROM sqlite_master WHERE name='screenshots'").fetchone()
+            lo, hi = start - timedelta(minutes=15), end + timedelta(minutes=15)
+            # off: how far a screenshot was taken from the play (0 while it was played)
+            off = lambda x: max((lo - _at(x["taken_at"])).total_seconds(), (_at(x["taken_at"]) - hi).total_seconds(), 0)
+            around = conn.execute("SELECT * FROM screenshots WHERE character_id=? AND taken_at>=? AND taken_at<=?",
+                                  (r["character_id"], _z(start - SHOTS_AROUND), _z(end + SHOTS_AROUND))).fetchall() if have else []
+            if have and not around:                    # none near it: the nearest of a day before or after
+                around = conn.execute("SELECT * FROM screenshots WHERE character_id=? AND taken_at>=? AND taken_at<=?",
+                                      (r["character_id"], _z(start - timedelta(days=1)), _z(end + timedelta(days=1)))).fetchall()
+            inside = [x for x in around if off(x) == 0]
+            during = {x["id"] for x in inside}
+            rows = sorted(inside + sorted((x for x in around if off(x) > 0), key=off)[:SHOTS_NEAR], key=lambda x: x["taken_at"])
             chosen = [x["shot"] for x in shots_of(r)]
             frames = {x["shot"]: x.get("frame") or "none" for x in shots_of(r)}
             items = [{"id": x["id"], "taken_at": x["taken_at"], "during": x["id"] in during,
+                      "side": None if x["id"] in during else ("before" if _at(x["taken_at"]) < start else "after"),
                       "thumb": f"/api/v1/feed/studio/shots/{x['id']}", "image": f"/api/v1/feed/studio/shots/{x['id']}?full=1",
                       "meta": shot_meta(conn, x) if shot_meta else {"taken_at": x["taken_at"]}}
                      for x in rows if shot_path and os.path.isfile(shot_path(x["id"]))]

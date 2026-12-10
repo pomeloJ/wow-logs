@@ -592,12 +592,14 @@ def test_game_screenshots_go_with_ones_own_post_as_copies_of_its_own(tmp_path):
     shot(hua_token, "h-a", "h1", "2026-12-01T11:05:00+00:00")
     shot(hua_token, "h-b", "h1", "2026-12-01T10:58:00+00:00")
     shot(hua_token, "h-far", "h1", "2026-12-01T20:00:00+00:00")
+    shot(hua_token, "h-way", "h1", "2026-12-01T09:00:00+00:00")             # on the way there: two hours before
     shot(ming_token, "m-a", "m1", "2026-12-01T11:01:00+00:00")
     S = "/api/v1/feed/studio/posts"
-    # offered: one's own character's, taken while the post was played; the far one only when none was
+    # offered: one's own character's, taken while the post was played and a while before or after; the far one only when none was
     got = hua.get(f"{S}/p-h1/shots").json()
-    assert [(x["id"], x["during"]) for x in got["items"]] == [("h-b", True), ("h-a", True)] and got["chosen"] == [] and got["max"] == 6
-    assert hua.get(got["items"][0]["thumb"]).content == thumb and ming.get(got["items"][0]["thumb"]).status_code == 404
+    assert [(x["id"], x["during"], x["side"]) for x in got["items"]] == [("h-way", False, "before"), ("h-b", True, None), ("h-a", True, None)]
+    assert got["chosen"] == [] and got["max"] == 6
+    assert hua.get(got["items"][1]["thumb"]).content == thumb and ming.get(got["items"][0]["thumb"]).status_code == 404
     assert hua.get(got["items"][0]["image"]).content == jpeg and ming.get(got["items"][0]["image"]).status_code == 404   # 放大: as taken
     assert hua.get(f"{S}/p-m1/shots").status_code == 404                                  # a friend's post: not to change
     assert hua.put(f"{S}/p-h1/shots", json={"shots": ["m-a"]}).status_code == 404         # nor another's screenshot
