@@ -279,7 +279,7 @@ class CaptionIn(BaseModel):
 
 
 SHOTS_MAX, SHOTS_NEAR = 6, 12          # screenshots with a post at most; offered besides those taken while it was played
-SHOTS_AROUND = timedelta(hours=3)      # how long before or after the play a screenshot is still offered with it (a dungeon's way there and back)
+SHOTS_AROUND = timedelta(hours=2)      # how long before or after the play a screenshot is still offered with it (a dungeon's way there and back)
 
 
 SHOT_FRAME = re.compile(r"^(none|light|dark|polaroid|poem|film|news|wuxia|hotblood|drama|chill|grumpy|brag|postcard|quest|wanted|manga|"
