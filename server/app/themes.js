@@ -20,6 +20,9 @@ const AIR = {
   motes: { color: 0xfff3c0, size: 0.16, opacity: 0.35, vy: 0.2, drift: 0.2 },
   fireflies: { color: 0xd8ff7a, size: 0.2, opacity: 0.85, vy: 0.15, drift: 0.5 },
   drips: { color: 0xa8d8c0, size: 0.1, opacity: 0.6, vy: -5, drift: 0.05 },
+  blood: { color: 0xb8402a, size: 0.1, opacity: 0.75, vy: -4, drift: 0.08 },
+  steam: { color: 0xd8e8e0, size: 0.34, opacity: 0.28, vy: 0.9, drift: 0.5 },
+  fallout: { color: 0xb8ff4a, size: 0.14, opacity: 0.7, vy: 0.3, drift: 0.35 },
 };
 
 // ---------------------------------------------------------------- dungeons
@@ -30,6 +33,10 @@ const DUNGEON = {
   // of the walk, outflow pipes dripping into them; the halls hung with the city's purple
   sewer: { wall: 0x8a9a86, floor: 0x8e968a, roof: 0x6a786a, rock: false, fog: 0x050a07, far: 46, hemi: [0xc0e0cc, 0x0a140e, 0.38], torch: 0xffb050, hall: 0xa070ff, rune: 0xb07aff,
     supports: "rib", props: ["barrel", "crate", "rubble", "bones"], banner: 0x5a3a8a, gutter: 0x2a5a3a, air: AIR.drips, glow: 0xa070ff },
+  // a world in a hollow under the earth, grown through with giant thorny vines (a demigod's blood, the story goes):
+  // earth walls, arches of twisted vine, roots hanging from above, red drops falling from them; the quilboar's huts in the wider hollows
+  bramble: { wall: 0xa07a56, floor: 0xa08462, roof: 0x8a6c48, rock: true, fog: 0x140c06, far: 50, hemi: [0xffd8a0, 0x2a1a0a, 0.58], torch: 0xffa040, hall: 0xff8a3a, rune: 0xc8ff5a,
+    supports: "vine", vines: 0x6a5430, roots: true, camp: true, props: ["thorn", "bones", "totem", "thorn", "barrel"], air: AIR.blood, glow: 0xffb050 },
   jungle: { open: "jungle", fog: 0x2a4a2a, far: 60, hemi: [0xd8ffc0, 0x1a2a10, 0.6], torch: 0xffc060, hall: 0xc8ff5a, rune: 0xc8ff5a, air: AIR.leaves, glow: 0x8aff6a },
   mine: { wall: 0xb8b0a6, floor: 0xb8b8b8, roof: 0xb0a8a0, rock: false, fog: 0x0a0706, far: 48, hemi: [0xffd6a8, 0x1a120c, 0.32], torch: 0xffa040, hall: 0xff8a30, rune: 0xff9a3c,
     supports: "timber", props: ["barrel", "crate", "rubble"], rails: true, air: AIR.dust, glow: 0xffa040 },
@@ -45,6 +52,11 @@ const DUNGEON = {
     supports: "rib", props: ["coffin", "bones", "bones", "urn"], air: AIR.wisps, glow: 0x5affc0 },
   lava: { wall: 0xc8866a, floor: 0xb87a60, roof: 0x9a5a48, rock: true, fog: 0x120604, far: 46, hemi: [0xffa070, 0x2a0c06, 0.42], torch: 0xff5a1a, hall: 0xff3a10, rune: 0xff4a1a,
     supports: "rib", props: ["rubble", "crystal", "bones"], air: AIR.embers, glow: 0xff5a1a, molten: 0xff4a10 },
+  // the gnomes' city under the mountain, flooded with its own poison: riveted metal walls and grated floors, steel girders
+  // with warning stripes at their feet, great gears turning in the walls, consoles, vats and broken machines; white lamps,
+  // and the green of the fallout in puddles on the floor and in the air
+  gnome: { wall: 0x9aa4ac, floor: 0x8e969c, roof: 0x7a848c, rock: false, metal: true, fog: 0x060a0a, far: 48, hemi: [0xd0e8f0, 0x0a1210, 0.42], torch: 0xd8f0ff, hall: 0xffc83a, rune: 0x9dff3a,
+    supports: "girder", stripes: true, gears: true, ooze: 0x7aff2a, props: ["console", "pipe", "crate", "vat", "bot", "barrel"], air: AIR.steam, glow: 0x9dff3a },
   tech: { wall: 0x8a9a8a, floor: 0x9aa09a, roof: 0x7a8a7a, rock: false, fog: 0x060a06, far: 46, hemi: [0xc8ffb0, 0x0c140a, 0.36], torch: 0x9dff3a, hall: 0xd8ff3a, rune: 0x9dff3a,
     supports: "column", props: ["pipe", "crate", "pipe", "barrel"], air: AIR.spores, glow: 0x9dff3a },
   thorn: { wall: 0xb89a7a, floor: 0xb09070, roof: 0x8a7050, rock: true, fog: 0x0c0804, far: 48, hemi: [0xffd8a0, 0x1a1008, 0.4], torch: 0xffb040, hall: 0xff7a3a, rune: 0xc8ff5a,
@@ -55,9 +67,9 @@ const DUNGEON = {
     supports: "column", props: ["urn", "mushroom", "thorn", "bones"], water: 0x1a5a3a, air: AIR.spores, glow: 0x6affb0 },
 };
 const DUNGEON_BY_NAME = [
-  [/挖掘場/, "jungle"], [/達拉然|下水道|水道/, "sewer"],
+  [/挖掘場/, "jungle"], [/達拉然|下水道|水道/, "sewer"], [/剃刀沼澤/, "bramble"],
   [/礦|坑道/, "mine"], [/哀嚎|洞穴|巢穴|瑪拉頓/, "cave"], [/黑澗|黑暗深淵|深淵|水|海|毒蛇神殿/, "deep"], [/影牙|城堡|監獄|要塞|卡拉贊/, "castle"],
-  [/修道院|教堂|大教堂|聖/, "cathedral"], [/通靈|斯坦索姆|納克薩|墓|陵|亡/, "crypt"], [/黑石|熔火|怒焰|火|熔/, "lava"], [/諾姆瑞根|諾莫瑞根|機|工廠/, "tech"],
+  [/修道院|教堂|大教堂|聖/, "cathedral"], [/通靈|斯坦索姆|納克薩|墓|陵|亡/, "crypt"], [/黑石|熔火|怒焰|火|熔/, "lava"], [/諾姆瑞根|諾莫瑞根/, "gnome"], [/機|工廠/, "tech"],
   [/剃刀|荊棘/, "thorn"], [/奧達曼|祖爾法拉克|厄運|遺跡|廢墟/, "ruins"], [/神廟|神殿|祖爾/, "temple"],
 ];
 // A long run (see replay.js) changes, part way, to a look of the same family: deeper in, the same place
@@ -71,6 +83,10 @@ const LATER = {
     props: ["crystal", "mushroom", "crystal", "rubble"], air: AIR.wisps },
   castle: { wall: 0x8e8c8a, floor: 0x8e8c8e, roof: 0x6c6a6c, fog: 0x0a0604, hemi: [0xffc8a0, 0x1a100a, 0.34], torch: 0xff9a40, banner: 0x7a2a2a,      // down into its dungeons
     supports: "rib", props: ["bones", "rubble", "crate", "bones"], air: AIR.dust },
+  bramble: { wall: 0x8e8a5a, floor: 0x948c64, roof: 0x6a6a3a, fog: 0x0a1006, hemi: [0xd8ffb0, 0x161e0a, 0.5], torch: 0xff7a2a, hall: 0x9aff5a, rune: 0xc8ff5a, glow: 0xb8ff5a,   // deeper, where the thornweavers' magic glows
+    vines: 0x4a5a28, props: ["thorn", "totem", "bones", "thorn"] },
+  gnome: { wall: 0x8a9a86, floor: 0x848e80, roof: 0x6a7a66, fog: 0x081008, hemi: [0xc8ffb0, 0x0c140a, 0.4], torch: 0xc8ff9a, hall: 0x9dff3a, glow: 0xb0ff3a,   // deeper, where the fallout is thickest
+    props: ["vat", "bot", "console", "vat", "pipe"], air: AIR.fallout },
   crypt: { wall: 0x9a8aa0, floor: 0x948a9a, roof: 0x6a5a72, fog: 0x08050c, hemi: [0xd8b8ff, 0x100a14, 0.32], torch: 0xb07aff, hall: 0xc08aff, rune: 0xb07aff, glow: 0xb07aff,
     supports: "column", props: ["coffin", "urn", "bones", "coffin"] },
 };

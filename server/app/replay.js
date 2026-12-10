@@ -394,6 +394,16 @@ function model(d, ctx, hitsJson) {
   if (end - cursor > 60000 && busy(cursor, end)) virtual(cursor, end);
   else if (scenes.length) scenes[scenes.length - 1].t1 = Math.max(scenes[scenes.length - 1].t1, Math.min(end, cursor + 60000));
   for (const s of scenes) if (s.t1 - s.t0 < 1000) s.t1 = s.t0 + 1000;
+  // the way to an instance's door can be where the game names no zone, only the continent (Gnomeregan's outer halls):
+  // a stretch there with fighting, the instance entered at its end, is drawn as that instance and joined to it
+  for (let i = 0; i < scenes.length; i++) {
+    const s = scenes[i];
+    if (s.kind !== "field" || !CONTINENT[s.map]) continue;
+    const e = events.find(x => x.kind === "enter" && x.name && x.t >= s.t0 && x.t <= s.t1 + 120000);
+    if (!e || !monsters.some(m => m.end > s.t0 && m.spawn < s.t1)) continue;
+    const n = scenes[i + 1], joined = n && n.kind === "virtual" && n.theme === "dungeon" && n.name === e.name;
+    scenes.splice(i, joined ? 2 : 1, { kind: "virtual", theme: "dungeon", name: e.name, t0: s.t0, t1: joined ? n.t1 : s.t1 });
+  }
   for (const s of scenes) {                                        // how the place looks
     if (s.kind === "virtual" && s.theme === "dungeon") { s.look = TH.dungeonTheme(s.name); if (s.look.biome) s.biome = s.look.biome; }   // open to the sky: drawn as land
     else s.biome = TH.biomeOf(s.kind === "field" ? (d.maps.find(m => m.map_id === s.map) || {}).name : s.name, s.theme === "flight" || (s.kind === "field" && !!CONTINENT[s.map]));
@@ -1906,6 +1916,7 @@ export async function openReplay(d, ctx) {
     for (const mt of world.group.userData.mates || []) drawTo(mt.geo, mt.pts, t);
     const flames = world.flames || world.group.userData.flames || [];
     if (world.tunnel) world.tunnel.group.userData.swirl.rotation.z += dt * 1.6;
+    if (world.tunnel) for (const g of world.tunnel.group.userData.spin || []) g.rotation.z += dt * g.userData.w;   // gears in the walls
     for (const f of flames) f.scale.setScalar((f.userData.s || (f.userData.s = f.scale.x)) * (1 + Math.sin(now / 90 + f.userData.ph) * 0.12 + Math.random() * 0.06));
     for (const r of (world.tunnel ? world.tunnel.group.userData.runes : world.group.userData.runes) || []) { r.rotation.z += dt * 0.3; r.material.opacity = 0.35 + Math.sin(now / 400) * 0.2 + (cat === 2 ? 0.3 : 0); }
     // the torches, fires and glowing things nearest the party light up
