@@ -1,4 +1,6 @@
 """Friends: two Google accounts see each other's characters, each side choosing what it shows."""
+from datetime import datetime, timedelta, timezone
+
 from conftest import READ_TOKEN, TOKEN
 from test_auth import GOOGLE, FakeGoogle, begin, full_record, good_claims, seen, upload
 
@@ -573,7 +575,8 @@ def test_a_person_edits_only_their_own_posts_even_a_friends_they_can_read(tmp_pa
         for state in ("draft", "dropped"):
             conn.execute("INSERT INTO feed_posts (id, character_id, kind, started_at, ended_at, title, facts, caption, tags, state, created_at, updated_at) "
                          "SELECT ?, character_id, kind, ?, ended_at, title, facts, caption, tags, ?, created_at, updated_at FROM feed_posts WHERE id=?",
-                         (f"{state}-{c}", f"2026-11-{20 + len(state)}T10:00:00Z", state, f"p-{c}"))
+                         (f"{state}-{c}", (datetime.now(timezone.utc) - timedelta(days=10 - len(state))).strftime("%Y-%m-%dT10:00:00Z"),
+                          state, f"p-{c}"))     # inside the studio's look-back, whenever the test runs
     conn.commit()
     # 製作貼文 (編輯模式): only one's own characters and drafts
     got = hua.get(S).json()["characters"]
