@@ -1606,10 +1606,46 @@ def main(config: Optional[str] = None) -> int:
         ttk.Button(body, text=words, style="Accent.TButton" if due else "TButton", cursor="hand2",
                    command=lambda: open_feed(make=c["id"])).pack(fill="x", pady=(px(12), 0))
 
+    def list_open() -> bool:
+        """A style box's list is open (being chosen from): drawing now would close it under the mouse."""
+        for box in all_children(adv_chars):
+            if not isinstance(box, ttk.Combobox):
+                continue
+            try:
+                if int(root.tk.call("winfo", "ismapped", root.tk.call("ttk::combobox::PopdownWindow", box))):
+                    return True
+            except tk.TclError:
+                pass
+        return False
+
+    def all_children(w: Any) -> List[Any]:
+        out = []
+        for child in w.winfo_children():
+            out.append(child)
+            out.extend(all_children(child))
+        return out
+
     def draw_feed() -> None:
+        """The cards drawn again, only when what they show changed: the worker reports often (a save, the
+        server's copy every few minutes) and redrawing for nothing closed a style box being chosen from."""
+        studio = feed_held["studio"]
+        entries = merge_cards(held["local"], held["cloud"], chosen) if studio is not None else []
+        sig = json.dumps([studio, feed_held["error"], [(e["id"], e["card"].get("class")) for e in entries]],
+                         sort_keys=True, default=str, ensure_ascii=False)
+        if sig == feed_held.get("drawn"):
+            return
+        if list_open():
+            if not feed_held.get("later"):              # once the list is closed
+                feed_held["later"] = True
+
+                def again() -> None:
+                    feed_held["later"] = False
+                    draw_feed()
+                root.after(1000, again)
+            return
+        feed_held["drawn"] = sig
         for child in adv_chars.winfo_children():
             child.destroy()
-        studio = feed_held["studio"]
         if studio is None:
             box = card(adv_chars)
             ttk.Label(box, text=("問不到伺服器的冒險動態：" + feed_held["error"]) if feed_held["error"] else "讀取中…",
@@ -1617,7 +1653,6 @@ def main(config: Optional[str] = None) -> int:
             box.grid(row=0, column=0, columnspan=2, sticky="ew")
             adv_summary.configure(text="冒險動態")
             return
-        entries = merge_cards(held["local"], held["cloud"], chosen)
         klass = {e["id"]: e["card"].get("class") for e in entries}
         chars = [c for c in studio["characters"] if c["id"] in klass]
         if not chars:
