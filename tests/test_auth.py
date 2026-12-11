@@ -522,7 +522,8 @@ def test_every_read_route_belongs_to_a_part_or_is_always_open(tmp_path):
              "/api/v1/shared/party/", "/api/v1/shared/shot/", "/api/v1/shared/gallery/",    # a link's own page: no token at all
              "/api/v1/knowledge", "/api/v1/images",       # the AI notebook: its own access, never a sharing token's
              "/api/v1/boards",                            # the whiteboard: the same
-             "/api/v1/feed")                              # 冒險動態: the person's own, never a sharing token's
+             "/api/v1/feed",                              # 冒險動態: the person's own, never a sharing token's
+             "/api/v1/client/addons")                     # the sync program's 插件 list: write tokens only, as sync-settings
     unplaced = [r.path for r in app.routes if "GET" in (getattr(r, "methods", None) or ()) and r.path.startswith("/api/v1")
                 and not r.path.startswith(apart) and sections.route_part(r.path) is None]
     assert unplaced == []
