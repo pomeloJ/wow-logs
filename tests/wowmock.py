@@ -246,7 +246,7 @@ class Game:
     def load_addon(self):
         """Like a fresh UI load (login or /reload): runs the file, fires ADDON_LOADED."""
         chunk = self.lua.eval("loadstring")(CORE.read_text(encoding="utf-8"), "Core.lua")
-        assert chunk is not None, "Core.lua has a syntax error"
+        assert not isinstance(chunk, tuple) and chunk is not None, f"Core.lua does not load: {chunk}"
         self.ns = self.lua.table()
         chunk("AdventureCollector", self.ns)
         self.fire("ADDON_LOADED", "AdventureCollector")

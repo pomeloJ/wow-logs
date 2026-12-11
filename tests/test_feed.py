@@ -552,3 +552,27 @@ def test_each_character_is_told_and_painted_its_own_way(tmp_path):
         assert web.get(P, headers=AUTH).json()["look"] in feed.PAIRS["literary"]
     web.post(P + "/restyle", headers=AUTH, json={"tone": "wuxia", "look": "random"})
     assert web.get(P, headers=AUTH).json()["look"] == "ink" and painted[-1].startswith(feed.LOOKS["ink"][1])
+
+
+def test_how_far_is_the_addons_count_when_it_sends_one_and_else_reckoned_from_sample_to_sample():
+    from datetime import datetime, timedelta, timezone
+    from app import feed as F
+    F.MAP_SIZES[9001] = (4000.0, 3000.0)                       # yards across, down
+    t0 = datetime(2026, 12, 1, 10, tzinfo=timezone.utc)
+    at = lambda s: t0 + timedelta(seconds=s)
+    s = lambda x, y, **k: {"map_id": 9001, "x": x, "y": y, **k}
+    # addon 0.4.9: its own count, by how
+    new = [(at(0), "LOCATION_SAMPLE", s(10, 10)), (at(10), "LOCATION_SAMPLE", s(11, 10, moved={"walk": 52.5, "swim": 3})),
+           (at(20), "LOCATION_SAMPLE", s(12, 10, moved={"walk": 40, "taxi": 300, "nope": 9}))]
+    assert F.travel(new) == {"walk": 92, "swim": 3, "taxi": 300}
+    # older addons: a straight line from one sample to the next (1 % across = 40 yards), mounted by the sample before,
+    # a flight (FLIGHT_STARTED .. ENDED) as taxi, a jump (a hearthstone: far in no time) left out
+    old = [(at(0), "LOCATION_SAMPLE", s(10, 10)), (at(15), "LOCATION_SAMPLE", s(11, 10, mounted=True)),
+           (at(30), "LOCATION_SAMPLE", s(13, 10)),
+           (at(40), "FLIGHT_STARTED", {}), (at(50), "LOCATION_SAMPLE", s(20, 10)), (at(60), "LOCATION_SAMPLE", s(25, 10)),
+           (at(70), "FLIGHT_ENDED", {}), (at(80), "LOCATION_SAMPLE", s(26, 10)), (at(81), "LOCATION_SAMPLE", s(60, 10))]
+    assert F.travel(old) == {"walk": 40, "mount": 80, "taxi": 200}
+    f = F.facts([(at(0), "MOB_KILLED", {"monster_name": "狼", "zone_name": "梣谷"})] + new, {"name": "x"})
+    assert f["travel"]["walk"] == 92
+    assert any(a["title"] == "飛毛腿" for a in F.awards({**f, "travel": {"walk": 23000}}, "x"))
+    del F.MAP_SIZES[9001]

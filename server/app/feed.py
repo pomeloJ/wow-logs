@@ -32,6 +32,7 @@ browser) and the server's own tokens. Not sharing links, voice tokens or friends
 """
 import io
 import json
+import math
 import os
 import random
 import re
@@ -404,6 +405,8 @@ def awards(f: Dict[str, Any], me: str, kind: str = "diary") -> List[Dict[str, st
         out.append({"title": "今晚的苦主", "who": f["top_kills"][0][0]})
     if abs(f.get("money") or 0) >= 10000:
         out.append({"title": "荷包大失血" if f["money"] < 0 else "發了一筆", "who": me})
+    if sum((f.get("travel") or {}).get(k, 0) for k in ("walk", "swim", "ghost")) >= TREK_YARDS:
+        out.append({"title": "飛毛腿", "who": me})
     return out[:4]
 
 
@@ -523,6 +526,64 @@ def killed_by(part: List[Tuple[datetime, str, Dict[str, Any]]], t: datetime) -> 
             return {"by": [n for n in top if n != "環境"][:2]}
     mob = next((q.get("mob_name") for u, k, q in part if k == "THREAT" and q.get("mob_name") and abs((u - t).total_seconds()) <= 10), None)
     return {"by": [mob]} if mob else {}
+
+
+# 走了多遠: each map's size in yards (across, down), from the game's own MAP_RECT events; kept up to date by sizes()
+MAP_SIZES: Dict[int, Tuple[float, float]] = {}
+TRAVEL_KINDS = ("walk", "mount", "swim", "ghost", "taxi")
+TREK_YARDS = 22000            # on foot this far (about 20 km) in a stretch: 飛毛腿, and the page's 長途跋涉
+FAST_YARDS = 17               # yards a second past which a way between two samples is a flight (a bird goes ~30)
+
+
+def km(yards: float) -> str:
+    """Yards as kilometres, one decimal: 27340 -> '25.0'."""
+    return f"{yards * 0.9144 / 1000:.1f}"
+
+
+def sizes(conn) -> None:
+    """Read the maps' sizes (yards) from the MAP_RECT events the addon sends once a map."""
+    for r in conn.execute("SELECT payload_json FROM events WHERE event_type='MAP_RECT'"):
+        try:
+            p = json.loads(r[0])
+            w, h = abs(float(p["world_y1"]) - float(p["world_y0"])), abs(float(p["world_x1"]) - float(p["world_x0"]))
+            if w > 0 and h > 0:
+                MAP_SIZES[int(p["map_id"])] = (w, h)
+        except (ValueError, KeyError, TypeError):
+            continue
+
+
+def travel(part: List[Tuple[datetime, str, Dict[str, Any]]]) -> Dict[str, int]:
+    """How far the character went in these events, in yards, by how: walk, mount, swim, ghost (running back to the
+    body), taxi (flight paths). The addon from 0.4.9 counts it itself twice a second and sends it with each position
+    sample (`moved`); before that it is reckoned here from one sample to the next (a straight line, so a winding way
+    comes out shorter), with a flight told by speed and a jump (a hearthstone, a portal) left out."""
+    out: Counter = Counter()
+    prev: Optional[Tuple[datetime, Dict[str, Any]]] = None
+    flying = False
+    for t, kind, p in part:
+        if kind in ("FLIGHT_STARTED", "FLIGHT_ENDED"):
+            flying, prev = kind == "FLIGHT_STARTED", None
+            continue
+        if kind != "LOCATION_SAMPLE":
+            continue
+        moved = p.get("moved")
+        if isinstance(moved, dict):
+            for how, yards in moved.items():
+                if how in TRAVEL_KINDS and isinstance(yards, (int, float)) and 0 < yards < 100000:
+                    out[how] += yards
+        elif prev and prev[1].get("map_id") == p.get("map_id") and p.get("map_id") in MAP_SIZES:
+            a, size = prev[1], MAP_SIZES[p["map_id"]]
+            try:
+                d = math.hypot((p["x"] - a["x"]) / 100 * size[0], (p["y"] - a["y"]) / 100 * size[1])
+            except (KeyError, TypeError):
+                d = 0.0
+            fast = d / max((t - prev[0]).total_seconds(), 1) > FAST_YARDS
+            if flying or (fast and d <= 150):
+                out["taxi"] += d
+            elif not fast:
+                out["swim" if a.get("swimming") else "mount" if a.get("mounted") else "walk"] += d
+        prev = (t, p)
+    return {k: round(v) for k, v in out.items() if v >= 1}
 
 
 def facts(part: List[Tuple[datetime, str, Dict[str, Any]]], who: Dict[str, Any]) -> Dict[str, Any]:
@@ -659,6 +720,7 @@ def facts(part: List[Tuple[datetime, str, Dict[str, Any]]], who: Dict[str, Any])
     f["zones"] = [z for z in order if zones[z] >= 3][:8] or order[:3]
     f["main_zones"] = [z for z, _ in zones.most_common(2)]
     f["weather"] = next((w for z, w in skies if z is None or z in f["zones"]), None)       # the weather where it was played
+    f["travel"] = travel(part)
     f["money"] = money[-1] - money[0] if len(money) > 1 else 0
     f["party"] = list(party.values())[:9]
     up = [x["level"] for x in f["levels"]]
@@ -816,6 +878,13 @@ def brief(post: Dict[str, Any], who: Dict[str, Any], tone: str = "funny", tz: fl
         lines.append(f"自己打倒的怪（是我殺的，不是殺我的）：{about(f['kills'])}隻，最多的是（多到少）：" + "、".join(n for n, _ in f["top_kills"]))
     if f.get("flights"):
         lines.append("搭飛行點：" + "、".join(f"{x['from']} → {x['to']}" for x in f["flights"]))
+    way = f.get("travel") or {}
+    own = sum(way.get(k, 0) for k in ("walk", "mount", "swim", "ghost"))
+    if own >= 1000:
+        parts_ = [f"{n} {km(way[k])} 公里" for k, n in (("walk", "步行"), ("mount", "騎馬"), ("swim", "游泳"), ("ghost", "死掉跑回屍體"))
+                  if way.get(k, 0) >= 200]
+        lines.append(f"自己一路走了約 {km(own)} 公里（{'、'.join(parts_)}）" + (f"，另外搭飛行點 {km(way['taxi'])} 公里" if way.get("taxi", 0) >= 500 else "")
+                     + "。走得特別遠（像跑腿任務跑了大半個地區）可以拿來寫，平常的就不用特別提。")
     if f["quests"]:
         times = Counter(f["quests"])
         lines.append(f"交了 {about(len(f['quests']))} 次任務：" + "、".join(
@@ -945,6 +1014,20 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
         conn.execute("UPDATE feed_posts SET redo=0 WHERE redo!=0")       # a rewrite the server stopped in the middle of
         # ready_at: when a post first went up (what a friend is told of); the posts up before it was kept: their last change
         conn.execute("UPDATE feed_posts SET ready_at=updated_at WHERE ready_at IS NULL AND state='ready'")
+        # 走了多遠 (addon 0.4.9): the posts made before it are given it once, from the position samples still kept
+        try:
+            sizes(conn)
+            for row in conn.execute("SELECT id, character_id, started_at, ended_at, facts FROM feed_posts WHERE kind!='level'").fetchall():
+                f = json.loads(row["facts"] or "{}")
+                if not isinstance(f, dict) or "travel" in f:
+                    continue
+                ev = conn.execute("SELECT timestamp, event_type, payload_json FROM events WHERE character_id=? AND timestamp>=? AND timestamp<=? "
+                                  "AND event_type IN ('LOCATION_SAMPLE','FLIGHT_STARTED','FLIGHT_ENDED') ORDER BY timestamp, event_id",
+                                  (row["character_id"], row["started_at"], row["ended_at"])).fetchall()
+                f["travel"] = travel([(_at(e["timestamp"]), e["event_type"], json.loads(e["payload_json"])) for e in ev])
+                conn.execute("UPDATE feed_posts SET facts=? WHERE id=?", (json.dumps(f, ensure_ascii=False), row["id"]))
+        except sqlite3.OperationalError:                 # no events table (a feed on its own, in tests)
+            pass
         # 通知: up to when a person (the Google account's key) has looked at theirs
         conn.execute("CREATE TABLE IF NOT EXISTS feed_seen (who TEXT PRIMARY KEY, seen_at TEXT NOT NULL)")
 
@@ -1012,6 +1095,7 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
         rows = conn.execute("SELECT timestamp, event_type, payload_json FROM events WHERE character_id=? AND timestamp>=? AND timestamp<=? "
                             "ORDER BY timestamp, event_id", (cid, _z(since - timedelta(days=1)), _z(now))).fetchall()
         events = [(_at(r["timestamp"]), r["event_type"], json.loads(r["payload_json"])) for r in rows]
+        sizes(conn)
         who, out = who_is(conn, cid), []
         for part in stretches(events):
             active = [e[0] for e in part if e[1] not in IDLE]
@@ -1594,6 +1678,12 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
             q = json.loads(row["payload_json"])
             m, x, y = q.get("map_id"), q.get("x"), q.get("y")
             if isinstance(m, int) and isinstance(x, (int, float)) and isinstance(y, (int, float)) and 0 <= x <= 100 and 0 <= y <= 100:
+                # the turns of the way since the sample before (addon 0.4.9), so a winding way is drawn winding
+                way_ = q.get("path") if isinstance(q.get("path"), list) else []
+                for i in range(0, len(way_) - 1, 2):
+                    px, py = way_[i], way_[i + 1]
+                    if isinstance(px, (int, float)) and isinstance(py, (int, float)) and 0 <= px <= 100 and 0 <= py <= 100:
+                        at.setdefault(m, []).append([round(px, 1), round(py, 1)])
                 at.setdefault(m, []).append([round(x, 1), round(y, 1)])
                 names[m] = q.get("zone_name") or names.get(m)
         for m, pts in sorted(at.items(), key=lambda kv: -len(kv[1])):

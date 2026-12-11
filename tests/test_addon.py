@@ -1211,3 +1211,40 @@ def test_the_spell_book_and_spells_learned():
     g.fire("LEARNED_SPELL_IN_SKILL_LINE", 8921, 2, False)
     [e] = [e for e in g.events() if e["event_type"] == "SPELL_LEARNED"]
     assert (e["payload"]["spell_id"], e["payload"]["name"], e["payload"]["rank"]) == (8921, "月火術", "等級 1")
+
+
+def test_a_position_carries_how_far_was_gone_since_the_one_before_and_where_the_way_turned():
+    # the map is 2000 yards across and 3000 down here (wowmock's world); looked at twice a second, 3.5 yards a look
+    g = Game(world=True)
+    g.login()
+    walk = lambda dx, dy, looks: [(setattr(g.mock, "x", g.mock.x + dx / 2000), setattr(g.mock, "y", g.mock.y + dy / 3000),
+                                   g.mock.fast(), g.mock.fast()) for _ in range(looks)]
+    walk(0, 0, 2)                                   # where the way begins
+    walk(3.5, 0, 30)                                # 105 yards east
+    walk(0, 3.5, 30)                                # then 105 yards south
+    g.tick(10)
+    loc = dict(g.events()[-1]["payload"])
+    assert g.events()[-1]["event_type"] == "LOCATION_SAMPLE" and g.db.settings.locationInterval == 10
+    moved, path = dict(loc["moved"]), list(loc["path"].values())
+    assert abs(moved["walk"] - 210) < 3 and set(moved) == {"walk"}
+    corner = (round((0.538 + 105 / 2000) * 100, 2), 75.1)
+    assert len(path) == 2 and abs(path[0] - corner[0]) < 0.3 and abs(path[1] - corner[1]) < 0.3     # the turn, once
+    # taken: the next one starts again; a flight is counted as taxi and its way not kept
+    g.mock.taxi = True
+    walk(15, 0, 20)
+    g.mock.taxi = False
+    g.tick(10)
+    loc = dict(g.events()[-1]["payload"])
+    assert set(dict(loc["moved"])) == {"taxi"} and abs(dict(loc["moved"])["taxi"] - 300) < 3 and loc.get("path") is None
+    # a jump (a portal) is no way at all
+    g.mock.x += 0.4
+    walk(0, 0, 2)
+    g.tick(10)
+    assert dict(g.events()[-1]["payload"]).get("moved") is None
+
+
+def test_the_15_second_default_of_older_versions_becomes_10():
+    g = Game()
+    g.lua.execute('AdventureCollectorDB = { settings = { locationInterval = 15, minMove = 0.5 } }')
+    g.login()
+    assert g.db.settings.locationInterval == 10

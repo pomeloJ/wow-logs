@@ -507,6 +507,14 @@ article.k-level:not(.night *) .lvl::before { left: 50px; }
 .quest ul { margin: 2px 0 0; padding-left: 18px; font-size: 13px; }
 .quest .got { font-size: 12px; } .quest .got b { color: #1d6e00; font-weight: 600; }
 /* a big sum */
+.trek { display: flex; align-items: center; gap: 14px; padding: 10px 14px; border-radius: 10px; border: 1px solid var(--line);
+  background: repeating-linear-gradient(135deg, transparent 0 14px, color-mix(in srgb, var(--accent) 5%, transparent) 14px 15px), var(--bg); }
+.trek .steps { font-size: 22px; transform: rotate(-20deg); }
+.trek > b { font-size: 30px; font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; line-height: 1; white-space: nowrap; }
+.trek > b small { font-size: 13px; margin-left: 3px; color: var(--muted); font-weight: 600; }
+.trek > div { display: flex; flex-direction: column; gap: 2px; font-size: 13px; color: var(--muted); min-width: 0; }
+.trek strong { color: var(--ink); font-size: 14px; }
+.trek .via { font-size: 12px; }
 .purse { display: flex; align-items: center; gap: 14px; padding: 10px 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); }
 .purse b { font: 800 30px/1 ui-monospace, "Cascadia Mono", Consolas, monospace; }
 .purse div { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--muted); min-width: 0; }
@@ -1329,6 +1337,17 @@ function highlights(p) {
         return el("div", { class: "spell" }, el("i", { text: m[1][0] }), el("span", null, m[1], m[2] ? el("small", { text: m[2] }) : null)); })),
       fee ? el("div", { class: "cost", text: `${fee.where ? "在" + fee.where + "，" : ""}學費 ${exact(fee.copper)}` }) : null);
   }]);
+  // 長途跋涉: a night of going far on one's own feet (a quest that sent one across the land): how far, in steps, by how
+  const way = f.travel || {}, own = ownYards(f);
+  if (own >= TREK_YARDS) out.push(["trek", () => {
+    const by = [["walk", "步行"], ["mount", "騎馬"], ["swim", "游泳"], ["ghost", "跑屍"]].filter(([k]) => (way[k] || 0) >= 200).map(([k, n]) => `${n} ${kmOf(way[k])}`);
+    const zs = (f.zones || []).slice(0, 4);
+    return el("div", { class: "trek" }, el("span", { class: "steps", "aria-hidden": "true", text: "👣" }),
+      el("b", null, kmOf(own), el("small", { text: "公里" })),
+      el("div", null, el("strong", { text: `這一晚走了約 ${Math.round(own * 0.9144 / 0.75).toLocaleString()} 步` }),
+        el("span", { text: by.join(" · ") + (way.taxi >= 500 ? ` · 另外搭鳥 ${kmOf(way.taxi)}` : "") }),
+        zs.length > 1 ? el("span", { class: "via", text: zs.join(" → ") }) : null));
+  }]);
   if (p.kind === "diary" && f.minutes >= 40 && !recentHl.slice(-2).includes("map")) out.push(["map", () => walk(p, () => { const alt = out.find(([k]) => k !== "map" && k !== lastBefore); return alt ? alt[1]() : null; })]);          // now and then, not two diaries in a row
   const best = [...f.loot].filter(x => (x.quality ?? 0) >= 3).sort((a, b) => (b.quality - a.quality) || (b.price - a.price));
   if (best.length) out.push(["tip", () => {
@@ -1370,13 +1389,19 @@ function highlights(p) {
   }]);
   return out;
 }
+// 走了多遠 (yards, as the server counts it): on one's own (feet, a mount, swimming, running back as a ghost), not flights
+const TREK_YARDS = 16400;                    // about 15 km: 長途跋涉
+const ownYards = f => { const w = f.travel || {}; return (w.walk || 0) + (w.mount || 0) + (w.swim || 0) + (w.ghost || 0); };
+const kmOf = yards => (yards * 0.9144 / 1000).toFixed(1);
 function statLine(f) {
+  const own = ownYards(f);
   return el("div", { class: "line" },
     el("span", { class: f.level_from !== f.level_to ? "up" : "", text: f.level_from !== f.level_to ? `${f.level_from}→${f.level_to} 級` : `${f.level_to ?? "?"} 級` }),
     f.quests.length ? el("span", { text: `任務 ${f.quests.length}` }) : null,
     f.kills ? el("span", { text: `擊殺 ${lots(f.kills)}` }) : null,
     f.deaths.length ? el("span", { class: "down", text: `陣亡 ${f.deaths.length}` }) : null,
-    f.money ? el("span", { class: f.money > 0 ? "up" : "down", text: (f.money > 0 ? "+" : "−") + coins(f.money) }) : null);
+    f.money ? el("span", { class: f.money > 0 ? "up" : "down", text: (f.money > 0 ? "+" : "−") + coins(f.money) }) : null,
+    own >= 500 ? el("span", { text: `走了 ${kmOf(own)} 公里` }) : null);
 }
 
 // 隊伍框: me first, then who was along, in class colors; from the fights, who hit hardest, who took the blows, who healed:
@@ -1488,7 +1513,7 @@ function weathered(p, img) {
 const VIEW_KEY = "feed-view";
 let brief = (() => { try { return localStorage.getItem(VIEW_KEY) !== "full"; } catch (e) { return true; } })();
 const HL_NAME = { ach: "成就", rip: "陣亡紀錄", book: "學會的技能", map: "這晚的重點", tip: "精彩一刻", purse: "錢包", quest: "主線任務",
-  wanted: "懸賞", party: "同行的隊伍", trip: "旅程" };
+  wanted: "懸賞", party: "同行的隊伍", trip: "旅程", trek: "長途跋涉" };
 function card(p) {
   const f = p.facts, a = when(p.started_at), [cls, color] = CLASS[p.class] || [p.class || "", ""];
   const name = p.name || "?", kind = p.kind === "diary" && !p.image ? "text" : p.kind;
@@ -2194,7 +2219,9 @@ function recap(w) {
   const first = new Date(w.key + "T00:00:00"), last = new Date(first.getFullYear(), first.getMonth(), first.getDate() + 6);
   const now = weekOf(new Date()) === w.key, md = d => `${d.getMonth() + 1}/${d.getDate()}`;
   const n = (v, label, cls) => el("span", { class: cls || null }, el("b", { text: v }), label);
+  const walked = told.reduce((a, p) => a + ownYards(p.facts), 0);
   const figures = [n(String(days), "天"), minutes ? el("span", { text: lasted(minutes) }) : null, n(String(w.posts.length), "則"), n(lots(kills), "打倒"), n(String(quests), "任務"),
+    walked >= 1000 ? n(kmOf(walked), "公里") : null,
     bosses.size ? n(String(bosses.size), "首領") : null, deaths ? n(String(deaths), "陣亡", "down") : null].filter(Boolean);
   const ms = [];
   for (const c of lv.values()) if (c.from != null && c.to > c.from) ms.push(el("span", { class: "up", text: `${lv.size > 1 ? c.name + " " : ""}升到 ${c.to} 級` }));

@@ -4,11 +4,11 @@ local ADDON_NAME, ns = ...
 ADDON_NAME = ADDON_NAME or "AdventureCollector"
 ns = ns or {}
 
-local VERSION = "0.4.8"
+local VERSION = "0.4.9"
 local DEFAULTS = {
     enabled = true,
     locationEnabled = true,
-    locationInterval = 15, -- seconds between position checks
+    locationInterval = 10, -- seconds between position checks (15 up to 0.4.8)
     minMove = 0.5,         -- map percent points before a new sample is stored
     heartbeat = 60,        -- seconds; store a sample anyway after this long
     maxEvents = 5000,      -- oldest events are dropped beyond this
@@ -177,6 +177,9 @@ local function initDB()
     -- logout for being idle came back without the log, so now it is on for everyone; only a
     -- choice made with the command from now on (combatLogAutoChosen) is kept.
     if not db.settings.combatLogAutoChosen then db.settings.combatLogAuto = true end
+    -- 0.4.9: positions every 10 s, not 15, each with the way walked since the one before (trail);
+    -- the 15 stored as a default up to 0.4.8 is that default, not a choice
+    if db.settings.locationInterval == 15 then db.settings.locationInterval = 10 end
     if type(db.settings.chat) ~= "table" then db.settings.chat = {} end -- per-channel, all off
 end
 
@@ -663,6 +666,125 @@ local function recordMapRect(mapID)
     end
 end
 
+-- ------------------------------------------------------------ the way walked between samples
+-- Looked at with the ground (every FAST s; twice a second here): how far the player went, in
+-- yards, by how (walk, mount, swim, taxi, ghost: running back to the body), and where the way
+-- turned. A position sample carries what was gathered since the one before: `moved` (yards by
+-- how, those not 0) and `path` (the turns between, x1, y1, x2, y2... in map percent, at most
+-- trail.MAX), so a winding way is not drawn and counted as one straight line. Nothing is stored
+-- by itself: it waits for the next sample. Yards come from the map's size in the world.
+-- (In ns, its settings and functions with it: the file is at Lua's 200 locals.)
+ns.trail = { n = 0, sizes = {}, moved = {}, path = {},
+    EVERY = 2,                          -- looks at the ground per look at the way (0.5 s)
+    TURN = math.rad(20),                -- going more than this off the way it left the last point: a point
+    GAP = 8,                            -- yards at least between two kept points
+    MAX = 12 }                          -- points at most with one sample (evenly thinned past it)
+
+function ns.trail.mapSize(mapID)
+    local trail = ns.trail
+    local got = trail.sizes[mapID]
+    if got ~= nil then return got or nil end
+    trail.sizes[mapID] = false
+    if type(C_Map) ~= "table" or type(C_Map.GetWorldPosFromMapPos) ~= "function" or type(CreateVector2D) ~= "function" then return nil end
+    local function corner(u, v)
+        local continent, pos = safe(C_Map.GetWorldPosFromMapPos, mapID, CreateVector2D(u, v))
+        if type(pos) ~= "table" or isSecret(pos) then return nil end
+        local wx, wy
+        if pos.GetXY then wx, wy = safe(pos.GetXY, pos) else wx, wy = pos.x, pos.y end
+        wx, wy = plain(wx), plain(wy)
+        if type(wx) ~= "number" or type(wy) ~= "number" then return nil end
+        return plain(continent), wx, wy
+    end
+    local c0, x0, y0 = corner(0, 0)
+    local c1, x1, y1 = corner(1, 1)
+    if type(c0) ~= "number" or c0 ~= c1 or not x1 or x0 == x1 or y0 == y1 then return nil end
+    got = { w = math.abs(y1 - y0), h = math.abs(x1 - x0) }   -- across (map x) and down (map y), yards
+    trail.sizes[mapID] = got
+    return got
+end
+
+function ns.trail.how()
+    local trail = ns.trail
+    if plain(safe(UnitOnTaxi, "player")) then return "taxi" end
+    if plain(safe(UnitIsDeadOrGhost, "player")) then return "ghost" end
+    if plain(safe(IsSwimming)) then return "swim" end
+    if plain(safe(IsMounted)) then return "mount" end
+    return "walk"
+end
+
+function ns.trail.tick()
+    local trail = ns.trail
+    trail.n = trail.n + 1
+    if trail.n % trail.EVERY ~= 0 or not db or not charId or not db.settings.locationEnabled then return end
+    local mapID, x, y = getPosition()
+    if not mapID or not x then trail.map = nil return end
+    if trail.map ~= mapID then                         -- a new map: the way starts again here
+        trail.map, trail.x, trail.y, trail.kx, trail.ky, trail.kh = mapID, x, y, x, y, nil
+        trail.path = {}
+        return
+    end
+    local size = trail.mapSize(mapID)
+    if not size then trail.x, trail.y = x, y return end
+    local dx, dy = (x - trail.x) / 100 * size.w, (y - trail.y) / 100 * size.h
+    local d = math.sqrt(dx * dx + dy * dy)
+    if d < 0.5 then return end                         -- standing (and the map's rounding): not moved
+    if d > 40 then                                     -- 80 yards a second: a jump (a portal, a summon), not a way
+        trail.x, trail.y, trail.kx, trail.ky, trail.kh = x, y, x, y, nil
+        return
+    end
+    local how = trail.how()
+    trail.moved[how] = (trail.moved[how] or 0) + d
+    if how ~= "taxi" then                              -- a flight's way is the flight master's, not kept
+        -- the way it is going now (this half second) against the way it left the last kept point (kh): a sharp
+        -- turn keeps the corner, a long bend a point each TURN of it. A short step (stopping, starting) says
+        -- too little of a way to be taken as one.
+        if d >= 2 then
+            local step = math.atan2(dy, dx)
+            if not trail.kh then
+                trail.kh = step
+            else
+                local turn = math.abs(step - trail.kh)
+                if turn > math.pi then turn = 2 * math.pi - turn end
+                local bx, by = (trail.x - trail.kx) / 100 * size.w, (trail.y - trail.ky) / 100 * size.h
+                if turn > trail.TURN and math.sqrt(bx * bx + by * by) >= trail.GAP then
+                    local path = trail.path
+                    path[#path + 1] = math.floor(trail.x * 100 + 0.5) / 100
+                    path[#path + 1] = math.floor(trail.y * 100 + 0.5) / 100
+                    trail.kx, trail.ky, trail.kh = trail.x, trail.y, step
+                end
+            end
+        end
+    end
+    trail.x, trail.y = x, y
+end
+
+-- What a sample carries of the way since the one before; taken, it starts again.
+function ns.trail.take(mapID)
+    local trail = ns.trail
+    local moved, path = nil, nil
+    for how, yards in pairs(trail.moved) do
+        if yards >= 1 then
+            moved = moved or {}
+            moved[how] = math.floor(yards * 10 + 0.5) / 10
+        end
+    end
+    local p = trail.path
+    if trail.map == mapID and #p >= 2 then
+        local n = #p / 2
+        if n > trail.MAX then                          -- too many turns (circling about): thinned evenly
+            local kept = {}
+            for i = 1, trail.MAX do
+                local k = math.floor((i - 0.5) * n / trail.MAX)
+                kept[#kept + 1], kept[#kept + 2] = p[2 * k + 1], p[2 * k + 2]
+            end
+            p = kept
+        end
+        path = p
+    end
+    trail.moved, trail.path = {}, {}
+    return moved, path
+end
+
 local function samplePosition(force)
     if not db or not db.settings.locationEnabled then return end
     local mapID, x, y = getPosition()
@@ -676,6 +798,7 @@ local function samplePosition(force)
     if not (force or moved or (t - last.t) >= s.heartbeat) then return end
     local sample = { map_id = mapID, x = x, y = y, zone_name = zoneName() }
     for k, v in pairs(about) do sample[k] = v end
+    sample.moved, sample.path = ns.trail.take(mapID)
     if addEvent("LOCATION_SAMPLE", sample) then
         last.map, last.x, last.y, last.t, last.about = mapID, x, y, t, word
         takeSnapshot() -- keep the snapshot current while position data is valid
@@ -897,6 +1020,8 @@ local function startTicker()
         if ns.onTick then ns.onTick() end
     end)
     fastTicker = fastTicker or C_Timer.NewTicker(FAST, function()
+        local okWay, errWay = pcall(ns.trail.tick)
+        if not okWay and db and type(db.debug) == "table" then db.debug.trail = tostring(errWay):sub(1, 200) end
         local ok, err = pcall(groundTick)
         if not ok and db and type(db.debug) == "table" and type(db.debug.ground) == "table" then
             local d = db.debug.ground
