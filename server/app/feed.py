@@ -530,7 +530,7 @@ def killed_by(part: List[Tuple[datetime, str, Dict[str, Any]]], t: datetime) -> 
 
 # 走了多遠: each map's size in yards (across, down), from the game's own MAP_RECT events; kept up to date by sizes()
 MAP_SIZES: Dict[int, Tuple[float, float]] = {}
-TRAVEL_KINDS = ("walk", "mount", "swim", "ghost", "taxi")
+TRAVEL_KINDS = ("walk", "mount", "swim", "ghost", "taxi", "walk_fast")     # walk_fast: the part of walk gone faster than running
 TREK_YARDS = 22000            # on foot this far (about 20 km) in a stretch: 飛毛腿, and the page's 長途跋涉
 FAST_YARDS = 17               # yards a second past which a way between two samples is a flight (a bird goes ~30)
 
@@ -554,7 +554,8 @@ def sizes(conn) -> None:
 
 def travel(part: List[Tuple[datetime, str, Dict[str, Any]]]) -> Dict[str, int]:
     """How far the character went in these events, in yards, by how: walk, mount, swim, ghost (running back to the
-    body), taxi (flight paths). The addon from 0.4.9 counts it itself twice a second and sends it with each position
+    body), taxi (flight paths); and walk_fast, the part of walk gone clearly faster than running (a cat or travel
+    form, a ghost wolf: addon 0.4.10), counted in walk too, never added to it. The addon from 0.4.9 counts it itself twice a second and sends it with each position
     sample (`moved`); before that it is reckoned here from one sample to the next (a straight line, so a winding way
     comes out shorter), with a flight told by speed and a jump (a hearthstone, a portal) left out."""
     out: Counter = Counter()
@@ -881,8 +882,9 @@ def brief(post: Dict[str, Any], who: Dict[str, Any], tone: str = "funny", tz: fl
     way = f.get("travel") or {}
     own = sum(way.get(k, 0) for k in ("walk", "mount", "swim", "ghost"))
     if own >= 1000:
-        parts_ = [f"{n} {km(way[k])} 公里" for k, n in (("walk", "步行"), ("mount", "騎馬"), ("swim", "游泳"), ("ghost", "死掉跑回屍體"))
-                  if way.get(k, 0) >= 200]
+        parts_ = [f"{n} {km(way[k])} 公里" + (f"（其中 {km(way['walk_fast'])} 公里是變形或加速跑的）"
+                                              if k == "walk" and way.get("walk_fast", 0) >= 200 else "")
+                  for k, n in (("walk", "步行"), ("mount", "騎馬"), ("swim", "游泳"), ("ghost", "死掉跑回屍體")) if way.get(k, 0) >= 200]
         lines.append(f"自己一路走了約 {km(own)} 公里（{'、'.join(parts_)}）" + (f"，另外搭飛行點 {km(way['taxi'])} 公里" if way.get("taxi", 0) >= 500 else "")
                      + "。走得特別遠（像跑腿任務跑了大半個地區）可以拿來寫，平常的就不用特別提。")
     if f["quests"]:

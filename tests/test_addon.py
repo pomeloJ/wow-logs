@@ -1243,6 +1243,25 @@ def test_a_position_carries_how_far_was_gone_since_the_one_before_and_where_the_
     assert dict(g.events()[-1]["payload"]).get("moved") is None
 
 
+def test_the_way_gone_faster_than_running_is_also_counted_as_walk_fast():
+    # 7 yards a second is running; a cat or travel form (or a ghost wolf) goes about 10: that part is walk_fast too
+    g = Game(world=True)
+    g.login()
+    walk = lambda yards, looks: [(setattr(g.mock, "x", g.mock.x + yards / 2000), g.mock.fast(), g.mock.fast()) for _ in range(looks)]
+    walk(0, 2)
+    g.mock.speed = 7
+    walk(3.5, 20)                                   # 70 yards running
+    g.mock.speed = 9.8
+    walk(4.9, 20)                                   # 98 yards in travel form
+    g.mock.speed = None                             # the game not saying: told by the steps themselves
+    walk(5, 10)                                     # 50 yards at 10 a second
+    walk(3.5, 10)                                   # 35 at 7
+    g.tick(10)
+    moved = dict(dict(g.events()[-1]["payload"])["moved"])
+    assert abs(moved["walk"] - 253) < 3                 # all of it, as before
+    assert abs(moved["walk_fast"] - 148) < 3            # the travel form's and the fast steps'
+
+
 def test_the_15_second_default_of_older_versions_becomes_10():
     g = Game()
     g.lua.execute('AdventureCollectorDB = { settings = { locationInterval = 15, minMove = 0.5 } }')
