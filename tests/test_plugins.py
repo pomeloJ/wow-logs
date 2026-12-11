@@ -175,6 +175,43 @@ def test_the_server_keeps_each_computers_addons_per_token(make_client, tmp_path)
     assert client.put("/api/v1/client/addons", headers=AUTH, json={"device_id": "", "games": []}).status_code == 422
 
 
+
+def test_the_website_shows_ones_computers_addons_with_the_newest_releases(make_client, tmp_path, monkeypatch):
+    """The setup page's 我的電腦與插件: the same list as the sync program's, for the one asking (its token or its
+    Google account), and each addon's newest release from GitHub, asked now and then (kept; a failure is null)."""
+    import sqlite3
+    from app import plugins
+    from conftest import AUTH, READ_TOKEN
+    asked = []
+
+    def fake(repo):
+        asked.append(repo)
+        if repo == "Resike/Z-Perl":
+            raise OSError("GitHub away")
+        return {"tag": "bundle/v12.20.0+v1.1.14", "name": plugins.release_name("bundle/v12.20.0+v1.1.14"), "published": None, "page": None}
+    monkeypatch.setattr(plugins, "github_latest", fake)
+    monkeypatch.setattr(plugins, "_latest", {})
+    client = make_client()
+    one = {"device_id": "desk", "program": "0.2.23", "games": [{"flavor": "Forever", "others": [], "addons": [
+        {"id": "questie", "name": "Questie", "version": "12.19.1", "tag": "v12.19.1"}]}]}
+    client.put("/api/v1/client/addons", headers=AUTH, json=one)
+    got = client.get("/api/v1/client/addons/mine", headers=AUTH).json()
+    assert [d["device_id"] for d in got["devices"]] == ["desk"]
+    cat = {c["id"]: c for c in got["catalog"]}
+    assert cat["questie"]["latest"]["name"] == "12.20.0" and cat["zperl"]["latest"] is None
+    assert cat["offhand"]["page"] == "https://github.com/N4UX-GIT/Offhand-DualMonitor" and len(asked) == 5
+    client.get("/api/v1/client/addons/mine", headers=AUTH)
+    assert len(asked) == 5                                                      # kept, not asked again
+    # the server's read token is the owner's too; a person's token its own computers; no one else
+    assert client.get("/api/v1/client/addons/mine", headers={"Authorization": f"Bearer {READ_TOKEN}"}).json()["devices"]
+    db = sqlite3.connect(tmp_path / "server.db")
+    with db:
+        db.execute("INSERT INTO upload_tokens VALUES ('person1', 'p', NULL, '2026-11-26T00:00:00Z', NULL, NULL)")
+    assert client.get("/api/v1/client/addons/mine", headers={"Authorization": "Bearer person1"}).json()["devices"] == []
+    assert client.get("/api/v1/client/addons/mine").status_code == 401
+    assert client.get("/api/v1/client/addons/mine", headers={"Authorization": "Bearer nope"}).status_code == 403
+    assert client.get("/api/v1/client/addons/mine", headers={**AUTH, "X-Friend": "f"}).status_code == 403
+
 def test_the_sync_program_tells_the_server_its_addons_and_hears_the_other_computers(tmp_path):
     from fastapi.testclient import TestClient
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))

@@ -47,6 +47,22 @@ ol.steps .copy + small, ol.steps small + small { margin-top: 8px; }
   border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; user-select: all; }
 .copy button { font: inherit; font-size: 14px; padding: 5px 14px; border-radius: 8px; border: 1px solid var(--line); background: none; color: var(--ink); cursor: pointer; white-space: nowrap; }
 kbd { font: inherit; font-weight: 600; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 1px 7px; white-space: nowrap; }
+/* 我的電腦與插件 (BETA): shown only to someone signed in; the same list as the sync program's 插件 tab, looked at only */
+.mine[hidden] { display: none; }
+.mine h2 .beta { font-size: 11px; letter-spacing: .04em; color: var(--accent); border: 1px solid var(--accent); border-radius: 99px; padding: 0 7px; margin-left: 6px; }
+.mine .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+.mine .pcs { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; padding: 0; list-style: none; }
+.mine .pcs li { border: 1px solid var(--line); border-radius: 10px; padding: 6px 12px; font-size: 14px; background: var(--bg); }
+.mine .pcs b { display: block; } .mine .pcs small { color: var(--muted); font-size: 12px; }
+.mine .wrap { overflow-x: auto; }
+.mine table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.mine th, .mine td { text-align: left; padding: 8px 8px; border-top: 1px solid var(--line); vertical-align: top; white-space: nowrap; }
+.mine thead th { border-top: 0; color: var(--muted); font-weight: 600; font-size: 12px; }
+.mine td.name { white-space: normal; } .mine td.name small { display: block; color: var(--muted); font-size: 12px; }
+.mine .v { font-variant-numeric: tabular-nums; } .mine .v.ok { color: #4f9a5c; } .mine .v.old { color: #d17a2c; font-weight: 600; }
+.mine .v.none { color: var(--muted); }
+.mine .gone { margin: 12px 0 0; font-size: 13px; color: var(--muted); } .mine .gone b { color: var(--ink); font-weight: 600; }
+.mine .note { margin: 10px 0 0; font-size: 13px; color: var(--muted); }
 footer { margin-top: 28px; color: var(--muted); font-size: 13px; text-align: center; }
 @media (max-width: 480px) { main { padding: 28px 14px 48px; } h1 { font-size: 25px; } .get { padding: 22px 16px; } .get a.main { display: block; padding: 13px 16px; } }
 </style>
@@ -76,6 +92,11 @@ footer { margin-top: 28px; color: var(--muted); font-size: 13px; text-align: cen
       <small>要有傷害統計，在遊戲的聊天輸入框輸入下面這行，再按 Enter：</small>
       <div class="copy"><code id="cmd">/combatlog</code><button type="button" data-copy="cmd">複製</button></div></li>
   </ol>
+
+  <section class="mine" id="mine" hidden aria-label="我的電腦與插件">
+    <h2>我的電腦與插件<span class="beta">BETA</span></h2>
+    <div class="card" id="minebody"></div>
+  </section>
 
   <footer>之後有新版本，程式會自己提示。</footer>
 </main>
@@ -123,6 +144,58 @@ function show(r) {
   $("others").replaceChildren(...rest);
 }
 fetch("/api/v1/setup").then(r => r.json()).then(show).catch(() => show({ builds: [], source: true }));
+
+// 我的電腦與插件: for someone signed in (a Google account, or the token this browser keeps from the main page), each
+// computer's addons as its sync program last told them, beside the newest release on GitHub. Only looked at here:
+// installing and updating is the sync program's (插件 BETA tab). Nothing at all for anyone else.
+const numbers = v => (String(v || "").match(/\d+/g) || []).slice(0, 6).map(Number);
+const older = (a, b) => { for (let i = 0; i < Math.max(a.length, b.length); i++) { const x = a[i] || 0, y = b[i] || 0; if (x !== y) return x < y; } return false; };
+const tagName = t => String(t || "").split("/").pop().split("+")[0].replace(/^v(?=\d)/, "");
+const ago = at => { const m = Math.max(0, Math.round((Date.now() - new Date(at)) / 60000));
+  return m < 1 ? "剛剛" : m < 60 ? m + " 分鐘前" : m < 1440 ? Math.round(m / 60) + " 小時前" : Math.round(m / 1440) + " 天前"; };
+async function mine() {
+  let token = "";
+  try { token = localStorage.getItem("adventure-hub-token") || ""; } catch (e) { /* storage unavailable */ }
+  const r = await fetch("/api/v1/client/addons/mine", { headers: token ? { Authorization: "Bearer " + token } : {} }).catch(() => null);
+  if (!r || !r.ok) return;
+  const d = await r.json(), body = $("minebody");
+  $("mine").hidden = false;
+  if (!d.devices.length) {
+    body.append(el("p", { style: "margin:0", text: "還沒有電腦回報。在同步程式的「設定 → 實驗功能」打開「插件管理」，這裡就會列出每台電腦裝了哪些插件、是不是最新版。" }));
+    return;
+  }
+  // one column a computer (a computer with more than one game: one a game)
+  const cols = d.devices.flatMap(dv => (dv.games.length ? dv.games : [{ flavor: null, addons: [], others: [] }])
+    .map((g, i, all) => ({ dv, g, label: dv.device_id + (all.length > 1 && g.flavor ? " · " + g.flavor : "") })));
+  body.append(el("ul", { class: "pcs" }, ...d.devices.map(dv => el("li", null, el("b", { text: dv.device_id }),
+    el("small", { text: `同步程式 ${dv.program || "—"}・${ago(dv.updated_at)}回報` })))));
+  const head = el("tr", null, el("th", { text: "插件" }), ...cols.map(c => el("th", { text: c.label })), el("th", { text: "GitHub 最新" }));
+  const rows = d.catalog.map(a => {
+    const newest = a.latest && a.latest.name;
+    const cells = cols.map(c => {
+      const got = c.g.addons.find(x => x.id === a.id);
+      if (!got) return el("td", null, el("span", { class: "v none", text: "未安裝" }));
+      const shown = got.tag ? tagName(got.tag) : got.version || "?";
+      const behind = newest && (got.tag ? tagName(got.tag) !== newest : !numbers(got.version).length || older(numbers(got.version), numbers(newest)));
+      return el("td", null, el("span", { class: "v " + (!newest ? "" : behind ? "old" : "ok"), title: behind ? "有新版：到同步程式的插件分頁更新" : newest ? "最新" : "",
+        text: shown + (newest ? (behind ? " ↑" : " ✓") : "") }));
+    });
+    return el("tr", null, el("td", { class: "name" }, el("a", { href: a.page, target: "_blank", rel: "noreferrer", text: a.name }), el("small", { text: a.about })),
+      ...cells, el("td", null, a.latest ? el("a", { class: "v", href: a.latest.page || a.page, target: "_blank", rel: "noreferrer", text: newest }) : el("span", { class: "v none", text: "查不到" })));
+  });
+  body.append(el("div", { class: "wrap" }, el("table", null, el("thead", null, head), el("tbody", null, ...rows))));
+  // other addons one computer has and another (of the same game) has not
+  if (cols.length > 1) {
+    const lines = cols.map(c => {
+      const mineSet = new Set(c.g.others), missing = new Set();
+      for (const o of cols) if (o !== c && o.g.flavor === c.g.flavor) for (const n of o.g.others) if (!mineSet.has(n)) missing.add(n);
+      return missing.size ? el("div", null, el("b", { text: c.label }), ` 少了別台有的：${[...missing].sort().join("、")}`) : null;
+    }).filter(Boolean);
+    if (lines.length) body.append(el("div", { class: "gone" }, ...lines));
+  }
+  body.append(el("p", { class: "note", text: "✓ 是最新版，橘色 ↑ 是有新版。這裡只能看，要安裝或更新請到同步程式的「插件 BETA」分頁。" }));
+}
+mine();
 </script>
 </body>
 </html>

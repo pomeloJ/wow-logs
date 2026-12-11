@@ -1096,7 +1096,28 @@ def create_app(
     setup.register(app, owner_only, os.path.join(os.path.dirname(os.path.abspath(db_path)), "builds"))
     combat.register(app, db, can_write, claim)
     from . import plugins
-    plugins.register(app, db, can_write)            # each computer's other addons (the sync program's 插件 BETA)
+
+    def addons_owner(request: Request, authorization: Optional[str] = Header(None)) -> str:
+        """Whose computers' addons the website may show: the token sent, else the one the signed-in Google account
+        is bound to; the server's own tokens are "owner" (as the sync program's list is kept), a person's their own.
+        Never a sharing link's or a friend's view."""
+        if request.headers.get("x-friend"):
+            raise HTTPException(403, "not for a friend's view")
+        if authorization is not None:
+            t = _token(authorization)
+        else:
+            link = signed_in["link"](request)
+            t = link.get("token") if link else None
+        if not t:
+            raise HTTPException(401, "sign in first")
+        if _eq(t, write_token) or _eq(t, read_token):
+            return "owner"
+        with db() as conn:
+            who = person_of(conn, t)
+        if who:
+            return who
+        raise HTTPException(403, "not a sync token")
+    plugins.register(app, db, can_write, addons_owner)   # each computer's other addons (the sync program's 插件 BETA)
     from . import admin
     admin.register(app, db)
     from . import auth
