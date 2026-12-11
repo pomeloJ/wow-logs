@@ -2886,9 +2886,19 @@ $("open-page").addEventListener("click", async () => { renewing = false; pageDlg
 $("close-page").addEventListener("click", () => pageDlg.close());
 pageDlg.addEventListener("click", e => { if (e.target === pageDlg) pageDlg.close(); });
 
-load(true);
+const firstLoad = load(true);
 if (PUB) $("seeing").replaceChildren(el("b", { text: "個人頁" }), el("span", { text: "公開的冒險動態" }));
 else studio();
+// opened from the sync program: ?post=<id> goes to that post (as a notice does), ?make=<character> opens 製作貼文 on
+// that character; then both are taken out of the address, so a reload or a link copied is the plain page
+if (!PUB) {
+  const asked = new URLSearchParams(location.search), post = asked.get("post"), make = asked.get("make");
+  if (post || make) {
+    history.replaceState(null, "", location.pathname + location.hash);
+    if (make) { studioOn = make; dlg.showModal(); studio(); }
+    else Promise.resolve(firstLoad).then(() => noticeGo({ post_id: post, kind: "post" }));
+  }
+}
 </script>
 </body>
 </html>
