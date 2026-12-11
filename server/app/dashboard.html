@@ -149,7 +149,7 @@ dt { color: var(--muted); } dd { margin: 0; font-variant-numeric: tabular-nums; 
 .walkband .keys .fly::before { background: none; border: 1.5px dashed var(--muted); width: 6px; height: 6px; }
 .walkband .like { text-align: right; font-size: 13px; color: var(--muted); }
 .walkband .like b { display: block; font-size: 17px; color: color-mix(in srgb, var(--wc) 70%, var(--ink)); }
-.summary .tiles { container-type: inline-size; }
+.summary { container-type: inline-size; } .summary .walkband { margin-top: 2px; }   /* across the card, under both halves */
 @container (max-width: 600px) {
   .walkband { grid-template-columns: auto 1fr; }
   .walkband .ways, .walkband .like { grid-column: 1 / -1; } .walkband .like { text-align: left; }
@@ -2893,8 +2893,8 @@ async function load(quiet) {
           has("items") ? tile((net < 0 ? "−" : "+") + shortMoney(Math.abs(net)), "金錢淨額") : null,
           has("items") ? tile(act.items_looted.toLocaleString(), "拾取物品") : null,
           act.loot_value && has("items") ? tile(shortMoney(act.loot_value), "拾取物賣店價值") : null,
-          tile(act.fights.toLocaleString(), "戰鬥場數"), tile(shortDuration(act.active_seconds), "活動時間"), walkTile(act.travel)),
-        el("div", null, el("div", { class: "small", text: "累積獲得經驗" }), xpCanvas, estimate)));
+          tile(act.fights.toLocaleString(), "戰鬥場數"), tile(shortDuration(act.active_seconds), "活動時間")),
+        el("div", null, el("div", { class: "small", text: "累積獲得經驗" }), xpCanvas, estimate), walkTile(act.travel)));
     requestAnimationFrame(() => { if (xpCanvas.clientWidth) drawXp(xpCanvas, act.xp_points); });
     const rank = (title, rows, empty, detail) => {
       const max = Math.max(...rows.map(r => r.count), 1);
