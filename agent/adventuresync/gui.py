@@ -58,7 +58,8 @@ def read_settings(path: Path) -> Config:
         return Config(url="", api_token="", device_id="windows-pc" if sys.platform.startswith("win") else "mac")
 
 
-CARD_FIELDS = ("realm", "race", "faction", "money", "zone_name", "sub_zone", "xp", "xp_max", "rested_xp", "resting", "guild")
+CARD_FIELDS = ("realm", "race", "faction", "money", "zone_name", "sub_zone", "xp", "xp_max", "rested_xp", "resting", "guild",
+               "bags", "bank")
 CLOUD_EVERY = 300                                    # seconds between asking the server for its copy of the characters
 SAME_WITHIN = 60                                     # saves this close together count as the same state
 
@@ -87,7 +88,15 @@ def merge_cards(local: List[Dict[str, Any]], cloud: List[Dict[str, Any]], chosen
             view = chosen.get(cid) or ("cloud" if (theirs["captured_at"] or 0) > (mine["captured_at"] or 0) + SAME_WITHIN else "local")
         else:
             view = "local" if mine else "cloud"
-        out.append({"id": cid, "local": mine, "cloud": theirs, "view": view, "card": mine if view == "local" else theirs})
+        card = mine if view == "local" else theirs
+        # The bank is only read while its window is open, maybe on another computer: the one
+        # seen last, whichever copy holds it, not the one of the copy the card shows.
+        banks = [(c["bank"], where) for c, where in ((mine, "local"), (theirs, "cloud"))
+                 if c and isinstance(c.get("bank"), dict)]
+        if banks:
+            bank, where = max(banks, key=lambda b: b[0].get("seen_at") if isinstance(b[0].get("seen_at"), (int, float)) else 0)
+            card = {**card, "bank": bank, "bank_from": where}
+        out.append({"id": cid, "local": mine, "cloud": theirs, "view": view, "card": card})
     return sorted(out, key=lambda e: -(e["card"].get("captured_at") or 0))      # the one played last comes first
 
 
@@ -397,6 +406,80 @@ def ago_text(epoch: Any, suffix: str = "存檔") -> str:
     return f"{round(s / 86400)} 天前{suffix}"
 
 
+# The game's item quality, its word and its colour, darkened to read on the white window
+# (common items are white in the game, which would not show here).
+QUALITY_NAMES = {0: "粗糙", 1: "普通", 2: "優秀", 3: "精良", 4: "史詩", 5: "傳說", 6: "神器", 7: "傳家寶"}
+QUALITY_COLORS = {0: "#8a8f98", 1: "#1f2430", 2: "#1e8a1e", 3: "#0b62c4", 4: "#8a2be2", 5: "#d46a00",
+                  6: "#b08a2e", 7: "#0093b5"}
+
+
+def _listed(value: Any) -> List[Any]:
+    """A list from the saved file (a Lua table may come as a dict keyed 1, 2, ...) or the server."""
+    if isinstance(value, list):
+        return value
+    if isinstance(value, dict):
+        return [value[k] for k in sorted(value, key=lambda k: (not isinstance(k, (int, float)), k))]
+    return []
+
+
+def coins_text(copper: Any) -> str:
+    """Money short, for a list: 2 金 30 銀, 45 銀 2 銅, 5 銅 (the units of nothing left out)."""
+    if not isinstance(copper, (int, float)):
+        return ""
+    c = int(copper)
+    parts = [(c // 10000, "金"), (c // 100 % 100, "銀"), (c % 100, "銅")]
+    shown = [f"{n:,} {unit}" for n, unit in parts if n]
+    return " ".join(shown) or "0 銅"
+
+
+def store_rows(store: Any) -> List[Dict[str, Any]]:
+    """What is in the bags or the bank, a row per item as the window lists it: the best quality
+    first, then by name. `value` is what the stack sells for at a vendor (None when not known)."""
+    rows = []
+    for it in _listed(store.get("items") if isinstance(store, dict) else None):
+        if not isinstance(it, dict):
+            continue
+        count = int(it["count"]) if isinstance(it.get("count"), (int, float)) and it["count"] > 0 else 1
+        price = it.get("sell_price") if isinstance(it.get("sell_price"), (int, float)) else None
+        quality = int(it["quality"]) if isinstance(it.get("quality"), (int, float)) else None
+        item_id = it.get("item_id")
+        rows.append({"id": item_id, "name": it.get("name") or (f"物品 {item_id}" if item_id else "（不明物品）"),
+                     "quality": quality, "count": count,
+                     "level": it.get("item_level") if isinstance(it.get("item_level"), (int, float)) else None,
+                     "type": "・".join(str(x) for x in (it.get("item_type"), it.get("item_subtype")) if x),
+                     "value": price * count if price is not None else None})
+    return sorted(rows, key=lambda r: (-(r["quality"] if r["quality"] is not None else -1), str(r["name"])))
+
+
+def store_summary(store: Any) -> str:
+    """One line over the list: slots used, kinds of items, and what it all sells for."""
+    if not isinstance(store, dict):
+        return ""
+    rows = store_rows(store)
+    parts = []
+    slots, free = store.get("slots"), store.get("free")
+    if isinstance(slots, (int, float)) and slots > 0:
+        used = slots - free if isinstance(free, (int, float)) else None
+        parts.append(f"已用 {int(used)} / {int(slots)} 格（空 {int(free)}）" if used is not None else f"{int(slots)} 格")
+    parts.append(f"{len(rows)} 種物品")
+    priced = [r["value"] for r in rows if r["value"] is not None]
+    if priced:
+        parts.append("全部賣給商人約 " + coins_text(sum(priced)))
+    return "　·　".join(parts)
+
+
+def stash_label(store: Any, kind: str) -> str:
+    """What the button on a character card says: how full the bags are, how old the bank is."""
+    if not isinstance(store, dict):
+        return "銀行　還沒記錄" if kind == "bank" else "背包　—"
+    if kind == "bank":
+        return "銀行　" + ago_text(store.get("seen_at"), "")
+    slots, free = store.get("slots"), store.get("free")
+    if isinstance(slots, (int, float)) and isinstance(free, (int, float)):
+        return f"背包　已用 {int(slots - free)}/{int(slots)}"
+    return f"背包　{len(store_rows(store))} 種物品"
+
+
 def combat_text(c: Dict[str, Any]) -> Dict[str, Any]:
     """The 戰鬥紀錄 line, short, and a banner for the top of the window when something is wrong."""
     hm = lambda t: time.strftime("%H:%M", time.localtime(t))      # noqa: E731
@@ -537,6 +620,14 @@ def main(config: Optional[str] = None) -> int:
     style.configure("Vertical.TScrollbar", background="#d5d9e1", troughcolor=BG, bordercolor=BG, lightcolor="#d5d9e1",
                     darkcolor="#d5d9e1", arrowcolor=MUTED, gripcount=0, arrowsize=px(11))
     style.map("Vertical.TScrollbar", background=[("active", "#b9bfcb")])
+    # the bags and bank window's list
+    style.configure("Items.Treeview", background=CARD, fieldbackground=CARD, foreground=INK, rowheight=px(26),
+                    bordercolor=LINE, lightcolor=CARD, darkcolor=CARD, font=font(10))
+    style.map("Items.Treeview", background=[("selected", "#e6ebfb")], foreground=[("selected", INK)])
+    style.configure("Items.Treeview.Heading", background="#eef0f4", foreground=MUTED, font=font(9, "bold"),
+                    bordercolor=LINE, lightcolor="#eef0f4", darkcolor="#eef0f4", padding=(px(6), px(4)))
+    style.map("Items.Treeview.Heading", background=[("active", "#e3e6ee")])
+    style.configure("Stash.TButton", padding=(px(10), px(3)), font=font(9))
 
     def card(parent: Any, title: Optional[str] = None, padding: int = 14) -> Any:
         """A white box with an optional heading; returns the frame to put things in."""
@@ -791,8 +882,108 @@ def main(config: Optional[str] = None) -> int:
             ttk.Label(body, text=f"經驗 {int(xp):,} / {int(top_xp):,}（{xp * 100 / top_xp:.0f}%）"
                       + (f"　休息加成 +{int(rested):,}" if isinstance(rested, (int, float)) and rested > 0 else ""),
                       style="CardMuted.TLabel").pack(anchor="w")
+        stash = ttk.Frame(body, style="Inner.TFrame")
+        stash.pack(fill="x", pady=(px(10), 0))
+        for kind in ("bags", "bank"):
+            b = ttk.Button(stash, text=stash_label(c.get(kind), kind), style="Stash.TButton",
+                           command=lambda kind=kind: open_stash(e, kind))
+            b.pack(side="left", padx=(0, px(6)))
+            if not isinstance(c.get(kind), dict):
+                b.state(["disabled"])
         source_row(body, e)
         return outer
+
+    stash_windows: Dict[str, Any] = {}                   # character id -> its open bags and bank window
+
+    def open_stash(e: Dict[str, Any], kind: str) -> None:
+        """A window of the character's bags and bank, a tab each, opened on the one clicked.
+        It shows the copy the card shows (this computer's or the server's)."""
+        c = e["card"]
+        old = stash_windows.get(e["id"])
+        if old is not None and old["win"].winfo_exists():
+            old["win"].destroy()                         # drawn again: the card may show another copy now
+        win = tk.Toplevel(root)
+        win.title(f"{c['name']} — 背包與銀行")
+        win.configure(bg=BG)
+        win.geometry(f"{px(780)}x{px(600)}")
+        win.minsize(px(520), px(360))
+        head_box = ttk.Frame(win, padding=(px(16), px(12), px(16), px(4)))
+        head_box.pack(fill="x")
+        ttk.Label(head_box, text=c["name"], font=font(13, "bold")).pack(side="left")
+        source = ("☁ 雲端" if e["view"] == "cloud" else "本機") + " · " + ago_text(c.get("captured_at"))
+        ttk.Label(head_box, text=source, style="Muted.TLabel").pack(side="right")
+        tabs_box = ttk.Notebook(win)
+        tabs_box.pack(fill="both", expand=True, padx=px(16), pady=(px(4), px(16)))
+        pages = {}
+        for which, title in (("bags", "背包"), ("bank", "銀行")):
+            page = ttk.Frame(tabs_box, style="Inner.TFrame", padding=px(12))
+            tabs_box.add(page, text=title)
+            pages[which] = page
+            came = None
+            if which == "bank" and c.get("bank_from"):
+                came = f"☁ 雲端（來自 {where_from(e['cloud'])}）" if c["bank_from"] == "cloud" else "本機"
+            stash_page(page, c.get(which), which, came)
+        tabs_box.select(pages[kind])
+        stash_windows[e["id"]] = {"win": win}
+        win.lift()
+        win.focus_force()
+
+    def stash_page(page: Any, store: Any, kind: str, came: Optional[str] = None) -> None:
+        if not isinstance(store, dict):
+            ttk.Label(page, text="還沒有記錄：到遊戲裡打開一次銀行，再按「存檔」。" if kind == "bank"
+                      else "還沒有背包的資料：進遊戲按一次「存檔」。", style="Card.TLabel").pack(anchor="w")
+            return
+        ttk.Label(page, text=store_summary(store), style="Card.TLabel").pack(anchor="w")
+        if kind == "bank":
+            ttk.Label(page, text=f"上次打開銀行：{ago_text(store.get('seen_at'), '')}" + (f"，{came}" if came else "")
+                      + "（遊戲只在銀行視窗開著時讀得到內容）",
+                      style="CardMuted.TLabel").pack(anchor="w", pady=(px(2), 0))
+        search_row = ttk.Frame(page, style="Inner.TFrame")
+        search_row.pack(fill="x", pady=(px(10), px(8)))
+        ttk.Label(search_row, text="搜尋", style="CardKey.TLabel").pack(side="left", padx=(0, px(8)))
+        query = tk.StringVar()
+        ttk.Entry(search_row, textvariable=query).pack(side="left", fill="x", expand=True)
+        shown = ttk.Label(search_row, text="", style="CardMuted.TLabel")
+        shown.pack(side="right", padx=(px(8), 0))
+        box = ttk.Frame(page, style="Inner.TFrame")
+        box.pack(fill="both", expand=True)
+        columns = (("name", "物品", 220, "w"), ("count", "數量", 56, "e"), ("level", "物品等級", 76, "e"),
+                   ("type", "類型", 130, "w"), ("value", "售價", 120, "e"))
+        tree = ttk.Treeview(box, columns=[k for k, *_ in columns], show="headings", style="Items.Treeview")
+        bar_y = ttk.Scrollbar(box, orient="vertical", command=tree.yview)
+        tree.configure(yscrollcommand=bar_y.set)
+        bar_y.pack(side="right", fill="y")
+        tree.pack(side="left", fill="both", expand=True)
+        for q, color in QUALITY_COLORS.items():
+            tree.tag_configure(f"q{q}", foreground=color)
+        rows = store_rows(store)
+        order = {"key": None, "down": False}
+        sort_keys = {"name": lambda r: str(r["name"]), "count": lambda r: r["count"],
+                     "level": lambda r: r["level"] or 0, "type": lambda r: r["type"],
+                     "value": lambda r: r["value"] if r["value"] is not None else -1}
+
+        def fill() -> None:
+            tree.delete(*tree.get_children())
+            words = query.get().strip().lower()
+            picked = [r for r in rows if not words or words in str(r["name"]).lower() or words in r["type"].lower()]
+            if order["key"]:
+                picked.sort(key=sort_keys[order["key"]], reverse=order["down"])
+            for r in picked:
+                tree.insert("", "end", tags=(f"q{r['quality']}",) if r["quality"] in QUALITY_COLORS else (),
+                            values=(r["name"], f"{r['count']:,}", r["level"] if r["level"] is not None else "",
+                                    r["type"], "不能賣" if r["value"] == 0 else coins_text(r["value"])))
+            shown.configure(text=f"{len(picked)} / {len(rows)}" if words else "")
+
+        def sort_by(key: str) -> None:
+            order["down"] = not order["down"] if order["key"] == key else key in ("count", "level", "value")
+            order["key"] = key
+            fill()
+
+        for key, title, width, anchor in columns:
+            tree.heading(key, text=title, command=lambda key=key: sort_by(key))
+            tree.column(key, width=px(width), anchor=anchor, stretch=key in ("name", "type"))
+        query.trace_add("write", lambda *_: fill())
+        fill()
 
     held: Dict[str, List[Dict[str, Any]]] = {"local": [], "cloud": []}      # the latest of each, to draw again
     chosen: Dict[str, str] = {}                                           # character id -> the copy picked by hand

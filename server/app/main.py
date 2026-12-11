@@ -82,6 +82,20 @@ def now_iso() -> str:
     return iso(datetime.now(timezone.utc))
 
 
+def keep_newer_bank(new: Dict[str, Any], stored_json: str) -> Dict[str, Any]:
+    """The bank is read only while its window is open, and each computer keeps the bank it saw
+    last. A newer save from a computer where the bank was not opened since must not put back an
+    older bank than the one held: the bank seen last is kept, whichever save brought it."""
+    try:
+        held = json.loads(stored_json).get("bank")
+    except (ValueError, AttributeError):
+        return new
+    seen = lambda b: b.get("seen_at") if isinstance(b, dict) and isinstance(b.get("seen_at"), (int, float)) else None  # noqa: E731
+    if seen(held) is not None and (seen(new.get("bank")) is None or seen(held) > seen(new.get("bank"))):
+        return {**new, "bank": held}
+    return new
+
+
 def _aware(v: datetime) -> datetime:
     if v.tzinfo is None:
         raise ValueError("timestamp must include a timezone")
@@ -668,12 +682,21 @@ def create_app(
         with db() as conn:
             touch_device(conn, snap.device_id)
             row = conn.execute(
-                "SELECT captured_at FROM character_snapshots WHERE character_id=?",
+                "SELECT captured_at, payload_json FROM character_snapshots WHERE character_id=?",
                 (character_id,),
             ).fetchone()
             # Conflict policy: strictly newer wins; same or older time keeps the stored one.
             if row and row["captured_at"] >= captured:
+                # an older save is not taken, except for a bank seen later than the one held
+                # (opened on a computer whose save arrives late)
+                held = json.loads(row["payload_json"])
+                if keep_newer_bank(held, json.dumps({"bank": d.get("bank")})) is not held:
+                    conn.execute("UPDATE character_snapshots SET payload_json=? WHERE character_id=?",
+                                 (json.dumps({**held, "bank": d["bank"]}, ensure_ascii=False), character_id))
+                    return {"success": True, "applied": False, "bank_applied": True, "captured_at": row["captured_at"]}
                 return {"success": True, "applied": False, "captured_at": row["captured_at"]}
+            if row:
+                d = keep_newer_bank(d, row["payload_json"])
             conn.execute(
                 "INSERT OR REPLACE INTO character_snapshots VALUES(?,?,?,?,?)",
                 (character_id, captured, snap.device_id,

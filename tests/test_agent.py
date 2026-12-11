@@ -579,3 +579,36 @@ def test_a_versioned_name_is_kept_when_there_is_nothing_older_to_take_over(tmp_p
     assert update.settle(mine) == mine and plain.read_bytes() == b"MZ newer"   # the plain one is newer
     plain_only = tmp_path / "AdventureSync-windows-x64.exe"
     assert update.settle(plain_only) == plain_only                  # already the plain name
+
+
+def test_the_bags_and_bank_window_lists_items_best_first_with_what_they_sell_for():
+    from adventuresync.gui import card_of, coins_text, stash_label, store_rows, store_summary
+    bags = {"slots": 80, "free": 52, "items": {
+        1: {"item_id": 2589, "name": "亞麻布", "quality": 1, "count": 23, "sell_price": 13, "item_type": "商品", "item_subtype": "布料"},
+        2: {"item_id": 9999, "name": "碎骨頭", "quality": 0, "count": 3, "sell_price": 5},
+        3: {"item_id": 2140, "name": "匕首", "quality": 3, "item_level": 21, "sell_price": 4520},
+        4: {"item_id": 777, "quality": 2}}}                      # a Lua table: a dict keyed 1, 2, ...
+    rows = store_rows(bags)
+    assert [r["name"] for r in rows] == ["匕首", "物品 777", "亞麻布", "碎骨頭"]
+    linen = rows[2]
+    assert linen["count"] == 23 and linen["value"] == 299 and linen["type"] == "商品・布料"
+    assert rows[1]["value"] is None and rows[1]["count"] == 1
+    assert store_summary(bags) == "已用 28 / 80 格（空 52）　·　4 種物品　·　全部賣給商人約 48 銀 34 銅"
+    assert stash_label(bags, "bags") == "背包　已用 28/80"
+    assert stash_label(None, "bank") == "銀行　還沒記錄"
+    assert coins_text(299) == "2 銀 99 銅" and coins_text(10000) == "1 金" and coins_text(0) == "0 銅"
+    card = card_of("Player-1", {"name": "亞克", "bags": bags, "bank": {"seen_at": 1, "items": []}}, 5)
+    assert card["bags"] is bags and card["bank"]["seen_at"] == 1
+
+
+def test_the_bank_shown_is_the_one_seen_last_whichever_computer_saw_it():
+    from adventuresync.gui import card_of, merge_cards
+    local = [card_of("P-1", {"name": "亞克", "bank": {"seen_at": 100, "items": []}, "bags": {"slots": 4}}, 5000)]
+    cloud = [{"id": "P-1", "captured_at": 4000, "device_id": "mac-main",
+              "data": {"name": "亞克", "bank": {"seen_at": 3000, "items": [{"item_id": 1}]}, "bags": {"slots": 9}}}]
+    e = merge_cards(local, cloud, {})[0]
+    assert e["view"] == "local" and e["card"]["bags"]["slots"] == 4        # the card: this computer's newer save
+    assert e["card"]["bank"]["seen_at"] == 3000 and e["card"]["bank_from"] == "cloud"   # the bank: seen later elsewhere
+    assert e["local"]["bank"]["seen_at"] == 100                            # the copies themselves untouched
+    only_here = merge_cards(local, [], {})[0]
+    assert only_here["card"]["bank_from"] == "local"
