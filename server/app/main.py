@@ -1077,6 +1077,8 @@ def create_app(
     from . import combat, groups, setup, shots as shots_api
     setup.register(app, owner_only, os.path.join(os.path.dirname(os.path.abspath(db_path)), "builds"))
     combat.register(app, db, can_write, claim)
+    from . import plugins
+    plugins.register(app, db, can_write)            # each computer's other addons (the sync program's 插件 BETA)
     from . import admin
     admin.register(app, db)
     from . import auth

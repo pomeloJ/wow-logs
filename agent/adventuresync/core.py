@@ -551,6 +551,28 @@ class Uploader:
             body["look"] = look
         return self._feed_put("/api/v1/feed/studio/style", body, token)
 
+    def client_addons(self, games: Optional[List[Dict[str, Any]]] = None, program: Optional[str] = None) -> List[Dict[str, Any]]:
+        """This computer's other addons (the 插件 BETA tab's list) kept on the server under its device name, when
+        `games` is given; -> every computer's with the same token, the one told last first. Asked with this
+        computer's own token (the first one). Raises RuntimeError when the server does not take it."""
+        tokens = self._tokens()
+        if not tokens:
+            raise RuntimeError("沒有權杖")
+        headers = {"Authorization": f"Bearer {tokens[0]}"}
+        try:
+            if games is None:
+                r = self.client.get("/api/v1/client/addons", headers=headers)
+            else:
+                r = self.client.put("/api/v1/client/addons", headers=headers, json={
+                    "device_id": self.cfg.device_id, "program": program, "games": games})
+        except httpx.HTTPError as e:
+            raise RuntimeError(f"連不上伺服器（{type(e).__name__}）")
+        if r.status_code == 404:
+            raise RuntimeError("伺服器還不支援（要更新伺服器）")
+        if r.status_code != 200:
+            raise RuntimeError(_outcome(r)[1])
+        return r.json().get("devices") or []
+
     def feed_notices(self) -> Dict[str, Any]:
         """The 通知 of the Google account each token is bound to, newest first (the same ones twice told once):
         {"signed_in": any account bound, "items": [...]}. Raises RuntimeError when no token could be asked."""

@@ -16,7 +16,7 @@ import webbrowser          # here, not when 更新 is pressed: a one-file progra
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from . import __version__, extras, tray, update
+from . import __version__, addons, extras, tray, update
 from .core import (DB_GLOBAL, Config, Queue, Uploader, epoch_of, find_saved_variables, load_config, read_stable, save_config, scan_screenshots,
                    scan, wow_roots)
 
@@ -63,6 +63,7 @@ CARD_FIELDS = ("realm", "race", "faction", "money", "zone_name", "sub_zone", "xp
 CLOUD_EVERY = 300                                    # seconds between asking the server for its copy of the characters
 FEED_EVERY = 300                                     # … for how each character's 冒險動態 posts are made (and how many wait)
 NOTICE_EVERY = 60                                    # … for the person's 冒險通知
+PLUGINS_EVERY = 6 * 3600                             # seconds between asking GitHub for newer versions of the other addons
 SAME_WITHIN = 60                                     # saves this close together count as the same state
 
 
@@ -186,6 +187,10 @@ class Worker(threading.Thread):
         self._wow = ""                                # the chosen game folder, to look for the installed addon
         self._saves: Optional[tuple] = None           # the game's saves when the characters were last read
         self._next_saves = 0.0
+        self._next_plugins = 0.0                      # when to ask GitHub about the other addons next
+        self._plugins_busy = False                    # an update of them under way (on a thread of its own)
+        self._up: Optional[Uploader] = None           # the uploader of the settings now, for the plugins' threads
+        self.plugins_on = False                       # the 插件 tab (BETA) turned on in 設定: only then is GitHub asked
 
     def ask(self, what: str, cfg: Any = None) -> None:
         self.requests.put((what, cfg))
@@ -200,6 +205,50 @@ class Worker(threading.Thread):
         except Exception:                                   # a status line must never stop syncing
             combat = None
         self._say(counts=store.counts(), files=[str(f) for f in files], auto=self.auto, combat=combat)
+
+    def _plugins_look(self, ask: bool) -> None:
+        """The other addons as they are (and, asking GitHub, what is out), for the 插件 tab."""
+        try:
+            games = addons.look(game_folders(self._wow), HOME, ask=ask)
+            self._say(plugins=games, plugins_at=time.time() if ask else None)
+        except Exception as e:                              # only the tab misses out
+            self._say(plugins_error=str(e))
+            return
+        up = self._up
+        if up is None:
+            return
+        try:                                                # kept on the server too, beside the other computers'
+            self._say(plugins_cloud=up.client_addons(addons.for_cloud(games), __version__),
+                      plugins_device=up.cfg.device_id, plugins_cloud_at=time.time())
+        except Exception as e:
+            self._say(plugins_cloud_error=str(e))
+
+    def _plugins_update(self, ids: Optional[List[str]]) -> None:
+        """Download and install, on a thread of its own so syncing goes on; told as it goes and when done."""
+        if self._plugins_busy:
+            return
+        self._plugins_busy = True
+        folders = game_folders(self._wow)
+
+        def work() -> None:
+            try:
+                res = addons.update(folders, HOME, ids, progress=lambda text: self._say(plugins_progress=text))
+                said = []
+                if res["done"]:
+                    said.append("已更新：" + "、".join(res["done"]))
+                if res["failed"]:
+                    said.append("沒更新成：" + "、".join(f"{n}（{why}）" for n, why in res["failed"]))
+                if not said:
+                    said.append("插件都已是最新")
+                self._say(message="；".join(said) + ("。遊戲開著的話，輸入 /reload 才會用新版。" if res["done"] else "。"),
+                          ok=not res["failed"])
+            except Exception as e:
+                self._say(message=f"插件更新失敗：{e}", ok=False)
+            finally:
+                self._plugins_busy = False
+                self._say(plugins_progress=None)
+                self._plugins_look(ask=True)
+        threading.Thread(target=work, name="plugins", daemon=True).start()
 
     def run(self) -> None:
         store: Optional[Queue] = None
@@ -235,6 +284,15 @@ class Worker(threading.Thread):
                     log.debug("could not ask for a newer version: %s", e)
                     if manual:
                         self._say(checked=None, message=f"檢查更新失敗：{e}", ok=False)
+            if what == "plugins" or (what == "tick" and self.plugins_on and time.monotonic() >= self._next_plugins
+                                     and not self._plugins_busy):
+                self._next_plugins = time.monotonic() + PLUGINS_EVERY
+                threading.Thread(target=self._plugins_look, args=(True,), name="plugins-look", daemon=True).start()
+                if what == "plugins":
+                    continue
+            if what == "plugins_update":                        # cfg: the addons' ids, or None for every one behind
+                self._plugins_update(cfg)
+                continue
             if what in ("update", "addon"):
                 self._say(addons=update.installed_addons(game_folders(self._wow)))
             if what == "update":
@@ -275,6 +333,9 @@ class Worker(threading.Thread):
                 if isinstance(cfg, Config) and cfg != self._cfg:     # new settings: start afresh with them
                     self._cfg, store, up, seen = cfg, Queue(cfg.db_path), None, {}
                     up = Uploader(cfg, store)
+                    self._up = up
+                    if self.plugins_on:                                 # tell the server this computer's list soon
+                        self._next_plugins = 0.0
                     next_settings = 0.0                                 # and ask the server what it holds for them
                 if self._cfg is None or store is None or up is None or not self._cfg.url \
                         or not (self._cfg.api_token or self._cfg.tokens):
@@ -962,9 +1023,11 @@ def main(config: Optional[str] = None) -> int:
     # ---------------------------------------------------------------- tabs
     tabs = ttk.Notebook(root)
     tabs.pack(fill="both", expand=True)
-    tab_chars, tab_adv, tab_sync, tab_setup, tab_log = (ttk.Frame(tabs, padding=(px(18), px(14))) for _ in range(5))
-    for tab, text in ((tab_chars, "角色"), (tab_adv, "冒險"), (tab_sync, "同步"), (tab_setup, "設定"), (tab_log, "紀錄")):
+    tab_chars, tab_adv, tab_sync, tab_plugins, tab_setup, tab_log = (ttk.Frame(tabs, padding=(px(18), px(14))) for _ in range(6))
+    for tab, text in ((tab_chars, "角色"), (tab_adv, "冒險"), (tab_sync, "同步"), (tab_plugins, "插件 BETA"), (tab_setup, "設定"),
+                      (tab_log, "紀錄")):
         tabs.add(tab, text=text)
+    tabs.hide(tab_plugins)                               # until turned on in 設定 (實驗功能)
 
     # ---- 角色: one card per character the addon has recorded on this computer
     top = ttk.Frame(tab_chars)
@@ -1659,6 +1722,168 @@ def main(config: Optional[str] = None) -> int:
     ttk.Label(sharing, text="超過時，伺服器會刪掉最舊的截圖（你這個權杖所有角色合計）。", style="CardMuted.TLabel").pack(
         anchor="w", padx=(px(25), 0), pady=(px(4), 0))
 
+    # ---- 插件 BETA: the other addons in the game (Questie, Z-Perl …) kept up to date from their GitHub releases
+    plugins_head = ttk.Frame(tab_plugins)
+    plugins_head.pack(fill="x", pady=(0, px(10)))
+    plugins_titles = ttk.Frame(plugins_head)
+    plugins_titles.pack(side="left", fill="x", expand=True)
+    plugins_summary = ttk.Label(plugins_titles, text="檢查中…", style="Muted.TLabel")
+    plugins_summary.pack(anchor="w")
+    plugins_progress = ttk.Label(plugins_titles, text="", style="Muted.TLabel")
+    plugins_progress.pack(anchor="w")
+
+    def plugins_update(ids: Optional[List[str]] = None) -> None:
+        if game_folders(fields["wow"].get().strip()) == []:
+            note("找不到遊戲資料夾：到「設定」填好遊戲資料夾。", False)
+            return
+        plugins_all.configure(state="disabled")
+        plugins_check.configure(state="disabled")
+        plugins_progress.configure(text="準備中…")
+        worker.ask("plugins_update", ids)
+
+    def plugins_ask() -> None:
+        plugins_check.configure(text="檢查中…", state="disabled")
+        worker.ask("plugins")
+
+    plugins_all = ttk.Button(plugins_head, text="更新全部", style="Accent.TButton", command=lambda: plugins_update(None))
+    plugins_all.pack(side="right")
+    plugins_check = ttk.Button(plugins_head, text="檢查更新", command=plugins_ask)
+    plugins_check.pack(side="right", padx=(0, px(8)))
+    plugins_list = tk.Frame(tab_plugins, bg=BG)
+    plugins_list.pack(fill="both", expand=True)
+    PILLS = {"ok": ("最新", "#e6f4ea", OK), "behind": ("有新版", "#fff1d6", WARN), "missing": ("未安裝", "#eef0f4", MUTED),
+             "problem": ("無法檢查", "#fde2e1", BAD), "unknown": ("—", "#eef0f4", MUTED)}
+    plugins_seen: Dict[str, Any] = {"games": None, "at": None, "busy": False, "cloud": None, "cloud_at": None,
+                                    "cloud_error": None, "device": None}
+
+    def plugin_state(a: Dict[str, Any]) -> str:
+        if not a["present"]:
+            return "missing"
+        if a["problem"]:
+            return "problem"
+        if a["latest"] is None:
+            return "unknown"
+        return "behind" if a["behind"] else "ok"
+
+    def draw_plugins() -> None:
+        for child in plugins_list.winfo_children():
+            child.destroy()
+        games = plugins_seen["games"]
+        busy = plugins_seen["busy"]
+        if games is None:
+            return
+        if not games:
+            plugins_summary.configure(text="找不到遊戲的 AddOns 資料夾：到「設定」填好遊戲資料夾。")
+            plugins_all.configure(state="disabled")
+            return
+        late = sum(1 for g in games for a in g["addons"] if plugin_state(a) == "behind")
+        at = plugins_seen["at"]
+        cloud_at, cloud_error = plugins_seen["cloud_at"], plugins_seen["cloud_error"]
+        plugins_summary.configure(text=(f"{late} 個插件有新版" if late else "裝了的插件都是最新") +
+                                  (f" · {time.strftime('%H:%M', time.localtime(at))} 問過 GitHub" if at else "") +
+                                  (f" · 雲端：{cloud_error}" if cloud_error else
+                                   f" · {time.strftime('%H:%M', time.localtime(cloud_at))} 清單已同步到雲端" if cloud_at else ""))
+        others_pcs = plugins_elsewhere()
+        plugins_all.configure(state="normal" if late and not busy else "disabled")
+        for g in games:
+            box = card(plugins_list, padding=0)
+            box.pack(fill="x", pady=(0, px(12)))
+            top_ = tk.Frame(box, bg=CARD, padx=px(16), pady=px(10))
+            top_.pack(fill="x")
+            tk.Label(top_, text=f"{g['flavor'] or g['game']} 的插件", bg=CARD, fg=INK, font=font(11, "bold")).pack(anchor="w")
+            tk.Label(top_, text=g["folder"], bg=CARD, fg="#a0a6b2", font=font(8)).pack(anchor="w")
+            for a in g["addons"]:
+                tk.Frame(box, bg=LINE, height=1).pack(fill="x")
+                row_ = tk.Frame(box, bg=CARD, padx=px(16), pady=px(9))
+                row_.pack(fill="x")
+                row_.columnconfigure(1, weight=1)
+                kind = plugin_state(a)
+                words, back, ink = PILLS[kind]
+                left_ = tk.Frame(row_, bg=CARD)
+                left_.grid(row=0, column=0, sticky="w")
+                name_ = tk.Frame(left_, bg=CARD)
+                name_.pack(anchor="w")
+                tk.Label(name_, text=a["name"], bg=CARD, fg=INK, font=font(10, "bold")).pack(side="left")
+                tk.Label(name_, text=words, bg=back, fg=ink, font=font(8, "bold"), padx=px(6)).pack(side="left", padx=(px(8), 0))
+                tk.Label(left_, text=a["about"], bg=CARD, fg=MUTED, font=font(9)).pack(anchor="w")
+                there = [(pc, plugin_on(pc, g["flavor"], a["id"])) for pc in others_pcs]
+                if there:
+                    mine_ = plugin_shown(a) if a["present"] else None
+                    differs = any(v != mine_ for _, v in there)
+                    tk.Label(left_, text=("其他電腦（不一樣）：" if differs else "其他電腦：") +
+                             " · ".join(f"{pc['device_id']} {v or '沒裝'}" for pc, v in there),
+                             bg=CARD, fg=WARN if differs else "#a0a6b2", font=font(8)).pack(anchor="w")
+                newest = addons.release_name(a["latest"]["tag"]) if a["latest"] else None
+                have = a["version"] or ("裝了，版本不明" if a["present"] else "沒有")
+                if a["partly"]:
+                    have += "（不完整）"
+                ver = f"目前 {have}" + (f"　→　最新 {newest}" if newest and kind == "behind" else
+                                        f"　·　最新 {newest}" if newest else "")
+                tk.Label(row_, text=ver, bg=CARD, fg=WARN if kind == "behind" else INK, font=font(9)).grid(
+                    row=0, column=1, sticky="e", padx=px(12))
+                right_ = tk.Frame(row_, bg=CARD)
+                right_.grid(row=0, column=2, sticky="e")
+                if kind in ("behind", "missing") and a["latest"]:
+                    b_ = ttk.Button(right_, text="更新" if kind == "behind" else "安裝", width=6,
+                                    command=lambda i=a["id"]: plugins_update([i]))
+                    b_.pack(side="left")
+                    if busy:
+                        b_.configure(state="disabled")
+                link_ = tk.Label(right_, text="GitHub ↗", bg=CARD, fg=ACCENT, cursor="hand2", font=font(9))
+                link_.pack(side="left", padx=(px(10), 0))
+                link_.bind("<Button-1>", lambda _, u=(a["latest"] or {}).get("page") or a["page"]: webbrowser.open(u))
+                if a["problem"]:
+                    tk.Label(row_, text=a["problem"], bg=CARD, fg=BAD, font=font(8)).grid(row=1, column=0, columnspan=3, sticky="w")
+            extra = []
+            for pc in others_pcs:
+                theirs = next((x for x in pc["games"] if x.get("flavor") == g["flavor"]), None)
+                more = [o for o in (theirs or {}).get("others") or [] if o not in g["others"]]
+                if more:
+                    extra.append(f"{pc['device_id']} 另外有：" + "、".join(more))
+            if extra:
+                tk.Frame(box, bg=LINE, height=1).pack(fill="x")
+                tk.Label(box, text="\n".join(extra) + "（不在這裡管理，要自己裝）", bg=CARD, fg=WARN, font=font(9),
+                         wraplength=px(660), justify="left", padx=px(16), pady=px(9)).pack(anchor="w")
+            if g["others"]:
+                tk.Frame(box, bg=LINE, height=1).pack(fill="x")
+                tk.Label(box, text="其他插件（不在這裡管理）：" + "、".join(g["others"]), bg=CARD, fg=MUTED, font=font(9),
+                         wraplength=px(660), justify="left", padx=px(16), pady=px(9)).pack(anchor="w")
+        tk.Label(plugins_list, text="更新時先下載到旁邊的暫存資料夾，確認是這個遊戲版本用的才換上；遊戲開著的話，換好後輸入 /reload。",
+                 bg=BG, fg=MUTED, font=font(8), wraplength=px(700), justify="left").pack(anchor="w")
+
+    def plugin_shown(a: Dict[str, Any]) -> str:
+        """An installed addon's version as compared between computers: the release put in, else its .toc's."""
+        return addons.release_name(a["tag"]) if a.get("tag") else (a.get("version") or "版本不明")
+
+    def plugins_elsewhere() -> List[Dict[str, Any]]:
+        """The other computers with the same token, as the server holds them."""
+        return [pc for pc in plugins_seen["cloud"] or [] if pc["device_id"] != plugins_seen["device"]]
+
+    def plugin_on(pc: Dict[str, Any], flavor: Optional[str], addon_id: str) -> Optional[str]:
+        theirs = next((x for x in pc["games"] if x.get("flavor") == flavor), None)
+        got = next((a for a in (theirs or {}).get("addons") or [] if a["id"] == addon_id), None)
+        return plugin_shown(got) if got else None
+
+    def plugins_came(r: Dict[str, Any]) -> None:
+        if "plugins_cloud" in r:
+            plugins_seen.update(cloud=r["plugins_cloud"], cloud_at=r["plugins_cloud_at"], cloud_error=None,
+                                device=r["plugins_device"])
+        if "plugins_cloud_error" in r:
+            plugins_seen["cloud_error"] = r["plugins_cloud_error"]
+        if "plugins" in r:
+            plugins_seen["games"] = r["plugins"]
+            if r.get("plugins_at"):
+                plugins_seen["at"] = r["plugins_at"]
+            plugins_check.configure(text="檢查更新", state="normal")
+        if "plugins_error" in r:
+            plugins_check.configure(text="檢查更新", state="normal")
+            plugins_summary.configure(text=f"檢查失敗：{r['plugins_error']}")
+        if "plugins_progress" in r:
+            plugins_seen["busy"] = r["plugins_progress"] is not None
+            plugins_progress.configure(text=r["plugins_progress"] or "")
+            plugins_check.configure(state="disabled" if plugins_seen["busy"] else "normal")
+        draw_plugins()
+
     # ---- 設定: the server, the token, the game
     fields = {"url": tk.StringVar(value=cfg.url), "token": tk.StringVar(value=cfg.api_token),
               "wow": tk.StringVar(value=cfg.wow_path), "device": tk.StringVar(value=cfg.device_id)}
@@ -1691,9 +1916,35 @@ def main(config: Optional[str] = None) -> int:
     setup_actions = ttk.Frame(connection, style="Inner.TFrame")
     setup_actions.pack(fill="x", pady=(px(12), 0))
 
+    # features still being tried, each off until turned on here (kept in window.json, per computer)
+    beta_card = card(tab_setup, "實驗功能")
+    beta_var = tk.BooleanVar(value=bool(remembered(path).get("plugins_beta", False)))
+
+    def beta_changed(first: bool = False) -> None:
+        on = bool(beta_var.get())
+        if not first:
+            remember(path, plugins_beta=on)
+        worker.plugins_on = on
+        if on:
+            tabs.add(tab_plugins)                       # back where it was, before 設定
+            if not first:
+                worker.ask("plugins")
+                tabs.select(tab_plugins)
+        else:
+            tabs.hide(tab_plugins)
+
+    beta_row = ttk.Frame(beta_card, style="Inner.TFrame")
+    beta_row.pack(anchor="w")
+    ttk.Checkbutton(beta_row, text="插件管理", variable=beta_var, command=beta_changed).pack(side="left")
+    tk.Label(beta_row, text="BETA", bg="#fff1d6", fg=WARN, font=font(8, "bold"), padx=px(6)).pack(side="left", padx=(px(6), 0))
+    ttk.Label(beta_card, text="多一個「插件 BETA」分頁：列出 Questie、Z-Perl 等插件裝的版本和 GitHub 上的最新版，可以一鍵更新全部。",
+              style="CardMuted.TLabel", wraplength=px(640), justify="left").pack(anchor="w", padx=(px(25), 0), pady=(px(2), 0))
+    beta_changed(first=True)
+
     # one row per character found in the game's saved data, each with a token of its own
     people_card = card(tab_setup, "個別角色的權杖")
     people_card.pack(fill="x", pady=(px(12), 0))
+    beta_card.pack(fill="x", pady=(px(12), 0))
     ttk.Label(people_card, text="通常不用填；只有某個角色要用另一個人的權杖時才填。", style="CardMuted.TLabel").pack(anchor="w", pady=(0, px(6)))
     people = ttk.Frame(people_card, style="Inner.TFrame")
     people.pack(fill="x")
@@ -1816,6 +2067,8 @@ def main(config: Optional[str] = None) -> int:
                     feed_came(r["feed"], r.get("feed_error"))
                 if "notices" in r:
                     notices_came(r["notices"])
+                if any(k in r for k in ("plugins", "plugins_error", "plugins_progress", "plugins_cloud", "plugins_cloud_error")):
+                    plugins_came(r)
                 if "update" in r:
                     offer(r["update"])
                 if "addon" in r:
