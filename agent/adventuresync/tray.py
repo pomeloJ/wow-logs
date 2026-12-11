@@ -157,8 +157,11 @@ class Tray:
             except Exception:                             # noqa: BLE001
                 pass
 
-    def hidden(self) -> None:
-        """The window just went to the tray: said once a run, so it is not taken for closed."""
+    def hidden(self, tell: bool = True) -> None:
+        """The window just went to the tray: said once a run, so it is not taken for closed
+        (tell False: it was just said in a window, so not again by the clock this run)."""
+        if not tell:
+            self._told = True
         if self.icon and not self._told:
             self._told = True
             try:

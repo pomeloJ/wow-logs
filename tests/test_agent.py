@@ -1,7 +1,9 @@
+import sys
+
 import httpx
 import pytest
 
-from adventuresync import luaparser
+from adventuresync import luaparser, update
 from adventuresync.core import (Config, Queue, Uploader, epoch_to_iso, find_saved_variables,
                                 ingest, load_config, normalize_event, read_stable)
 from conftest import AUTH, TOKEN
@@ -498,3 +500,82 @@ def test_one_program_at_a_time_opened_again_shows_the_running_one_and_a_newer_on
     alone = tray.Instance(tmp_path, "0.2.19")
     assert alone.claim()                                             # none running: this one runs
     alone.release()
+
+
+def test_an_update_keeps_the_program_s_file_name_so_a_shortcut_still_opens_it(tmp_path):
+    current = tmp_path / "AdventureSync-windows-x64.exe"
+    current.write_bytes(b"MZ old")
+    new = tmp_path / "AdventureSync-windows-x64-0.2.20.exe"
+    new.write_bytes(b"MZ new")
+    assert update.swap(new, current) == current
+    assert current.read_bytes() == b"MZ new" and not new.exists()
+    aside = tmp_path / "AdventureSync-windows-x64.exe.old"
+    assert aside.read_bytes() == b"MZ old"                          # the running one, moved aside
+    assert update.tidy(current, running=current, tries=1) and not aside.exists()   # gone once it has closed
+    assert update.tidy(current, running=current, tries=1)                            # nothing to remove: fine
+
+
+def test_an_update_left_aside_from_before_is_replaced(tmp_path):
+    current = tmp_path / "AdventureSync-windows-x64.exe"
+    current.write_bytes(b"MZ 2")
+    (tmp_path / "AdventureSync-windows-x64.exe.old").write_bytes(b"MZ 1")
+    new = tmp_path / "AdventureSync-windows-x64-0.2.21.exe"
+    new.write_bytes(b"MZ 3")
+    assert update.swap(new, current) == current and current.read_bytes() == b"MZ 3"
+    assert (tmp_path / "AdventureSync-windows-x64.exe.old").read_bytes() == b"MZ 2"
+
+
+@pytest.mark.skipif(not sys.platform.startswith("win"), reason="Windows keeps an open file from being renamed")
+def test_when_the_program_cannot_be_moved_aside_the_new_one_keeps_its_own_name(tmp_path):
+    current = tmp_path / "AdventureSync-windows-x64.exe"
+    current.write_bytes(b"MZ old")
+    new = tmp_path / "AdventureSync-windows-x64-0.2.20.exe"
+    new.write_bytes(b"MZ new")
+    with open(current, "rb"):                                       # held open without letting it be renamed
+        assert update.swap(new, current) == new
+    assert current.read_bytes() == b"MZ old" and new.read_bytes() == b"MZ new"
+
+
+def test_the_tray_notice_is_not_said_again_after_the_first_close_window():
+    from adventuresync import tray
+    t = tray.Tray.__new__(tray.Tray)
+    t.icon, t.ok, t._told = None, False, False
+    t.hidden(tell=False)
+    assert t._told is True
+
+
+def test_a_program_an_older_version_fetched_takes_the_shortcut_s_name_back(tmp_path, monkeypatch):
+    import os
+    monkeypatch.setattr(update, "_home", None)
+    plain = tmp_path / "AdventureSync-windows-x64.exe"
+    plain.write_bytes(b"MZ 0.2.19")
+    os.utime(plain, (1000, 1000))
+    mine = tmp_path / "AdventureSync-windows-x64-0.2.20.exe"     # how 0.2.19 named what it fetched
+    mine.write_bytes(b"MZ 0.2.20")
+    # a copy goes under the shortcut's name; the running file keeps its own (it reads itself)
+    assert update.settle(mine) == plain and update.program() == plain
+    assert plain.read_bytes() == b"MZ 0.2.20" and mine.exists()
+    assert not list(tmp_path.glob("*.part"))
+    # still running from the versioned file: only the old program moved aside goes
+    assert update.tidy(running=mine, tries=1)
+    assert not (tmp_path / "AdventureSync-windows-x64.exe.old").exists() and mine.exists()
+    # opened from the shortcut next time: the versioned copy goes too
+    assert update.tidy(plain, running=plain, tries=1) and not mine.exists()
+    # the next update is put under that name
+    new = tmp_path / "AdventureSync-windows-x64-0.2.21.exe"
+    new.write_bytes(b"MZ 0.2.21")
+    assert update.swap(new) == plain and plain.read_bytes() == b"MZ 0.2.21"
+
+
+def test_a_versioned_name_is_kept_when_there_is_nothing_older_to_take_over(tmp_path, monkeypatch):
+    import os
+    monkeypatch.setattr(update, "_home", None)
+    mine = tmp_path / "AdventureSync-windows-x64-0.2.20.exe"
+    mine.write_bytes(b"MZ 0.2.20")
+    assert update.settle(mine) == mine                              # no plain one beside it
+    plain = tmp_path / "AdventureSync-windows-x64.exe"
+    plain.write_bytes(b"MZ newer")
+    os.utime(mine, (1000, 1000))
+    assert update.settle(mine) == mine and plain.read_bytes() == b"MZ newer"   # the plain one is newer
+    plain_only = tmp_path / "AdventureSync-windows-x64.exe"
+    assert update.settle(plain_only) == plain_only                  # already the plain name

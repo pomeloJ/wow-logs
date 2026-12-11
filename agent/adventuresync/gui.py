@@ -415,7 +415,7 @@ def combat_text(c: Dict[str, Any]) -> Dict[str, Any]:
 def main(config: Optional[str] = None) -> int:
     import tkinter as tk
     import tkinter.font as tkfont
-    from tkinter import filedialog, ttk
+    from tkinter import filedialog, messagebox, ttk
 
     path = Path(config).expanduser() if config else settings_path()
     # one program at a time: opened again, the one already running (maybe by the clock) shows its window instead
@@ -424,6 +424,10 @@ def main(config: Optional[str] = None) -> int:
     instance.on_show, instance.on_quit = (lambda: calls.put("show")), (lambda: calls.put("quit"))
     if not instance.claim():
         return 0
+    if update.packed():
+        # the name a shortcut points to taken back (opened by an update from 0.2.19 or before), and
+        # the old program an update moved aside removed once it has closed
+        threading.Thread(target=lambda: (update.settle(), update.tidy()), name="tidy", daemon=True).start()
     cfg = read_settings(path)
     worker = Worker()
     handler = _ToWindow(worker.reports)
@@ -616,14 +620,19 @@ def main(config: Optional[str] = None) -> int:
 
     def opened(path: str) -> None:
         instance.release()                               # the new one opened must not find this one and only show it
+        # the new one takes this one's file name, so a shortcut to it opens the new version
+        start = update.swap(Path(path)) if update.packed() else Path(path)
         try:
-            update.launch(Path(path))
+            update.launch(start)
         except OSError as e:
             instance.claim()
-            note(f"新版已下載到 {path}，但開不起來（{e}）。請關掉這個視窗後自己點兩下開啟。", False)
+            note(f"新版已下載到 {start}，但開不起來（{e}）。請關掉這個視窗後自己點兩下開啟。", False)
             bar_button.configure(text="下載並開啟新版", state="normal")
             return
-        note(f"新版已下載到 {path}，正在開啟；這個視窗會自己關掉。舊的檔案可以刪除。", True)
+        if start != Path(path):
+            note("已換成新版，正在開啟；這個視窗會自己關掉。檔名沒變，桌面捷徑照常可用。", True)
+        else:
+            note(f"新版已下載到 {start}，正在開啟；這個視窗會自己關掉。舊的檔案可以刪除。", True)
         root.after(1500, close)
 
     bar_button = ttk.Button(bar, command=get_update)
@@ -1107,8 +1116,16 @@ def main(config: Optional[str] = None) -> int:
         if not by_clock.ok:
             close()
             return
+        # the first time ever, said in a window of its own, so closing is not taken for quitting
+        first = not remembered(path).get("tray_told")
+        if first:
+            remember(path, tray_told=True)
+            messagebox.showinfo("AdventureSync 會縮小到系統匣",
+                                "關閉視窗後，AdventureSync 會縮小到系統匣（右下角時鐘旁的圖示），同步會繼續進行。\n\n"
+                                "點一下圖示可以叫回視窗；要完全結束，請在圖示上按右鍵選「結束」。\n\n"
+                                "這個提示只會出現這一次。", parent=root)
         root.withdraw()
-        by_clock.hidden()
+        by_clock.hidden(tell=not first)
 
     def bring_back() -> None:
         root.deiconify()
