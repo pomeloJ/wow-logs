@@ -565,6 +565,9 @@ def test_how_far_is_the_addons_count_when_it_sends_one_and_else_reckoned_from_sa
     new = [(at(0), "LOCATION_SAMPLE", s(10, 10)), (at(10), "LOCATION_SAMPLE", s(11, 10, moved={"walk": 52.5, "swim": 3})),
            (at(20), "LOCATION_SAMPLE", s(12, 10, moved={"walk": 40, "taxi": 300, "nope": 9}))]
     assert F.travel(new) == {"walk": 92, "swim": 3, "taxi": 300}
+    # addon 0.4.10: of walk, the part gone faster than running (a cat or travel form), kept beside it, not added to it
+    fast = new + [(at(30), "LOCATION_SAMPLE", s(13, 10, moved={"walk": 100, "walk_fast": 70}))]
+    assert F.travel(fast) == {"walk": 192, "swim": 3, "taxi": 300, "walk_fast": 70}
     # older addons: a straight line from one sample to the next (1 % across = 40 yards), mounted by the sample before,
     # a flight (FLIGHT_STARTED .. ENDED) as taxi, a jump (a hearthstone: far in no time) left out
     old = [(at(0), "LOCATION_SAMPLE", s(10, 10)), (at(15), "LOCATION_SAMPLE", s(11, 10, mounted=True)),
@@ -575,4 +578,6 @@ def test_how_far_is_the_addons_count_when_it_sends_one_and_else_reckoned_from_sa
     f = F.facts([(at(0), "MOB_KILLED", {"monster_name": "狼", "zone_name": "梣谷"})] + new, {"name": "x"})
     assert f["travel"]["walk"] == 92
     assert any(a["title"] == "飛毛腿" for a in F.awards({**f, "travel": {"walk": 23000}}, "x"))
+    told = F.brief({"kind": "diary", "title": "梣谷", "facts": {**f, "travel": {"walk": 2000, "walk_fast": 900}}}, {"name": "x"})
+    assert "步行 1.8 公里（其中 0.8 公里是變形或加速跑的）" in told and "自己一路走了約 1.8 公里" in told    # not added twice
     del F.MAP_SIZES[9001]

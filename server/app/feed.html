@@ -1340,7 +1340,8 @@ function highlights(p) {
   // 長途跋涉: a night of going far on one's own feet (a quest that sent one across the land): how far, in steps, by how
   const way = f.travel || {}, own = ownYards(f);
   if (own >= TREK_YARDS) out.push(["trek", () => {
-    const by = [["walk", "步行"], ["mount", "騎馬"], ["swim", "游泳"], ["ghost", "跑屍"]].filter(([k]) => (way[k] || 0) >= 200).map(([k, n]) => `${n} ${kmOf(way[k])}`);
+    const by = [["walk", "步行"], ["mount", "騎馬"], ["swim", "游泳"], ["ghost", "跑屍"]].filter(([k]) => (way[k] || 0) >= 200)
+      .map(([k, n]) => `${n} ${kmOf(way[k])}` + (k === "walk" && (way.walk_fast || 0) >= 200 ? `（加速 ${kmOf(way.walk_fast)}）` : ""));
     const zs = (f.zones || []).slice(0, 4);
     return el("div", { class: "trek" }, el("span", { class: "steps", "aria-hidden": "true", text: "👣" }),
       el("b", null, kmOf(own), el("small", { text: "公里" })),

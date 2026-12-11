@@ -95,6 +95,7 @@ function IsInInstance() return MOCK.instance ~= nil, "party" end
 function GetInstanceInfo() return MOCK.instance, "party", 1, "普通", 5, 0, false, 36 end
 function GetAchievementInfo(id) return id, "成就名稱" end
 function UnitOnTaxi() return MOCK.taxi or false end
+function GetUnitSpeed() return MOCK.speed or 0 end
 C_TaxiMap = { GetAllTaxiNodes = function() return {
     { nodeID = 1, name = "哨兵嶺", state = 0 }, { nodeID = 2, name = "暴風城", state = 1 },
     { nodeID = 3, name = "夜色鎮", state = 2 } } end }

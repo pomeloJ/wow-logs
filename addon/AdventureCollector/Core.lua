@@ -4,7 +4,7 @@ local ADDON_NAME, ns = ...
 ADDON_NAME = ADDON_NAME or "AdventureCollector"
 ns = ns or {}
 
-local VERSION = "0.4.9"
+local VERSION = "0.4.10"
 local DEFAULTS = {
     enabled = true,
     locationEnabled = true,
@@ -669,7 +669,8 @@ end
 -- ------------------------------------------------------------ the way walked between samples
 -- Looked at with the ground (every FAST s; twice a second here): how far the player went, in
 -- yards, by how (walk, mount, swim, taxi, ghost: running back to the body), and where the way
--- turned. A position sample carries what was gathered since the one before: `moved` (yards by
+-- turned. Of walk, the yards gone clearly faster than running (a cat or travel form, a ghost wolf,
+-- a sprint) are also counted as walk_fast: a part of walk, not more of it. A position sample carries what was gathered since the one before: `moved` (yards by
 -- how, those not 0) and `path` (the turns between, x1, y1, x2, y2... in map percent, at most
 -- trail.MAX), so a winding way is not drawn and counted as one straight line. Nothing is stored
 -- by itself: it waits for the next sample. Yards come from the map's size in the world.
@@ -678,7 +679,8 @@ ns.trail = { n = 0, sizes = {}, moved = {}, path = {},
     EVERY = 2,                          -- looks at the ground per look at the way (0.5 s)
     TURN = math.rad(20),                -- going more than this off the way it left the last point: a point
     GAP = 8,                            -- yards at least between two kept points
-    MAX = 12 }                          -- points at most with one sample (evenly thinned past it)
+    MAX = 12,                           -- points at most with one sample (evenly thinned past it)
+    FAST = 8.4 }                        -- yards a second on foot past which it is walk_fast (running is 7: 120% of it)
 
 function ns.trail.mapSize(mapID)
     local trail = ns.trail
@@ -734,6 +736,12 @@ function ns.trail.tick()
     end
     local how = trail.how()
     trail.moved[how] = (trail.moved[how] or 0) + d
+    if how == "walk" then
+        -- how fast now: the game's own speed, else the step itself (looked at every half second)
+        local speed = plain(safe(GetUnitSpeed, "player"))
+        if type(speed) ~= "number" or speed <= 0 then speed = d * 2 end
+        if speed > trail.FAST then trail.moved.walk_fast = (trail.moved.walk_fast or 0) + d end
+    end
     if how ~= "taxi" then                              -- a flight's way is the flight master's, not kept
         -- the way it is going now (this half second) against the way it left the last kept point (kh): a sharp
         -- turn keeps the corner, a long bend a point each TURN of it. A short step (stopping, starting) says
