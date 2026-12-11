@@ -199,6 +199,22 @@ def test_activity_summary(client):
     assert later["kills"] == 0 and later["items_looted"] == 1
 
 
+def test_the_activity_summary_says_how_far_the_character_went(client):
+    """走了多遠 for the period, as the 冒險動態 counts it: the addon's own count with each position (0.4.9+)."""
+    def e(i, sec, etype, payload):
+        return {"event_id": f"w:{i}", "character_id": "char-1", "event_type": etype,
+                "timestamp": f"2026-11-21T10:00:{sec:02d}+08:00", "payload": payload}
+    pos = lambda x, **k: {"map_id": 1429, "x": x, "y": 50, **k}
+    client.post("/api/v1/events/batch", headers=AUTH, json=batch([
+        e(1, 0, "LOCATION_SAMPLE", pos(10)), e(2, 10, "LOCATION_SAMPLE", pos(11, moved={"walk": 60, "walk_fast": 20})),
+        e(3, 20, "LOCATION_SAMPLE", pos(12, moved={"swim": 15, "taxi": 400})), e(4, 30, "MOB_KILLED", {"monster_name": "狼"})]))
+    a = client.get("/api/v1/stats/activity", params={"character_id": "char-1"}, headers=AUTH).json()
+    assert a["travel"] == {"walk": 60, "walk_fast": 20, "swim": 15, "taxi": 400} and a["kills"] == 1
+    later = client.get("/api/v1/stats/activity", headers=AUTH,
+                       params={"character_id": "char-1", "start_time": "2026-11-21T10:00:15+08:00"}).json()
+    assert later["travel"] == {"swim": 15, "taxi": 400}
+
+
 def test_setup_page_and_client_downloads(tmp_path):
     import io
     import zipfile

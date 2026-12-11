@@ -962,6 +962,8 @@ def create_app(
             out["counts"] = {k: v for k, v in out["counts"].items() if k not in gone}
             if not sections_mod.shows(parts, "items"):
                 out.update(items_looted=0, loot_value=0, money_in=0, money_out=0, top_items=[])
+            if not sections_mod.shows(parts, "location"):
+                out["travel"] = {}
         return out
 
     def activity(character_id: Optional[str] = None, start_time: Optional[datetime] = None,
@@ -991,6 +993,7 @@ def create_app(
         xp_points: List[List[Any]] = []
         xp = money_in = money_out = combat = active = looted = loot_value = 0
         prev = first = last = None
+        way: List[Tuple[datetime, str, Dict[str, Any]]] = []   # positions and flights, for how far (one character's only)
         for r in rows:
             kind = r["event_type"]
             counts[kind] += 1
@@ -1001,6 +1004,12 @@ def create_app(
             if prev is not None and 0 < (ts - prev).total_seconds() <= 300:
                 active += (ts - prev).total_seconds()
             prev = ts
+            if character_id and kind in ("LOCATION_SAMPLE", "FLIGHT_STARTED", "FLIGHT_ENDED"):
+                try:
+                    way.append((ts, kind, json.loads(r["payload_json"])))
+                except ValueError:
+                    pass
+                continue
             if kind not in ("MOB_KILLED", "ITEM_LOOTED", "XP_GAINED", "MONEY_CHANGED", "COMBAT"):
                 continue
             p = json.loads(r["payload_json"])
@@ -1038,12 +1047,21 @@ def create_app(
         def top(d):
             return sorted(d.values(), key=lambda v: (-v["count"], str(v["name"])))[:15]
 
+        travel: Dict[str, int] = {}
+        if way:                     # 走了多遠: as the 冒險動態 counts it (the addon's own count, else sample to sample)
+            from . import feed as feed_mod
+            if not feed_mod.MAP_SIZES:
+                with db() as conn:
+                    feed_mod.sizes(conn)
+            travel = feed_mod.travel(way)
+
         return {
             "first_event_at": first, "last_event_at": last, "counts": dict(counts),
             "kills": counts["MOB_KILLED"], "fights": counts["COMBAT"], "combat_seconds": combat,
             "active_seconds": int(active), "xp": xp, "items_looted": looted, "loot_value": loot_value,
             "money_in": money_in, "money_out": money_out,
             "top_monsters": top(monsters), "top_items": top(items), "xp_points": xp_points,
+            "travel": travel,
         }
 
     @app.get("/api/v1/stats/summary")

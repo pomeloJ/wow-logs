@@ -2227,12 +2227,18 @@ const pinText = p => p.role === "turn_in"
   ? `${p.complete ? "可交付" : "交付點"}「${p.title}」：${p.name}（${p.x.toFixed(0)}, ${p.y.toFixed(0)}）`
   : `「${p.title}」目標：${p.name}${p.note ? "（掉落 " + p.note + "）" : ""}（${p.x.toFixed(0)}, ${p.y.toFixed(0)}）`;
 
+// 走了多遠: yards on one's own feet (walk, mount, swim, running back as a ghost; not a flight), as the addon counts
+// them from 0.4.9 (`moved` with each position); null when a sample has none. Shown in metres or kilometres.
+const OWN_WAYS = ["walk", "mount", "swim", "ghost"];
+const ownMoved = m => m && typeof m === "object" ? OWN_WAYS.reduce((s, k) => s + (typeof m[k] === "number" ? m[k] : 0), 0) : null;
+const distText = yd => { const m = yd * 0.9144; return m >= 1000 ? (m / 1000).toFixed(m >= 100000 ? 0 : 1) + " 公里" : Math.round(m) + " 公尺"; };
+
 function renderMap(card) {
   const all = [], zoneCount = new Map();
   for (const e of state.locs) {
     const p = e.payload;
     if (typeof p.x !== "number" || typeof p.y !== "number" || p.map_id == null) continue;
-    all.push({ x: p.x, y: p.y, t: new Date(e.timestamp).getTime(), map: p.map_id });
+    all.push({ x: p.x, y: p.y, t: new Date(e.timestamp).getTime(), map: p.map_id, mv: ownMoved(p.moved) });
     if (p.zone_name) { const m = zoneCount.get(p.map_id) || {}; m[p.zone_name] = (m[p.zone_name] || 0) + 1; zoneCount.set(p.map_id, m); }
   }
   all.sort((a, b) => a.t - b.t);
@@ -2394,7 +2400,10 @@ function renderMap(card) {
     if (!keepP) R.p = 1;
     zoom.textContent = R.mode === "fit" ? "顯示整張地圖" : "聚焦路線";
     const n = segs.indexOf(sg);
+    // how far this stretch went (each sample's count is the way since the one before, so the first one's is left out)
+    const counted = sg.pts.slice(1).filter(p => p.mv != null), walked = counted.reduce((s, p) => s + p.mv, 0);
     baseInfo = (segs.length > 1 ? `第 ${n + 1} / ${segs.length} 段：` : "") + `${sg.name}　${stamp(sg.pts[0].t)} → ${stamp(sg.pts[sg.pts.length - 1].t)}　共 ${sg.pts.length} 個位置點`
+      + (counted.length && walked >= 10 ? `　走了約 ${distText(walked)}` : "")
       + (segs.length > 1 ? `　整段區間 ${stamp(pts[0].t)} → ${stamp(pts[pts.length - 1].t)}，播放時會自動換地圖。` : "");
     info.textContent = baseInfo;
     noImage = img ? "" : "　這張地圖還沒有底圖：在遊戲內輸入 /adventure mapshot 可以加上。";
@@ -2805,6 +2814,15 @@ async function load(quiet) {
     }
 
     const tile = (n, label) => el("div", { class: "tile" }, el("b", { text: n }), el("span", { text: label }));
+    // 走了多遠 in the period: on one's own feet, about how many steps, and by how (and the flights) under the pointer
+    const walkTile = way => {
+      const own = ownMoved(way) || 0;
+      if (!way || own < 50) return null;
+      const by = [["walk", "步行"], ["mount", "騎馬"], ["swim", "游泳"], ["ghost", "跑屍"], ["taxi", "搭鳥"]]
+        .filter(([k]) => (way[k] || 0) >= 50).map(([k, n]) => `${n} ${distText(way[k])}` + (k === "walk" && (way.walk_fast || 0) >= 50 ? `（加速 ${distText(way.walk_fast)}）` : ""));
+      return el("div", { class: "tile", title: by.join("\n") + "\n（搭鳥不算在走了多遠裡）" },
+        el("b", { text: distText(own) }), el("span", { text: `走了・約 ${Math.round(own * 0.9144 / 0.75).toLocaleString()} 步` }));
+    };
 
     // ---- adventure summary for the chosen period
     const rangeSel = el("select", { "aria-label": "期間" }, el("option", { value: "today", text: "今天" }),
@@ -2829,7 +2847,7 @@ async function load(quiet) {
           has("items") ? tile((net < 0 ? "−" : "+") + shortMoney(Math.abs(net)), "金錢淨額") : null,
           has("items") ? tile(act.items_looted.toLocaleString(), "拾取物品") : null,
           act.loot_value && has("items") ? tile(shortMoney(act.loot_value), "拾取物賣店價值") : null,
-          tile(act.fights.toLocaleString(), "戰鬥場數"), tile(shortDuration(act.active_seconds), "活動時間")),
+          tile(act.fights.toLocaleString(), "戰鬥場數"), tile(shortDuration(act.active_seconds), "活動時間"), walkTile(act.travel)),
         el("div", null, el("div", { class: "small", text: "累積獲得經驗" }), xpCanvas, estimate)));
     requestAnimationFrame(() => { if (xpCanvas.clientWidth) drawXp(xpCanvas, act.xp_points); });
     const rank = (title, rows, empty, detail) => {
