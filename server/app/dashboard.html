@@ -149,6 +149,13 @@ dt { color: var(--muted); } dd { margin: 0; font-variant-numeric: tabular-nums; 
 .walkband .keys .fly::before { background: none; border: 1.5px dashed var(--muted); width: 6px; height: 6px; }
 .walkband .like { text-align: right; font-size: 13px; color: var(--muted); }
 .walkband .like b { display: block; font-size: 17px; color: color-mix(in srgb, var(--wc) 70%, var(--ink)); }
+.mapwrap { position: relative; }
+/* the route's odometer: how far it had gone where the line has got to, as it plays */
+.odo { position: absolute; left: 10px; bottom: 10px; padding: 6px 11px 7px; border-radius: 9px; pointer-events: none;
+  background: rgba(22, 17, 12, .74); color: #f4ebdb; border: 1px solid rgba(255, 255, 255, .14); font-variant-numeric: tabular-nums;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, .35); line-height: 1.25; }
+.odo b { font-size: 19px; font-weight: 800; } .odo b small { font-size: 12px; font-weight: 600; margin-left: 2px; opacity: .8; }
+.odo span { display: block; font-size: 11.5px; opacity: .78; }
 .summary { container-type: inline-size; } .summary .walkband { margin-top: 2px; }   /* across the card, under both halves */
 @container (max-width: 600px) {
   .walkband { grid-template-columns: auto 1fr; }
@@ -2285,6 +2292,7 @@ function renderMap(card) {
   const custom = el("div", { class: "mapctl timerange" }, el("span", { class: "small", text: "從" }), fromIn, el("span", { class: "small", text: "到" }), toIn);
   const mapSel = el("select", { "aria-label": "檢視方式" });
   const legbar = el("div", { class: "legbar", role: "group", "aria-label": "旅程分段" });
+  const odo = el("div", { class: "odo", "aria-live": "off", hidden: "" });
   const canvas = el("canvas", { role: "img", "aria-label": "移動路線圖" });
   const play = el("button", { class: "btn", type: "button", text: "▶ 播放" });
   const slider = el("input", { type: "range", min: 0, max: 1000, value: 1000, "aria-label": "時間軸" });
@@ -2386,6 +2394,30 @@ function renderMap(card) {
     if (!canvas.clientWidth) return;                 // on a hidden tab; repainted when it is shown
     drawRoute(canvas, model, img, view, R.p * model.total, marks, hover, heatData());
     drawPins(canvas, view, mapPins(), hotPin);
+    paintOdo();
+  };
+  // 走了多遠 where the line has got to (played or dragged): the stretches before this one, and this one up to the
+  // head, a sample's count spread over the way to it. Each sample's count is the way since the one before, so a
+  // stretch's first one counts only when it carries the way over from the map before. Shown on the route layer,
+  // only with positions from the addon 0.4.9 on (those that carry the count).
+  const segWalk = sg => sg._w != null ? sg._w : (sg._w = sg.pts.reduce((n, p, k) => n + (k || sg !== segs[0] ? p.mv || 0 : 0), 0));
+  const paintOdo = () => {
+    const counted = cur && layer.value === "route" && segs.some(sg => sg.pts.some(p => p.mv != null));
+    odo.hidden = !counted;
+    if (!counted) return;
+    let yd = 0;
+    for (const sg of segs) { if (sg === cur) break; yd += segWalk(sg); }
+    const P = cur.pts, d = R.p * model.total;
+    let k = 0;
+    while (k < P.length - 1 && model.cum[k + 1] <= d) k++;
+    for (let i = cur === segs[0] ? 1 : 0; i <= k; i++) yd += P[i].mv || 0;
+    if (k < P.length - 1) {                           // part of the way to the next sample
+      const span = model.cum[k + 1] - model.cum[k];
+      yd += (P[k + 1].mv || 0) * (span > 0 ? (d - model.cum[k]) / span : 0);
+    }
+    const [num, unit] = distText(yd).split(" ");
+    odo.replaceChildren(el("b", { text: "👣 " + num }, el("small", { text: unit })),
+      el("span", { text: `約 ${Math.round(yd * 0.9144 / 0.75).toLocaleString()} 步` }));
   };
   const pinAt = ev => {
     const box = canvas.getBoundingClientRect(), mx = ev.clientX - box.left, my = ev.clientY - box.top;
@@ -2501,7 +2533,7 @@ function renderMap(card) {
   pinBtn.addEventListener("click", () => { R.pins = R.pins === false; hotPin = null; setPinBtn(); setLegend(); paint(); });
   canvas.addEventListener("mouseleave", () => { if (hover) { hover = null; if (!R.playing) paint(); } });
   card.append(el("div", { class: "maphead" }, el("h2", { text: "移動路線" }), spanSel), custom,
-    el("div", { class: "mapctl", style: "margin:0 0 10px" }, mapSel), legbar, canvas,
+    el("div", { class: "mapctl", style: "margin:0 0 10px" }, mapSel), legbar, el("div", { class: "mapwrap" }, canvas, odo),
     el("div", { class: "mapctl" }, play, slider, layer, zoom, pinBtn), info, legend);
   requestAnimationFrame(rebuild);
   window.onresize = paint;
