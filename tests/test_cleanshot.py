@@ -139,3 +139,35 @@ def test_the_button_on_top_of_the_gear_menu_takes_one():
     assert menu.shown is False
     assert len(clean_events(g)) == 1
     assert g.lua.eval("UIParent:IsShown()") is True
+
+
+def test_an_on_screen_button_of_its_own_shown_or_hidden_from_the_gear_menu():
+    g = setup()
+    b, menu = g.ns.cleanButton, g.ns.gearMenu
+    assert b is not None and b.shown is False and g.db.settings.showCleanButton is False     # hidden at first
+    menu.cleanOff.scripts.OnClick(menu.cleanOff)                       # already hidden: nothing changes
+    assert b.shown is False
+    menu.cleanOn.scripts.OnClick(menu.cleanOn)                         # 畫面上的快捷按鈕：顯示
+    assert b.shown is True and g.db.settings.showCleanButton is True
+    # dragged somewhere: kept there
+    b.GetPoint = g.lua.eval("function() return 'BOTTOMRIGHT', nil, 'BOTTOMRIGHT', -120, 80 end")
+    b.scripts.OnDragStop(b)
+    pos = dict(g.db.settings.cleanButtonPos)
+    assert (pos["point"], pos["x"], pos["y"]) == ("BOTTOMRIGHT", -120, 80)
+    # clicked: a clean screenshot, the interface back after
+    b.scripts.OnClick(b)
+    assert len(clean_events(g)) == 1 and g.lua.eval("UIParent:IsShown()") is True
+    # the menu's own 乾淨截圖 is still there and still takes one
+    menu.shown = True
+    menu.shot.scripts.OnClick(menu.shot)
+    assert len(clean_events(g)) == 2
+    # hidden again by the command, and the menu says so
+    g.slash("cleanbutton")
+    assert b.shown is False and g.db.settings.showCleanButton is False
+    assert any("乾淨截圖按鈕已隱藏" in str(line) for line in g.mock.out.values())
+
+
+def test_help_mentions_cleanbutton():
+    g = setup()
+    g.slash("help")
+    assert any("cleanbutton" in str(line) for line in g.mock.out.values())

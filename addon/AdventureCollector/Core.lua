@@ -4,7 +4,7 @@ local ADDON_NAME, ns = ...
 ADDON_NAME = ADDON_NAME or "AdventureCollector"
 ns = ns or {}
 
-local VERSION = "0.4.10"
+local VERSION = "0.4.11"
 local DEFAULTS = {
     enabled = true,
     locationEnabled = true,
@@ -13,6 +13,7 @@ local DEFAULTS = {
     heartbeat = 60,        -- seconds; store a sample anyway after this long
     maxEvents = 5000,      -- oldest events are dropped beyond this
     showButton = true,     -- on-screen "save now" button
+    showCleanButton = false, -- an on-screen 乾淨截圖 button of its own (shown from the gear menu or /adventure cleanbutton)
     requestPlayed = true,  -- ask for /played once per login (prints two chat lines)
     combatLogRemind = true, -- say so in chat when the game's combat log is off
     combatLogAuto = true,   -- switch the game's combat log on at login instead of only saying so
@@ -2228,6 +2229,83 @@ function ns.createButton()
     updateButton()
     pcall(ns.createGear, b)
     if not db.settings.showButton then b:Hide() end
+    pcall(ns.createCleanButton)
+end
+
+-- A 乾淨截圖 button of its own, dragged anywhere and kept there; shown or hidden from the gear menu
+-- (or /adventure cleanbutton), apart from the save button. It is on the interface, so hidden in the picture.
+function ns.createCleanButton()
+    if ns.cleanButton or not db or type(CreateFrame) ~= "function" or not UIParent then return end
+    local b = CreateFrame("Button", "AdventureCollectorCleanShotButton", UIParent)
+    b:SetSize(84, 24)
+    b:ClearAllPoints()
+    local pos = db.settings.cleanButtonPos
+    if type(pos) == "table" and type(pos.point) == "string" then
+        b:SetPoint(pos.point, UIParent, pos.point, pos.x or 0, pos.y or 0)
+    else
+        b:SetPoint("TOP", UIParent, "TOP", 0, -70)           -- under the save button at first
+    end
+    local bg = b:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints(b)
+    bg:SetColorTexture(0.1, 0.42, 0.5, 0.92)                  -- the teal of the menu's screenshot card
+    -- a thin light frame all round (four 1-px lines), and a darker line just inside it at the foot for depth
+    for _, side in ipairs({ { "TOPLEFT", "TOPRIGHT", "h" }, { "BOTTOMLEFT", "BOTTOMRIGHT", "h" },
+                            { "TOPLEFT", "BOTTOMLEFT", "w" }, { "TOPRIGHT", "BOTTOMRIGHT", "w" } }) do
+        local line = b:CreateTexture(nil, "BORDER")
+        line:SetPoint(side[1], b, side[1], 0, 0)
+        line:SetPoint(side[2], b, side[2], 0, 0)
+        if side[3] == "h" then line:SetHeight(1) else line:SetWidth(1) end
+        line:SetColorTexture(0.45, 0.88, 0.95, 0.9)
+    end
+    local shade = b:CreateTexture(nil, "BORDER")
+    shade:SetPoint("BOTTOMLEFT", b, "BOTTOMLEFT", 1, 1)
+    shade:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", -1, 1)
+    shade:SetHeight(1)
+    shade:SetColorTexture(0, 0, 0, 0.35)
+    local hl = b:CreateTexture(nil, "HIGHLIGHT")
+    hl:SetAllPoints(b)
+    hl:SetColorTexture(1, 1, 1, 0.15)
+    local text = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    text:SetPoint("CENTER", b, "CENTER", 0, 0)
+    text:SetText("乾淨截圖")
+    b:SetMovable(true)
+    b:SetClampedToScreen(true)
+    b:RegisterForDrag("LeftButton")
+    b:SetScript("OnDragStart", function(self) self:StartMoving() end)
+    b:SetScript("OnDragStop", function(self)
+        self:StopMovingOrSizing()
+        local point, _, _, x, y = self:GetPoint()
+        if type(point) == "string" then db.settings.cleanButtonPos = { point = point, x = x, y = y } end
+    end)
+    b:SetScript("OnClick", function()
+        if type(GameTooltip) == "table" then GameTooltip:Hide() end
+        if ns.clean then ns.clean.shot() end
+    end)
+    b:SetScript("OnEnter", function(self)
+        if type(GameTooltip) ~= "table" then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText("乾淨截圖")
+        GameTooltip:AddLine("點一下：隱藏介面拍照", 1, 1, 1)
+        GameTooltip:AddLine("拖曳：移動按鈕", 0.7, 0.7, 0.7)
+        GameTooltip:AddLine("在存檔按鈕旁的齒輪選單可以隱藏", 0.7, 0.7, 0.7)
+        GameTooltip:Show()
+    end)
+    b:SetScript("OnLeave", function() if type(GameTooltip) == "table" then GameTooltip:Hide() end end)
+    ns.cleanButton = b
+    if not db.settings.showCleanButton then b:Hide() end
+end
+
+-- Shows (true), hides (false) or switches (nil) the 乾淨截圖 button; says which, and keeps it.
+function ns.cleanButtonShow(on)
+    if not db then return end
+    if on == nil then on = not db.settings.showCleanButton end
+    db.settings.showCleanButton = on and true or false
+    if not ns.cleanButton then pcall(ns.createCleanButton) end
+    if ns.cleanButton then
+        if on then ns.cleanButton:Show() else ns.cleanButton:Hide() end
+    end
+    if ns.gearMenu and ns.gearMenu.paintClean then ns.gearMenu.paintClean() end
+    say(on and "乾淨截圖按鈕已顯示，可以拖曳到想放的地方" or "乾淨截圖按鈕已隱藏")
 end
 
 -- A small gear right of the save button: a menu for the live threat panel (off, in combat
@@ -2243,8 +2321,9 @@ function ns.createGear(b)
     -- screenshot button acts at once. Gold is kept for OK alone, the one main action.
     local W, PAD, IN = 224, 10, 10                     -- menu width, outer margin, card inner margin
     local CW = W - PAD * 2 - IN * 2                     -- width of what sits in a card
+    local S = 40                                        -- the screenshot card's switch: what is below moves down this much
     local menu = CreateFrame("Frame", "AdventureCollectorGearMenu", UIParent)
-    menu:SetSize(W, 352)
+    menu:SetSize(W, 352 + S)
     menu:SetFrameStrata("DIALOG")
     menu:EnableMouse(true)
     -- Esc closes it like any game window (as Cancel would)
@@ -2302,17 +2381,37 @@ function ns.createGear(b)
     end
     local function at(f, y, x) f:SetPoint("TOPLEFT", menu, "TOPLEFT", PAD + IN + (x or 0), y) return f end
 
-    -- card 1: the screenshot (teal)
-    card(-10, 84, 0.2, 0.75, 0.82)
+    -- card 1: the screenshot (teal): the picture now, and the on-screen button shown or hidden
+    card(-10, 84 + S, 0.2, 0.75, 0.82)
     label("截圖", -18, "title", 0.45, 0.88, 0.95)
     local shot = at(flat(CW, 30, "乾淨截圖"), -36)
     shot:Paint(0.1, 0.42, 0.5, 1, 1, 1)
-    label("隱藏介面拍照", -72, "hint")
+    -- the on-screen button: 顯示 | 隱藏 side by side, the one chosen lit (as the threat panel's choices)
+    label("畫面上的快捷按鈕", -76, "sub")
+    local pair = (CW - 4) / 2
+    local cleanOn = at(flat(pair, 22, "顯示"), -92)
+    local cleanOff = at(flat(pair, 22, "隱藏"), -92, pair + 4)
+    local function paintClean()
+        local on = db.settings.showCleanButton
+        cleanOn.text:SetText(on and "●  顯示" or "顯示")
+        cleanOff.text:SetText(on and "隱藏" or "●  隱藏")
+        if on then
+            cleanOn:Paint(0.1, 0.5, 0.58, 1, 1, 1)
+            cleanOff:Paint(0.18, 0.18, 0.2, 0.62, 0.62, 0.62)
+        else
+            cleanOn:Paint(0.18, 0.18, 0.2, 0.62, 0.62, 0.62)
+            cleanOff:Paint(0.3, 0.3, 0.33, 1, 1, 1)
+        end
+    end
+    paintClean()
+    cleanOn:SetScript("OnClick", function() if not db.settings.showCleanButton then ns.cleanButtonShow(true) end end)
+    cleanOff:SetScript("OnClick", function() if db.settings.showCleanButton then ns.cleanButtonShow(false) end end)
+    label("顯示後可以拖曳到想放的位置", -118, "hint")
 
     -- card 2: the live threat panel (gold)
-    card(-104, 202, 1, 0.82, 0)
-    label("即時仇恨面板", -112, "title", 1, 0.82, 0)
-    label("顯示方式", -134, "sub")
+    card(-104 - S, 202, 1, 0.82, 0)
+    label("即時仇恨面板", -112 - S, "title", 1, 0.82, 0)
+    label("顯示方式", -134 - S, "sub")
     local choices, rows = { { "off", "關閉" }, { "auto", "戰鬥中顯示" }, { "show", "一直顯示" } }, {}
     local lock
     local function fill()
@@ -2334,23 +2433,23 @@ function ns.createGear(b)
         end
     end
     for i, c in ipairs(choices) do
-        local r = at(flat(CW, 22, c[2]), -150 - (i - 1) * 24)
+        local r = at(flat(CW, 22, c[2]), -150 - S - (i - 1) * 24)
         r.mode, r.label = c[1], c[2]
         r:SetScript("OnClick", function() if ns.threatPanelSet then ns.threatPanelSet(c[1]) end fill() end)
         rows[i] = r
     end
-    label("面板位置", -232, "sub")
-    lock = at(flat(CW, 22, ""), -248)
+    label("面板位置", -232 - S, "sub")
+    lock = at(flat(CW, 22, ""), -248 - S)
     lock:SetScript("OnClick", function()
         local _, locked = ns.threatPanelMode()
         ns.threatPanelSet(locked and "unlock" or "lock")
         fill()
     end)
     local half = (CW - 4) / 2
-    local reset = at(flat(half, 22, "重設位置"), -274)
+    local reset = at(flat(half, 22, "重設位置"), -274 - S)
     reset:Paint(0.11, 0.2, 0.33, 0.7, 0.85, 1)
     reset:SetScript("OnClick", function() ns.threatPanelSet("position") end)
-    local appearance = at(flat(half, 22, "大小透明"), -274, half + 4)
+    local appearance = at(flat(half, 22, "大小透明"), -274 - S, half + 4)
     appearance:Paint(0.11, 0.2, 0.33, 0.7, 0.85, 1)
     appearance:SetScript("OnClick", function() ns.threatPanelSet("config") end)
 
@@ -2371,7 +2470,7 @@ function ns.createGear(b)
         menu:Hide()
         if ns.clean then ns.clean.shot() end
     end)
-    menu.shot = shot
+    menu.shot, menu.cleanOn, menu.cleanOff, menu.paintClean = shot, cleanOn, cleanOff, paintClean
     menu:SetScript("OnHide", function()
         if before then
             ns.threatPanelSet(before.mode)
@@ -3494,6 +3593,8 @@ SlashCmdList.ADVENTURECOLLECTOR = function(msg)
             elseif on then say("戰鬥紀錄已開啟")
             else checkCombatLog(true) end
         end
+    elseif msg == "cleanbutton" then
+        ns.cleanButtonShow()
     elseif msg == "button" then
         if db then
             db.settings.showButton = not db.settings.showButton
@@ -3505,7 +3606,7 @@ SlashCmdList.ADVENTURECOLLECTOR = function(msg)
     elseif msg == "help" then
         say("/adventure [status] - 狀態;  /adventure save - 立即存檔;  /adventure mapshot - 截目前地圖當底圖;  /adventure aishot [test|reset] - AI 增強截圖 (預設 F12);  /adventure cleanshot [info] - 隱藏介面的乾淨截圖，畫質記成資料 (info: 列出讀到的畫質設定);  /adventure chat - 聊天紀錄設定;  "
             .. "/adventure combatlog - 確認戰鬥紀錄 (on: 開啟並每次登入自動開, auto: 切換自動開 (預設開), quiet: 不提醒);  "
-            .. "/adventure threat - 仇恨讀取狀態;  /athreat - 即時仇恨面板設定;  /adventure button - 顯示/隱藏存檔按鈕;  "
+            .. "/adventure threat - 仇恨讀取狀態;  /athreat - 即時仇恨面板設定;  /adventure button - 顯示/隱藏存檔按鈕;  /adventure cleanbutton - 顯示/隱藏乾淨截圖按鈕;  "
             .. "/adventure on|off - 啟用/暫停")
     else
         status()
