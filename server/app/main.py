@@ -1268,7 +1268,28 @@ def create_app(
             raise HTTPException(403, "not from this site")
         return {"sub": acct["sub"], "name": acct.get("name") or "旅人", "picture": acct.get("picture")}
 
+    def feed_listener(request: Request, authorization: Optional[str] = Header(None)):
+        """Whose 通知 a request reads, and their friends' characters: the signed-in browser's; for a sync token (the
+        sync program, which tells its person of them by the clock), the Google account bound to that person's token
+        (the first bound, when several are), and for the server's own token the account bound to it. Nobody's when no
+        account is bound, or for a read-only token."""
+        if authorization is None:
+            return feed_giver(request, None), feed_friends(request, None)
+        t = _token(authorization)
+        with db() as conn:
+            if _eq(t, write_token):
+                row = conn.execute("SELECT a.sub, a.name, a.picture FROM google_links l JOIN google_accounts a ON a.sub=l.sub "
+                                   "WHERE l.kind='all' ORDER BY l.linked_at LIMIT 1").fetchone()
+            else:
+                p = person_of(conn, t)
+                row = p and conn.execute("SELECT a.sub, a.name, a.picture FROM google_links l JOIN google_accounts a ON a.sub=l.sub "
+                                         "WHERE l.kind='personal' AND l.token=? ORDER BY l.linked_at LIMIT 1", (p,)).fetchone()
+        if not row:
+            return None, {}
+        return {"sub": row["sub"], "name": row["name"] or "旅人", "picture": row["picture"]}, signed_in["friend"].feed_of_sub(row["sub"])
+
     app.state.feed_tick = feed.register(app, db, feed_reader, os.path.join(os.path.dirname(os.path.abspath(db_path)), "feed-images"),
                                         narration_llm, feed_painter, feed_writer, wait_for_rewrites=feed_painter is not None,
-                                        friends=feed_friends, owner=feed_owner, giver=feed_giver, shot_path=shots.path, shot_meta=shots.public)
+                                        friends=feed_friends, owner=feed_owner, giver=feed_giver, listener=feed_listener,
+                                        shot_path=shots.path, shot_meta=shots.public)
     return app
