@@ -604,6 +604,17 @@ def fresh_notices(items: List[Dict[str, Any]], mark: Optional[str]) -> List[Dict
     return [x for x in items if mark is None or (x.get("at") or "") > mark]
 
 
+def post_button(c: Dict[str, Any]) -> tuple:
+    """The way to the website's 製作貼文 for one character, as (words, whether there is something to do there):
+    posts are only set up here; written ones are looked at, painted and put up on the website."""
+    drafts, waiting = len(c.get("drafts") or []), c.get("waiting") or 0
+    if drafts:
+        return f"到網站發文（{drafts} 篇草稿）↗", True
+    if c.get("mode") == "manual" and waiting:
+        return f"到網站製作（{waiting} 則可以做）↗", True
+    return "到網站看製作貼文 ↗", False
+
+
 def style_choices(options: List[Dict[str, Any]], site: str) -> List[tuple]:
     """A style box's choices, (key, words): the site's (""), random, then each the server offers now
     (it adds and drops some, so they are asked for each time, never kept here)."""
@@ -1429,7 +1440,7 @@ def main(config: Optional[str] = None) -> int:
     adv_head = ttk.Frame(adv)
     adv_head.pack(fill="x", pady=(0, px(8)))
     ttk.Label(adv_head, text="冒險貼文設定", style="TLabel", font=font(12, "bold")).pack(side="left")
-    ttk.Label(adv_head, text="和網站上的「製作貼文」是同一份，兩邊改哪邊都一樣", style="Muted.TLabel", font=font(9)).pack(
+    ttk.Label(adv_head, text="這裡設定怎麼產生；寫好的草稿要到網站看過、畫圖再發出去", style="Muted.TLabel", font=font(9)).pack(
         side="left", padx=(px(10), 0), pady=(px(3), 0))
     adv_chars = ttk.Frame(adv)
     adv_chars.pack(fill="x")
@@ -1506,6 +1517,7 @@ def main(config: Optional[str] = None) -> int:
         modes(body, c)
         ttk.Label(body, text=MODE_HINTS.get(c.get("mode") or "", ""), style="Small.TLabel", wraplength=px(300), justify="left").pack(anchor="w")
         if off:
+            go_post(body, c)
             return outer
         drafts = len(c.get("drafts") or [])
         tiles_ = tk.Frame(body, bg=CARD)
@@ -1522,11 +1534,14 @@ def main(config: Optional[str] = None) -> int:
         site = studio.get("site") or {}
         style_row(form, 0, c, "tone", "文字風格", style_choices(studio.get("tones") or [], site.get("tone") or ""))
         style_row(form, 1, c, "look", "圖片風格", style_choices(studio.get("looks") or [], site.get("look") or ""))
-        if c.get("waiting") or drafts:
-            go = tk.Label(body, text="到網站製作 ↗", bg=CARD, fg=ACCENT, font=font(9, "bold"), cursor="hand2")
-            go.pack(anchor="e", pady=(px(8), 0))
-            go.bind("<Button-1>", lambda _: open_feed(make=c["id"]))
+        go_post(body, c)
         return outer
+
+    def go_post(body: Any, c: Dict[str, Any]) -> None:
+        """At a card's foot: to the website's 製作貼文 on this character, where posts are made and put up."""
+        words, due = post_button(c)
+        ttk.Button(body, text=words, style="Accent.TButton" if due else "TButton", cursor="hand2",
+                   command=lambda: open_feed(make=c["id"])).pack(fill="x", pady=(px(12), 0))
 
     def draw_feed() -> None:
         for child in adv_chars.winfo_children():
