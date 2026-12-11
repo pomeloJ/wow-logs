@@ -612,3 +612,12 @@ def test_the_bank_shown_is_the_one_seen_last_whichever_computer_saw_it():
     assert e["local"]["bank"]["seen_at"] == 100                            # the copies themselves untouched
     only_here = merge_cards(local, [], {})[0]
     assert only_here["card"]["bank_from"] == "local"
+
+
+def test_the_personal_page_button_opens_only_the_site_s_address():
+    from adventuresync.gui import personal_page
+    assert personal_page("https://hub.example.com") == "https://hub.example.com/"
+    assert personal_page("http://192.168.1.5:8080/") == "http://192.168.1.5:8080/"
+    # nothing to sign in by goes into the browser's address, whatever was typed
+    assert personal_page("https://me:secret@hub.example.com/hub/?token=abc#token=xyz") == "https://hub.example.com/hub/"
+    assert personal_page("") is None and personal_page("hub.example.com") is None and personal_page(None) is None

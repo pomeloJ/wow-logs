@@ -422,6 +422,17 @@ def _listed(value: Any) -> List[Any]:
     return []
 
 
+def personal_page(url: Any) -> Optional[str]:
+    """The website's own page for the server set up here, for the browser: only its address,
+    with nothing to sign in by in it (no token). The browser signs in itself (Google)."""
+    from urllib.parse import urlsplit
+    parts = urlsplit(str(url or "").strip())
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        return None
+    host = parts.hostname + (f":{parts.port}" if parts.port else "")
+    return f"{parts.scheme}://{host}{parts.path.rstrip('/')}/"
+
+
 def coins_text(copper: Any) -> str:
     """Money short, for a list: 2 金 30 銀, 45 銀 2 銅, 5 銅 (the units of nothing left out)."""
     if not isinstance(copper, (int, float)):
@@ -660,6 +671,24 @@ def main(config: Optional[str] = None) -> int:
 
     update_button = ttk.Button(head, text="更新", command=check_now)
     update_button.pack(side="right", padx=(0, px(8)))
+
+    # 開啟個人頁: the website in the browser, which signs in by itself (nothing to sign in by is
+    # put in the address)
+    def open_site() -> None:
+        page = personal_page(current().url)
+        if not page:
+            note("請先到「設定」分頁填好伺服器網址。", False)
+            tabs.select(tab_setup)
+            return
+        try:
+            opened_page = webbrowser.open(page)
+        except Exception as e:                           # noqa: BLE001
+            log.warning("could not open the browser: %s", e)
+            opened_page = False
+        if not opened_page:
+            note(f"開不了瀏覽器，請自己開這個網址：{page}", False)
+
+    ttk.Button(head, text="開啟個人頁", command=open_site).pack(side="right", padx=(0, px(8)))
     pill = ttk.Label(head, text="● 已停止", style="Pill.TLabel")
     pill.pack(side="right", padx=(0, px(14)))
 
