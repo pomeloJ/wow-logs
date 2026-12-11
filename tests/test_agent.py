@@ -680,3 +680,18 @@ def test_notices_are_told_in_words_and_only_the_new_ones_count():
     assert fresh_notices(items, "2026-12-11T09:00:00Z") == items[:1]
     assert fresh_notices(items, None) == items and fresh_notices(items, "2026-12-11T10:00:00Z") == []
     assert style_choices([{"id": "funny", "name": "搞笑"}], "搞笑") == [("", "網站預設（搞笑）"), ("random", "每篇隨機"), ("funny", "搞笑")]
+
+
+def test_a_friends_posts_are_one_row_and_a_notice_opens_its_post():
+    from adventuresync.gui import feed_page, group_notices, notice_parts
+    assert feed_page("https://hub.example.com", post="p-1 2") == "https://hub.example.com/feed?post=p-1+2"
+    assert feed_page("https://hub.example.com/", make="Player-1-A") == "https://hub.example.com/feed?make=Player-1-A"
+    posts = [{"kind": "post", "who": "陳奕愷", "character": "霍克艾", "title": f"第{i}篇", "post_id": f"p{i}"} for i in range(5)]
+    roll = {"kind": "roll", "who": "小華", "title": "夜裡", "points": 87, "post_id": "r"}
+    other = {"kind": "post", "who": "陳奕愷", "character": "銀月", "title": "別隻", "post_id": "o"}
+    rows = group_notices([posts[0], roll, *posts[1:], other])
+    assert [(r["kind"], len(r["items"])) for r in rows] == [("post", 5), ("roll", 1), ("post", 1)]   # where its newest is
+    assert rows[0]["items"][0]["post_id"] == "p0"
+    assert notice_parts(rows[0]) == ("陳奕愷的 霍克艾", "發了 5 篇新貼文", "「第0篇」「第1篇」「第2篇」 等 5 篇")
+    assert notice_parts(rows[1]) == ("小華", "擲出 87 點", "在你的「夜裡」")
+    assert notice_parts(rows[2])[1] == "發了新貼文"
