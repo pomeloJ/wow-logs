@@ -695,3 +695,11 @@ def test_a_friends_posts_are_one_row_and_a_notice_opens_its_post():
     assert notice_parts(rows[0]) == ("陳奕愷的 霍克艾", "發了 5 篇新貼文", "「第0篇」「第1篇」「第2篇」 等 5 篇")
     assert notice_parts(rows[1]) == ("小華", "擲出 87 點", "在你的「夜裡」")
     assert notice_parts(rows[2])[1] == "發了新貼文"
+
+
+def test_each_character_has_a_way_to_the_website_where_posts_are_put_up():
+    from adventuresync.gui import post_button
+    assert post_button({"mode": "auto", "drafts": [{}, {}], "waiting": 3}) == ("到網站發文（2 篇草稿）↗", True)
+    assert post_button({"mode": "manual", "drafts": [], "waiting": 4}) == ("到網站製作（4 則可以做）↗", True)
+    assert post_button({"mode": "auto", "drafts": [], "waiting": 4}) == ("到網站看製作貼文 ↗", False)   # written by itself
+    assert post_button({"mode": "off"}) == ("到網站看製作貼文 ↗", False)
