@@ -16,7 +16,7 @@ import webbrowser          # here, not when 更新 is pressed: a one-file progra
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from . import __version__, extras, update
+from . import __version__, extras, tray, update
 from .core import (DB_GLOBAL, Config, Queue, Uploader, find_saved_variables, load_config, read_stable, save_config, scan_screenshots,
                    scan, wow_roots)
 
@@ -418,6 +418,12 @@ def main(config: Optional[str] = None) -> int:
     from tkinter import filedialog, ttk
 
     path = Path(config).expanduser() if config else settings_path()
+    # one program at a time: opened again, the one already running (maybe by the clock) shows its window instead
+    calls: "queues.Queue[str]" = queues.Queue()          # from the tray's and the listener's threads to the window's
+    instance = tray.Instance(HOME, __version__)
+    instance.on_show, instance.on_quit = (lambda: calls.put("show")), (lambda: calls.put("quit"))
+    if not instance.claim():
+        return 0
     cfg = read_settings(path)
     worker = Worker()
     handler = _ToWindow(worker.reports)
@@ -445,6 +451,8 @@ def main(config: Optional[str] = None) -> int:
         root.iconphoto(True, *root._icons)
     except tk.TclError:                                             # no icon files (an old source copy): Tk's own
         pass
+    # closed, the window goes to the icon by the clock and syncing goes on; 結束 there quits (no tray here: closing quits)
+    by_clock = tray.Tray(assets / "icon-32.png", lambda: calls.put("show"), lambda: calls.put("quit"))
     # Text follows the display's scaling by itself; lengths given in pixels have to be scaled here.
     zoom = max(root.winfo_fpixels("1i") / 96, 1) if sys.platform.startswith("win") else 1
     px = lambda n: round(n * zoom)                                             # noqa: E731
@@ -563,6 +571,7 @@ def main(config: Optional[str] = None) -> int:
     def show_auto(on: bool) -> None:
         auto_button.configure(text="停止自動同步" if on else "開始自動同步", style="Stop.TButton" if on else "Accent.TButton")
         pill.configure(text="● 自動同步中" if on else "● 已停止", foreground="#7ee2a0" if on else "#aab4cf")
+        by_clock.status("自動同步中" if on else "已停止")
         shown["auto"].configure(text="進行中" if on else "未啟動")
 
     # the message line, at the very bottom whatever tab is open
@@ -606,9 +615,11 @@ def main(config: Optional[str] = None) -> int:
         note("已用瀏覽器下載新版。" + ("解壓後蓋掉舊的資料夾，" if newer["kind"] == "source" else "下載完成後，") + "關掉這個視窗，改開新的 AdventureSync。", True)
 
     def opened(path: str) -> None:
+        instance.release()                               # the new one opened must not find this one and only show it
         try:
             update.launch(Path(path))
         except OSError as e:
+            instance.claim()
             note(f"新版已下載到 {path}，但開不起來（{e}）。請關掉這個視窗後自己點兩下開啟。", False)
             bar_button.configure(text="下載並開啟新版", state="normal")
             return
@@ -997,6 +1008,16 @@ def main(config: Optional[str] = None) -> int:
     def poll() -> None:
         try:
             while True:
+                what = calls.get_nowait()
+                if what == "show":
+                    bring_back()
+                elif what == "quit":
+                    close()
+                    return
+        except queues.Empty:
+            pass
+        try:
+            while True:
                 r = worker.reports.get_nowait()
                 if "log" in r:
                     write(r["log"])
@@ -1078,9 +1099,25 @@ def main(config: Optional[str] = None) -> int:
 
     def close() -> None:
         worker.ask("quit")
+        by_clock.stop()
+        instance.release()
         root.destroy()
 
-    root.protocol("WM_DELETE_WINDOW", close)
+    def to_tray() -> None:
+        if not by_clock.ok:
+            close()
+            return
+        root.withdraw()
+        by_clock.hidden()
+
+    def bring_back() -> None:
+        root.deiconify()
+        root.lift()
+        root.attributes("-topmost", True)                # in front of the game or whatever is open, then as usual
+        root.after(300, lambda: root.attributes("-topmost", False))
+        root.focus_force()
+
+    root.protocol("WM_DELETE_WINDOW", to_tray)
     worker.start()
     list_people([])
     worker.ask("chars", cfg)

@@ -10,7 +10,7 @@ another system.
     python scripts/build-client.py --upload       # build, then upload using agent/config.toml
     python scripts/build-client.py --upload --url https://my.host --token ...
 
-Needs PyInstaller in the Python that runs this:  python -m pip install pyinstaller httpx pillow
+Needs PyInstaller in the Python that runs this:  python -m pip install pyinstaller httpx pillow pystray
 """
 import argparse
 import platform
@@ -33,7 +33,9 @@ def build() -> Path:
     assets = ROOT / "agent" / "adventuresync" / "assets"
     # Windows wants an .ico; on macOS PyInstaller turns the PNG into the app's icon itself (with Pillow).
     icon = assets / ("icon.ico" if system == "windows" else "icon.png")
-    extra = ["--version-file", str(version_file(f"AdventureSync-windows-{arch}.exe"))] if system == "windows" else []
+    # pystray picks its Windows part when it runs, so the build is told to take it in
+    extra = (["--version-file", str(version_file(f"AdventureSync-windows-{arch}.exe")), "--hidden-import", "pystray._win32"]
+             if system == "windows" else [])
     subprocess.run([sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--windowed", "--onefile", *extra,
                     "--name", "AdventureSync", "--paths", str(ROOT / "agent"), "--icon", str(icon),
                     "--add-data", f"{ROOT / 'addon' / 'AdventureCollector'}{sep}addon/AdventureCollector",

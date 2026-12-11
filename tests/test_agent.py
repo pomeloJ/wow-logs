@@ -478,3 +478,23 @@ def test_the_browser_is_loaded_when_the_program_starts():
     # the browser has to be at hand from the start.
     from adventuresync import gui
     assert "webbrowser" in vars(gui)
+
+
+def test_one_program_at_a_time_opened_again_shows_the_running_one_and_a_newer_one_takes_over(tmp_path):
+    import threading
+    from adventuresync import tray
+    first = tray.Instance(tmp_path, "0.2.18")
+    shown, quit_ = threading.Event(), threading.Event()
+    first.on_show, first.on_quit = shown.set, lambda: (quit_.set(), first.release())
+    assert first.claim()
+    assert not tray.Instance(tmp_path, "0.2.18").claim()              # the same version opened again: shows the first, stops
+    assert shown.wait(3) and not quit_.is_set()
+    assert not tray.Instance(tmp_path, "0.2.9").claim()               # an older one too
+    newer = tray.Instance(tmp_path, "0.2.19")
+    assert newer.claim() and quit_.is_set()                          # a newer one: the first is asked to quit, it takes over
+    assert not tray.Instance(tmp_path, "0.2.19").claim()
+    newer.release()
+    assert not (tmp_path / "instance.json").exists()
+    alone = tray.Instance(tmp_path, "0.2.19")
+    assert alone.claim()                                             # none running: this one runs
+    alone.release()
