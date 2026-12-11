@@ -190,25 +190,67 @@ def _client(client: Optional[httpx.Client]) -> httpx.Client:
 
 
 RECENT_FOR = 600                                     # seconds an answer from GitHub is used again (it allows 60 an hour)
-_recent: Dict[Tuple[str, Optional[str]], Tuple[float, Dict[str, Any]]] = {}
+REMEMBERED = "github.json"                           # in the program's home: GitHub's answers, kept across restarts
+_recent: Dict[str, Dict[str, Any]] = {}              # "repo|flavor" -> {"at": time, "etag": ..., "out": answer}
+_loaded: set = set()
 
 
-def latest(entry: Dict[str, Any], flavor: Optional[str], client: Optional[httpx.Client] = None) -> Dict[str, Any]:
+def _remembered(home: Optional[Path]) -> None:
+    if home is None or str(home) in _loaded:
+        return
+    _loaded.add(str(home))
+    try:
+        for k, v in json.loads((home / REMEMBERED).read_text(encoding="utf-8")).items():
+            if isinstance(v, dict) and isinstance(v.get("out"), dict):
+                _recent.setdefault(k, v)
+    except (OSError, ValueError):
+        pass
+
+
+def _remember(home: Optional[Path]) -> None:
+    if home is None:
+        return
+    try:
+        home.mkdir(parents=True, exist_ok=True)
+        (home / REMEMBERED).write_text(json.dumps(_recent, ensure_ascii=False), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def latest(entry: Dict[str, Any], flavor: Optional[str], client: Optional[httpx.Client] = None,
+           home: Optional[Path] = None) -> Dict[str, Any]:
     """The newest release of an addon (not a pre-release): {"tag", "url" (what to download), "size", "page",
     "published"}. Raises RuntimeError when it cannot be told (no release, no file for this game, GitHub refusing).
-    Asked of the real GitHub (no client given), an answer is used again for RECENT_FOR seconds."""
-    key = (entry["repo"], flavor)
-    if client is None and key in _recent and time.monotonic() - _recent[key][0] < RECENT_FOR:
-        return dict(_recent[key][1])
-    out = _latest(entry, flavor, _client(client))
-    if client is None:
-        _recent[key] = (time.monotonic(), dict(out))
-    return out
+    Asked of the real GitHub (no client given), an answer is used again for RECENT_FOR seconds and kept in `home`
+    across restarts; after that GitHub is asked whether it changed (an unchanged answer does not count against
+    its 60 an hour), and while GitHub refuses, the last answer it gave stands."""
+    if client is not None:
+        return _latest(entry, flavor, client)[0]
+    _remembered(home)
+    key = f"{entry['repo']}|{flavor or ''}"
+    held = _recent.get(key)
+    if held and 0 <= time.time() - held.get("at", 0) < RECENT_FOR:
+        return dict(held["out"])
+    try:
+        out, etag = _latest(entry, flavor, _client(None), held.get("etag") if held else None)
+    except RuntimeError as e:
+        if held and "60" in str(e):                  # refused for now: what it said last time is still the best known
+            return dict(held["out"])
+        raise
+    if out is None:                                  # not changed since
+        out, etag = held["out"], held.get("etag")
+    _recent[key] = {"at": time.time(), "etag": etag, "out": dict(out)}
+    _remember(home)
+    return dict(out)
 
 
-def _latest(entry: Dict[str, Any], flavor: Optional[str], c: httpx.Client) -> Dict[str, Any]:
-    r = c.get(f"{API}/repos/{entry['repo']}/releases/latest")
-    if r.status_code == 403 and "rate limit" in r.text.lower():
+def _latest(entry: Dict[str, Any], flavor: Optional[str], c: httpx.Client,
+            etag: Optional[str] = None) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+    """(the answer, its ETag), or (None, the ETag) when `etag` is given and GitHub says nothing changed."""
+    r = c.get(f"{API}/repos/{entry['repo']}/releases/latest", headers={"If-None-Match": etag} if etag else None)
+    if r.status_code == 304 and etag:
+        return None, etag
+    if r.status_code in (403, 429) and ("rate limit" in r.text.lower() or r.headers.get("x-ratelimit-remaining") == "0"):
         raise RuntimeError("GitHub 暫時不讓再問（每小時 60 次），等一下再試")
     if r.status_code != 200:
         raise RuntimeError(f"GitHub 回 HTTP {r.status_code}")
@@ -224,7 +266,7 @@ def _latest(entry: Dict[str, Any], flavor: Optional[str], c: httpx.Client) -> Di
         out.update(url=rel.get("zipball_url"), size=None, source=True)
     if not out["tag"] or not out["url"]:
         raise RuntimeError("GitHub 的回答裡沒有版本")
-    return out
+    return out, r.headers.get("etag")
 
 
 class _Remote(io.RawIOBase):
@@ -380,7 +422,7 @@ def look(addons_dirs: List[Path], home: Path, client: Optional[httpx.Client] = N
                 key = (e["id"], flavor)
                 if key not in asked:
                     try:
-                        asked[key] = latest(e, flavor, client)
+                        asked[key] = latest(e, flavor, client, home)
                     except (RuntimeError, httpx.HTTPError, ValueError) as err:
                         asked[key] = err
                 got = asked[key]
@@ -416,7 +458,7 @@ def update(addons_dirs: List[Path], home: Path, ids: Optional[List[str]] = None,
             if not have["present"] and not (install_missing or ids is not None):
                 continue
             try:
-                rel = latest(e, flavor, client)
+                rel = latest(e, flavor, client, home)
                 if have["present"] and not behind(have, rel) and ids is None:
                     same.append(e["name"])
                     continue

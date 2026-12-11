@@ -212,3 +212,35 @@ def test_a_pre_release_kept_on_a_line_of_its_own_counts(tmp_path):
     have = addons.installed(d, entry, {})
     assert have["version"] == "2.1.5-beta.28"
     assert addons.behind(have, {"tag": "v2.1.5-beta.49"}) and not addons.behind(have, {"tag": "v2.1.5-beta.28"})
+
+
+def test_githubs_answers_are_kept_across_restarts_asked_again_as_unchanged_and_kept_while_refused(tmp_path, monkeypatch):
+    seen = []
+    replies = []
+
+    def answer(request):
+        seen.append(request.headers.get("if-none-match"))
+        return replies.pop(0)
+    monkeypatch.setattr(addons, "_client", lambda c: httpx.Client(transport=httpx.MockTransport(answer)))
+    monkeypatch.setattr(addons, "_recent", {})
+    monkeypatch.setattr(addons, "_loaded", set())
+    home = tmp_path / "home"
+    replies.append(httpx.Response(200, json=questie_release(), headers={"etag": '"v1"'}))
+    assert addons.latest(QUESTIE, "Forever", home=home)["tag"] == "v12.19.1"
+    assert (home / addons.REMEMBERED).exists()
+    # a restart within ten minutes: not asked at all
+    monkeypatch.setattr(addons, "_recent", {})
+    monkeypatch.setattr(addons, "_loaded", set())
+    assert addons.latest(QUESTIE, "Forever", home=home)["tag"] == "v12.19.1" and seen == [None]
+    # later: asked whether it changed (a 304 does not count against GitHub's 60 an hour)
+    addons._recent[f"{QUESTIE['repo']}|Forever"]["at"] -= addons.RECENT_FOR + 1
+    replies.append(httpx.Response(304))
+    assert addons.latest(QUESTIE, "Forever", home=home)["tag"] == "v12.19.1" and seen[-1] == '"v1"'
+    # GitHub refusing: the last answer stands
+    addons._recent[f"{QUESTIE['repo']}|Forever"]["at"] -= addons.RECENT_FOR + 1
+    replies.append(httpx.Response(403, text="API rate limit exceeded", headers={"x-ratelimit-remaining": "0"}))
+    assert addons.latest(QUESTIE, "Forever", home=home)["tag"] == "v12.19.1"
+    # refused with nothing known yet: said so
+    replies.append(httpx.Response(403, text="API rate limit exceeded"))
+    with pytest.raises(RuntimeError, match="60"):
+        addons.latest(ZPERL, "Forever", home=home)

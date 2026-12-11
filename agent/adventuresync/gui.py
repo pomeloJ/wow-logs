@@ -731,6 +731,10 @@ def main(config: Optional[str] = None) -> int:
         except Exception:
             pass
     root = tk.Tk()
+    if sys.platform == "darwin":
+        # Tk 9 takes a Mac's points at 96 a inch (8.6 at 72), which draws every font a third larger than this
+        # window was laid out for: the settings ran off its foot. Kept at 72, it looks as it always has.
+        root.tk.call("tk", "scaling", 1.0)
     root.title(f"AdventureSync {__version__}")
     root.configure(bg=BG)
     assets = Path(__file__).resolve().parent / "assets"            # packed beside this file in a build too
@@ -800,6 +804,11 @@ def main(config: Optional[str] = None) -> int:
     style.configure("Accent.TButton", background=ACCENT, foreground="#ffffff", bordercolor=ACCENT, lightcolor=ACCENT,
                     darkcolor=ACCENT, font=font(10, "bold"), padding=(16, 6))
     style.map("Accent.TButton", background=[("active", ACCENT_DARK), ("disabled", "#9aa8dc")], bordercolor=[("active", ACCENT_DARK)])
+    # to the website (and nothing waiting there): pale blue, not the white of the bar and the boxes above it
+    style.configure("Web.TButton", background="#eef2fd", foreground=ACCENT, bordercolor="#c5d0f4", lightcolor="#eef2fd",
+                    darkcolor="#eef2fd", font=font(10, "bold"))
+    style.map("Web.TButton", background=[("active", "#dfe6fb")], bordercolor=[("active", ACCENT)],
+              foreground=[("active", ACCENT_DARK)])
     style.configure("Stop.TButton", background="#ffffff", foreground=BAD, bordercolor="#f0c4c4", font=font(10, "bold"), padding=(16, 6))
     style.map("Stop.TButton", background=[("active", "#fdecec")])
     style.configure("TEntry", fieldbackground="#ffffff", bordercolor=LINE, lightcolor="#ffffff", darkcolor="#ffffff", padding=5)
@@ -838,8 +847,13 @@ def main(config: Optional[str] = None) -> int:
               expand=[("selected", (0, 0, 0, 0))], padding=[("selected", (px(20), px(8)))])
     style.configure("XP.Horizontal.TProgressbar", troughcolor="#eceaf8", background=XP, bordercolor="#eceaf8",
                     lightcolor=XP, darkcolor=XP, thickness=px(8))
+    # a slim bar with no arrows or grip, the same in Tk 8.6 and 9 (9 draws clam's arrows and grip its own way)
+    style.layout("Vertical.TScrollbar", [("Vertical.Scrollbar.trough", {"sticky": "ns", "children": [
+        ("Vertical.Scrollbar.thumb", {"expand": "1", "sticky": "nswe"})]})])
     style.configure("Vertical.TScrollbar", background="#d5d9e1", troughcolor=BG, bordercolor=BG, lightcolor="#d5d9e1",
-                    darkcolor="#d5d9e1", arrowcolor=MUTED, gripcount=0, arrowsize=px(11))
+                    darkcolor="#d5d9e1", arrowcolor=MUTED, gripcount=0, arrowsize=px(9), width=px(9))
+    if str(root.tk.call("info", "patchlevel")).startswith("9"):     # 9 adds padding round the arrow size: about as slim
+        style.configure("Vertical.TScrollbar", arrowsize=px(5), arrowpadding=0, gripsize=0)
     style.map("Vertical.TScrollbar", background=[("active", "#b9bfcb")])
     # the bags and bank window's list
     style.configure("Items.Treeview", background=CARD, fieldbackground=CARD, foreground=INK, rowheight=px(26),
@@ -1603,7 +1617,7 @@ def main(config: Optional[str] = None) -> int:
     def go_post(body: Any, c: Dict[str, Any]) -> None:
         """At a card's foot: to the website's 製作貼文 on this character, where posts are made and put up."""
         words, due = post_button(c)
-        ttk.Button(body, text=words, style="Accent.TButton" if due else "TButton", cursor="hand2",
+        ttk.Button(body, text=words, style="Accent.TButton" if due else "Web.TButton", cursor="hand2",
                    command=lambda: open_feed(make=c["id"])).pack(fill="x", pady=(px(12), 0))
 
     def list_open() -> bool:

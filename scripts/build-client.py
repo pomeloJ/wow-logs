@@ -11,6 +11,11 @@ another system.
     python scripts/build-client.py --upload --url https://my.host --token ...
 
 Needs PyInstaller in the Python that runs this:  python -m pip install pyinstaller httpx pillow pystray
+
+On macOS, build with a Python whose Tk is 9 (Homebrew's python-tk@3.13): Tk 8.6 redraws a tab in up to a second
+or two on recent macOS, Tk 9 in a tenth. For example:
+    /opt/homebrew/bin/python3.13 -m venv .venv-build && .venv-build/bin/pip install -r agent/requirements.txt pyinstaller
+    .venv-build/bin/python scripts/build-client.py --upload
 """
 import argparse
 import platform
