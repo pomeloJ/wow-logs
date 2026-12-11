@@ -4,7 +4,7 @@ local ADDON_NAME, ns = ...
 ADDON_NAME = ADDON_NAME or "AdventureCollector"
 ns = ns or {}
 
-local VERSION = "0.4.11"
+local VERSION = "0.4.12"
 local DEFAULTS = {
     enabled = true,
     locationEnabled = true,
@@ -2237,7 +2237,8 @@ end
 function ns.createCleanButton()
     if ns.cleanButton or not db or type(CreateFrame) ~= "function" or not UIParent then return end
     local b = CreateFrame("Button", "AdventureCollectorCleanShotButton", UIParent)
-    b:SetSize(84, 24)
+    local K = 24 / 46                                         -- the badge drawn at 46, shown as high as 存檔
+    b:SetSize(72, 24)
     b:ClearAllPoints()
     local pos = db.settings.cleanButtonPos
     if type(pos) == "table" and type(pos.point) == "string" then
@@ -2245,29 +2246,91 @@ function ns.createCleanButton()
     else
         b:SetPoint("TOP", UIParent, "TOP", 0, -70)           -- under the save button at first
     end
-    local bg = b:CreateTexture(nil, "BACKGROUND")
-    bg:SetAllPoints(b)
-    bg:SetColorTexture(0.1, 0.42, 0.5, 0.92)                  -- the teal of the menu's screenshot card
-    -- a thin light frame all round (four 1-px lines), and a darker line just inside it at the foot for depth
-    for _, side in ipairs({ { "TOPLEFT", "TOPRIGHT", "h" }, { "BOTTOMLEFT", "BOTTOMRIGHT", "h" },
-                            { "TOPLEFT", "BOTTOMLEFT", "w" }, { "TOPRIGHT", "BOTTOMRIGHT", "w" } }) do
-        local line = b:CreateTexture(nil, "BORDER")
-        line:SetPoint(side[1], b, side[1], 0, 0)
-        line:SetPoint(side[2], b, side[2], 0, 0)
-        if side[3] == "h" then line:SetHeight(1) else line:SetWidth(1) end
-        line:SetColorTexture(0.45, 0.88, 0.95, 0.9)
+    -- A round badge with a little camera on it, drawn from the game's own white disc (tinted) and
+    -- plain colour: no picture file of its own, as the addon is made of text files only.
+    local DISC = "Interface\\CharacterFrame\\TempPortraitAlphaMask"
+    local function disc(layer, sub, size, x, y, r, g, bl, a)
+        local t = b:CreateTexture(nil, layer, nil, sub)
+        t:SetTexture(DISC)
+        t:SetVertexColor(r, g, bl, a or 1)
+        t:SetSize(size * K, size * K)
+        t:SetPoint("CENTER", b, "LEFT", 12 + x * K, y * K)
+        return t
     end
-    local shade = b:CreateTexture(nil, "BORDER")
-    shade:SetPoint("BOTTOMLEFT", b, "BOTTOMLEFT", 1, 1)
-    shade:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", -1, 1)
-    shade:SetHeight(1)
-    shade:SetColorTexture(0, 0, 0, 0.35)
-    local hl = b:CreateTexture(nil, "HIGHLIGHT")
-    hl:SetAllPoints(b)
-    hl:SetColorTexture(1, 1, 1, 0.15)
-    local text = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    text:SetPoint("CENTER", b, "CENTER", 0, 0)
-    text:SetText("乾淨截圖")
+    local function rect(layer, sub, w, h, x, y, r, g, bl, a)
+        local t = b:CreateTexture(nil, layer, nil, sub)
+        t:SetColorTexture(r, g, bl, a or 1)
+        t:SetSize(math.max(1, w * K), math.max(1, h * K))
+        t:SetPoint("CENTER", b, "LEFT", 12 + x * K, y * K)
+        return t
+    end
+    local glow = disc("BACKGROUND", -8, 58, 0, 0, 0.35, 0.9, 1, 0)          -- lit when the pointer is over it
+    disc("BACKGROUND", -7, 48, 1, -2, 0, 0, 0, 0.5)                         -- its shadow
+    local ring = disc("BACKGROUND", -6, 46, 0, 0, 0.22, 0.72, 0.8)          -- the teal of the menu's screenshot card
+    disc("BACKGROUND", -5, 41, 0, 0, 0.08, 0.1, 0.13)                       -- the dark face
+    disc("BACKGROUND", -4, 30, -4, 7, 1, 1, 1, 0.07)                        -- a sheen across its top
+    local CREAM = { 0.95, 0.92, 0.85 }
+    -- the camera: a body with rounded corners, the viewfinder and the shutter on top
+    rect("ARTWORK", 0, 26, 10, 0, -2, CREAM[1], CREAM[2], CREAM[3])
+    rect("ARTWORK", 0, 20, 16, 0, -2, CREAM[1], CREAM[2], CREAM[3])
+    for _, c in ipairs({ { -10, 3 }, { 10, 3 }, { -10, -7 }, { 10, -7 } }) do
+        disc("ARTWORK", 0, 6, c[1], c[2], CREAM[1], CREAM[2], CREAM[3])
+    end
+    rect("ARTWORK", 0, 10, 4, -3, 8, CREAM[1], CREAM[2], CREAM[3])
+    rect("ARTWORK", 1, 4, 2, 8, 7, 0.92, 0.33, 0.26)
+    rect("ARTWORK", 1, 26, 1, 0, -10, 0, 0, 0, 0.18)                       -- its underside, for depth
+    disc("ARTWORK", 1, 3, -9, 3, 1, 0.9, 0.45)                              -- the flash
+    -- the lens: a dark rim, teal glass, the dark iris and a glint
+    disc("ARTWORK", 2, 15, 1, -3, 0.12, 0.13, 0.16)
+    disc("ARTWORK", 3, 11, 1, -3, 0.25, 0.78, 0.86)
+    disc("ARTWORK", 4, 6, 1, -3, 0.04, 0.06, 0.09)
+    disc("ARTWORK", 5, 3, -1, -1, 1, 1, 1, 0.9)
+    -- a red light at the edge, breathing slowly, as on a camera that is ready
+    local rec = disc("OVERLAY", 1, 7, 14, 14, 0.95, 0.18, 0.16)
+    disc("OVERLAY", 2, 3, 13, 15, 1, 0.7, 0.65, 0.8)
+    -- the shutter's flash over the badge, after the picture is taken (the interface is back then)
+    local flash = disc("OVERLAY", 3, 46, 0, 0, 1, 1, 1, 0)
+    if type(b.CreateAnimationGroup) == "function" then
+        pcall(function()
+            local breathe = rec:CreateAnimationGroup()
+            breathe:SetLooping("BOUNCE")
+            local fade = breathe:CreateAnimation("Alpha")
+            fade:SetFromAlpha(1)
+            fade:SetToAlpha(0.35)
+            fade:SetDuration(1.2)
+            fade:SetSmoothing("IN_OUT")
+            breathe:Play()
+            local shutter = flash:CreateAnimationGroup()
+            local pop = shutter:CreateAnimation("Alpha")
+            pop:SetFromAlpha(0.95)
+            pop:SetToAlpha(0)
+            pop:SetDuration(0.45)
+            pop:SetSmoothing("OUT")
+            shutter:SetScript("OnFinished", function() flash:SetAlpha(0) end)
+            b.flash = function() flash:SetAlpha(0.95) shutter:Stop() shutter:Play() end
+        end)
+    end
+    -- 照相 after it, in the font of the 存檔 button, on a soft dark strip that ends round
+    local label = b:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    label:SetPoint("LEFT", b, "LEFT", 27, 0)
+    label:SetText("照相")
+    local w = tonumber(label:GetStringWidth()) or 30
+    b:SetWidth(27 + w + 10)
+    local strip = b:CreateTexture(nil, "BACKGROUND", nil, -7)
+    strip:SetColorTexture(0.08, 0.1, 0.13, 0.9)
+    strip:SetPoint("TOPLEFT", b, "TOPLEFT", 12, -2)
+    strip:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", -10, 2)      -- the round end goes on from here
+    local cap = b:CreateTexture(nil, "BACKGROUND", nil, -7)
+    cap:SetTexture(DISC)
+    cap:SetVertexColor(0.08, 0.1, 0.13, 0.9)
+    cap:SetSize(10, 20)
+    cap:SetTexCoord(0.5, 1, 0, 1)                                 -- the right half of the disc only
+    cap:SetPoint("LEFT", b, "RIGHT", -10, 0)
+    b.hover = function(on)
+        glow:SetVertexColor(0.35, 0.9, 1, on and 0.35 or 0)
+        ring:SetVertexColor(on and 0.4 or 0.22, on and 0.9 or 0.72, on and 0.98 or 0.8)
+        label:SetTextColor(1, on and 1 or 0.82, on and 1 or 0)      -- gold, white under the pointer
+    end
     b:SetMovable(true)
     b:SetClampedToScreen(true)
     b:RegisterForDrag("LeftButton")
@@ -2282,6 +2345,7 @@ function ns.createCleanButton()
         if ns.clean then ns.clean.shot() end
     end)
     b:SetScript("OnEnter", function(self)
+        self.hover(true)
         if type(GameTooltip) ~= "table" then return end
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:SetText("乾淨截圖")
@@ -2290,7 +2354,10 @@ function ns.createCleanButton()
         GameTooltip:AddLine("在存檔按鈕旁的齒輪選單可以隱藏", 0.7, 0.7, 0.7)
         GameTooltip:Show()
     end)
-    b:SetScript("OnLeave", function() if type(GameTooltip) == "table" then GameTooltip:Hide() end end)
+    b:SetScript("OnLeave", function(self)
+        self.hover(false)
+        if type(GameTooltip) == "table" then GameTooltip:Hide() end
+    end)
     ns.cleanButton = b
     if not db.settings.showCleanButton then b:Hide() end
 end
@@ -3383,6 +3450,7 @@ function handlers.SCREENSHOT_SUCCEEDED()
     if ns.clean.busy then
         local data = ns.clean.data
         ns.clean.restore()
+        if ns.cleanButton and ns.cleanButton.flash then pcall(ns.cleanButton.flash) end
         if addEvent("CLEAN_SCREENSHOT", data) then say("乾淨截圖完成，按「存檔」後會上傳") end
         return
     end
