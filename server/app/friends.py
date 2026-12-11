@@ -339,12 +339,14 @@ def register(app, db, account_of: Callable[[Request], Optional[Dict[str, Any]]])
         """The characters whose 冒險動態 the signed-in account's friends show it (the feed part), each with whose it is:
         the friend's id, name and picture (never the e-mail)."""
         acct = account_of(request)
-        if not acct:
-            return {}
+        return feed_of_sub(acct["sub"]) if acct else {}
+
+    def feed_of_sub(sub: str) -> Dict[str, Dict[str, Any]]:
+        """feed_of for an account named by its key (the sync program asks by its token, for the account bound to it)."""
         out: Dict[str, Dict[str, Any]] = {}
         with db() as conn:
-            for other in friends_of(conn, acct["sub"]):
-                chars, shown, _ = shared(conn, other, acct["sub"])
+            for other in friends_of(conn, sub):
+                chars, shown, _ = shared(conn, other, sub)
                 if not chars or not parts.shows(shown, "feed"):
                     continue
                 who = conn.execute("SELECT name, picture FROM google_accounts WHERE sub=?", (other,)).fetchone()
@@ -353,4 +355,5 @@ def register(app, db, account_of: Callable[[Request], Optional[Dict[str, Any]]])
         return out
 
     view.feed = feed_of                  # type: ignore[attr-defined]
+    view.feed_of_sub = feed_of_sub       # type: ignore[attr-defined]
     return view

@@ -890,13 +890,15 @@ def as_jpeg(data: bytes, side: int = 1080) -> bytes:
 
 def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = None, painter: Optional[Callable] = None,
              writer: Optional[Callable] = None, wait_for_rewrites: bool = False, friends: Optional[Callable] = None,
-             owner: Optional[Callable] = None, giver: Optional[Callable] = None,
+             owner: Optional[Callable] = None, giver: Optional[Callable] = None, listener: Optional[Callable] = None,
              shot_path: Optional[Callable] = None, shot_meta: Optional[Callable] = None) -> Callable:
     """`reader`: a dependency giving the characters a request may read the feed of (None: every one); `writer`:
     the same for the one who may add a word to their posts; `friends`: a dependency giving the friends' characters a
     request may read too, each with whose it is ({} by default); `owner`: whose 個人頁 a writer's is (the person's key).
     `shot_path`: where a game screenshot's file is (shots.py), for the ones its owner puts with a post; `shot_meta`: what
-    a frame may say of it to anyone (Shots.public), kept with it when it is put with a post.
+    a frame may say of it to anyone (Shots.public), kept with it when it is put with a post. `listener`: whose 通知 a
+    request reads, as (the account as `giver` has it, their friends' characters as `friends`): by default the giver and
+    friends of the request (a signed-in browser); main.py lets a sync token read the notices of the account bound to it.
     `wait_for_rewrites`: a note's rewrite is done before
     the answer (tests).
     Returns `tick`, one look for stretches to tell (the server takes it by itself every few minutes)."""
@@ -905,6 +907,10 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
     friends = friends or (lambda: {})
     owner = owner or (lambda: "*")
     giver = giver or (lambda: None)
+
+    def browser_listener(pals: Dict[str, Dict[str, Any]] = Depends(friends), me=Depends(giver)):
+        return me, pals
+    listener = listener or browser_listener
     only = [Depends(local_only)]
     busy = threading.Lock()
     state: Dict[str, Any] = {"last": None, "error": None}
@@ -1614,13 +1620,14 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
     NOTICE_DAYS, NOTICE_MAX = 30, 40
 
     @app.get("/api/v1/feed/notices")
-    def notices(mine: Optional[List[str]] = Depends(reader), pals: Dict[str, Dict[str, Any]] = Depends(friends), me=Depends(giver)):
+    def notices(mine: Optional[List[str]] = Depends(reader), heard=Depends(listener)):
         """通知 of the signed-in person, newest first, of the last NOTICE_DAYS days: a friend's character put up a post
         (`post`), someone threw /roll on one's own post (`roll`, `points`) or gave it a buff (`buff`, `label`), or on a post
         one threw /roll on, someone after threw higher than all before them (`beat`: `points`, and `mine`, one's own);
         someone left a comment on one's own post (`comment`) or on another's one commented on too (`reply`), with `text`. `who` and
         `picture`: the friend's or the one who threw or gave (never their e-mail or key). `unread`: how many since the
         last look (POST …/seen); `seen_at` None: never looked. Not signed in with Google: `signed_in` false, nothing."""
+        me, pals = heard
         if not me:
             return {"signed_in": False, "items": [], "unread": 0, "seen_at": None}
         since = _z(datetime.now(timezone.utc) - timedelta(days=NOTICE_DAYS))

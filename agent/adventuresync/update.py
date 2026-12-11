@@ -3,15 +3,18 @@
 The server's setup page lists what it can hand out (GET /api/v1/setup, no token needed): the
 ready-made programs its owner uploaded, each with a version, and the version of the source.
 Nothing is installed: a ready-made program is one file, so updating is downloading the new
-file next to the old one and opening it.
+file next to the old one, putting it in the old one's place under the same name (a shortcut to
+it on the desktop then opens the new version) and opening it.
 """
 import io
+import logging
 import os
 import platform
 import re
 import shutil
 import subprocess
 import sys
+import time
 import zipfile
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -19,6 +22,8 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import httpx
 
 from . import __version__
+
+log = logging.getLogger("adventuresync")
 
 USER_AGENT = "AdventureSync/0.1"                    # the same name the uploads use (see core.USER_AGENT)
 # What a ready-made program may be called. The name comes from the server and ends up in a
@@ -130,6 +135,118 @@ def fetch(found: Dict[str, Any], folder: Optional[Path] = None,
         if part.exists():
             part.unlink()
     return dest
+
+
+_home: Optional[Path] = None                         # the name settle() gave this program a copy under
+
+
+def program() -> Path:
+    """The file updates go to: the one this program runs from, or the copy settle() made under
+    the name a shortcut points to."""
+    return _home or Path(sys.executable).resolve()
+
+
+# How versions up to 0.2.19 named the program they downloaded: AdventureSync-windows-x64-0.2.20.exe
+VERSIONED = re.compile(r"(?P<stem>.+)-\d+(\.\d+){1,3}(?P<ext>\.exe)", re.I)
+
+
+def settle(current: Optional[Path] = None) -> Path:
+    """Versions up to 0.2.19 downloaded the new program under a name with its version in it and
+    left the old file beside it, where a shortcut still pointed. This program, started that way,
+    puts a copy of itself under the old name: the old file (older than this one, from the program
+    closing as this one starts) is moved aside to <name>.old for tidy to remove. The running file
+    is not renamed: a one-file program reads modules from its own file as they are first used,
+    and would not find them. Started from the shortcut next time, it removes the versioned file.
+    Returns the file updates go to from now on."""
+    global _home
+    current = current or Path(sys.executable).resolve()
+    found = VERSIONED.fullmatch(current.name)
+    if not found:
+        return current
+    plain = current.with_name(found["stem"] + found["ext"])
+    try:
+        if not plain.is_file() or plain.stat().st_mtime >= current.stat().st_mtime:
+            return current                           # none there, or a newer one: left alone
+    except OSError:
+        return current
+    aside = plain.with_name(plain.name + ".old")
+    part = plain.with_name(plain.name + ".part")
+    try:
+        shutil.copy2(current, part)                  # all of it first, so a half copy is never the program
+        if aside.exists():
+            aside.unlink()
+        os.replace(plain, aside)
+    except OSError as e:
+        log.warning("could not put this program under the old name (%s): keeping %s", e, current.name)
+        part.unlink(missing_ok=True)
+        return current
+    try:
+        os.replace(part, plain)
+    except OSError as e:
+        log.warning("could not give the copy the old name (%s)", e)
+        try:
+            os.replace(aside, plain)
+        except OSError:
+            pass
+        part.unlink(missing_ok=True)
+        return current
+    log.info("copied %s to %s, so a shortcut to it opens this version", current.name, plain.name)
+    _home = plain
+    return plain
+
+
+def swap(new: Path, current: Optional[Path] = None) -> Path:
+    """Put the downloaded program where the running one is, under its name, so that a shortcut
+    to it opens the new version. Windows lets the file of a running program be renamed but not
+    replaced: the running one is moved aside to <name>.old (the new one removes it once this one
+    has closed, see tidy) and the new one takes the name. Returns what to open: that name, or the
+    downloaded file as it is when the swap cannot be made (the old one then stays as it was)."""
+    current = current or program()
+    aside = current.with_name(current.name + ".old")
+    try:
+        if aside.exists():
+            aside.unlink()
+        os.replace(current, aside)
+    except OSError as e:
+        log.warning("could not move the running program aside (%s): the new one keeps its own name", e)
+        return new
+    try:
+        os.replace(new, current)
+    except OSError as e:
+        log.warning("could not give the new program the old name (%s)", e)
+        try:
+            os.replace(aside, current)               # the old one back where it was
+        except OSError:
+            pass
+        return new
+    return current
+
+
+def tidy(current: Optional[Path] = None, running: Optional[Path] = None, tries: int = 20, wait: float = 0.5) -> bool:
+    """Remove what an update left: the old program moved aside (<name>.old), once it has closed
+    and lets go of it, and, when this program runs under the plain name, a copy of it under a
+    name with a version in it (see settle). True when there is nothing left."""
+    current = current or program()
+    running = running or Path(sys.executable).resolve()
+    left = [current.with_name(current.name + ".old")]
+    if running == current:
+        for f in current.parent.glob(f"{current.stem}-*{current.suffix}"):
+            found = VERSIONED.fullmatch(f.name)
+            if found and found["stem"] == current.stem and f != running:
+                left.append(f)
+    for i in range(tries):
+        left = [f for f in left if f.exists()]
+        for f in list(left):
+            try:
+                f.unlink()
+                left.remove(f)
+            except OSError:
+                pass
+        if not left:
+            return True
+        if i + 1 < tries:
+            time.sleep(wait)
+    return not any(f.exists() for f in left)
 
 
 def launch(path: Path) -> None:

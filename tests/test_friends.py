@@ -362,7 +362,8 @@ def test_notices_tell_of_a_friends_new_post_and_of_rolls_and_buffs_on_ones_own(t
     conn.execute("UPDATE feed_posts SET ready_at=?", ((now - timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ"),))
     conn.commit()
     assert hua.get("/api/v1/feed/notices").json() == {"signed_in": True, "items": [], "seen_at": None, "unread": 0}   # no friends: nothing
-    assert lan.get("/api/v1/feed/notices", headers={"Authorization": f"Bearer {ming_token}"}).json()["signed_in"] is False
+    by_token = lambda: lan.get("/api/v1/feed/notices", headers={"Authorization": f"Bearer {ming_token}"}).json()
+    assert by_token() == {"signed_in": True, "items": [], "seen_at": None, "unread": 0}   # the sync program: the account bound to its token
     befriend(ming, hua)
     got = hua.get("/api/v1/feed/notices").json()
     assert [(x["kind"], x["post_id"], x["who"]) for x in got["items"]] == [("post", "p-m1", "小明")] and got["unread"] == 1
@@ -376,6 +377,7 @@ def test_notices_tell_of_a_friends_new_post_and_of_rolls_and_buffs_on_ones_own(t
     assert kinds["roll"]["who"] == "小華" and 1 <= kinds["roll"]["points"] <= 100 and kinds["buff"]["label"] == "野性印記"
     assert kinds["post"]["post_id"] == "p-h1" and mine["unread"] == 3
     assert "s-hua" not in str(mine) and "gmail" not in str(mine)
+    assert by_token() == mine                                        # the same notices, friends' posts too
     # looked at: none unread, until something new comes
     assert ming.post("/api/v1/feed/notices/seen").status_code == 200
     assert ming.get("/api/v1/feed/notices").json()["unread"] == 0
@@ -699,3 +701,22 @@ def test_posts_put_up_late_are_given_as_fresh_since_the_last_look(tmp_path):
     slug = ming.put("/api/v1/feed/page", json={"open": True}).json()["path"].split("/")[-1]
     stranger.cookies.clear()
     assert [p["id"] for p in stranger.get(f"/api/v1/feed/public/{slug}/fresh", params={"since": z(1)}).json()["posts"]] == ["late"]
+
+
+def test_a_token_reads_the_notices_of_the_account_bound_to_it_and_no_one_elses(tmp_path):
+    lan, browser = site(tmp_path)
+    ming, ming_token = person(lan, browser, "s-ming", "小明", ["m1"])
+    hua, _ = person(lan, browser, "s-hua", "小華", ["h1"])
+    ming.get("/feed")
+    posts_for(tmp_path, "m1")
+    befriend(ming, hua)
+    hua.post("/api/v1/feed/posts/p-m1/roll")
+    got = lan.get("/api/v1/feed/notices", headers={"Authorization": f"Bearer {ming_token}"}).json()
+    assert [(x["kind"], x["who"]) for x in got["items"]] == [("roll", "小華")] and got["unread"] == 1
+    # a person's token no account is bound to: nobody's notices
+    lone = lan.post("/api/v1/admin/tokens", json={"label": "阿凱"}).json()["token"]
+    upload(lan, lone, "k1")
+    assert lan.get("/api/v1/feed/notices", headers={"Authorization": f"Bearer {lone}"}).json()["signed_in"] is False
+    # the server's read-only token reads the feed but is no one's: no notices; a token cannot mark them seen (the browser does)
+    assert lan.get("/api/v1/feed/notices", headers={"Authorization": f"Bearer {READ_TOKEN}"}).json()["signed_in"] is False
+    assert lan.post("/api/v1/feed/notices/seen", headers={"Authorization": f"Bearer {ming_token}"}).status_code == 401

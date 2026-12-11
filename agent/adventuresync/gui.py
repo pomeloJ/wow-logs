@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from . import __version__, extras, tray, update
-from .core import (DB_GLOBAL, Config, Queue, Uploader, find_saved_variables, load_config, read_stable, save_config, scan_screenshots,
+from .core import (DB_GLOBAL, Config, Queue, Uploader, epoch_of, find_saved_variables, load_config, read_stable, save_config, scan_screenshots,
                    scan, wow_roots)
 
 CHECK_EVERY = 6 * 3600                               # seconds between looks for a newer version
@@ -58,8 +58,11 @@ def read_settings(path: Path) -> Config:
         return Config(url="", api_token="", device_id="windows-pc" if sys.platform.startswith("win") else "mac")
 
 
-CARD_FIELDS = ("realm", "race", "faction", "money", "zone_name", "sub_zone", "xp", "xp_max", "rested_xp", "resting", "guild")
+CARD_FIELDS = ("realm", "race", "faction", "money", "zone_name", "sub_zone", "xp", "xp_max", "rested_xp", "resting", "guild",
+               "bags", "bank")
 CLOUD_EVERY = 300                                    # seconds between asking the server for its copy of the characters
+FEED_EVERY = 300                                     # … for how each character's 冒險動態 posts are made (and how many wait)
+NOTICE_EVERY = 60                                    # … for the person's 冒險通知
 SAME_WITHIN = 60                                     # saves this close together count as the same state
 
 
@@ -87,7 +90,15 @@ def merge_cards(local: List[Dict[str, Any]], cloud: List[Dict[str, Any]], chosen
             view = chosen.get(cid) or ("cloud" if (theirs["captured_at"] or 0) > (mine["captured_at"] or 0) + SAME_WITHIN else "local")
         else:
             view = "local" if mine else "cloud"
-        out.append({"id": cid, "local": mine, "cloud": theirs, "view": view, "card": mine if view == "local" else theirs})
+        card = mine if view == "local" else theirs
+        # The bank is only read while its window is open, maybe on another computer: the one
+        # seen last, whichever copy holds it, not the one of the copy the card shows.
+        banks = [(c["bank"], where) for c, where in ((mine, "local"), (theirs, "cloud"))
+                 if c and isinstance(c.get("bank"), dict)]
+        if banks:
+            bank, where = max(banks, key=lambda b: b[0].get("seen_at") if isinstance(b[0].get("seen_at"), (int, float)) else 0)
+            card = {**card, "bank": bank, "bank_from": where}
+        out.append({"id": cid, "local": mine, "cloud": theirs, "view": view, "card": card})
     return sorted(out, key=lambda e: -(e["card"].get("captured_at") or 0))      # the one played last comes first
 
 
@@ -194,7 +205,7 @@ class Worker(threading.Thread):
         store: Optional[Queue] = None
         up: Optional[Uploader] = None
         seen: Dict[Path, Any] = {}
-        next_scan = next_sync = next_check = next_shots = next_settings = next_cloud = 0.0
+        next_scan = next_sync = next_check = next_shots = next_settings = next_cloud = next_feed = next_notices = 0.0
         failures = 0
         while True:
             try:
@@ -209,7 +220,7 @@ class Worker(threading.Thread):
                 self._url, next_check = cfg.url, 0.0            # another server: ask it right away
             manual = what == "update" and cfg == "manual"      # the 更新 button: the answer is told either way
             if manual and not self._url:
-                self._say(checked=None, message="還沒設定伺服器網址，到「設定」分頁填好再按「更新」。", ok=False)
+                self._say(checked=None, message="還沒設定伺服器網址，到「設定」分頁填好再按「檢查更新」。", ok=False)
             if self._url and (what == "update" or (what == "tick" and time.monotonic() >= next_check)):
                 next_check = time.monotonic() + CHECK_EVERY
                 try:
@@ -302,6 +313,25 @@ class Worker(threading.Thread):
                         log.debug("could not ask for the server's characters: %s", e)
                     if what == "cloud":
                         continue
+                if what in ("feed_mode", "feed_style"):         # cfg: (character, token, mode) / (character, token, tone, look)
+                    problem = up.feed_mode(cfg[0], cfg[2], cfg[1]) if what == "feed_mode" else up.feed_style(cfg[0], cfg[1], cfg[2], cfg[3])
+                    if problem:
+                        self._say(message=f"冒險動態的設定沒有改成：{problem}", ok=False)
+                    next_feed = 0.0                             # show what the server holds now, either way
+                if what in ("feed", "feed_mode", "feed_style") or (what == "tick" and time.monotonic() >= next_feed):
+                    next_feed = time.monotonic() + FEED_EVERY
+                    try:
+                        self._say(feed=up.feed_studio())
+                    except Exception as e:                      # only the 冒險 tab misses out
+                        self._say(feed=None, feed_error=str(e))
+                if what == "feed" or (what == "tick" and time.monotonic() >= next_notices):
+                    next_notices = time.monotonic() + NOTICE_EVERY
+                    try:
+                        self._say(notices=up.feed_notices())
+                    except Exception as e:
+                        log.debug("could not ask for the notices: %s", e)
+                if what in ("feed", "feed_mode", "feed_style"):
+                    continue
                 if self.auto and time.monotonic() >= next_shots:
                     next_shots = time.monotonic() + 1           # a new screenshot goes up within seconds
                     if scan_screenshots(store, up):
@@ -397,6 +427,140 @@ def ago_text(epoch: Any, suffix: str = "存檔") -> str:
     return f"{round(s / 86400)} 天前{suffix}"
 
 
+# The game's item quality, its word and its colour, darkened to read on the white window
+# (common items are white in the game, which would not show here).
+QUALITY_NAMES = {0: "粗糙", 1: "普通", 2: "優秀", 3: "精良", 4: "史詩", 5: "傳說", 6: "神器", 7: "傳家寶"}
+QUALITY_COLORS = {0: "#8a8f98", 1: "#1f2430", 2: "#1e8a1e", 3: "#0b62c4", 4: "#8a2be2", 5: "#d46a00",
+                  6: "#b08a2e", 7: "#0093b5"}
+
+
+def _listed(value: Any) -> List[Any]:
+    """A list from the saved file (a Lua table may come as a dict keyed 1, 2, ...) or the server."""
+    if isinstance(value, list):
+        return value
+    if isinstance(value, dict):
+        return [value[k] for k in sorted(value, key=lambda k: (not isinstance(k, (int, float)), k))]
+    return []
+
+
+def personal_page(url: Any) -> Optional[str]:
+    """The website's own page for the server set up here, for the browser: only its address,
+    with nothing to sign in by in it (no token). The browser signs in itself (Google)."""
+    from urllib.parse import urlsplit
+    parts = urlsplit(str(url or "").strip())
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        return None
+    host = parts.hostname + (f":{parts.port}" if parts.port else "")
+    return f"{parts.scheme}://{host}{parts.path.rstrip('/')}/"
+
+
+def short_save_path(path: Any, keep: int = 6) -> str:
+    """A saved-data file's path to fit one line: its last folders (the game version, the account),
+    the start of it (where the game is installed) cut to …"""
+    parts = Path(str(path)).parts
+    if len(parts) <= keep + 1:
+        return str(path)
+    return str(Path("…", *parts[-keep:]))
+
+
+def coins_text(copper: Any) -> str:
+    """Money short, for a list: 2 金 30 銀, 45 銀 2 銅, 5 銅 (the units of nothing left out)."""
+    if not isinstance(copper, (int, float)):
+        return ""
+    c = int(copper)
+    parts = [(c // 10000, "金"), (c // 100 % 100, "銀"), (c % 100, "銅")]
+    shown = [f"{n:,} {unit}" for n, unit in parts if n]
+    return " ".join(shown) or "0 銅"
+
+
+def store_rows(store: Any) -> List[Dict[str, Any]]:
+    """What is in the bags or the bank, a row per item as the window lists it: the best quality
+    first, then by name. `value` is what the stack sells for at a vendor (None when not known)."""
+    rows = []
+    for it in _listed(store.get("items") if isinstance(store, dict) else None):
+        if not isinstance(it, dict):
+            continue
+        count = int(it["count"]) if isinstance(it.get("count"), (int, float)) and it["count"] > 0 else 1
+        price = it.get("sell_price") if isinstance(it.get("sell_price"), (int, float)) else None
+        quality = int(it["quality"]) if isinstance(it.get("quality"), (int, float)) else None
+        item_id = it.get("item_id")
+        rows.append({"id": item_id, "name": it.get("name") or (f"物品 {item_id}" if item_id else "（不明物品）"),
+                     "quality": quality, "count": count,
+                     "level": it.get("item_level") if isinstance(it.get("item_level"), (int, float)) else None,
+                     "type": "・".join(str(x) for x in (it.get("item_type"), it.get("item_subtype")) if x),
+                     "value": price * count if price is not None else None})
+    return sorted(rows, key=lambda r: (-(r["quality"] if r["quality"] is not None else -1), str(r["name"])))
+
+
+def store_summary(store: Any) -> str:
+    """One line over the list: slots used, kinds of items, and what it all sells for."""
+    if not isinstance(store, dict):
+        return ""
+    rows = store_rows(store)
+    parts = []
+    slots, free = store.get("slots"), store.get("free")
+    if isinstance(slots, (int, float)) and slots > 0:
+        used = slots - free if isinstance(free, (int, float)) else None
+        parts.append(f"已用 {int(used)} / {int(slots)} 格（空 {int(free)}）" if used is not None else f"{int(slots)} 格")
+    parts.append(f"{len(rows)} 種物品")
+    priced = [r["value"] for r in rows if r["value"] is not None]
+    if priced:
+        parts.append("全部賣給商人約 " + coins_text(sum(priced)))
+    return "　·　".join(parts)
+
+
+def stash_label(store: Any, kind: str) -> str:
+    """What the button on a character card says: how full the bags are, how old the bank is."""
+    if not isinstance(store, dict):
+        return "銀行　還沒記錄" if kind == "bank" else "背包　—"
+    if kind == "bank":
+        return "銀行　" + ago_text(store.get("seen_at"), "")
+    slots, free = store.get("slots"), store.get("free")
+    if isinstance(slots, (int, float)) and isinstance(free, (int, float)):
+        return f"背包　已用 {int(slots - free)}/{int(slots)}"
+    return f"背包　{len(store_rows(store))} 種物品"
+
+
+def feed_page(url: Any) -> Optional[str]:
+    """The website's 冒險動態, its address only (as personal_page: nothing to sign in by in it)."""
+    home = personal_page(url)
+    return home and home + "feed"
+
+
+FEED_MODES = (("off", "不產生"), ("manual", "手動產生"), ("auto", "自動產生"))
+
+
+def notice_text(x: Dict[str, Any]) -> str:
+    """One 冒險通知 in a line, as the website tells it."""
+    who, title = x.get("who") or "旅人", f"「{x.get('title') or '貼文'}」"
+    kind = x.get("kind")
+    if kind == "post":
+        return f"{who}的 {x.get('character') or '角色'} 發了新貼文{title}"
+    if kind == "roll":
+        return f"{who} 在你的{title}擲出 {x.get('points')} 點"
+    if kind == "beat":
+        return f"{who} 在{title}擲出 {x.get('points')} 點，超過你的 {x.get('mine')} 點"
+    if kind == "buff":
+        return f"{who} 給你的{title}加了 {x.get('label') or '增益'}"
+    if kind == "comment":
+        return f"{who} 在你的{title}留言：{x.get('text') or ''}"
+    if kind == "reply":
+        return f"{who} 也在{title}留言：{x.get('text') or ''}"
+    return f"{who}：{title}"
+
+
+def fresh_notices(items: List[Dict[str, Any]], mark: Optional[str]) -> List[Dict[str, Any]]:
+    """The notices after `mark` (the newest one already told, as the server writes times); all of them with no mark."""
+    return [x for x in items if mark is None or (x.get("at") or "") > mark]
+
+
+def style_choices(options: List[Dict[str, Any]], site: str) -> List[tuple]:
+    """A style box's choices, (key, words): the site's (""), random, then each the server offers now
+    (it adds and drops some, so they are asked for each time, never kept here)."""
+    return [("", f"網站預設（{site}）" if site else "網站預設"), ("random", "每篇隨機")] + \
+        [(o["id"], o.get("name") or o["id"]) for o in options if o.get("id")]
+
+
 def combat_text(c: Dict[str, Any]) -> Dict[str, Any]:
     """The 戰鬥紀錄 line, short, and a banner for the top of the window when something is wrong."""
     hm = lambda t: time.strftime("%H:%M", time.localtime(t))      # noqa: E731
@@ -415,7 +579,7 @@ def combat_text(c: Dict[str, Any]) -> Dict[str, Any]:
 def main(config: Optional[str] = None) -> int:
     import tkinter as tk
     import tkinter.font as tkfont
-    from tkinter import filedialog, ttk
+    from tkinter import filedialog, messagebox, ttk
 
     path = Path(config).expanduser() if config else settings_path()
     # one program at a time: opened again, the one already running (maybe by the clock) shows its window instead
@@ -424,6 +588,10 @@ def main(config: Optional[str] = None) -> int:
     instance.on_show, instance.on_quit = (lambda: calls.put("show")), (lambda: calls.put("quit"))
     if not instance.claim():
         return 0
+    if update.packed():
+        # the name a shortcut points to taken back (opened by an update from 0.2.19 or before), and
+        # the old program an update moved aside removed once it has closed
+        threading.Thread(target=lambda: (update.settle(), update.tidy()), name="tidy", daemon=True).start()
     cfg = read_settings(path)
     worker = Worker()
     handler = _ToWindow(worker.reports)
@@ -474,16 +642,34 @@ def main(config: Optional[str] = None) -> int:
     style.configure("TLabel", background=BG, foreground=INK)
     style.configure("Muted.TLabel", foreground=MUTED)
     style.configure("Head.TFrame", background=HEAD)
-    style.configure("HeadTitle.TLabel", background=HEAD, foreground="#ffffff", font=font(15, "bold"))
-    style.configure("HeadSub.TLabel", background=HEAD, foreground="#aab4cf", font=font(9))
-    style.configure("Pill.TLabel", background=HEAD, foreground="#aab4cf", font=font(10, "bold"))
+    style.configure("HeadTitle.TLabel", background=HEAD, foreground="#ffffff", font=font(16, "bold"))
+    style.configure("HeadSub.TLabel", background=HEAD, foreground="#8f9bbb", font=font(9))
+    style.configure("Pill.TLabel", background="#26324f", foreground="#aab4cf", font=font(10, "bold"), padding=(px(12), px(5)))
+    # the header's lesser buttons: outlined on the dark band, so the one main action stands out
+    style.configure("Ghost.TButton", background=HEAD, foreground="#dfe5f5", bordercolor="#3a4766", lightcolor=HEAD,
+                    darkcolor=HEAD, padding=(px(12), px(5)), font=font(10))
+    # a link out of the program (the website), not an action in it: words in light blue, no box
+    style.configure("Link.TButton", background=HEAD, foreground="#9db4ff", bordercolor=HEAD, lightcolor=HEAD, darkcolor=HEAD,
+                    padding=(px(6), px(4)), font=font(10, "bold"), focuscolor=HEAD)
+    style.map("Link.TButton", background=[("active", HEAD)], foreground=[("active", "#ffffff")], bordercolor=[("active", HEAD)])
+    style.map("Ghost.TButton", background=[("active", "#26324f"), ("disabled", HEAD)], bordercolor=[("active", "#5b6b92")],
+              foreground=[("disabled", "#6b7797")])
     style.configure("Card.TFrame", background=CARD, bordercolor=LINE, lightcolor=CARD, darkcolor=CARD, relief="solid", borderwidth=1)
     style.configure("Inner.TFrame", background=CARD)
     style.configure("Card.TLabel", background=CARD, foreground=INK)
     style.configure("CardMuted.TLabel", background=CARD, foreground=MUTED, font=font(9))
-    style.configure("CardTitle.TLabel", background=CARD, foreground=INK, font=font(13, "bold"))
+    style.configure("CardTitle.TLabel", background=CARD, foreground=INK, font=font(14, "bold"))
     style.configure("CardKey.TLabel", background=CARD, foreground=MUTED)
-    style.configure("Section.TLabel", background=CARD, foreground=INK, font=font(11, "bold"))
+    style.configure("Small.TLabel", background=CARD, foreground=MUTED, font=font(8))
+    style.configure("FormKey.TLabel", background=CARD, foreground=INK, font=font(10))
+    style.configure("Value.TLabel", background=CARD, foreground=INK, font=font(11, "bold"))
+    style.configure("Money.TLabel", background=CARD, foreground="#8a6100", font=font(11, "bold"))
+    style.configure("Section.TLabel", background=CARD, foreground=INK, font=font(12, "bold"))
+    style.configure("StatValue.TLabel", background=CARD, foreground=INK, font=font(20, "bold"))
+    style.configure("StatKey.TLabel", background=CARD, foreground=MUTED, font=font(9, "bold"))
+    style.configure("Line.TFrame", background=LINE)
+    style.configure("Foot.TFrame", background=CARD)
+    style.configure("Foot.TLabel", background=CARD, foreground=MUTED)
     style.configure("Level.TLabel", background="#eef1fb", foreground=ACCENT, font=font(10, "bold"), padding=(8, 2))
     style.configure("Banner.TFrame", background="#fff6e0")
     style.configure("Banner.TLabel", background="#fff6e0", foreground=WARN, font=font(10, "bold"))
@@ -523,16 +709,41 @@ def main(config: Optional[str] = None) -> int:
     style.map("TCheckbutton", background=[("active", CARD)])
     style.configure("TNotebook", background=BG, borderwidth=0, bordercolor=LINE, lightcolor=BG, darkcolor=BG,
                     tabmargins=(px(18), px(10), px(18), 0))
-    style.configure("TNotebook.Tab", padding=(px(18), px(7)), background=BG, foreground=MUTED, borderwidth=1,
-                    bordercolor=BG, lightcolor=BG, darkcolor=BG, font=font(10, "bold"))
+    style.configure("TNotebook.Tab", padding=(px(20), px(8)), background=BG, foreground=MUTED, borderwidth=1,
+                    bordercolor=BG, lightcolor=BG, darkcolor=BG, font=font(11, "bold"))
     style.map("TNotebook.Tab", background=[("selected", CARD), ("active", "#e9ecf3")], foreground=[("selected", ACCENT)],
               lightcolor=[("selected", CARD)], darkcolor=[("selected", CARD)], bordercolor=[("selected", LINE)],
-              expand=[("selected", (0, 0, 0, 0))], padding=[("selected", (px(18), px(7)))])
+              expand=[("selected", (0, 0, 0, 0))], padding=[("selected", (px(20), px(8)))])
     style.configure("XP.Horizontal.TProgressbar", troughcolor="#eceaf8", background=XP, bordercolor="#eceaf8",
                     lightcolor=XP, darkcolor=XP, thickness=px(8))
     style.configure("Vertical.TScrollbar", background="#d5d9e1", troughcolor=BG, bordercolor=BG, lightcolor="#d5d9e1",
                     darkcolor="#d5d9e1", arrowcolor=MUTED, gripcount=0, arrowsize=px(11))
     style.map("Vertical.TScrollbar", background=[("active", "#b9bfcb")])
+    # the bags and bank window's list
+    style.configure("Items.Treeview", background=CARD, fieldbackground=CARD, foreground=INK, rowheight=px(26),
+                    bordercolor=LINE, lightcolor=CARD, darkcolor=CARD, font=font(10))
+    style.map("Items.Treeview", background=[("selected", "#e6ebfb")], foreground=[("selected", INK)])
+    style.configure("Items.Treeview.Heading", background="#eef0f4", foreground=MUTED, font=font(9, "bold"),
+                    bordercolor=LINE, lightcolor="#eef0f4", darkcolor="#eef0f4", padding=(px(6), px(4)))
+    style.map("Items.Treeview.Heading", background=[("active", "#e3e6ee")])
+    # 冒險: a character's way of making posts, three buttons side by side, the one chosen filled
+    style.configure("Seg.TButton", padding=(px(10), px(3)), font=font(9), background="#ffffff", bordercolor=LINE,
+                    lightcolor="#ffffff", darkcolor="#ffffff")
+    style.map("Seg.TButton", background=[("active", "#eef1fb")], bordercolor=[("active", ACCENT)])
+    style.configure("SegOn.TButton", padding=(px(10), px(3)), font=font(9, "bold"), background=ACCENT, foreground="#ffffff",
+                    bordercolor=ACCENT, lightcolor=ACCENT, darkcolor=ACCENT)
+    style.map("SegOn.TButton", background=[("active", ACCENT_DARK)])
+    style.configure("TCombobox", fieldbackground="#ffffff", background="#ffffff", bordercolor=LINE, lightcolor="#ffffff",
+                    darkcolor="#ffffff", arrowcolor=MUTED, padding=(px(6), px(3)))
+    style.map("TCombobox", fieldbackground=[("readonly", "#ffffff"), ("disabled", BG)], foreground=[("disabled", MUTED)],
+              bordercolor=[("focus", ACCENT)], selectbackground=[("readonly", "#ffffff")], selectforeground=[("readonly", INK)])
+    style.configure("Badge.TLabel", background=BAD, foreground="#ffffff", font=font(9, "bold"), padding=(px(7), px(1)))
+    style.configure("Notice.TLabel", background=CARD, foreground=INK, font=font(10))
+    style.configure("NoticeNew.TLabel", background=CARD, foreground=INK, font=font(10, "bold"))
+    style.configure("Stash.TButton", padding=(px(12), px(4)), font=font(9), background="#f3f5fa", bordercolor="#dfe3eb",
+                    lightcolor="#f3f5fa", darkcolor="#f3f5fa")
+    style.map("Stash.TButton", background=[("active", "#e8edfb"), ("disabled", "#f7f8fa")], bordercolor=[("active", ACCENT)],
+              foreground=[("disabled", "#a3a9b5")])
 
     def card(parent: Any, title: Optional[str] = None, padding: int = 14) -> Any:
         """A white box with an optional heading; returns the frame to put things in."""
@@ -563,21 +774,42 @@ def main(config: Optional[str] = None) -> int:
         update_button.configure(text="檢查中…", state="disabled")
         worker.ask("update", "manual")
 
-    update_button = ttk.Button(head, text="更新", command=check_now)
+    update_button = ttk.Button(head, text="檢查更新", style="Ghost.TButton", command=check_now)
     update_button.pack(side="right", padx=(0, px(8)))
+
+    # 開啟個人頁: the website in the browser, which signs in by itself (nothing to sign in by is
+    # put in the address)
+    def open_site() -> None:
+        page = personal_page(current().url)
+        if not page:
+            note("請先到「設定」分頁填好伺服器網址。", False)
+            tabs.select(tab_setup)
+            return
+        try:
+            opened_page = webbrowser.open(page)
+        except Exception as e:                           # noqa: BLE001
+            log.warning("could not open the browser: %s", e)
+            opened_page = False
+        if not opened_page:
+            note(f"開不了瀏覽器，請自己開這個網址：{page}", False)
+
+    ttk.Button(head, text="開啟個人頁 ↗", style="Link.TButton", command=open_site, cursor="hand2").pack(
+        side="left", padx=(px(22), 0), anchor="s")
     pill = ttk.Label(head, text="● 已停止", style="Pill.TLabel")
     pill.pack(side="right", padx=(0, px(14)))
 
     def show_auto(on: bool) -> None:
         auto_button.configure(text="停止自動同步" if on else "開始自動同步", style="Stop.TButton" if on else "Accent.TButton")
-        pill.configure(text="● 自動同步中" if on else "● 已停止", foreground="#7ee2a0" if on else "#aab4cf")
+        pill.configure(text="● 自動同步中" if on else "● 已停止", foreground="#7ee2a0" if on else "#aab4cf",
+                       background="#1f3b33" if on else "#26324f")
         by_clock.status("自動同步中" if on else "已停止")
         shown["auto"].configure(text="進行中" if on else "未啟動")
 
     # the message line, at the very bottom whatever tab is open
-    foot = ttk.Frame(root, padding=(px(18), px(6), px(18), px(10)))
+    foot = ttk.Frame(root, style="Foot.TFrame", padding=(px(18), px(8), px(18), px(9)))
     foot.pack(side="bottom", fill="x")
-    message = ttk.Label(foot, text=f"設定檔：{path}", style="Muted.TLabel", wraplength=px(720), justify="left")
+    ttk.Frame(root, style="Line.TFrame", height=1).pack(side="bottom", fill="x")
+    message = ttk.Label(foot, text=f"設定檔：{path}", style="Foot.TLabel", wraplength=px(720), justify="left")
     message.pack(anchor="w")
 
     # ---------------------------------------------------------------- update banners
@@ -616,14 +848,19 @@ def main(config: Optional[str] = None) -> int:
 
     def opened(path: str) -> None:
         instance.release()                               # the new one opened must not find this one and only show it
+        # the new one takes this one's file name, so a shortcut to it opens the new version
+        start = update.swap(Path(path)) if update.packed() else Path(path)
         try:
-            update.launch(Path(path))
+            update.launch(start)
         except OSError as e:
             instance.claim()
-            note(f"新版已下載到 {path}，但開不起來（{e}）。請關掉這個視窗後自己點兩下開啟。", False)
+            note(f"新版已下載到 {start}，但開不起來（{e}）。請關掉這個視窗後自己點兩下開啟。", False)
             bar_button.configure(text="下載並開啟新版", state="normal")
             return
-        note(f"新版已下載到 {path}，正在開啟；這個視窗會自己關掉。舊的檔案可以刪除。", True)
+        if start != Path(path):
+            note("已換成新版，正在開啟；這個視窗會自己關掉。檔名沒變，桌面捷徑照常可用。", True)
+        else:
+            note(f"新版已下載到 {start}，正在開啟；這個視窗會自己關掉。舊的檔案可以刪除。", True)
         root.after(1500, close)
 
     bar_button = ttk.Button(bar, command=get_update)
@@ -672,8 +909,8 @@ def main(config: Optional[str] = None) -> int:
     # ---------------------------------------------------------------- tabs
     tabs = ttk.Notebook(root)
     tabs.pack(fill="both", expand=True)
-    tab_chars, tab_sync, tab_setup, tab_log = (ttk.Frame(tabs, padding=(px(18), px(14))) for _ in range(4))
-    for tab, text in ((tab_chars, "角色"), (tab_sync, "同步"), (tab_setup, "設定"), (tab_log, "紀錄")):
+    tab_chars, tab_adv, tab_sync, tab_setup, tab_log = (ttk.Frame(tabs, padding=(px(18), px(14))) for _ in range(5))
+    for tab, text in ((tab_chars, "角色"), (tab_adv, "冒險"), (tab_sync, "同步"), (tab_setup, "設定"), (tab_log, "紀錄")):
         tabs.add(tab, text=text)
 
     # ---- 角色: one card per character the addon has recorded on this computer
@@ -688,6 +925,7 @@ def main(config: Optional[str] = None) -> int:
         if now.url and (now.api_token or now.tokens):
             worker.ask("settings", now)
             worker.ask("cloud", now)
+            worker.ask("feed", now)
 
     ttk.Button(top, text="重新整理", command=refresh).pack(side="right")
     scroller = tk.Canvas(tab_chars, bg=BG, highlightthickness=0, bd=0)
@@ -721,40 +959,44 @@ def main(config: Optional[str] = None) -> int:
         return "這台電腦" if device and device == fields["device"].get().strip() else (device or "另一台電腦")
 
     def source_row(body: Any, e: Dict[str, Any]) -> None:
-        """Which copy the card shows, how old the other one is, and a link to switch between them."""
+        """At the foot of a card, small: which copy it shows and how old, and a link to the other.
+        A line under it only when it matters (the copy shown is the older one, or not uploaded yet)."""
         mine, theirs, view = e["local"], e["cloud"], e["view"]
+        ttk.Frame(body, style="Line.TFrame", height=1).pack(fill="x", pady=(px(12), px(8)))
         row = ttk.Frame(body, style="Inner.TFrame")
-        row.pack(fill="x", pady=(px(8), 0))
+        row.pack(fill="x")
         shown_at = ago_text(e["card"].get("captured_at"))
-        label = f"☁ 雲端（來自 {where_from(theirs)}）· {shown_at}" if view == "cloud" else f"本機 · {shown_at}"
+        label = f"☁ 雲端 · {where_from(theirs)} · {shown_at}" if view == "cloud" else f"本機 · {shown_at}"
         ttk.Label(row, text=label, style="CardMuted.TLabel").pack(side="left")
         if not (mine and theirs):
             if theirs:
-                ttk.Label(body, text="這台電腦沒有這個角色的存檔", style="CardMuted.TLabel").pack(anchor="w")
+                ttk.Label(body, text="這台電腦沒有這個角色的存檔", style="Small.TLabel").pack(anchor="w", pady=(px(2), 0))
             return
         gap = (theirs["captured_at"] or 0) - (mine["captured_at"] or 0)
         if abs(gap) <= SAME_WITHIN:
-            ttk.Label(row, text="　✓ 和雲端一致", style="CardMuted.TLabel", foreground=OK).pack(side="left")
+            ttk.Label(row, text="✓ 和雲端一致", style="CardMuted.TLabel", foreground=OK).pack(side="right")
             return
         other = "local" if view == "cloud" else "cloud"
-        link = tk.Label(row, text="看本機" if other == "local" else "看雲端", bg=CARD, fg=ACCENT, cursor="hand2",
+        link = tk.Label(row, text="改看本機" if other == "local" else "改看雲端", bg=CARD, fg=ACCENT, cursor="hand2",
                         font=font(9, "underline"))
         link.pack(side="right")
         link.bind("<Button-1>", lambda _: (chosen.__setitem__(e["id"], other), draw_cards()))
-        if gap > 0:
-            hint = f"雲端有較新的資料：本機的是 {ago_text(mine['captured_at'], '')}" if view == "cloud" else \
-                f"這是本機的舊資料，雲端有 {ago_text(theirs['captured_at'], '')}的更新"
-            color = WARN if view == "local" else MUTED
-        else:
-            hint = "本機的比雲端新，還沒上傳" if view == "local" else f"這是雲端的舊資料，本機有 {ago_text(mine['captured_at'], '')}的存檔"
-            color = WARN if view == "cloud" else MUTED
-        ttk.Label(body, text=hint, style="CardMuted.TLabel", foreground=color, wraplength=px(300), justify="left").pack(anchor="w")
+        hint = None
+        if gap > 0 and view == "local":
+            hint = f"這是本機的舊資料，雲端有 {ago_text(theirs['captured_at'], '')}的更新"
+        elif gap < 0 and view == "local":
+            hint = "本機的比雲端新，還沒上傳"
+        elif gap < 0 and view == "cloud":
+            hint = f"這是雲端的舊資料，本機有 {ago_text(mine['captured_at'], '')}的存檔"
+        if hint:
+            ttk.Label(body, text=hint, style="Small.TLabel", foreground=WARN if view == "local" and gap > 0 or view == "cloud" else MUTED,
+                      wraplength=px(300), justify="left").pack(anchor="w", pady=(px(2), 0))
 
     def character_card(parent: Any, e: Dict[str, Any]) -> Any:
         c = e["card"]
         outer = ttk.Frame(parent, style="Card.TFrame")
-        tk.Frame(outer, bg=CLASS_COLORS.get(c.get("class") or "", "#c3c8d2"), width=px(6)).pack(side="left", fill="y")
-        body = ttk.Frame(outer, style="Inner.TFrame", padding=(px(14), px(12)))
+        tk.Frame(outer, bg=CLASS_COLORS.get(c.get("class") or "", "#c3c8d2"), width=px(5)).pack(side="left", fill="y")
+        body = ttk.Frame(outer, style="Inner.TFrame", padding=(px(16), px(14)))
         body.pack(side="left", fill="both", expand=True)
         line = ttk.Frame(body, style="Inner.TFrame")
         line.pack(fill="x")
@@ -762,28 +1004,148 @@ def main(config: Optional[str] = None) -> int:
         if c.get("level"):
             ttk.Label(line, text=f"Lv {c['level']}", style="Level.TLabel").pack(side="right")
         who = [RACES.get(c.get("race") or "", c.get("race")), CLASSES.get(c.get("class") or "", c.get("class")),
-               FACTIONS.get(c.get("faction") or "", c.get("faction"))]
-        ttk.Label(body, text="　".join(str(x) for x in who if x) or "—", style="CardMuted.TLabel").pack(anchor="w", pady=(px(2), 0))
-        if c.get("realm") or c.get("guild"):
-            ttk.Label(body, text="　".join(str(x) for x in (c.get("realm"), c.get("guild") and f"<{c['guild']}>") if x),
-                      style="CardMuted.TLabel").pack(anchor="w")
+               FACTIONS.get(c.get("faction") or "", c.get("faction")), c.get("realm"), c.get("guild") and f"<{c['guild']}>"]
+        ttk.Label(body, text=" · ".join(str(x) for x in who if x) or "—", style="CardMuted.TLabel").pack(anchor="w", pady=(px(2), 0))
+        # where and how much, each a small heading over its value
         facts = ttk.Frame(body, style="Inner.TFrame")
-        facts.pack(fill="x", pady=(px(10), 0))
-        facts.columnconfigure(1, weight=1)
+        facts.pack(fill="x", pady=(px(12), 0))
+        facts.columnconfigure(0, weight=3, uniform="facts")
+        facts.columnconfigure(1, weight=2, uniform="facts")
         place = "・".join(str(x) for x in (c.get("zone_name"), c.get("sub_zone")) if x) or "—"
-        for row, (key, value) in enumerate((("位置", place + ("（休息中）" if c.get("resting") else "")), ("金錢", money_text(c.get("money"))))):
-            ttk.Label(facts, text=key, style="CardKey.TLabel").grid(row=row, column=0, sticky="w", padx=(0, px(12)), pady=px(1))
-            ttk.Label(facts, text=value, style="Card.TLabel", wraplength=px(240), justify="left").grid(row=row, column=1, sticky="w", pady=px(1))
+        ttk.Label(facts, text="位置" + ("　休息中" if c.get("resting") else ""), style="Small.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Label(facts, text=place, style="Card.TLabel", wraplength=px(170), justify="left").grid(row=1, column=0, sticky="nw", padx=(0, px(10)))
+        ttk.Label(facts, text="金錢", style="Small.TLabel").grid(row=0, column=1, sticky="w")
+        ttk.Label(facts, text=coins_text(c.get("money")) or "—", style="Money.TLabel").grid(row=1, column=1, sticky="nw")
         xp, top_xp = c.get("xp"), c.get("xp_max")
         if isinstance(xp, (int, float)) and isinstance(top_xp, (int, float)) and top_xp > 0:
-            bar_xp = ttk.Progressbar(body, style="XP.Horizontal.TProgressbar", maximum=top_xp, value=min(xp, top_xp))
-            bar_xp.pack(fill="x", pady=(px(10), px(3)))
+            head_xp = ttk.Frame(body, style="Inner.TFrame")
+            head_xp.pack(fill="x", pady=(px(12), px(3)))
+            ttk.Label(head_xp, text="經驗", style="Small.TLabel").pack(side="left")
+            ttk.Label(head_xp, text=f"{xp * 100 / top_xp:.0f}%", style="CardMuted.TLabel", foreground=XP).pack(side="right")
+            ttk.Progressbar(body, style="XP.Horizontal.TProgressbar", maximum=top_xp, value=min(xp, top_xp)).pack(fill="x")
             rested = c.get("rested_xp")
-            ttk.Label(body, text=f"經驗 {int(xp):,} / {int(top_xp):,}（{xp * 100 / top_xp:.0f}%）"
+            ttk.Label(body, text=f"{int(xp):,} / {int(top_xp):,}"
                       + (f"　休息加成 +{int(rested):,}" if isinstance(rested, (int, float)) and rested > 0 else ""),
-                      style="CardMuted.TLabel").pack(anchor="w")
+                      style="Small.TLabel").pack(anchor="w", pady=(px(3), 0))
+        stash = ttk.Frame(body, style="Inner.TFrame")
+        stash.pack(fill="x", pady=(px(12), 0))
+        for kind in ("bags", "bank"):
+            b = ttk.Button(stash, text=stash_label(c.get(kind), kind), style="Stash.TButton",
+                           command=lambda kind=kind: open_stash(e, kind))
+            b.pack(side="left", padx=(0, px(6)))
+            if not isinstance(c.get(kind), dict):
+                b.state(["disabled"])
         source_row(body, e)
         return outer
+
+    # the bags and the bank, in this same tab: the cards make way for them, and 返回角色 brings
+    # the cards back
+    detail = ttk.Frame(tab_chars)
+
+    def show_cards() -> None:
+        detail.pack_forget()
+        for child in detail.winfo_children():
+            child.destroy()
+        top.pack(fill="x", pady=(0, px(10)))
+        scroller.pack(side="left", fill="both", expand=True)
+        root.after(50, fit)
+
+    def open_stash(e: Dict[str, Any], kind: str) -> None:
+        """The character's bags and bank in place of the cards, opened on the one clicked. It
+        shows what the card shows: its copy's bags, and the bank seen last."""
+        c = e["card"]
+        top.pack_forget()
+        scroller.pack_forget()
+        scrollbar.pack_forget()
+        for child in detail.winfo_children():
+            child.destroy()
+        detail.pack(fill="both", expand=True)
+        bar_row = ttk.Frame(detail)
+        bar_row.pack(fill="x", pady=(0, px(10)))
+        ttk.Button(bar_row, text="← 返回角色", command=show_cards).pack(side="left")
+        ttk.Label(bar_row, text=c["name"], font=font(14, "bold")).pack(side="left", padx=(px(14), 0))
+        if c.get("level"):
+            ttk.Label(bar_row, text=f"Lv {c['level']}", style="Level.TLabel").pack(side="left", padx=(px(8), 0))
+        source = ("☁ 雲端" if e["view"] == "cloud" else "本機") + " · " + ago_text(c.get("captured_at"))
+        ttk.Label(bar_row, text=source, style="Muted.TLabel").pack(side="right")
+        # 背包 | 銀行: two buttons side by side, the one shown in blue
+        switch = ttk.Frame(detail)
+        switch.pack(fill="x", pady=(0, px(10)))
+        panel = ttk.Frame(detail, style="Card.TFrame", padding=px(14))
+        panel.pack(fill="both", expand=True)
+        buttons: Dict[str, Any] = {}
+
+        def pick(which: str) -> None:
+            for k, b in buttons.items():
+                b.configure(style="Accent.TButton" if k == which else "TButton")
+            for child in panel.winfo_children():
+                child.destroy()
+            came = None
+            if which == "bank" and c.get("bank_from"):
+                came = f"☁ 雲端（來自 {where_from(e['cloud'])}）" if c["bank_from"] == "cloud" else "本機"
+            stash_page(panel, c.get(which), which, came)
+
+        for which in ("bags", "bank"):
+            buttons[which] = ttk.Button(switch, text=stash_label(c.get(which), which), command=lambda which=which: pick(which))
+            buttons[which].pack(side="left", padx=(0, px(6)))
+        pick(kind)
+
+    def stash_page(page: Any, store: Any, kind: str, came: Optional[str] = None) -> None:
+        if not isinstance(store, dict):
+            ttk.Label(page, text="還沒有記錄：到遊戲裡打開一次銀行，再按「存檔」。" if kind == "bank"
+                      else "還沒有背包的資料：進遊戲按一次「存檔」。", style="Card.TLabel").pack(anchor="w")
+            return
+        ttk.Label(page, text=store_summary(store), style="Card.TLabel").pack(anchor="w")
+        if kind == "bank":
+            ttk.Label(page, text=f"上次打開銀行：{ago_text(store.get('seen_at'), '')}" + (f"，{came}" if came else "")
+                      + "（遊戲只在銀行視窗開著時讀得到內容）",
+                      style="CardMuted.TLabel").pack(anchor="w", pady=(px(2), 0))
+        search_row = ttk.Frame(page, style="Inner.TFrame")
+        search_row.pack(fill="x", pady=(px(10), px(8)))
+        ttk.Label(search_row, text="搜尋", style="CardKey.TLabel").pack(side="left", padx=(0, px(8)))
+        query = tk.StringVar()
+        ttk.Entry(search_row, textvariable=query).pack(side="left", fill="x", expand=True)
+        shown = ttk.Label(search_row, text="", style="CardMuted.TLabel")
+        shown.pack(side="right", padx=(px(8), 0))
+        box = ttk.Frame(page, style="Inner.TFrame")
+        box.pack(fill="both", expand=True)
+        columns = (("name", "物品", 220, "w"), ("count", "數量", 56, "e"), ("level", "物品等級", 76, "e"),
+                   ("type", "類型", 130, "w"), ("value", "售價", 120, "e"))
+        tree = ttk.Treeview(box, columns=[k for k, *_ in columns], show="headings", style="Items.Treeview")
+        bar_y = ttk.Scrollbar(box, orient="vertical", command=tree.yview)
+        tree.configure(yscrollcommand=bar_y.set)
+        bar_y.pack(side="right", fill="y")
+        tree.pack(side="left", fill="both", expand=True)
+        for q, color in QUALITY_COLORS.items():
+            tree.tag_configure(f"q{q}", foreground=color)
+        rows = store_rows(store)
+        order = {"key": None, "down": False}
+        sort_keys = {"name": lambda r: str(r["name"]), "count": lambda r: r["count"],
+                     "level": lambda r: r["level"] or 0, "type": lambda r: r["type"],
+                     "value": lambda r: r["value"] if r["value"] is not None else -1}
+
+        def fill() -> None:
+            tree.delete(*tree.get_children())
+            words = query.get().strip().lower()
+            picked = [r for r in rows if not words or words in str(r["name"]).lower() or words in r["type"].lower()]
+            if order["key"]:
+                picked.sort(key=sort_keys[order["key"]], reverse=order["down"])
+            for r in picked:
+                tree.insert("", "end", tags=(f"q{r['quality']}",) if r["quality"] in QUALITY_COLORS else (),
+                            values=(r["name"], f"{r['count']:,}", r["level"] if r["level"] is not None else "",
+                                    r["type"], "不能賣" if r["value"] == 0 else coins_text(r["value"])))
+            shown.configure(text=f"{len(picked)} / {len(rows)}" if words else "")
+
+        def sort_by(key: str) -> None:
+            order["down"] = not order["down"] if order["key"] == key else key in ("count", "level", "value")
+            order["key"] = key
+            fill()
+
+        for key, title, width, anchor in columns:
+            tree.heading(key, text=title, command=lambda key=key: sort_by(key))
+            tree.column(key, width=px(width), anchor=anchor, stretch=key in ("name", "type"))
+        query.trace_add("write", lambda *_: fill())
+        fill()
 
     held: Dict[str, List[Dict[str, Any]]] = {"local": [], "cloud": []}      # the latest of each, to draw again
     chosen: Dict[str, str] = {}                                           # character id -> the copy picked by hand
@@ -813,23 +1175,288 @@ def main(config: Optional[str] = None) -> int:
             character_card(grid, e).grid(row=i // 2, column=i % 2, sticky="nsew", padx=(0 if i % 2 == 0 else px(6), px(6) if i % 2 == 0 else 0),
                                          pady=(0, px(12)))
 
+    # ---- 冒險: the website's 冒險動態 for these characters: how each one's posts are made, and the person's 通知
+    adv_top = ttk.Frame(tab_adv)
+    adv_top.pack(fill="x", pady=(0, px(10)))
+    adv_summary = ttk.Label(adv_top, text="讀取冒險動態中…", style="Muted.TLabel")
+    adv_summary.pack(side="left")
+
+    def open_feed() -> None:
+        page = feed_page(current().url)
+        if not page:
+            note("請先到「設定」分頁填好伺服器網址。", False)
+            tabs.select(tab_setup)
+            return
+        try:
+            done = webbrowser.open(page)
+        except Exception as e:                           # noqa: BLE001
+            log.warning("could not open the browser: %s", e)
+            done = False
+        if not done:
+            note(f"開不了瀏覽器，請自己開這個網址：{page}", False)
+
+    ttk.Button(adv_top, text="開啟冒險動態 ↗", style="Accent.TButton", command=open_feed, cursor="hand2").pack(side="right")
+    ttk.Button(adv_top, text="重新整理", command=lambda: worker.ask("feed")).pack(side="right", padx=(0, px(8)))
+    adv_scroller = tk.Canvas(tab_adv, bg=BG, highlightthickness=0, bd=0)
+    adv_bar = ttk.Scrollbar(tab_adv, orient="vertical", command=adv_scroller.yview)
+    adv_scroller.configure(yscrollcommand=adv_bar.set)
+    adv_scroller.pack(side="left", fill="both", expand=True)
+    adv = ttk.Frame(adv_scroller)
+    adv_window = adv_scroller.create_window((0, 0), window=adv, anchor="nw")
+
+    def adv_fit(_: Any = None) -> None:
+        adv_scroller.configure(scrollregion=adv_scroller.bbox("all"))
+        if adv.winfo_reqheight() > adv_scroller.winfo_height() + 2:
+            if not adv_bar.winfo_ismapped():
+                adv_bar.pack(side="right", fill="y", before=adv_scroller)
+        elif adv_bar.winfo_ismapped():
+            adv_bar.pack_forget()
+            adv_scroller.yview_moveto(0)
+    adv.bind("<Configure>", adv_fit)
+    adv_scroller.bind("<Configure>", lambda e: (adv_scroller.itemconfigure(adv_window, width=e.width), adv_fit()))
+
+    def adv_wheel(event: Any) -> None:
+        if adv.winfo_height() > adv_scroller.winfo_height():
+            adv_scroller.yview_scroll(int(-event.delta / (120 if sys.platform.startswith("win") else 1)), "units")
+    adv_scroller.bind("<Enter>", lambda e: adv_scroller.bind_all("<MouseWheel>", adv_wheel))
+    adv_scroller.bind("<Leave>", lambda e: adv_scroller.unbind_all("<MouseWheel>"))
+
+    # 通知: the newest few; those not yet looked at here in bold, counted on the tab; new ones also by the clock
+    notice_box = card(adv)
+    notice_box.pack(fill="x", pady=(0, px(14)))
+    notice_head = ttk.Frame(notice_box, style="Inner.TFrame")
+    notice_head.pack(fill="x", pady=(0, px(8)))
+    ttk.Label(notice_head, text="冒險通知", style="Section.TLabel").pack(side="left")
+    notice_badge = ttk.Label(notice_head, style="Badge.TLabel")
+    toast_var = tk.BooleanVar(value=remembered(path).get("notice_toast", True))
+
+    def toast_changed() -> None:
+        remember(path, notice_toast=bool(toast_var.get()))
+        note("新的冒險通知會在右下角跳出來。" if toast_var.get() else "新的冒險通知不再跳出來（這裡還是看得到）。", True)
+
+    ttk.Checkbutton(notice_head, text="右下角跳出通知", variable=toast_var, command=toast_changed).pack(side="right")
+    notice_list = ttk.Frame(notice_box, style="Inner.TFrame")
+    notice_list.pack(fill="x")
+    ttk.Label(notice_list, text="讀取中…", style="CardMuted.TLabel").pack(anchor="w")
+    feed_held: Dict[str, Any] = {"studio": None, "error": None, "notices": None, "busy": set()}
+    NOTICE_SHOWN = 8
+
+    def read_mark() -> Optional[str]:
+        return remembered(path).get("notice_read")
+
+    def show_notices() -> None:
+        for child in notice_list.winfo_children():
+            child.destroy()
+        got = feed_held["notices"]
+        if got is None:
+            ttk.Label(notice_list, text="讀取中…", style="CardMuted.TLabel").pack(anchor="w")
+            return
+        if not got["signed_in"]:
+            ttk.Label(notice_list, text="還收不到通知：網站上要用 Google 登入，並把帳號綁定這台電腦用的權杖（伺服器也要是新版，才會把通知交給這個程式）。",
+                      style="CardMuted.TLabel", wraplength=px(640), justify="left").pack(anchor="w")
+            notice_badge.pack_forget()
+            return
+        items = got["items"]
+        unread = fresh_notices(items, read_mark())
+        tabs.tab(tab_adv, text=f"冒險 ({len(unread)})" if unread else "冒險")
+        if unread:
+            notice_badge.configure(text=f"{len(unread)} 則新的")
+            notice_badge.pack(side="left", padx=(px(10), 0))
+        else:
+            notice_badge.pack_forget()
+        if not items:
+            ttk.Label(notice_list, text="最近沒有通知。朋友擲骰、給增益、留言，或發了新貼文，都會出現在這裡。",
+                      style="CardMuted.TLabel").pack(anchor="w")
+            return
+        new_ids = {id(x) for x in unread}
+        for x in items[:NOTICE_SHOWN]:
+            row = ttk.Frame(notice_list, style="Inner.TFrame")
+            row.pack(fill="x", pady=px(3))
+            fresh = id(x) in new_ids
+            tk.Label(row, text="●", bg=CARD, fg=ACCENT if fresh else CARD, font=font(8)).pack(side="left", padx=(0, px(6)))
+            ttk.Label(row, text=ago_text(epoch_of(x.get("at")), ""), style="CardMuted.TLabel", width=10, anchor="e").pack(side="right")
+            ttk.Label(row, text=notice_text(x), style="NoticeNew.TLabel" if fresh else "Notice.TLabel",
+                      wraplength=px(560), justify="left").pack(side="left", fill="x")
+        if len(items) > NOTICE_SHOWN:
+            more = tk.Label(notice_list, text=f"還有 {len(items) - NOTICE_SHOWN} 則，到網站看全部 ↗", bg=CARD, fg=ACCENT,
+                            cursor="hand2", font=font(9, "underline"))
+            more.pack(anchor="w", pady=(px(6), 0))
+            more.bind("<Button-1>", lambda _: open_feed())
+
+    def notices_came(got: Dict[str, Any]) -> None:
+        """New notices: told by the clock (those after the last told; the very first time none, only marked), then shown."""
+        feed_held["notices"] = got
+        items = got.get("items") or []
+        kept = remembered(path)
+        told_mark = kept.get("notice_told")
+        if items:
+            newest = items[0].get("at")
+            if told_mark is None:
+                remember(path, notice_told=newest, **({} if "notice_read" in kept else {"notice_read": newest}))
+            else:
+                new = fresh_notices(items, told_mark)
+                if new:
+                    remember(path, notice_told=newest)
+                    if toast_var.get():
+                        by_clock.notify(notice_text(new[0]) if len(new) == 1 else
+                                        f"{notice_text(new[0])}\n還有 {len(new) - 1} 則，打開 AdventureSync 的「冒險」看。",
+                                        "冒險通知" if len(new) == 1 else f"{len(new)} 則新的冒險通知")
+        show_notices()
+        if tabs.select() == str(tab_adv) and root.state() != "withdrawn":
+            mark_read()                                 # being looked at: shown in bold this once, then read
+
+    def mark_read() -> None:
+        got = feed_held["notices"]
+        if got and got.get("items"):
+            remember(path, notice_read=got["items"][0].get("at"))
+        tabs.tab(tab_adv, text="冒險")
+
+    def adv_opened(_: Any = None) -> None:
+        if tabs.select() == str(tab_adv):
+            show_notices()                              # what is new shows in bold this once
+            mark_read()
+    tabs.bind("<<NotebookTabChanged>>", adv_opened, add="+")
+
+    # 發文設定: a card a character, filled from the server each time (its styles change)
+    ttk.Label(adv, text="冒險貼文設定　每個角色怎麼產生貼文、用什麼風格，和網站上的「製作貼文」是同一份", style="Muted.TLabel").pack(
+        anchor="w", pady=(0, px(8)))
+    adv_chars = ttk.Frame(adv)
+    adv_chars.pack(fill="x")
+
+    def set_mode(c: Dict[str, Any], mode: str) -> None:
+        if mode == c.get("mode") or c["id"] in feed_held["busy"]:
+            return
+        feed_held["busy"].add(c["id"])
+        c["mode"] = mode                                # shown at once; the server's answer redraws it
+        draw_feed()
+        worker.ask("feed_mode", (c["id"], c["token"], mode))
+
+    def set_style(c: Dict[str, Any], which: str, key: str) -> None:
+        if (c.get(which) or "") == key:
+            return
+        c[which] = key
+        feed_held["busy"].add(c["id"])
+        worker.ask("feed_style", (c["id"], c["token"], key if which == "tone" else None, key if which == "look" else None))
+
+    def style_box(parent: Any, c: Dict[str, Any], which: str, label: str, choices: List[tuple]) -> None:
+        cell = ttk.Frame(parent, style="Inner.TFrame")
+        cell.pack(side="left", padx=(0, px(16)))
+        ttk.Label(cell, text=label, style="Small.TLabel").pack(anchor="w")
+        names = [n for _, n in choices]
+        now = c.get(which) or ""
+        if now and now not in [k for k, _ in choices]:  # one the server no longer offers: still said as it is
+            choices = choices + [(now, f"{now}（已下架）")]
+            names = [n for _, n in choices]
+        box = ttk.Combobox(cell, values=names, state="readonly", width=16, font=font(10))
+        box.set(dict(choices).get(now, names[0]))
+        box.pack(anchor="w", pady=(px(2), 0))
+        box.bind("<<ComboboxSelected>>", lambda _: set_style(c, which, choices[names.index(box.get())][0]))
+
+    def feed_card(c: Dict[str, Any], studio: Dict[str, Any]) -> Any:
+        outer = ttk.Frame(adv_chars, style="Card.TFrame")
+        body = ttk.Frame(outer, style="Inner.TFrame", padding=(px(16), px(12)))
+        body.pack(fill="both", expand=True)
+        line = ttk.Frame(body, style="Inner.TFrame")
+        line.pack(fill="x")
+        ttk.Label(line, text=c.get("name") or c["id"], style="Section.TLabel").pack(side="left")
+        if c.get("level"):
+            ttk.Label(line, text=f"Lv {c['level']}", style="Level.TLabel").pack(side="left", padx=(px(8), 0))
+        if c.get("class_name"):
+            ttk.Label(line, text=c["class_name"], style="CardMuted.TLabel").pack(side="left", padx=(px(8), 0))
+        seg = ttk.Frame(line, style="Inner.TFrame")
+        seg.pack(side="right")
+        for mode, words in FEED_MODES:
+            ttk.Button(seg, text=words, style="SegOn.TButton" if c.get("mode") == mode else "Seg.TButton",
+                       command=lambda m=mode: set_mode(c, m), cursor="hand2").pack(side="left", padx=(px(4), 0))
+        if c.get("mode") == "off":
+            ttk.Label(body, text="這個角色不產生冒險貼文。選「手動產生」可以在網站上把最近玩的寫成草稿，看過再發；「自動產生」是玩完一段就自動寫成草稿。",
+                      style="CardMuted.TLabel", wraplength=px(640), justify="left").pack(anchor="w", pady=(px(8), 0))
+            return outer
+        drafts = len(c.get("drafts") or [])
+        counts = ttk.Frame(body, style="Inner.TFrame")
+        counts.pack(fill="x", pady=(px(10), px(10)))
+        for value, key, note_ in ((c.get("waiting") or 0, "則可以做", f"一次做 {studio.get('batch') or '幾'} 則"),
+                                  (drafts, "篇草稿", "等你看過、畫圖、發出去")):
+            cell = ttk.Frame(counts, style="Inner.TFrame")
+            cell.pack(side="left", padx=(0, px(28)))
+            row = ttk.Frame(cell, style="Inner.TFrame")
+            row.pack(anchor="w")
+            ttk.Label(row, text=str(value), style="Value.TLabel", foreground=ACCENT if value else MUTED, font=font(16, "bold")).pack(side="left")
+            ttk.Label(row, text=" " + key, style="Card.TLabel").pack(side="left", anchor="s", pady=(0, px(3)))
+            ttk.Label(cell, text=note_, style="Small.TLabel").pack(anchor="w")
+        if c.get("playing"):
+            ttk.Label(counts, text="（還在玩的這一段，玩完才算）", style="Small.TLabel").pack(side="left", anchor="s")
+        styles = ttk.Frame(body, style="Inner.TFrame")
+        styles.pack(fill="x")
+        site = studio.get("site") or {}
+        style_box(styles, c, "tone", "文字風格", style_choices(studio.get("tones") or [], site.get("tone") or ""))
+        style_box(styles, c, "look", "圖片風格", style_choices(studio.get("looks") or [], site.get("look") or ""))
+        return outer
+
+    def draw_feed() -> None:
+        for child in adv_chars.winfo_children():
+            child.destroy()
+        studio = feed_held["studio"]
+        if studio is None:
+            box = card(adv_chars)
+            ttk.Label(box, text=("問不到伺服器的冒險動態：" + feed_held["error"]) if feed_held["error"] else "讀取中…",
+                      style="CardMuted.TLabel", wraplength=px(640), justify="left").pack(anchor="w")
+            box.pack(fill="x")
+            adv_summary.configure(text="冒險動態")
+            return
+        known = {e["id"] for e in merge_cards(held["local"], held["cloud"], chosen)}
+        chars = [c for c in studio["characters"] if c["id"] in known]
+        if not chars:
+            box = card(adv_chars)
+            ttk.Label(box, text="這台電腦的角色還沒有在伺服器上。先同步一次，角色就會出現在這裡。" if not known else "讀取中…",
+                      style="CardMuted.TLabel").pack(anchor="w")
+            box.pack(fill="x")
+        for c in chars:
+            feed_card(c, studio).pack(fill="x", pady=(0, px(10)))
+        site = studio.get("site") or {}
+        on = sum(1 for c in chars if c.get("mode") != "off")
+        adv_summary.configure(text=f"{len(chars)} 個角色（{on} 個在產生貼文）"
+                              + (f"　·　網站預設：{site.get('tone')}、{site.get('look')}" if site.get("tone") else ""))
+        root.after(50, adv_fit)
+
+    def feed_came(studio: Optional[Dict[str, Any]], error: Optional[str]) -> None:
+        feed_held["busy"].clear()
+        feed_held["studio"], feed_held["error"] = (studio, None) if studio is not None else (feed_held["studio"], error)
+        if studio is None and feed_held["studio"] is not None:
+            return                                      # a miss now: what was shown stays
+        draw_feed()
+    draw_feed()
+
     # ---- 同步: where things stand, and what is sent
-    sync_actions = ttk.Frame(tab_sync)
-    sync_actions.pack(fill="x", pady=(0, px(12)))
-    status = card(tab_sync, "同步狀態")
+    # the numbers that matter at a glance, big, a tile each
+    tiles = ttk.Frame(tab_sync)
+    tiles.pack(fill="x", pady=(0, px(12)))
+    tiles.columnconfigure((0, 1, 2, 3), weight=1, uniform="tiles")
+    shown = {}
+    for i, (key, text) in enumerate((("pending", "等待上傳"), ("uploaded", "已上傳"), ("rejected", "被拒絕"), ("synced", "上次同步"))):
+        tile = ttk.Frame(tiles, style="Card.TFrame", padding=(px(14), px(10)))
+        tile.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else px(5), 0 if i == 3 else px(5)))
+        ttk.Label(tile, text=text, style="StatKey.TLabel").pack(anchor="w")
+        shown[key] = ttk.Label(tile, text="—", style="StatValue.TLabel")
+        shown[key].pack(anchor="w", pady=(px(2), 0))
+        shown[key + "_sub"] = ttk.Label(tile, text="", style="Small.TLabel")
+        shown[key + "_sub"].pack(anchor="w")
+    status = ttk.Frame(tab_sync, style="Card.TFrame", padding=px(14))
     status.pack(fill="x")
+    status_head = ttk.Frame(status, style="Inner.TFrame")
+    status_head.pack(fill="x", pady=(0, px(10)))
+    ttk.Label(status_head, text="同步狀態", style="Section.TLabel").pack(side="left")
+    sync_actions = ttk.Frame(status_head, style="Inner.TFrame")
+    sync_actions.pack(side="right")
     rows = ttk.Frame(status, style="Inner.TFrame")
     rows.pack(fill="x")
-    rows.columnconfigure((1, 3), weight=1, uniform="values")
-    shown = {}
-    # two to a line, so the tab fits the window; the long ones get a line of their own
-    for row, pair in enumerate(((("connected", "伺服器"), ("auto", "自動同步")), (("synced", "上次同步"), ("addon", "遊戲插件")),
-                                (("pending", "等待上傳"), ("uploaded", "已上傳")), (("rejected", "被拒絕"), ("waiting", "傳不上去的角色")),
-                                (("combat", "戰鬥紀錄"),), (("files", "遊戲存檔"),))):
-        for i, (key, text) in enumerate(pair):
-            ttk.Label(rows, text=text, style="CardKey.TLabel").grid(row=row, column=i * 2, sticky="nw", padx=(0 if i == 0 else px(18), px(14)), pady=px(3))
-            shown[key] = ttk.Label(rows, text="—", style="Card.TLabel", wraplength=px(560 if len(pair) == 1 else 220), justify="left")
-            shown[key].grid(row=row, column=i * 2 + 1, columnspan=3 if len(pair) == 1 else 1, sticky="w", pady=px(3))
+    rows.columnconfigure(1, weight=1)
+    for row, (key, text) in enumerate((("connected", "伺服器"), ("auto", "自動同步"), ("addon", "遊戲插件"), ("combat", "戰鬥紀錄"),
+                                       ("waiting", "傳不上去的角色"), ("files", "遊戲存檔"))):
+        ttk.Label(rows, text=text, style="CardKey.TLabel").grid(row=row, column=0, sticky="nw", padx=(0, px(16)), pady=px(4))
+        shown[key] = ttk.Label(rows, text="—", style="Small.TLabel" if key == "files" else "Card.TLabel",
+                               wraplength=px(560), justify="left")
+        shown[key].grid(row=row, column=1, sticky="w", pady=px(4))
     shown["auto"].configure(text="未啟動")
 
     sharing = card(tab_sync, "分享")
@@ -891,9 +1518,9 @@ def main(config: Optional[str] = None) -> int:
               ("device", "這台電腦的名稱"))
     entries: Dict[str, Any] = {}
     for row, (key, text) in enumerate(labels):
-        ttk.Label(form, text=text, style="CardKey.TLabel").grid(row=row, column=0, sticky="w", pady=px(4), padx=(0, px(12)))
+        ttk.Label(form, text=text, style="FormKey.TLabel").grid(row=row, column=0, sticky="w", pady=px(5), padx=(0, px(14)))
         entries[key] = ttk.Entry(form, textvariable=fields[key], show="•" if key == "token" else "")
-        entries[key].grid(row=row, column=1, sticky="ew", pady=px(4))
+        entries[key].grid(row=row, column=1, sticky="ew", pady=px(5))
 
     def reveal() -> None:
         hidden = entries["token"].cget("show") != ""
@@ -982,15 +1609,15 @@ def main(config: Optional[str] = None) -> int:
     ttk.Button(setup_actions, text="儲存設定", style="Accent.TButton", command=save).pack(side="left", padx=(0, px(8)))
     ttk.Button(setup_actions, text="測試連線", command=lambda: send("test")).pack(side="left", padx=(0, px(8)))
     ttk.Button(setup_actions, text="安裝插件到遊戲", command=addon).pack(side="left")
-    ttk.Button(sync_actions, text="立即同步", style="Accent.TButton", command=lambda: send("sync")).pack(side="left", padx=(0, px(8)))
-    ttk.Button(sync_actions, text="測試連線", command=lambda: send("test")).pack(side="left")
+    ttk.Button(sync_actions, text="立即同步", style="Accent.TButton", command=lambda: send("sync")).pack(side="left")
 
     # ---- 紀錄
     log_card = card(tab_log, padding=4)
     log_card.pack(fill="both", expand=True)
     box = tk.Text(log_card, height=8, wrap="word", state="disabled", bg=CARD, fg=INK, relief="flat", bd=0,
-                  font=("Consolas" if sys.platform.startswith("win") else "Menlo", 9), padx=px(8), pady=px(6),
+                  font=font(10), padx=px(12), pady=px(10), spacing1=px(2), spacing3=px(2),
                   highlightthickness=0)
+    box.tag_configure("time", foreground=MUTED, font=("Consolas" if sys.platform.startswith("win") else "Menlo", 9))
     log_scroll = ttk.Scrollbar(log_card, orient="vertical", command=box.yview)
     box.configure(yscrollcommand=log_scroll.set)
     log_scroll.pack(side="right", fill="y")
@@ -998,7 +1625,8 @@ def main(config: Optional[str] = None) -> int:
 
     def write(line: str) -> None:
         box.configure(state="normal")
-        box.insert("end", time.strftime("%H:%M:%S ") + line + "\n")
+        box.insert("end", time.strftime("%H:%M:%S  "), "time")
+        box.insert("end", line + "\n")
         box.delete("1.0", "end-300l")
         box.see("end")
         box.configure(state="disabled")
@@ -1029,12 +1657,18 @@ def main(config: Optional[str] = None) -> int:
                     draw_cards(local=r["characters"])
                 if "cloud" in r:
                     draw_cards(cloud=r["cloud"])
+                if "characters" in r or "cloud" in r:
+                    draw_feed()                         # the 冒險 tab shows the characters the cards do
+                if "feed" in r:
+                    feed_came(r["feed"], r.get("feed_error"))
+                if "notices" in r:
+                    notices_came(r["notices"])
                 if "update" in r:
                     offer(r["update"])
                 if "addon" in r:
                     offer_addon(r["addon"])
                 if "checked" in r:
-                    update_button.configure(text="更新", state="normal")
+                    update_button.configure(text="檢查更新", state="normal")
                     found = r["checked"]
                     if found is not None:
                         said = []
@@ -1081,14 +1715,17 @@ def main(config: Optional[str] = None) -> int:
                     shown["connected"].configure(text="連線正常" if r["connected"] else "連不上或權杖不對",
                                                  foreground=OK if r["connected"] else BAD)
                 if "synced_at" in r or "checked_at" in r:
-                    shown["synced"].configure(text=time.strftime("%H:%M:%S", time.localtime(r.get("synced_at") or r["checked_at"]))
-                                              + ("" if "synced_at" in r else "（沒有新資料）"))
+                    shown["synced"].configure(text=time.strftime("%H:%M", time.localtime(r.get("synced_at") or r["checked_at"])))
+                    shown["synced_sub"].configure(text="有上傳新資料" if "synced_at" in r else "沒有新資料")
                 if "counts" in r:
                     c = r["counts"]
-                    shown["pending"].configure(text=f"{c.get('pending', 0)} 筆事件、{c.get('pending_snapshots', 0)} 份快照")
-                    shown["uploaded"].configure(text=f"{c.get('uploaded', 0)} 筆")
-                    shown["rejected"].configure(text=f"{c.get('rejected', 0)} 筆")
-                    shown["files"].configure(text="\n".join(r["files"]) if r["files"] else "找不到：請先安裝插件，進遊戲後按一次「存檔」")
+                    shown["pending"].configure(text=f"{c.get('pending', 0):,}")
+                    shown["pending_sub"].configure(text=f"筆事件 · {c.get('pending_snapshots', 0)} 份快照")
+                    shown["uploaded"].configure(text=f"{c.get('uploaded', 0):,}")
+                    shown["uploaded_sub"].configure(text="筆事件")
+                    shown["rejected"].configure(text=f"{c.get('rejected', 0):,}", foreground=BAD if c.get("rejected") else INK)
+                    shown["rejected_sub"].configure(text="筆事件")
+                    shown["files"].configure(text="\n".join(short_save_path(f) for f in r["files"]) if r["files"] else "找不到：請先安裝插件，進遊戲後按一次「存檔」")
                     combat = r.get("combat")
                     if combat is not None:
                         show_combat(combat)
@@ -1107,8 +1744,16 @@ def main(config: Optional[str] = None) -> int:
         if not by_clock.ok:
             close()
             return
+        # the first time ever, said in a window of its own, so closing is not taken for quitting
+        first = not remembered(path).get("tray_told")
+        if first:
+            remember(path, tray_told=True)
+            messagebox.showinfo("AdventureSync 會縮小到系統匣",
+                                "關閉視窗後，AdventureSync 會縮小到系統匣（右下角時鐘旁的圖示），同步會繼續進行。\n\n"
+                                "點一下圖示可以叫回視窗；要完全結束，請在圖示上按右鍵選「結束」。\n\n"
+                                "這個提示只會出現這一次。", parent=root)
         root.withdraw()
-        by_clock.hidden()
+        by_clock.hidden(tell=not first)
 
     def bring_back() -> None:
         root.deiconify()
@@ -1116,6 +1761,7 @@ def main(config: Optional[str] = None) -> int:
         root.attributes("-topmost", True)                # in front of the game or whatever is open, then as usual
         root.after(300, lambda: root.attributes("-topmost", False))
         root.focus_force()
+        adv_opened()                                    # back on the 冒險 tab: its new notices are seen now
 
     root.protocol("WM_DELETE_WINDOW", to_tray)
     worker.start()

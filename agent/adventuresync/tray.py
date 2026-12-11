@@ -157,14 +157,27 @@ class Tray:
             except Exception:                             # noqa: BLE001
                 pass
 
-    def hidden(self) -> None:
-        """The window just went to the tray: said once a run, so it is not taken for closed."""
+    def hidden(self, tell: bool = True) -> None:
+        """The window just went to the tray: said once a run, so it is not taken for closed
+        (tell False: it was just said in a window, so not again by the clock this run)."""
+        if not tell:
+            self._told = True
         if self.icon and not self._told:
             self._told = True
             try:
                 self.icon.notify("AdventureSync 縮到右下角了，同步會繼續。點這個圖示可以叫回視窗，右鍵選「結束」才會關掉。", "AdventureSync")
             except Exception:                             # noqa: BLE001
                 pass
+
+    def notify(self, text: str, title: str = "AdventureSync") -> bool:
+        """A balloon by the clock (Windows' notification). False when there is no icon to say it by."""
+        if not self.icon:
+            return False
+        try:
+            self.icon.notify(text[:250], title[:60])
+            return True
+        except Exception:                                 # noqa: BLE001
+            return False
 
     def stop(self) -> None:
         if self.icon:

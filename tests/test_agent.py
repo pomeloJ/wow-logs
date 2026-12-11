@@ -1,7 +1,9 @@
+import sys
+
 import httpx
 import pytest
 
-from adventuresync import luaparser
+from adventuresync import luaparser, update
 from adventuresync.core import (Config, Queue, Uploader, epoch_to_iso, find_saved_variables,
                                 ingest, load_config, normalize_event, read_stable)
 from conftest import AUTH, TOKEN
@@ -498,3 +500,183 @@ def test_one_program_at_a_time_opened_again_shows_the_running_one_and_a_newer_on
     alone = tray.Instance(tmp_path, "0.2.19")
     assert alone.claim()                                             # none running: this one runs
     alone.release()
+
+
+def test_an_update_keeps_the_program_s_file_name_so_a_shortcut_still_opens_it(tmp_path):
+    current = tmp_path / "AdventureSync-windows-x64.exe"
+    current.write_bytes(b"MZ old")
+    new = tmp_path / "AdventureSync-windows-x64-0.2.20.exe"
+    new.write_bytes(b"MZ new")
+    assert update.swap(new, current) == current
+    assert current.read_bytes() == b"MZ new" and not new.exists()
+    aside = tmp_path / "AdventureSync-windows-x64.exe.old"
+    assert aside.read_bytes() == b"MZ old"                          # the running one, moved aside
+    assert update.tidy(current, running=current, tries=1) and not aside.exists()   # gone once it has closed
+    assert update.tidy(current, running=current, tries=1)                            # nothing to remove: fine
+
+
+def test_an_update_left_aside_from_before_is_replaced(tmp_path):
+    current = tmp_path / "AdventureSync-windows-x64.exe"
+    current.write_bytes(b"MZ 2")
+    (tmp_path / "AdventureSync-windows-x64.exe.old").write_bytes(b"MZ 1")
+    new = tmp_path / "AdventureSync-windows-x64-0.2.21.exe"
+    new.write_bytes(b"MZ 3")
+    assert update.swap(new, current) == current and current.read_bytes() == b"MZ 3"
+    assert (tmp_path / "AdventureSync-windows-x64.exe.old").read_bytes() == b"MZ 2"
+
+
+@pytest.mark.skipif(not sys.platform.startswith("win"), reason="Windows keeps an open file from being renamed")
+def test_when_the_program_cannot_be_moved_aside_the_new_one_keeps_its_own_name(tmp_path):
+    current = tmp_path / "AdventureSync-windows-x64.exe"
+    current.write_bytes(b"MZ old")
+    new = tmp_path / "AdventureSync-windows-x64-0.2.20.exe"
+    new.write_bytes(b"MZ new")
+    with open(current, "rb"):                                       # held open without letting it be renamed
+        assert update.swap(new, current) == new
+    assert current.read_bytes() == b"MZ old" and new.read_bytes() == b"MZ new"
+
+
+def test_the_tray_notice_is_not_said_again_after_the_first_close_window():
+    from adventuresync import tray
+    t = tray.Tray.__new__(tray.Tray)
+    t.icon, t.ok, t._told = None, False, False
+    t.hidden(tell=False)
+    assert t._told is True
+
+
+def test_a_program_an_older_version_fetched_takes_the_shortcut_s_name_back(tmp_path, monkeypatch):
+    import os
+    monkeypatch.setattr(update, "_home", None)
+    plain = tmp_path / "AdventureSync-windows-x64.exe"
+    plain.write_bytes(b"MZ 0.2.19")
+    os.utime(plain, (1000, 1000))
+    mine = tmp_path / "AdventureSync-windows-x64-0.2.20.exe"     # how 0.2.19 named what it fetched
+    mine.write_bytes(b"MZ 0.2.20")
+    # a copy goes under the shortcut's name; the running file keeps its own (it reads itself)
+    assert update.settle(mine) == plain and update.program() == plain
+    assert plain.read_bytes() == b"MZ 0.2.20" and mine.exists()
+    assert not list(tmp_path.glob("*.part"))
+    # still running from the versioned file: only the old program moved aside goes
+    assert update.tidy(running=mine, tries=1)
+    assert not (tmp_path / "AdventureSync-windows-x64.exe.old").exists() and mine.exists()
+    # opened from the shortcut next time: the versioned copy goes too
+    assert update.tidy(plain, running=plain, tries=1) and not mine.exists()
+    # the next update is put under that name
+    new = tmp_path / "AdventureSync-windows-x64-0.2.21.exe"
+    new.write_bytes(b"MZ 0.2.21")
+    assert update.swap(new) == plain and plain.read_bytes() == b"MZ 0.2.21"
+
+
+def test_a_versioned_name_is_kept_when_there_is_nothing_older_to_take_over(tmp_path, monkeypatch):
+    import os
+    monkeypatch.setattr(update, "_home", None)
+    mine = tmp_path / "AdventureSync-windows-x64-0.2.20.exe"
+    mine.write_bytes(b"MZ 0.2.20")
+    assert update.settle(mine) == mine                              # no plain one beside it
+    plain = tmp_path / "AdventureSync-windows-x64.exe"
+    plain.write_bytes(b"MZ newer")
+    os.utime(mine, (1000, 1000))
+    assert update.settle(mine) == mine and plain.read_bytes() == b"MZ newer"   # the plain one is newer
+    plain_only = tmp_path / "AdventureSync-windows-x64.exe"
+    assert update.settle(plain_only) == plain_only                  # already the plain name
+
+
+def test_the_bags_and_bank_window_lists_items_best_first_with_what_they_sell_for():
+    from adventuresync.gui import card_of, coins_text, stash_label, store_rows, store_summary
+    bags = {"slots": 80, "free": 52, "items": {
+        1: {"item_id": 2589, "name": "亞麻布", "quality": 1, "count": 23, "sell_price": 13, "item_type": "商品", "item_subtype": "布料"},
+        2: {"item_id": 9999, "name": "碎骨頭", "quality": 0, "count": 3, "sell_price": 5},
+        3: {"item_id": 2140, "name": "匕首", "quality": 3, "item_level": 21, "sell_price": 4520},
+        4: {"item_id": 777, "quality": 2}}}                      # a Lua table: a dict keyed 1, 2, ...
+    rows = store_rows(bags)
+    assert [r["name"] for r in rows] == ["匕首", "物品 777", "亞麻布", "碎骨頭"]
+    linen = rows[2]
+    assert linen["count"] == 23 and linen["value"] == 299 and linen["type"] == "商品・布料"
+    assert rows[1]["value"] is None and rows[1]["count"] == 1
+    assert store_summary(bags) == "已用 28 / 80 格（空 52）　·　4 種物品　·　全部賣給商人約 48 銀 34 銅"
+    assert stash_label(bags, "bags") == "背包　已用 28/80"
+    assert stash_label(None, "bank") == "銀行　還沒記錄"
+    assert coins_text(299) == "2 銀 99 銅" and coins_text(10000) == "1 金" and coins_text(0) == "0 銅"
+    card = card_of("Player-1", {"name": "亞克", "bags": bags, "bank": {"seen_at": 1, "items": []}}, 5)
+    assert card["bags"] is bags and card["bank"]["seen_at"] == 1
+
+
+def test_the_bank_shown_is_the_one_seen_last_whichever_computer_saw_it():
+    from adventuresync.gui import card_of, merge_cards
+    local = [card_of("P-1", {"name": "亞克", "bank": {"seen_at": 100, "items": []}, "bags": {"slots": 4}}, 5000)]
+    cloud = [{"id": "P-1", "captured_at": 4000, "device_id": "mac-main",
+              "data": {"name": "亞克", "bank": {"seen_at": 3000, "items": [{"item_id": 1}]}, "bags": {"slots": 9}}}]
+    e = merge_cards(local, cloud, {})[0]
+    assert e["view"] == "local" and e["card"]["bags"]["slots"] == 4        # the card: this computer's newer save
+    assert e["card"]["bank"]["seen_at"] == 3000 and e["card"]["bank_from"] == "cloud"   # the bank: seen later elsewhere
+    assert e["local"]["bank"]["seen_at"] == 100                            # the copies themselves untouched
+    only_here = merge_cards(local, [], {})[0]
+    assert only_here["card"]["bank_from"] == "local"
+
+
+def test_the_personal_page_button_opens_only_the_site_s_address():
+    from adventuresync.gui import personal_page
+    assert personal_page("https://hub.example.com") == "https://hub.example.com/"
+    assert personal_page("http://192.168.1.5:8080/") == "http://192.168.1.5:8080/"
+    # nothing to sign in by goes into the browser's address, whatever was typed
+    assert personal_page("https://me:secret@hub.example.com/hub/?token=abc#token=xyz") == "https://hub.example.com/hub/"
+    assert personal_page("") is None and personal_page("hub.example.com") is None and personal_page(None) is None
+
+
+def test_a_saved_data_path_is_cut_to_fit_one_line_keeping_the_game_version_and_account():
+    import sys as _sys
+    from adventuresync.gui import short_save_path
+    if _sys.platform.startswith("win"):
+        long = r"C:\Program Files (x86)\World of Warcraft\_forever_\WTF\Account\709922277#1\SavedVariables\AdventureCollector.lua"
+        assert short_save_path(long) == r"…\_forever_\WTF\Account\709922277#1\SavedVariables\AdventureCollector.lua"
+    assert short_save_path("a/b.lua") == "a/b.lua" or short_save_path("a/b.lua") == r"a\b.lua"
+
+
+def test_the_window_sets_how_each_characters_posts_are_made_with_the_servers_own_styles(tmp_path):
+    """冒險: what the website's 製作貼文 shows, through the sync token: each character's mode, how many wait, and its
+    styles, the choices being whatever the server offers now."""
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "server"))
+    from fastapi.testclient import TestClient
+    from app.main import create_app
+    from adventuresync.core import Config, Queue, Uploader
+    app = create_app(db_path=str(tmp_path / "s.db"), write_token="owner", read_token="r")
+    lan, web = TestClient(app, client=("192.168.1.5", 1)), TestClient(app, client=("203.0.113.9", 1))
+    ming = lan.post("/api/v1/admin/tokens", json={"label": "小明"}).json()["token"]
+    cfg = Config(url="http://testserver", api_token=ming, device_id="pc", db_path=str(tmp_path / "q.db"))
+    q = Queue(cfg.db_path)
+    q.add_snapshot("A", "2026-11-22T12:00:00Z", {"name": "亞克", "level": 5, "class": "MAGE"})
+    up = Uploader(cfg, q, web)
+    up.sync_once()
+    got = up.feed_studio()
+    a, = got["characters"]
+    assert (a["id"], a["name"], a["mode"], a["token"]) == ("A", "亞克", "manual", ming)        # new ones start 手動產生
+    assert got["tones"] and got["looks"] and got["site"]["tone"]
+    assert up.feed_mode("A", "auto", ming) is None and up.feed_studio()["characters"][0]["mode"] == "auto"
+    tone, look = got["tones"][-1]["id"], got["looks"][0]["id"]
+    assert up.feed_style("A", ming, tone=tone) is None and up.feed_style("A", ming, look="random") is None
+    a, = up.feed_studio()["characters"]
+    assert (a["tone"], a["look"]) == (tone, "random")
+    assert up.feed_style("A", ming, tone="") is None and up.feed_studio()["characters"][0]["tone"] == ""   # back to the site's
+    assert up.feed_style("A", ming, tone="no-such") is not None                                        # refused, and said
+    assert up.feed_mode("B", "off", ming) is not None                                                  # not this person's
+    # no Google account bound to the token: no notices, said as such
+    assert up.feed_notices() == {"signed_in": False, "items": []}
+    gone = Uploader(Config(**{**cfg.__dict__, "api_token": "nope"}), q, web)
+    with pytest.raises(RuntimeError):
+        gone.feed_studio()
+
+
+def test_notices_are_told_in_words_and_only_the_new_ones_count():
+    from adventuresync.gui import feed_page, fresh_notices, notice_text, style_choices
+    assert feed_page("https://me:pw@hub.example.com/?token=x") == "https://hub.example.com/feed"
+    assert feed_page("") is None
+    assert notice_text({"kind": "roll", "who": "小華", "title": "夜裡的森林", "points": 87}) == "小華 在你的「夜裡的森林」擲出 87 點"
+    assert "超過你的 50 點" in notice_text({"kind": "beat", "who": "小華", "title": "t", "points": 80, "mine": 50})
+    assert notice_text({"kind": "post", "who": "小明", "character": "亞克", "title": "t"}) == "小明的 亞克 發了新貼文「t」"
+    assert notice_text({"kind": "comment", "who": "阿凱", "title": "t", "text": "好帥"}).endswith("留言：好帥")
+    items = [{"at": "2026-12-11T10:00:00Z"}, {"at": "2026-12-11T09:00:00Z"}]
+    assert fresh_notices(items, "2026-12-11T09:00:00Z") == items[:1]
+    assert fresh_notices(items, None) == items and fresh_notices(items, "2026-12-11T10:00:00Z") == []
+    assert style_choices([{"id": "funny", "name": "搞笑"}], "搞笑") == [("", "網站預設（搞笑）"), ("random", "每篇隨機"), ("funny", "搞笑")]

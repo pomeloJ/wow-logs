@@ -99,6 +99,38 @@ def test_snapshot_rules(client):
     assert client.get("/api/v1/characters/none", headers=AUTH).status_code == 404
 
 
+def test_a_newer_save_without_a_newer_bank_keeps_the_bank_seen_last(client):
+    url = "/api/v1/characters/Player-1-ABC/snapshot"
+    def with_bank(ts, seen, item):
+        s = snap(ts, 30)
+        if seen is not None:
+            s["data"]["bank"] = {"seen_at": seen, "slots": 54, "free": 1, "items": [{"item_id": item, "count": 1}]}
+        return s
+    # yesterday, another computer opened the bank
+    assert client.put(url, json=with_bank("2026-12-10T10:00:00Z", 1797000000, 111), headers=AUTH).json()["applied"]
+    # today, this computer saves: its bank is the one it saw three days ago
+    assert client.put(url, json=with_bank("2026-12-11T10:00:00Z", 1796700000, 222), headers=AUTH).json()["applied"]
+    got = client.get(url, headers=AUTH).json()["data"]
+    assert got["bank"]["seen_at"] == 1797000000 and got["bank"]["items"][0]["item_id"] == 111
+    # a save with no bank at all keeps it too
+    client.put(url, json=with_bank("2026-12-11T11:00:00Z", None, 0), headers=AUTH)
+    assert client.get(url, headers=AUTH).json()["data"]["bank"]["seen_at"] == 1797000000
+    # the bank opened again later replaces it
+    client.put(url, json=with_bank("2026-12-11T12:00:00Z", 1797100000, 333), headers=AUTH)
+    got = client.get(url, headers=AUTH).json()["data"]
+    assert got["bank"]["items"][0]["item_id"] == 333 and got["level"] == 30
+    bank = client.get("/api/v1/characters/Player-1-ABC/bank", headers=AUTH).json()["bank"]
+    assert bank["items"][0]["item_id"] == 333
+    # an older save that arrives late is not taken, but a bank it saw later than the one held is
+    r = client.put(url, json=with_bank("2026-12-11T09:00:00Z", 1797200000, 444), headers=AUTH).json()
+    assert not r["applied"] and r["bank_applied"]
+    got = client.get(url, headers=AUTH).json()
+    assert got["data"]["bank"]["items"][0]["item_id"] == 444
+    assert got["captured_at"] == "2026-12-11T12:00:00Z" and got["data"]["level"] == 30   # the rest as it was
+    r = client.put(url, json=with_bank("2026-12-11T08:00:00Z", 1796000000, 555), headers=AUTH).json()
+    assert not r["applied"] and "bank_applied" not in r                                    # an older bank: nothing
+
+
 def test_data_survives_restart(make_client):
     make_client().post("/api/v1/events/batch", json=batch([ev(1)]), headers=AUTH)
     again = make_client()                                    # new app, same db file

@@ -82,6 +82,20 @@ def now_iso() -> str:
     return iso(datetime.now(timezone.utc))
 
 
+def keep_newer_bank(new: Dict[str, Any], stored_json: str) -> Dict[str, Any]:
+    """The bank is read only while its window is open, and each computer keeps the bank it saw
+    last. A newer save from a computer where the bank was not opened since must not put back an
+    older bank than the one held: the bank seen last is kept, whichever save brought it."""
+    try:
+        held = json.loads(stored_json).get("bank")
+    except (ValueError, AttributeError):
+        return new
+    seen = lambda b: b.get("seen_at") if isinstance(b, dict) and isinstance(b.get("seen_at"), (int, float)) else None  # noqa: E731
+    if seen(held) is not None and (seen(new.get("bank")) is None or seen(held) > seen(new.get("bank"))):
+        return {**new, "bank": held}
+    return new
+
+
 def _aware(v: datetime) -> datetime:
     if v.tzinfo is None:
         raise ValueError("timestamp must include a timezone")
@@ -668,12 +682,21 @@ def create_app(
         with db() as conn:
             touch_device(conn, snap.device_id)
             row = conn.execute(
-                "SELECT captured_at FROM character_snapshots WHERE character_id=?",
+                "SELECT captured_at, payload_json FROM character_snapshots WHERE character_id=?",
                 (character_id,),
             ).fetchone()
             # Conflict policy: strictly newer wins; same or older time keeps the stored one.
             if row and row["captured_at"] >= captured:
+                # an older save is not taken, except for a bank seen later than the one held
+                # (opened on a computer whose save arrives late)
+                held = json.loads(row["payload_json"])
+                if keep_newer_bank(held, json.dumps({"bank": d.get("bank")})) is not held:
+                    conn.execute("UPDATE character_snapshots SET payload_json=? WHERE character_id=?",
+                                 (json.dumps({**held, "bank": d["bank"]}, ensure_ascii=False), character_id))
+                    return {"success": True, "applied": False, "bank_applied": True, "captured_at": row["captured_at"]}
                 return {"success": True, "applied": False, "captured_at": row["captured_at"]}
+            if row:
+                d = keep_newer_bank(d, row["payload_json"])
             conn.execute(
                 "INSERT OR REPLACE INTO character_snapshots VALUES(?,?,?,?,?)",
                 (character_id, captured, snap.device_id,
@@ -1245,7 +1268,28 @@ def create_app(
             raise HTTPException(403, "not from this site")
         return {"sub": acct["sub"], "name": acct.get("name") or "旅人", "picture": acct.get("picture")}
 
+    def feed_listener(request: Request, authorization: Optional[str] = Header(None)):
+        """Whose 通知 a request reads, and their friends' characters: the signed-in browser's; for a sync token (the
+        sync program, which tells its person of them by the clock), the Google account bound to that person's token
+        (the first bound, when several are), and for the server's own token the account bound to it. Nobody's when no
+        account is bound, or for a read-only token."""
+        if authorization is None:
+            return feed_giver(request, None), feed_friends(request, None)
+        t = _token(authorization)
+        with db() as conn:
+            if _eq(t, write_token):
+                row = conn.execute("SELECT a.sub, a.name, a.picture FROM google_links l JOIN google_accounts a ON a.sub=l.sub "
+                                   "WHERE l.kind='all' ORDER BY l.linked_at LIMIT 1").fetchone()
+            else:
+                p = person_of(conn, t)
+                row = p and conn.execute("SELECT a.sub, a.name, a.picture FROM google_links l JOIN google_accounts a ON a.sub=l.sub "
+                                         "WHERE l.kind='personal' AND l.token=? ORDER BY l.linked_at LIMIT 1", (p,)).fetchone()
+        if not row:
+            return None, {}
+        return {"sub": row["sub"], "name": row["name"] or "旅人", "picture": row["picture"]}, signed_in["friend"].feed_of_sub(row["sub"])
+
     app.state.feed_tick = feed.register(app, db, feed_reader, os.path.join(os.path.dirname(os.path.abspath(db_path)), "feed-images"),
                                         narration_llm, feed_painter, feed_writer, wait_for_rewrites=feed_painter is not None,
-                                        friends=feed_friends, owner=feed_owner, giver=feed_giver, shot_path=shots.path, shot_meta=shots.public)
+                                        friends=feed_friends, owner=feed_owner, giver=feed_giver, listener=feed_listener,
+                                        shot_path=shots.path, shot_meta=shots.public)
     return app
