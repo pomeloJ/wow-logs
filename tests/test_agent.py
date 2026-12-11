@@ -621,3 +621,12 @@ def test_the_personal_page_button_opens_only_the_site_s_address():
     # nothing to sign in by goes into the browser's address, whatever was typed
     assert personal_page("https://me:secret@hub.example.com/hub/?token=abc#token=xyz") == "https://hub.example.com/hub/"
     assert personal_page("") is None and personal_page("hub.example.com") is None and personal_page(None) is None
+
+
+def test_a_saved_data_path_is_cut_to_fit_one_line_keeping_the_game_version_and_account():
+    import sys as _sys
+    from adventuresync.gui import short_save_path
+    if _sys.platform.startswith("win"):
+        long = r"C:\Program Files (x86)\World of Warcraft\_forever_\WTF\Account\709922277#1\SavedVariables\AdventureCollector.lua"
+        assert short_save_path(long) == r"…\_forever_\WTF\Account\709922277#1\SavedVariables\AdventureCollector.lua"
+    assert short_save_path("a/b.lua") == "a/b.lua" or short_save_path("a/b.lua") == r"a\b.lua"

@@ -218,7 +218,7 @@ class Worker(threading.Thread):
                 self._url, next_check = cfg.url, 0.0            # another server: ask it right away
             manual = what == "update" and cfg == "manual"      # the 更新 button: the answer is told either way
             if manual and not self._url:
-                self._say(checked=None, message="還沒設定伺服器網址，到「設定」分頁填好再按「更新」。", ok=False)
+                self._say(checked=None, message="還沒設定伺服器網址，到「設定」分頁填好再按「檢查更新」。", ok=False)
             if self._url and (what == "update" or (what == "tick" and time.monotonic() >= next_check)):
                 next_check = time.monotonic() + CHECK_EVERY
                 try:
@@ -433,6 +433,15 @@ def personal_page(url: Any) -> Optional[str]:
     return f"{parts.scheme}://{host}{parts.path.rstrip('/')}/"
 
 
+def short_save_path(path: Any, keep: int = 6) -> str:
+    """A saved-data file's path to fit one line: its last folders (the game version, the account),
+    the start of it (where the game is installed) cut to …"""
+    parts = Path(str(path)).parts
+    if len(parts) <= keep + 1:
+        return str(path)
+    return str(Path("…", *parts[-keep:]))
+
+
 def coins_text(copper: Any) -> str:
     """Money short, for a list: 2 金 30 銀, 45 銀 2 銅, 5 銅 (the units of nothing left out)."""
     if not isinstance(copper, (int, float)):
@@ -572,16 +581,34 @@ def main(config: Optional[str] = None) -> int:
     style.configure("TLabel", background=BG, foreground=INK)
     style.configure("Muted.TLabel", foreground=MUTED)
     style.configure("Head.TFrame", background=HEAD)
-    style.configure("HeadTitle.TLabel", background=HEAD, foreground="#ffffff", font=font(15, "bold"))
-    style.configure("HeadSub.TLabel", background=HEAD, foreground="#aab4cf", font=font(9))
-    style.configure("Pill.TLabel", background=HEAD, foreground="#aab4cf", font=font(10, "bold"))
+    style.configure("HeadTitle.TLabel", background=HEAD, foreground="#ffffff", font=font(16, "bold"))
+    style.configure("HeadSub.TLabel", background=HEAD, foreground="#8f9bbb", font=font(9))
+    style.configure("Pill.TLabel", background="#26324f", foreground="#aab4cf", font=font(10, "bold"), padding=(px(12), px(5)))
+    # the header's lesser buttons: outlined on the dark band, so the one main action stands out
+    style.configure("Ghost.TButton", background=HEAD, foreground="#dfe5f5", bordercolor="#3a4766", lightcolor=HEAD,
+                    darkcolor=HEAD, padding=(px(12), px(5)), font=font(10))
+    # a link out of the program (the website), not an action in it: words in light blue, no box
+    style.configure("Link.TButton", background=HEAD, foreground="#9db4ff", bordercolor=HEAD, lightcolor=HEAD, darkcolor=HEAD,
+                    padding=(px(6), px(4)), font=font(10, "bold"), focuscolor=HEAD)
+    style.map("Link.TButton", background=[("active", HEAD)], foreground=[("active", "#ffffff")], bordercolor=[("active", HEAD)])
+    style.map("Ghost.TButton", background=[("active", "#26324f"), ("disabled", HEAD)], bordercolor=[("active", "#5b6b92")],
+              foreground=[("disabled", "#6b7797")])
     style.configure("Card.TFrame", background=CARD, bordercolor=LINE, lightcolor=CARD, darkcolor=CARD, relief="solid", borderwidth=1)
     style.configure("Inner.TFrame", background=CARD)
     style.configure("Card.TLabel", background=CARD, foreground=INK)
     style.configure("CardMuted.TLabel", background=CARD, foreground=MUTED, font=font(9))
-    style.configure("CardTitle.TLabel", background=CARD, foreground=INK, font=font(13, "bold"))
+    style.configure("CardTitle.TLabel", background=CARD, foreground=INK, font=font(14, "bold"))
     style.configure("CardKey.TLabel", background=CARD, foreground=MUTED)
-    style.configure("Section.TLabel", background=CARD, foreground=INK, font=font(11, "bold"))
+    style.configure("Small.TLabel", background=CARD, foreground=MUTED, font=font(8))
+    style.configure("FormKey.TLabel", background=CARD, foreground=INK, font=font(10))
+    style.configure("Value.TLabel", background=CARD, foreground=INK, font=font(11, "bold"))
+    style.configure("Money.TLabel", background=CARD, foreground="#8a6100", font=font(11, "bold"))
+    style.configure("Section.TLabel", background=CARD, foreground=INK, font=font(12, "bold"))
+    style.configure("StatValue.TLabel", background=CARD, foreground=INK, font=font(20, "bold"))
+    style.configure("StatKey.TLabel", background=CARD, foreground=MUTED, font=font(9, "bold"))
+    style.configure("Line.TFrame", background=LINE)
+    style.configure("Foot.TFrame", background=CARD)
+    style.configure("Foot.TLabel", background=CARD, foreground=MUTED)
     style.configure("Level.TLabel", background="#eef1fb", foreground=ACCENT, font=font(10, "bold"), padding=(8, 2))
     style.configure("Banner.TFrame", background="#fff6e0")
     style.configure("Banner.TLabel", background="#fff6e0", foreground=WARN, font=font(10, "bold"))
@@ -621,11 +648,11 @@ def main(config: Optional[str] = None) -> int:
     style.map("TCheckbutton", background=[("active", CARD)])
     style.configure("TNotebook", background=BG, borderwidth=0, bordercolor=LINE, lightcolor=BG, darkcolor=BG,
                     tabmargins=(px(18), px(10), px(18), 0))
-    style.configure("TNotebook.Tab", padding=(px(18), px(7)), background=BG, foreground=MUTED, borderwidth=1,
-                    bordercolor=BG, lightcolor=BG, darkcolor=BG, font=font(10, "bold"))
+    style.configure("TNotebook.Tab", padding=(px(20), px(8)), background=BG, foreground=MUTED, borderwidth=1,
+                    bordercolor=BG, lightcolor=BG, darkcolor=BG, font=font(11, "bold"))
     style.map("TNotebook.Tab", background=[("selected", CARD), ("active", "#e9ecf3")], foreground=[("selected", ACCENT)],
               lightcolor=[("selected", CARD)], darkcolor=[("selected", CARD)], bordercolor=[("selected", LINE)],
-              expand=[("selected", (0, 0, 0, 0))], padding=[("selected", (px(18), px(7)))])
+              expand=[("selected", (0, 0, 0, 0))], padding=[("selected", (px(20), px(8)))])
     style.configure("XP.Horizontal.TProgressbar", troughcolor="#eceaf8", background=XP, bordercolor="#eceaf8",
                     lightcolor=XP, darkcolor=XP, thickness=px(8))
     style.configure("Vertical.TScrollbar", background="#d5d9e1", troughcolor=BG, bordercolor=BG, lightcolor="#d5d9e1",
@@ -638,7 +665,10 @@ def main(config: Optional[str] = None) -> int:
     style.configure("Items.Treeview.Heading", background="#eef0f4", foreground=MUTED, font=font(9, "bold"),
                     bordercolor=LINE, lightcolor="#eef0f4", darkcolor="#eef0f4", padding=(px(6), px(4)))
     style.map("Items.Treeview.Heading", background=[("active", "#e3e6ee")])
-    style.configure("Stash.TButton", padding=(px(10), px(3)), font=font(9))
+    style.configure("Stash.TButton", padding=(px(12), px(4)), font=font(9), background="#f3f5fa", bordercolor="#dfe3eb",
+                    lightcolor="#f3f5fa", darkcolor="#f3f5fa")
+    style.map("Stash.TButton", background=[("active", "#e8edfb"), ("disabled", "#f7f8fa")], bordercolor=[("active", ACCENT)],
+              foreground=[("disabled", "#a3a9b5")])
 
     def card(parent: Any, title: Optional[str] = None, padding: int = 14) -> Any:
         """A white box with an optional heading; returns the frame to put things in."""
@@ -669,7 +699,7 @@ def main(config: Optional[str] = None) -> int:
         update_button.configure(text="檢查中…", state="disabled")
         worker.ask("update", "manual")
 
-    update_button = ttk.Button(head, text="更新", command=check_now)
+    update_button = ttk.Button(head, text="檢查更新", style="Ghost.TButton", command=check_now)
     update_button.pack(side="right", padx=(0, px(8)))
 
     # 開啟個人頁: the website in the browser, which signs in by itself (nothing to sign in by is
@@ -688,20 +718,23 @@ def main(config: Optional[str] = None) -> int:
         if not opened_page:
             note(f"開不了瀏覽器，請自己開這個網址：{page}", False)
 
-    ttk.Button(head, text="開啟個人頁", command=open_site).pack(side="right", padx=(0, px(8)))
+    ttk.Button(head, text="開啟個人頁 ↗", style="Link.TButton", command=open_site, cursor="hand2").pack(
+        side="left", padx=(px(22), 0), anchor="s")
     pill = ttk.Label(head, text="● 已停止", style="Pill.TLabel")
     pill.pack(side="right", padx=(0, px(14)))
 
     def show_auto(on: bool) -> None:
         auto_button.configure(text="停止自動同步" if on else "開始自動同步", style="Stop.TButton" if on else "Accent.TButton")
-        pill.configure(text="● 自動同步中" if on else "● 已停止", foreground="#7ee2a0" if on else "#aab4cf")
+        pill.configure(text="● 自動同步中" if on else "● 已停止", foreground="#7ee2a0" if on else "#aab4cf",
+                       background="#1f3b33" if on else "#26324f")
         by_clock.status("自動同步中" if on else "已停止")
         shown["auto"].configure(text="進行中" if on else "未啟動")
 
     # the message line, at the very bottom whatever tab is open
-    foot = ttk.Frame(root, padding=(px(18), px(6), px(18), px(10)))
+    foot = ttk.Frame(root, style="Foot.TFrame", padding=(px(18), px(8), px(18), px(9)))
     foot.pack(side="bottom", fill="x")
-    message = ttk.Label(foot, text=f"設定檔：{path}", style="Muted.TLabel", wraplength=px(720), justify="left")
+    ttk.Frame(root, style="Line.TFrame", height=1).pack(side="bottom", fill="x")
+    message = ttk.Label(foot, text=f"設定檔：{path}", style="Foot.TLabel", wraplength=px(720), justify="left")
     message.pack(anchor="w")
 
     # ---------------------------------------------------------------- update banners
@@ -850,40 +883,44 @@ def main(config: Optional[str] = None) -> int:
         return "這台電腦" if device and device == fields["device"].get().strip() else (device or "另一台電腦")
 
     def source_row(body: Any, e: Dict[str, Any]) -> None:
-        """Which copy the card shows, how old the other one is, and a link to switch between them."""
+        """At the foot of a card, small: which copy it shows and how old, and a link to the other.
+        A line under it only when it matters (the copy shown is the older one, or not uploaded yet)."""
         mine, theirs, view = e["local"], e["cloud"], e["view"]
+        ttk.Frame(body, style="Line.TFrame", height=1).pack(fill="x", pady=(px(12), px(8)))
         row = ttk.Frame(body, style="Inner.TFrame")
-        row.pack(fill="x", pady=(px(8), 0))
+        row.pack(fill="x")
         shown_at = ago_text(e["card"].get("captured_at"))
-        label = f"☁ 雲端（來自 {where_from(theirs)}）· {shown_at}" if view == "cloud" else f"本機 · {shown_at}"
+        label = f"☁ 雲端 · {where_from(theirs)} · {shown_at}" if view == "cloud" else f"本機 · {shown_at}"
         ttk.Label(row, text=label, style="CardMuted.TLabel").pack(side="left")
         if not (mine and theirs):
             if theirs:
-                ttk.Label(body, text="這台電腦沒有這個角色的存檔", style="CardMuted.TLabel").pack(anchor="w")
+                ttk.Label(body, text="這台電腦沒有這個角色的存檔", style="Small.TLabel").pack(anchor="w", pady=(px(2), 0))
             return
         gap = (theirs["captured_at"] or 0) - (mine["captured_at"] or 0)
         if abs(gap) <= SAME_WITHIN:
-            ttk.Label(row, text="　✓ 和雲端一致", style="CardMuted.TLabel", foreground=OK).pack(side="left")
+            ttk.Label(row, text="✓ 和雲端一致", style="CardMuted.TLabel", foreground=OK).pack(side="right")
             return
         other = "local" if view == "cloud" else "cloud"
-        link = tk.Label(row, text="看本機" if other == "local" else "看雲端", bg=CARD, fg=ACCENT, cursor="hand2",
+        link = tk.Label(row, text="改看本機" if other == "local" else "改看雲端", bg=CARD, fg=ACCENT, cursor="hand2",
                         font=font(9, "underline"))
         link.pack(side="right")
         link.bind("<Button-1>", lambda _: (chosen.__setitem__(e["id"], other), draw_cards()))
-        if gap > 0:
-            hint = f"雲端有較新的資料：本機的是 {ago_text(mine['captured_at'], '')}" if view == "cloud" else \
-                f"這是本機的舊資料，雲端有 {ago_text(theirs['captured_at'], '')}的更新"
-            color = WARN if view == "local" else MUTED
-        else:
-            hint = "本機的比雲端新，還沒上傳" if view == "local" else f"這是雲端的舊資料，本機有 {ago_text(mine['captured_at'], '')}的存檔"
-            color = WARN if view == "cloud" else MUTED
-        ttk.Label(body, text=hint, style="CardMuted.TLabel", foreground=color, wraplength=px(300), justify="left").pack(anchor="w")
+        hint = None
+        if gap > 0 and view == "local":
+            hint = f"這是本機的舊資料，雲端有 {ago_text(theirs['captured_at'], '')}的更新"
+        elif gap < 0 and view == "local":
+            hint = "本機的比雲端新，還沒上傳"
+        elif gap < 0 and view == "cloud":
+            hint = f"這是雲端的舊資料，本機有 {ago_text(mine['captured_at'], '')}的存檔"
+        if hint:
+            ttk.Label(body, text=hint, style="Small.TLabel", foreground=WARN if view == "local" and gap > 0 or view == "cloud" else MUTED,
+                      wraplength=px(300), justify="left").pack(anchor="w", pady=(px(2), 0))
 
     def character_card(parent: Any, e: Dict[str, Any]) -> Any:
         c = e["card"]
         outer = ttk.Frame(parent, style="Card.TFrame")
-        tk.Frame(outer, bg=CLASS_COLORS.get(c.get("class") or "", "#c3c8d2"), width=px(6)).pack(side="left", fill="y")
-        body = ttk.Frame(outer, style="Inner.TFrame", padding=(px(14), px(12)))
+        tk.Frame(outer, bg=CLASS_COLORS.get(c.get("class") or "", "#c3c8d2"), width=px(5)).pack(side="left", fill="y")
+        body = ttk.Frame(outer, style="Inner.TFrame", padding=(px(16), px(14)))
         body.pack(side="left", fill="both", expand=True)
         line = ttk.Frame(body, style="Inner.TFrame")
         line.pack(fill="x")
@@ -891,28 +928,31 @@ def main(config: Optional[str] = None) -> int:
         if c.get("level"):
             ttk.Label(line, text=f"Lv {c['level']}", style="Level.TLabel").pack(side="right")
         who = [RACES.get(c.get("race") or "", c.get("race")), CLASSES.get(c.get("class") or "", c.get("class")),
-               FACTIONS.get(c.get("faction") or "", c.get("faction"))]
-        ttk.Label(body, text="　".join(str(x) for x in who if x) or "—", style="CardMuted.TLabel").pack(anchor="w", pady=(px(2), 0))
-        if c.get("realm") or c.get("guild"):
-            ttk.Label(body, text="　".join(str(x) for x in (c.get("realm"), c.get("guild") and f"<{c['guild']}>") if x),
-                      style="CardMuted.TLabel").pack(anchor="w")
+               FACTIONS.get(c.get("faction") or "", c.get("faction")), c.get("realm"), c.get("guild") and f"<{c['guild']}>"]
+        ttk.Label(body, text=" · ".join(str(x) for x in who if x) or "—", style="CardMuted.TLabel").pack(anchor="w", pady=(px(2), 0))
+        # where and how much, each a small heading over its value
         facts = ttk.Frame(body, style="Inner.TFrame")
-        facts.pack(fill="x", pady=(px(10), 0))
-        facts.columnconfigure(1, weight=1)
+        facts.pack(fill="x", pady=(px(12), 0))
+        facts.columnconfigure(0, weight=3, uniform="facts")
+        facts.columnconfigure(1, weight=2, uniform="facts")
         place = "・".join(str(x) for x in (c.get("zone_name"), c.get("sub_zone")) if x) or "—"
-        for row, (key, value) in enumerate((("位置", place + ("（休息中）" if c.get("resting") else "")), ("金錢", money_text(c.get("money"))))):
-            ttk.Label(facts, text=key, style="CardKey.TLabel").grid(row=row, column=0, sticky="w", padx=(0, px(12)), pady=px(1))
-            ttk.Label(facts, text=value, style="Card.TLabel", wraplength=px(240), justify="left").grid(row=row, column=1, sticky="w", pady=px(1))
+        ttk.Label(facts, text="位置" + ("　休息中" if c.get("resting") else ""), style="Small.TLabel").grid(row=0, column=0, sticky="w")
+        ttk.Label(facts, text=place, style="Card.TLabel", wraplength=px(170), justify="left").grid(row=1, column=0, sticky="nw", padx=(0, px(10)))
+        ttk.Label(facts, text="金錢", style="Small.TLabel").grid(row=0, column=1, sticky="w")
+        ttk.Label(facts, text=coins_text(c.get("money")) or "—", style="Money.TLabel").grid(row=1, column=1, sticky="nw")
         xp, top_xp = c.get("xp"), c.get("xp_max")
         if isinstance(xp, (int, float)) and isinstance(top_xp, (int, float)) and top_xp > 0:
-            bar_xp = ttk.Progressbar(body, style="XP.Horizontal.TProgressbar", maximum=top_xp, value=min(xp, top_xp))
-            bar_xp.pack(fill="x", pady=(px(10), px(3)))
+            head_xp = ttk.Frame(body, style="Inner.TFrame")
+            head_xp.pack(fill="x", pady=(px(12), px(3)))
+            ttk.Label(head_xp, text="經驗", style="Small.TLabel").pack(side="left")
+            ttk.Label(head_xp, text=f"{xp * 100 / top_xp:.0f}%", style="CardMuted.TLabel", foreground=XP).pack(side="right")
+            ttk.Progressbar(body, style="XP.Horizontal.TProgressbar", maximum=top_xp, value=min(xp, top_xp)).pack(fill="x")
             rested = c.get("rested_xp")
-            ttk.Label(body, text=f"經驗 {int(xp):,} / {int(top_xp):,}（{xp * 100 / top_xp:.0f}%）"
+            ttk.Label(body, text=f"{int(xp):,} / {int(top_xp):,}"
                       + (f"　休息加成 +{int(rested):,}" if isinstance(rested, (int, float)) and rested > 0 else ""),
-                      style="CardMuted.TLabel").pack(anchor="w")
+                      style="Small.TLabel").pack(anchor="w", pady=(px(3), 0))
         stash = ttk.Frame(body, style="Inner.TFrame")
-        stash.pack(fill="x", pady=(px(10), 0))
+        stash.pack(fill="x", pady=(px(12), 0))
         for kind in ("bags", "bank"):
             b = ttk.Button(stash, text=stash_label(c.get(kind), kind), style="Stash.TButton",
                            command=lambda kind=kind: open_stash(e, kind))
@@ -922,40 +962,57 @@ def main(config: Optional[str] = None) -> int:
         source_row(body, e)
         return outer
 
-    stash_windows: Dict[str, Any] = {}                   # character id -> its open bags and bank window
+    # the bags and the bank, in this same tab: the cards make way for them, and 返回角色 brings
+    # the cards back
+    detail = ttk.Frame(tab_chars)
+
+    def show_cards() -> None:
+        detail.pack_forget()
+        for child in detail.winfo_children():
+            child.destroy()
+        top.pack(fill="x", pady=(0, px(10)))
+        scroller.pack(side="left", fill="both", expand=True)
+        root.after(50, fit)
 
     def open_stash(e: Dict[str, Any], kind: str) -> None:
-        """A window of the character's bags and bank, a tab each, opened on the one clicked.
-        It shows the copy the card shows (this computer's or the server's)."""
+        """The character's bags and bank in place of the cards, opened on the one clicked. It
+        shows what the card shows: its copy's bags, and the bank seen last."""
         c = e["card"]
-        old = stash_windows.get(e["id"])
-        if old is not None and old["win"].winfo_exists():
-            old["win"].destroy()                         # drawn again: the card may show another copy now
-        win = tk.Toplevel(root)
-        win.title(f"{c['name']} — 背包與銀行")
-        win.configure(bg=BG)
-        win.geometry(f"{px(780)}x{px(600)}")
-        win.minsize(px(520), px(360))
-        head_box = ttk.Frame(win, padding=(px(16), px(12), px(16), px(4)))
-        head_box.pack(fill="x")
-        ttk.Label(head_box, text=c["name"], font=font(13, "bold")).pack(side="left")
+        top.pack_forget()
+        scroller.pack_forget()
+        scrollbar.pack_forget()
+        for child in detail.winfo_children():
+            child.destroy()
+        detail.pack(fill="both", expand=True)
+        bar_row = ttk.Frame(detail)
+        bar_row.pack(fill="x", pady=(0, px(10)))
+        ttk.Button(bar_row, text="← 返回角色", command=show_cards).pack(side="left")
+        ttk.Label(bar_row, text=c["name"], font=font(14, "bold")).pack(side="left", padx=(px(14), 0))
+        if c.get("level"):
+            ttk.Label(bar_row, text=f"Lv {c['level']}", style="Level.TLabel").pack(side="left", padx=(px(8), 0))
         source = ("☁ 雲端" if e["view"] == "cloud" else "本機") + " · " + ago_text(c.get("captured_at"))
-        ttk.Label(head_box, text=source, style="Muted.TLabel").pack(side="right")
-        tabs_box = ttk.Notebook(win)
-        tabs_box.pack(fill="both", expand=True, padx=px(16), pady=(px(4), px(16)))
-        pages = {}
-        for which, title in (("bags", "背包"), ("bank", "銀行")):
-            page = ttk.Frame(tabs_box, style="Inner.TFrame", padding=px(12))
-            tabs_box.add(page, text=title)
-            pages[which] = page
+        ttk.Label(bar_row, text=source, style="Muted.TLabel").pack(side="right")
+        # 背包 | 銀行: two buttons side by side, the one shown in blue
+        switch = ttk.Frame(detail)
+        switch.pack(fill="x", pady=(0, px(10)))
+        panel = ttk.Frame(detail, style="Card.TFrame", padding=px(14))
+        panel.pack(fill="both", expand=True)
+        buttons: Dict[str, Any] = {}
+
+        def pick(which: str) -> None:
+            for k, b in buttons.items():
+                b.configure(style="Accent.TButton" if k == which else "TButton")
+            for child in panel.winfo_children():
+                child.destroy()
             came = None
             if which == "bank" and c.get("bank_from"):
                 came = f"☁ 雲端（來自 {where_from(e['cloud'])}）" if c["bank_from"] == "cloud" else "本機"
-            stash_page(page, c.get(which), which, came)
-        tabs_box.select(pages[kind])
-        stash_windows[e["id"]] = {"win": win}
-        win.lift()
-        win.focus_force()
+            stash_page(panel, c.get(which), which, came)
+
+        for which in ("bags", "bank"):
+            buttons[which] = ttk.Button(switch, text=stash_label(c.get(which), which), command=lambda which=which: pick(which))
+            buttons[which].pack(side="left", padx=(0, px(6)))
+        pick(kind)
 
     def stash_page(page: Any, store: Any, kind: str, came: Optional[str] = None) -> None:
         if not isinstance(store, dict):
@@ -1043,22 +1100,35 @@ def main(config: Optional[str] = None) -> int:
                                          pady=(0, px(12)))
 
     # ---- 同步: where things stand, and what is sent
-    sync_actions = ttk.Frame(tab_sync)
-    sync_actions.pack(fill="x", pady=(0, px(12)))
-    status = card(tab_sync, "同步狀態")
+    # the numbers that matter at a glance, big, a tile each
+    tiles = ttk.Frame(tab_sync)
+    tiles.pack(fill="x", pady=(0, px(12)))
+    tiles.columnconfigure((0, 1, 2, 3), weight=1, uniform="tiles")
+    shown = {}
+    for i, (key, text) in enumerate((("pending", "等待上傳"), ("uploaded", "已上傳"), ("rejected", "被拒絕"), ("synced", "上次同步"))):
+        tile = ttk.Frame(tiles, style="Card.TFrame", padding=(px(14), px(10)))
+        tile.grid(row=0, column=i, sticky="nsew", padx=(0 if i == 0 else px(5), 0 if i == 3 else px(5)))
+        ttk.Label(tile, text=text, style="StatKey.TLabel").pack(anchor="w")
+        shown[key] = ttk.Label(tile, text="—", style="StatValue.TLabel")
+        shown[key].pack(anchor="w", pady=(px(2), 0))
+        shown[key + "_sub"] = ttk.Label(tile, text="", style="Small.TLabel")
+        shown[key + "_sub"].pack(anchor="w")
+    status = ttk.Frame(tab_sync, style="Card.TFrame", padding=px(14))
     status.pack(fill="x")
+    status_head = ttk.Frame(status, style="Inner.TFrame")
+    status_head.pack(fill="x", pady=(0, px(10)))
+    ttk.Label(status_head, text="同步狀態", style="Section.TLabel").pack(side="left")
+    sync_actions = ttk.Frame(status_head, style="Inner.TFrame")
+    sync_actions.pack(side="right")
     rows = ttk.Frame(status, style="Inner.TFrame")
     rows.pack(fill="x")
-    rows.columnconfigure((1, 3), weight=1, uniform="values")
-    shown = {}
-    # two to a line, so the tab fits the window; the long ones get a line of their own
-    for row, pair in enumerate(((("connected", "伺服器"), ("auto", "自動同步")), (("synced", "上次同步"), ("addon", "遊戲插件")),
-                                (("pending", "等待上傳"), ("uploaded", "已上傳")), (("rejected", "被拒絕"), ("waiting", "傳不上去的角色")),
-                                (("combat", "戰鬥紀錄"),), (("files", "遊戲存檔"),))):
-        for i, (key, text) in enumerate(pair):
-            ttk.Label(rows, text=text, style="CardKey.TLabel").grid(row=row, column=i * 2, sticky="nw", padx=(0 if i == 0 else px(18), px(14)), pady=px(3))
-            shown[key] = ttk.Label(rows, text="—", style="Card.TLabel", wraplength=px(560 if len(pair) == 1 else 220), justify="left")
-            shown[key].grid(row=row, column=i * 2 + 1, columnspan=3 if len(pair) == 1 else 1, sticky="w", pady=px(3))
+    rows.columnconfigure(1, weight=1)
+    for row, (key, text) in enumerate((("connected", "伺服器"), ("auto", "自動同步"), ("addon", "遊戲插件"), ("combat", "戰鬥紀錄"),
+                                       ("waiting", "傳不上去的角色"), ("files", "遊戲存檔"))):
+        ttk.Label(rows, text=text, style="CardKey.TLabel").grid(row=row, column=0, sticky="nw", padx=(0, px(16)), pady=px(4))
+        shown[key] = ttk.Label(rows, text="—", style="Small.TLabel" if key == "files" else "Card.TLabel",
+                               wraplength=px(560), justify="left")
+        shown[key].grid(row=row, column=1, sticky="w", pady=px(4))
     shown["auto"].configure(text="未啟動")
 
     sharing = card(tab_sync, "分享")
@@ -1120,9 +1190,9 @@ def main(config: Optional[str] = None) -> int:
               ("device", "這台電腦的名稱"))
     entries: Dict[str, Any] = {}
     for row, (key, text) in enumerate(labels):
-        ttk.Label(form, text=text, style="CardKey.TLabel").grid(row=row, column=0, sticky="w", pady=px(4), padx=(0, px(12)))
+        ttk.Label(form, text=text, style="FormKey.TLabel").grid(row=row, column=0, sticky="w", pady=px(5), padx=(0, px(14)))
         entries[key] = ttk.Entry(form, textvariable=fields[key], show="•" if key == "token" else "")
-        entries[key].grid(row=row, column=1, sticky="ew", pady=px(4))
+        entries[key].grid(row=row, column=1, sticky="ew", pady=px(5))
 
     def reveal() -> None:
         hidden = entries["token"].cget("show") != ""
@@ -1211,15 +1281,15 @@ def main(config: Optional[str] = None) -> int:
     ttk.Button(setup_actions, text="儲存設定", style="Accent.TButton", command=save).pack(side="left", padx=(0, px(8)))
     ttk.Button(setup_actions, text="測試連線", command=lambda: send("test")).pack(side="left", padx=(0, px(8)))
     ttk.Button(setup_actions, text="安裝插件到遊戲", command=addon).pack(side="left")
-    ttk.Button(sync_actions, text="立即同步", style="Accent.TButton", command=lambda: send("sync")).pack(side="left", padx=(0, px(8)))
-    ttk.Button(sync_actions, text="測試連線", command=lambda: send("test")).pack(side="left")
+    ttk.Button(sync_actions, text="立即同步", style="Accent.TButton", command=lambda: send("sync")).pack(side="left")
 
     # ---- 紀錄
     log_card = card(tab_log, padding=4)
     log_card.pack(fill="both", expand=True)
     box = tk.Text(log_card, height=8, wrap="word", state="disabled", bg=CARD, fg=INK, relief="flat", bd=0,
-                  font=("Consolas" if sys.platform.startswith("win") else "Menlo", 9), padx=px(8), pady=px(6),
+                  font=font(10), padx=px(12), pady=px(10), spacing1=px(2), spacing3=px(2),
                   highlightthickness=0)
+    box.tag_configure("time", foreground=MUTED, font=("Consolas" if sys.platform.startswith("win") else "Menlo", 9))
     log_scroll = ttk.Scrollbar(log_card, orient="vertical", command=box.yview)
     box.configure(yscrollcommand=log_scroll.set)
     log_scroll.pack(side="right", fill="y")
@@ -1227,7 +1297,8 @@ def main(config: Optional[str] = None) -> int:
 
     def write(line: str) -> None:
         box.configure(state="normal")
-        box.insert("end", time.strftime("%H:%M:%S ") + line + "\n")
+        box.insert("end", time.strftime("%H:%M:%S  "), "time")
+        box.insert("end", line + "\n")
         box.delete("1.0", "end-300l")
         box.see("end")
         box.configure(state="disabled")
@@ -1263,7 +1334,7 @@ def main(config: Optional[str] = None) -> int:
                 if "addon" in r:
                     offer_addon(r["addon"])
                 if "checked" in r:
-                    update_button.configure(text="更新", state="normal")
+                    update_button.configure(text="檢查更新", state="normal")
                     found = r["checked"]
                     if found is not None:
                         said = []
@@ -1310,14 +1381,17 @@ def main(config: Optional[str] = None) -> int:
                     shown["connected"].configure(text="連線正常" if r["connected"] else "連不上或權杖不對",
                                                  foreground=OK if r["connected"] else BAD)
                 if "synced_at" in r or "checked_at" in r:
-                    shown["synced"].configure(text=time.strftime("%H:%M:%S", time.localtime(r.get("synced_at") or r["checked_at"]))
-                                              + ("" if "synced_at" in r else "（沒有新資料）"))
+                    shown["synced"].configure(text=time.strftime("%H:%M", time.localtime(r.get("synced_at") or r["checked_at"])))
+                    shown["synced_sub"].configure(text="有上傳新資料" if "synced_at" in r else "沒有新資料")
                 if "counts" in r:
                     c = r["counts"]
-                    shown["pending"].configure(text=f"{c.get('pending', 0)} 筆事件、{c.get('pending_snapshots', 0)} 份快照")
-                    shown["uploaded"].configure(text=f"{c.get('uploaded', 0)} 筆")
-                    shown["rejected"].configure(text=f"{c.get('rejected', 0)} 筆")
-                    shown["files"].configure(text="\n".join(r["files"]) if r["files"] else "找不到：請先安裝插件，進遊戲後按一次「存檔」")
+                    shown["pending"].configure(text=f"{c.get('pending', 0):,}")
+                    shown["pending_sub"].configure(text=f"筆事件 · {c.get('pending_snapshots', 0)} 份快照")
+                    shown["uploaded"].configure(text=f"{c.get('uploaded', 0):,}")
+                    shown["uploaded_sub"].configure(text="筆事件")
+                    shown["rejected"].configure(text=f"{c.get('rejected', 0):,}", foreground=BAD if c.get("rejected") else INK)
+                    shown["rejected_sub"].configure(text="筆事件")
+                    shown["files"].configure(text="\n".join(short_save_path(f) for f in r["files"]) if r["files"] else "找不到：請先安裝插件，進遊戲後按一次「存檔」")
                     combat = r.get("combat")
                     if combat is not None:
                         show_combat(combat)
