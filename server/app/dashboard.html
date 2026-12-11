@@ -128,6 +128,32 @@ dt { color: var(--muted); } dd { margin: 0; font-variant-numeric: tabular-nums; 
 .tile { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
 .tile b { display: block; font-size: 24px; font-variant-numeric: tabular-nums; line-height: 1.2; }
 .tile span { font-size: 12px; color: var(--muted); }
+/* 走了多遠: a band across the tiles, in the character's class colour: a footprint, the distance, by how, and what it is like */
+.walkband { --wc: var(--cls, var(--accent)); grid-column: 1 / -1; position: relative; overflow: hidden; display: grid;
+  grid-template-columns: auto auto 1fr auto; align-items: center; gap: 12px 18px; padding: 14px 18px; border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--wc) 38%, var(--line));
+  background: linear-gradient(100deg, color-mix(in srgb, var(--wc) 16%, transparent), color-mix(in srgb, var(--wc) 4%, transparent) 60%, transparent); }
+.walkband > svg.trail { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; color: var(--wc); opacity: .28; }
+.walkband > * { position: relative; }
+.walkband .wfoot { width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; font-size: 24px;
+  background: color-mix(in srgb, var(--wc) 24%, var(--panel)); box-shadow: 0 0 0 4px color-mix(in srgb, var(--wc) 10%, transparent); }
+.walkband .far .lab { display: block; font-size: 12px; color: var(--muted); letter-spacing: .1em; }
+.walkband .far b { font-size: 32px; font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.walkband .far small { font-size: 14px; font-weight: 600; margin-left: 3px; color: var(--muted); }
+.walkband .ways { min-width: 0; }
+.walkband .wbar { display: flex; height: 8px; border-radius: 99px; overflow: hidden; background: var(--line); gap: 2px; }
+.walkband .wbar i { display: block; height: 100%; min-width: 3px; }
+.walkband .keys { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 7px; font-size: 12px; color: var(--muted); }
+.walkband .keys span::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px;
+  background: var(--k); vertical-align: 0; }
+.walkband .keys .fly::before { background: none; border: 1.5px dashed var(--muted); width: 6px; height: 6px; }
+.walkband .like { text-align: right; font-size: 13px; color: var(--muted); }
+.walkband .like b { display: block; font-size: 17px; color: color-mix(in srgb, var(--wc) 70%, var(--ink)); }
+.summary .tiles { container-type: inline-size; }
+@container (max-width: 600px) {
+  .walkband { grid-template-columns: auto 1fr; }
+  .walkband .ways, .walkband .like { grid-column: 1 / -1; } .walkband .like { text-align: left; }
+}
 .maphead { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
 .maphead h2 { margin: 0; }
 select { margin-left: auto; font: inherit; color: var(--ink); background: var(--panel);
@@ -2814,14 +2840,34 @@ async function load(quiet) {
     }
 
     const tile = (n, label) => el("div", { class: "tile" }, el("b", { text: n }), el("span", { text: label }));
-    // 走了多遠 in the period: on one's own feet, about how many steps, and by how (and the flights) under the pointer
+    // 走了多遠 in the period: a band of its own across the tiles (in the class colour): the distance on one's own feet,
+    // by how as a bar (the flights told apart, not in it), about how many steps, and something to measure it by
     const walkTile = way => {
       const own = ownMoved(way) || 0;
       if (!way || own < 50) return null;
-      const by = [["walk", "步行"], ["mount", "騎馬"], ["swim", "游泳"], ["ghost", "跑屍"], ["taxi", "搭鳥"]]
-        .filter(([k]) => (way[k] || 0) >= 50).map(([k, n]) => `${n} ${distText(way[k])}` + (k === "walk" && (way.walk_fast || 0) >= 50 ? `（加速 ${distText(way.walk_fast)}）` : ""));
-      return el("div", { class: "tile", title: by.join("\n") + "\n（搭鳥不算在走了多遠裡）" },
-        el("b", { text: distText(own) }), el("span", { text: `走了・約 ${Math.round(own * 0.9144 / 0.75).toLocaleString()} 步` }));
+      const ways = [["walk", "步行", "var(--wc)"], ["mount", "騎馬", "#c08a3e"], ["swim", "游泳", "#3f8fc4"], ["ghost", "跑屍", "#9a93b8"]]
+        .filter(([k]) => (way[k] || 0) >= 1);
+      const bar = el("div", { class: "wbar", role: "img", "aria-label": ways.map(([k, n]) => `${n} ${distText(way[k])}`).join("、") });
+      for (const [k, , c] of ways) { const i = el("i"); i.style.flex = String(way[k]); i.style.background = c; bar.append(i); }
+      const keys = el("div", { class: "keys" }, ...ways.map(([k, n, c]) => {
+        const sp = el("span", { text: `${n} ${distText(way[k])}` + (k === "walk" && (way.walk_fast || 0) >= 50 ? `（加速 ${distText(way.walk_fast)}）` : "") });
+        sp.style.setProperty("--k", c); return sp;
+      }), (way.taxi || 0) >= 50 ? el("span", { class: "fly", text: `另外搭鳥 ${distText(way.taxi)}` }) : null);
+      const m = own * 0.9144, steps = Math.round(m / 0.75);
+      const like = m >= 42195 ? [`≈ ${(m / 42195).toFixed(1)} 場全馬`, "一場馬拉松 42.195 公里"]
+        : m >= 1200 ? [`≈ 繞操場 ${Math.round(m / 400).toLocaleString()} 圈`, "一圈 400 公尺"]
+        : [`≈ ${Math.max(1, Math.round(m / 100))} 條百米跑道`, "一條 100 公尺"];
+      const trail = new DOMParser().parseFromString(`<svg xmlns="http://www.w3.org/2000/svg" class="trail" viewBox="0 0 600 80" preserveAspectRatio="none" aria-hidden="true">`
+        + `<path d="M-10 62 C 90 20, 160 78, 260 44 S 420 10, 500 40 S 580 70, 620 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-dasharray="2 9" stroke-linecap="round"/></svg>`,
+        "image/svg+xml").documentElement;
+      const band = el("div", { class: "walkband", title: "搭鳥不算在走了多遠裡" }, document.importNode(trail, true),
+        el("div", { class: "wfoot", "aria-hidden": "true", text: "👣" }),
+        el("div", { class: "far" }, el("span", { class: "lab", text: "走了多遠" }),
+          el("b", { text: distText(own).split(" ")[0] }, el("small", { text: distText(own).split(" ")[1] }))),
+        el("div", { class: "ways" }, bar, keys),
+        el("div", { class: "like" }, el("b", { text: like[0] }), `約 ${steps.toLocaleString()} 步・${like[1]}`));
+      if (CLASS_COLOR[d.class]) band.style.setProperty("--cls", CLASS_COLOR[d.class]);
+      return band;
     };
 
     // ---- adventure summary for the chosen period
