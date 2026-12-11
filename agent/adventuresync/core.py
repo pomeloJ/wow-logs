@@ -499,6 +499,79 @@ class Uploader:
                 continue
         return list(out.values())
 
+    # ---- 冒險動態 (feed.py on the server): how each character's posts are made, and the person's 通知
+    def _tokens(self) -> List[str]:
+        return list(dict.fromkeys(t for t in [self.cfg.api_token, *self.cfg.tokens.values()] if t))
+
+    def feed_studio(self) -> Dict[str, Any]:
+        """What the website's 製作貼文 shows, for every token this computer uses, put together:
+        {"characters": [... each with "token", the one to change it with], "tones", "looks", "site", "batch"}.
+        The ways of telling and painting come from the server each time (it adds and drops some). Raises
+        RuntimeError when no token could be asked (`supported` False in it: a server from before feeds)."""
+        out: Dict[str, Any] = {"characters": [], "tones": [], "looks": [], "site": {}, "batch": 0}
+        seen, problems = set(), []
+        for token in self._tokens():
+            try:
+                r = self.client.get("/api/v1/feed/studio", headers={"Authorization": f"Bearer {token}"})
+            except httpx.HTTPError as e:
+                problems.append(f"連不上伺服器（{type(e).__name__}）")
+                continue
+            if r.status_code != 200:
+                problems.append("伺服器還不支援冒險動態" if r.status_code == 404 else _outcome(r)[1])
+                continue
+            d = r.json()
+            for k in ("tones", "looks", "site", "batch"):
+                out[k] = out[k] or d.get(k) or out[k]
+            for c in d.get("characters") or []:
+                if c.get("id") and c["id"] not in seen:
+                    seen.add(c["id"])
+                    out["characters"].append({**c, "token": token})
+        if not seen and problems:
+            raise RuntimeError("、".join(dict.fromkeys(problems)))
+        return out
+
+    def _feed_put(self, path: str, body: Dict[str, Any], token: str) -> Optional[str]:
+        """-> None when done, else what went wrong."""
+        try:
+            r = self.client.put(path, json=body, headers={"Authorization": f"Bearer {token}"})
+        except httpx.HTTPError as e:
+            return f"連不上伺服器（{type(e).__name__}）"
+        return None if r.status_code == 200 else _outcome(r)[1]
+
+    def feed_mode(self, character_id: str, mode: str, token: str) -> Optional[str]:
+        """auto (自動產生), manual (手動產生) or off (不產生) for one character."""
+        return self._feed_put("/api/v1/feed/studio/mode", {"character_id": character_id, "mode": mode}, token)
+
+    def feed_style(self, character_id: str, token: str, tone: Optional[str] = None, look: Optional[str] = None) -> Optional[str]:
+        """A character's 文字風格 / 圖片風格: a key from feed_studio, "random", or "" for the site's; None leaves it."""
+        body: Dict[str, Any] = {"character_id": character_id}
+        if tone is not None:
+            body["tone"] = tone
+        if look is not None:
+            body["look"] = look
+        return self._feed_put("/api/v1/feed/studio/style", body, token)
+
+    def feed_notices(self) -> Dict[str, Any]:
+        """The 通知 of the Google account each token is bound to, newest first (the same ones twice told once):
+        {"signed_in": any account bound, "items": [...]}. Raises RuntimeError when no token could be asked."""
+        items: Dict[tuple, Dict[str, Any]] = {}
+        signed, asked = False, False
+        for token in self._tokens():
+            try:
+                r = self.client.get("/api/v1/feed/notices", headers={"Authorization": f"Bearer {token}"})
+            except httpx.HTTPError:
+                continue
+            if r.status_code != 200:
+                continue
+            asked = True
+            d = r.json()
+            signed = signed or bool(d.get("signed_in"))
+            for x in d.get("items") or []:
+                items.setdefault((x.get("kind"), x.get("post_id"), x.get("at"), x.get("who")), x)
+        if not asked:
+            raise RuntimeError("問不到通知")
+        return {"signed_in": signed, "items": sorted(items.values(), key=lambda x: x.get("at") or "", reverse=True)}
+
     def _send(self, method: str, path: str, body: Dict[str, Any], character_id: Optional[str] = None) -> Tuple[str, str]:
         """-> ('ok'|'invalid'|'retry'|'skip', detail). Only 'invalid' means the data itself is
         bad; 'skip' means there is no token to send this character's data with."""

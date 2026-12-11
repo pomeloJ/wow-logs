@@ -630,3 +630,53 @@ def test_a_saved_data_path_is_cut_to_fit_one_line_keeping_the_game_version_and_a
         long = r"C:\Program Files (x86)\World of Warcraft\_forever_\WTF\Account\709922277#1\SavedVariables\AdventureCollector.lua"
         assert short_save_path(long) == r"…\_forever_\WTF\Account\709922277#1\SavedVariables\AdventureCollector.lua"
     assert short_save_path("a/b.lua") == "a/b.lua" or short_save_path("a/b.lua") == r"a\b.lua"
+
+
+def test_the_window_sets_how_each_characters_posts_are_made_with_the_servers_own_styles(tmp_path):
+    """冒險: what the website's 製作貼文 shows, through the sync token: each character's mode, how many wait, and its
+    styles, the choices being whatever the server offers now."""
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "server"))
+    from fastapi.testclient import TestClient
+    from app.main import create_app
+    from adventuresync.core import Config, Queue, Uploader
+    app = create_app(db_path=str(tmp_path / "s.db"), write_token="owner", read_token="r")
+    lan, web = TestClient(app, client=("192.168.1.5", 1)), TestClient(app, client=("203.0.113.9", 1))
+    ming = lan.post("/api/v1/admin/tokens", json={"label": "小明"}).json()["token"]
+    cfg = Config(url="http://testserver", api_token=ming, device_id="pc", db_path=str(tmp_path / "q.db"))
+    q = Queue(cfg.db_path)
+    q.add_snapshot("A", "2026-11-22T12:00:00Z", {"name": "亞克", "level": 5, "class": "MAGE"})
+    up = Uploader(cfg, q, web)
+    up.sync_once()
+    got = up.feed_studio()
+    a, = got["characters"]
+    assert (a["id"], a["name"], a["mode"], a["token"]) == ("A", "亞克", "manual", ming)        # new ones start 手動產生
+    assert got["tones"] and got["looks"] and got["site"]["tone"]
+    assert up.feed_mode("A", "auto", ming) is None and up.feed_studio()["characters"][0]["mode"] == "auto"
+    tone, look = got["tones"][-1]["id"], got["looks"][0]["id"]
+    assert up.feed_style("A", ming, tone=tone) is None and up.feed_style("A", ming, look="random") is None
+    a, = up.feed_studio()["characters"]
+    assert (a["tone"], a["look"]) == (tone, "random")
+    assert up.feed_style("A", ming, tone="") is None and up.feed_studio()["characters"][0]["tone"] == ""   # back to the site's
+    assert up.feed_style("A", ming, tone="no-such") is not None                                        # refused, and said
+    assert up.feed_mode("B", "off", ming) is not None                                                  # not this person's
+    # no Google account bound to the token: no notices, said as such
+    assert up.feed_notices() == {"signed_in": False, "items": []}
+    gone = Uploader(Config(**{**cfg.__dict__, "api_token": "nope"}), q, web)
+    with pytest.raises(RuntimeError):
+        gone.feed_studio()
+
+
+def test_notices_are_told_in_words_and_only_the_new_ones_count():
+    from adventuresync.gui import feed_page, fresh_notices, notice_text, style_choices
+    assert feed_page("https://me:pw@hub.example.com/?token=x") == "https://hub.example.com/feed"
+    assert feed_page("") is None
+    assert notice_text({"kind": "roll", "who": "小華", "title": "夜裡的森林", "points": 87}) == "小華 在你的「夜裡的森林」擲出 87 點"
+    assert "超過你的 50 點" in notice_text({"kind": "beat", "who": "小華", "title": "t", "points": 80, "mine": 50})
+    assert notice_text({"kind": "post", "who": "小明", "character": "亞克", "title": "t"}) == "小明的 亞克 發了新貼文「t」"
+    assert notice_text({"kind": "comment", "who": "阿凱", "title": "t", "text": "好帥"}).endswith("留言：好帥")
+    items = [{"at": "2026-12-11T10:00:00Z"}, {"at": "2026-12-11T09:00:00Z"}]
+    assert fresh_notices(items, "2026-12-11T09:00:00Z") == items[:1]
+    assert fresh_notices(items, None) == items and fresh_notices(items, "2026-12-11T10:00:00Z") == []
+    assert style_choices([{"id": "funny", "name": "搞笑"}], "搞笑") == [("", "網站預設（搞笑）"), ("random", "每篇隨機"), ("funny", "搞笑")]
