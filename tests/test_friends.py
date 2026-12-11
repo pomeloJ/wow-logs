@@ -312,6 +312,26 @@ def test_buffs_are_given_to_ones_own_and_friends_posts_one_each_and_kept(tmp_pat
     assert sorted(b["buff"] for b in pub["buffs"]) == ["fortitude", "kings"] and all(b["name"] is None for b in pub["buffs"]) and not pub["can_buff"]
 
 
+def test_a_buff_fades_a_day_after_it_was_cast_and_is_lit_again_when_cast_again(tmp_path):
+    lan, browser = site(tmp_path)
+    ming, _ = person(lan, browser, "s-ming", "小明", ["m1"])
+    ming.get("/feed")
+    posts_for(tmp_path, "m1")
+    kinds = {b["buff"]: b["debuff"] for b in ming.get("/api/v1/feed/buffs").json()["buffs"]}
+    assert kinds["sheep"] and kinds["weak"] and not kinds["kings"]
+    got = ming.put("/api/v1/feed/posts/p-m1/buff", json={"buff": "sheep"}).json()["buffs"]
+    assert [(b["buff"], b["debuff"], b["faded"]) for b in got] == [("sheep", True, False)]
+    import sqlite3
+    conn = sqlite3.connect(tmp_path / "f.db")
+    conn.execute("UPDATE feed_buffs SET created_at='2020-01-01T00:00:00Z', cast_at='2020-01-01T00:00:00Z'")
+    conn.commit()
+    mine = next(p for p in ming.get("/api/v1/feed").json()["posts"] if p["id"] == "p-m1")
+    assert mine["buffs"][0]["faded"]
+    again = ming.put("/api/v1/feed/posts/p-m1/buff", json={"buff": "sheep"}).json()["buffs"]          # cast again: lit
+    assert not again[0]["faded"]
+    assert conn.execute("SELECT created_at FROM feed_buffs").fetchone()[0] == "2020-01-01T00:00:00Z"  # first given: kept
+
+
 def test_a_roll_is_thrown_once_each_on_ones_own_or_a_friends_post(tmp_path):
     lan, browser = site(tmp_path)
     ming, ming_token = person(lan, browser, "s-ming", "小明", ["m1"])

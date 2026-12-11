@@ -66,10 +66,14 @@ IDLE = ("WEATHER_CHANGED", "CHAT_MESSAGE", "SESSION_START", "MAP_RECT", "MAP_SCR
 KINDS = {"diary": "日記", "dungeon": "副本戰報", "level": "里程碑"}
 # 增益 a reader may give a post (the names of World of Warcraft's own buffs); the key is what is kept
 BUFFS = {"fortitude": "真言術：韌", "wild": "野性印記", "intellect": "秘法智慧", "kings": "王者祝福", "shout": "戰鬥怒吼",
-         "windfury": "風怒圖騰", "trueshot": "強擊光環", "soulstone": "靈魂石", "fed": "進食充分"}
+         "windfury": "風怒圖騰", "trueshot": "強擊光環", "soulstone": "靈魂石", "fed": "進食充分",
+         "weak": "靈魂虛弱", "lost": "迷路", "drunk": "醉醺醺", "sheep": "變羊術"}
+DEBUFFS = {"weak", "lost", "drunk", "sheep"}         # 減益: for fun, given like a buff (a night of dying, of wandering…)
+BUFF_DAYS = 1                                        # a buff fades (shown grey) a day after it was last cast; cast again, it is lit again
 # 稱號: a character's, from the buff its posts were given most, once it is given TITLE_AT times (a tie: the one first in BUFFS)
 TITLES = {"fortitude": "堅韌的", "wild": "野性的", "intellect": "睿智的", "kings": "王者", "shout": "狂吼者",
-          "windfury": "風怒的", "trueshot": "神射手", "soulstone": "不死的", "fed": "吃貨"}
+          "windfury": "風怒的", "trueshot": "神射手", "soulstone": "不死的", "fed": "吃貨",
+          "weak": "屢敗屢戰的", "lost": "迷途的", "drunk": "醉鬼", "sheep": "咩咩叫的"}
 TITLE_AT = 3
 TONES = {            # key: (name, how the words are written). Say what to do, not sample lines: a line given is taken word for word
     "funny": ("幽默自嘲", "像在跟朋友講今晚的蠢事，邊講邊笑自己。挑這次最糗、最荒謬的一兩件事講到底：把自己的失誤講得很具體、"
@@ -930,6 +934,8 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                           ("tone", "TEXT"), ("look", "TEXT")):
             if col not in have:                      # added after the first servers had the table
                 conn.execute(f"ALTER TABLE feed_posts ADD COLUMN {col} {kind}")
+        if "cast_at" not in {r[1] for r in conn.execute("PRAGMA table_info(feed_buffs)")}:
+            conn.execute("ALTER TABLE feed_buffs ADD COLUMN cast_at TEXT")   # when last cast (given or changed); created_at: first given
         conn.execute("UPDATE feed_posts SET redo=0 WHERE redo!=0")       # a rewrite the server stopped in the middle of
         # ready_at: when a post first went up (what a friend is told of); the posts up before it was kept: their last change
         conn.execute("UPDATE feed_posts SET ready_at=updated_at WHERE ready_at IS NULL AND state='ready'")
@@ -1264,7 +1270,10 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
             for r in conn.execute(f"SELECT * FROM feed_buffs WHERE post_id IN ({','.join('?' * len(got))}) ORDER BY created_at",
                                   list(got)).fetchall():
                 if r["buff"] in BUFFS:
+                    cast = r["cast_at"] or r["created_at"]
                     got[r["post_id"]].append({"buff": r["buff"], "label": BUFFS[r["buff"]], "mine": bool(me) and r["giver"] == me["sub"],
+                                              "debuff": r["buff"] in DEBUFFS, "cast_at": cast,
+                                              "faded": cast < _z(datetime.now(timezone.utc) - timedelta(days=BUFF_DAYS)),
                                               "name": None if public else r["name"], "picture": None if public else r["picture"]})
         rolls: Dict[str, List[Dict[str, Any]]] = {p["id"]: [] for p in posts}
         if posts:
@@ -1746,22 +1755,23 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
     @app.get("/api/v1/feed/buffs")
     def buff_list():
         """The buffs (增益) one may give a post: key and name."""
-        return {"buffs": [{"buff": k, "label": v} for k, v in BUFFS.items()]}
+        return {"buffs": [{"buff": k, "label": v, "debuff": k in DEBUFFS} for k, v in BUFFS.items()]}
 
     @app.put("/api/v1/feed/posts/{post_id}/buff")
     def give_buff(post_id: str, body: BuffIn, mine: Optional[List[str]] = Depends(reader), pals: Dict[str, Dict[str, Any]] = Depends(friends),
                   me=Depends(giver)):
         """Give a post one's buff (增益): one's own or a friend's, signed in with Google. One each: giving another changes it.
-        It stays; the post as /feed gives it."""
+        It stays (faded after BUFF_DAYS; given again, the same or another, it is lit again); the post as /feed gives it."""
         if not me:
             raise HTTPException(401, "要用 Google 登入才能給增益")
         if body.buff not in BUFFS:
             raise HTTPException(422, "沒有這個增益")
         with db() as conn:
             one(conn, post_id, readable(mine, pals))
-            conn.execute("INSERT INTO feed_buffs (post_id, giver, buff, name, picture, created_at) VALUES (?,?,?,?,?,?) ON CONFLICT (post_id, giver) "
-                         "DO UPDATE SET buff=excluded.buff, name=excluded.name, picture=excluded.picture",
-                         (post_id, me["sub"], body.buff, me["name"], me.get("picture"), _z(datetime.now(timezone.utc))))
+            at = _z(datetime.now(timezone.utc))
+            conn.execute("INSERT INTO feed_buffs (post_id, giver, buff, name, picture, created_at, cast_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT (post_id, giver) "
+                         "DO UPDATE SET buff=excluded.buff, name=excluded.name, picture=excluded.picture, cast_at=excluded.cast_at",
+                         (post_id, me["sub"], body.buff, me["name"], me.get("picture"), at, at))
             out = shown(one(conn, post_id, readable(mine, pals)), pals)
             with_buffs(conn, [out], me)
             return out

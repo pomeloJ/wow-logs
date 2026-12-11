@@ -118,6 +118,12 @@ body.guest .seeing { color: var(--muted); }
 .recap .rc-line b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; margin-right: 3px; }
 .recap .rc-line .up { color: var(--accent); }
 .recap .rc-line .down b { color: var(--down, #c0503c); }
+.recap .rc-awards { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+.recap span.rc-king { cursor: default; }
+.recap .rc-king { font: inherit; font-size: 12.5px; color: var(--muted); background: none; border: 1px solid color-mix(in srgb, #d4a017 45%, var(--line)); border-radius: 99px; padding: 2px 11px; cursor: pointer; }
+.recap .rc-king small { font-size: 11px; letter-spacing: .1em; color: #c8910a; font-weight: 700; }
+.recap .rc-king b { color: var(--ink); font-weight: 600; }
+.recap .rc-king:hover { border-color: #d4a017; }
 .recap .rc-pics { display: flex; gap: 6px; justify-content: center; margin-top: 2px; }
 .recap .rc-pics button { padding: 0; border: 0; background: none; cursor: pointer; width: 54px; height: 54px; border-radius: 7px; overflow: hidden; opacity: .85; }
 .recap .rc-pics button:hover { opacity: 1; }
@@ -804,6 +810,23 @@ body.guest .me .own { display: none; }
 .buff { border-radius: 6px; outline-offset: 2px; }
 .buff.mine { box-shadow: 0 0 0 2px var(--accent); }
 .bsay { font-size: 13px; color: var(--muted); }
+.bi.debuff { box-shadow: inset 0 0 0 1px rgba(0,0,0,.45), 0 0 0 2px #c0392b; }
+.buff.faded .bi { filter: grayscale(1); opacity: .4; }
+.bpick .bp-h { grid-column: 1 / -1; font-size: 12px; color: var(--muted); margin-top: 4px; }
+.bpick .bp-hint { margin-left: auto; font-style: normal; font-size: 11px; color: var(--accent); border: 1px solid var(--accent); border-radius: 99px; padding: 0 6px; line-height: 1.5; }
+/* /roll 100: 大成功 (gold, shining); 1: 大失敗 (red, slumped); just landed, a burst or a shake */
+.roll .rtag { margin-left: 6px; font-size: 11px; font-weight: 700; }
+.roll.crit { border-color: #d4a017; color: var(--ink); background: linear-gradient(100deg, color-mix(in srgb, #ffd54a 18%, var(--bg)) 30%, color-mix(in srgb, #fff3b0 55%, var(--bg)) 50%, color-mix(in srgb, #ffd54a 18%, var(--bg)) 70%);
+  background-size: 250% 100%; animation: crit-shine 2.6s linear infinite; box-shadow: 0 0 0 1px #d4a017, 0 0 12px -2px rgba(255,200,40,.7); }
+.roll.crit strong, .roll.crit .rtag { color: #c8910a; }
+.roll.fumble { border-color: #b5503f; background: color-mix(in srgb, #c0503c 10%, var(--bg)); }
+.roll.fumble strong, .roll.fumble .rtag { color: #b5503f; }
+.roll.fresh.crit { animation: crit-pop .7s cubic-bezier(.2, 1.6, .4, 1), crit-shine 2.6s linear infinite; }
+.roll.fresh.fumble { animation: fumble .7s ease-in-out; transform-origin: left bottom; }
+@keyframes crit-shine { from { background-position: 100% 0; } to { background-position: -150% 0; } }
+@keyframes crit-pop { 0% { transform: scale(1); box-shadow: 0 0 0 1px #d4a017, 0 0 0 0 rgba(255,200,40,.9); } 50% { transform: scale(1.18); box-shadow: 0 0 0 1px #d4a017, 0 0 26px 10px rgba(255,200,40,.6); } 100% { transform: scale(1); } }
+@keyframes fumble { 0%, 100% { transform: none; } 20% { transform: translateX(-4px) rotate(-3deg); } 40% { transform: translateX(4px) rotate(3deg); } 60% { transform: translateX(-3px) rotate(-2deg); } 80% { transform: translateY(2px) rotate(4deg); } }
+@media (prefers-reduced-motion: reduce) { .roll.crit, .roll.fresh.crit, .roll.fresh.fumble { animation: none; } }
 .rolls { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; order: 5; }
 /* 留言 */
 .talk { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
@@ -1563,10 +1586,34 @@ function card(p) {
 
 // 增益: buffs readers give a post, a row of them like the game's own; one each, kept for good
 const BUFF = { fortitude: ["韌", "#f2efe6"], wild: ["野", "#ff7c0a"], intellect: ["智", "#3fc7eb"], kings: ["王", "#f48cba"], shout: ["吼", "#c69b6d"],
-  windfury: ["風", "#3d8bfd"], trueshot: ["強", "#aad372"], soulstone: ["魂", "#8788ee"], fed: ["食", "#e8b04a"] };
+  windfury: ["風", "#3d8bfd"], trueshot: ["強", "#aad372"], soulstone: ["魂", "#8788ee"], fed: ["食", "#e8b04a"],
+  weak: ["虛", "#8d7fa3"], lost: ["迷", "#a3a36a"], drunk: ["醉", "#d0628c"], sheep: ["羊", "#efeaf5"] };
+const DEBUFF = new Set(["weak", "lost", "drunk", "sheep"]);   // 減益: for fun, given like a buff, edged red
 const BUFF_NAME = { fortitude: "真言術：韌", wild: "野性印記", intellect: "秘法智慧", kings: "王者祝福", shout: "戰鬥怒吼",
-  windfury: "風怒圖騰", trueshot: "強擊光環", soulstone: "靈魂石", fed: "進食充分" };
-const icon = (k, big) => { const [g, c] = BUFF[k] || ["?", "#888"]; return el("i", { class: "bi" + (big ? " big" : ""), style: `--bc:${c}`, text: g, "aria-hidden": "true" }); };
+  windfury: "風怒圖騰", trueshot: "強擊光環", soulstone: "靈魂石", fed: "進食充分",
+  weak: "靈魂虛弱", lost: "迷路", drunk: "醉醺醺", sheep: "變羊術" };
+// 推薦: the buffs that fit what the post tells (a night of dying: 靈魂石; of many kills: 強擊光環…), the best three
+function buffHints(p) {
+  const f = p.facts || {}, sc = {}, add = (k, v) => { if (v > 0) sc[k] = (sc[k] || 0) + v; };
+  const deaths = (f.deaths || []).length, quests = (f.quests || []).length, kills = f.kills || 0, fights = f.fights || [];
+  const won = fights.filter(x => x.won).length, lost = fights.length - won, zones = (f.zones || []).length, h = when(p.started_at).getHours();
+  if (deaths) add("soulstone", 2 + deaths);
+  if (deaths >= 3) add("weak", deaths + 1);
+  if (deaths >= 5) add("sheep", 3);
+  if (lost) add("weak", 2 * lost);
+  if (kills >= 30) add("trueshot", kills / 15);
+  if (kills >= 60) add("windfury", kills / 25);
+  if (quests >= 3) add("intellect", quests);
+  if (f.level_to != null && f.level_from != null && f.level_to > f.level_from) add("kings", 4);
+  if (won) add("shout", 3 * won);
+  if ((f.dungeons || []).length) add("fortitude", 2 * f.dungeons.length);
+  if ((f.party || []).length >= 3) add("wild", 2);
+  if ((f.minutes || 0) >= 180) add("fed", 3);
+  if (h >= 23 || h < 4) add("drunk", 2);
+  if (zones >= 4 || (f.flights || []).length >= 2) add("lost", zones / 2 + (f.flights || []).length);
+  return Object.keys(sc).sort((a, b) => sc[b] - sc[a]).slice(0, 3);
+}
+const icon = (k, big) => { const [g, c] = BUFF[k] || ["?", "#888"]; return el("i", { class: "bi" + (big ? " big" : "") + (DEBUFF.has(k) ? " debuff" : ""), style: `--bc:${c}`, text: g, "aria-hidden": "true" }); };
 // 留言: friends' few words under a post (not on a 個人頁). The newest two when there are more than three, the rest a tap
 // away; one's own (or any under one's own post) can be taken back; signed in with Google, a line to write in
 const talkOpen = new Set();                  // posts whose comments are all shown
@@ -1626,17 +1673,21 @@ function buffRow(p) {
   const row = el("div", { class: "buffs" });
   const draw = () => {
     const bs = p.buffs || [], mine = bs.find(b => b.mine);
-    const list = el("div", { class: "blist" }, ...bs.map(b => el("span", { class: "buff" + (b.mine ? " mine" : ""), tabindex: "0",
-      title: b.name ? `${b.name} 施放了 ${b.label}` : b.label, "aria-label": b.name ? `${b.name} 施放了 ${b.label}` : b.label }, icon(b.buff))));
-    const kids = [];
-    if (bs.length) kids.push(list, el("span", { class: "bsay", text: bs.length === 1 ? (bs[0].name ? `${bs[0].name} 施放了 ${bs[0].label}` : bs[0].label) : `${bs.length} 個增益` }));
+    // a buff fades a day after it was cast (grey), as in the game; cast again (the same or another), it is lit again
+    const said = b => (b.name ? `${b.name} 施放了 ${b.label}` : b.label) + (b.faded ? "（已消退）" : "");
+    const list = el("div", { class: "blist" }, ...bs.map(b => el("span", { class: "buff" + (b.mine ? " mine" : "") + (b.faded ? " faded" : ""), tabindex: "0",
+      title: said(b), "aria-label": said(b) }, icon(b.buff))));
+    const kids = [], lit = bs.filter(b => !b.faded).length;
+    if (bs.length) kids.push(list, el("span", { class: "bsay", text: bs.length === 1 ? said(bs[0])
+      : lit === bs.length ? `${bs.length} 個增益` : lit ? `${lit} 個增益・${bs.length - lit} 個已消退` : `${bs.length} 個增益都已消退` }));
     // /roll: once each, just for fun; with two or more, the highest has a crown, and one's own highest a little trophy
     const rs = p.rolls || [], top = Math.max(0, ...rs.map(r => r.points)), rolled = rs.some(r => r.mine), vs = rs.length >= 2;
     if (rs.length) kids.push(el("div", { class: "rolls" }, ...rs.map(r => {
       const best = vs && r.points === top, win = best && r.mine;
-      return el("span", { class: "roll" + (r.mine ? " mine" : "") + (best ? " top" : "") + (win ? " win" : ""), title: win ? "你擲出最高" : best ? "最高" : null },
+      const odd = r.points === 100 ? "crit" : r.points === 1 ? "fumble" : "";
+      return el("span", { class: "roll" + (r.mine ? " mine" : "") + (best ? " top" : "") + (win ? " win" : "") + (odd ? " " + odd : ""), title: win ? "你擲出最高" : best ? "最高" : null },
         win ? el("b", { class: "trophy", text: "🏆", "aria-label": "你最高" }) : best ? el("b", { class: "crown", text: "👑", "aria-label": "最高" }) : null,
-        `${r.mine ? "你" : r.name || "有人"} 擲出 `, el("strong", { text: String(r.points) }));
+        `${r.mine ? "你" : r.name || "有人"} 擲出 `, el("strong", { text: String(r.points) }), odd ? el("b", { class: "rtag", text: odd === "crit" ? "大成功！" : "大失敗…" }) : null);
     })));
     if (p.can_buff && !rolled) {
       const dice = el("button", { type: "button", class: "bgive roll-btn", text: "🎲 /roll" });
@@ -1656,15 +1707,23 @@ function buffRow(p) {
           const d = await r.json(), me = d.rolls.find(x => x.mine);
           num.textContent = me ? String(me.points) : "?";
           chip.classList.replace("rolling", "landed");
-          setTimeout(() => { p.rolls = d.rolls; draw(); }, 900);
+          // 100: 大成功, a burst of gold; 1: 大失敗, it shakes and slumps
+          const odd = me && (me.points === 100 ? "crit" : me.points === 1 ? "fumble" : "");
+          if (odd) { chip.classList.add(odd, "fresh"); chip.append(el("b", { class: "rtag", text: odd === "crit" ? "大成功！" : "大失敗…" })); }
+          setTimeout(() => { p.rolls = d.rolls; draw(); }, odd ? 2200 : 900);
         } else { chip.replaceWith(dice); dice.disabled = false; dice.textContent = "沒擲成，再試一次"; }
       });
       kids.push(dice);
     }
     if (p.can_buff) {
-      const give = el("button", { type: "button", class: "bgive", "aria-expanded": "false", text: mine ? "換增益" : "＋ 給增益" });
-      const pick = el("div", { class: "bpick", hidden: "" }, ...Object.keys(BUFF).map(k => {
-        const b = el("button", { type: "button", "aria-pressed": String(!!mine && mine.buff === k) }, icon(k, true), el("span", { text: BUFF_NAME[k] }));
+      const give = el("button", { type: "button", class: "bgive", "aria-expanded": "false", text: mine ? (mine.faded ? "重新施放" : "換增益") : "＋ 給增益" });
+      // the ones that fit the post first, marked 推薦; then the rest; the 減益 under their own line
+      const hints = buffHints(p), keys = Object.keys(BUFF), order = ks => [...ks.filter(k => hints.includes(k)).sort((a, b) => hints.indexOf(a) - hints.indexOf(b)), ...ks.filter(k => !hints.includes(k))];
+      const good = order(keys.filter(k => !DEBUFF.has(k))), bad = order(keys.filter(k => DEBUFF.has(k)));
+      const pick = el("div", { class: "bpick", hidden: "" }, ...[...good, null, ...bad].map(k => {
+        if (k === null) return el("small", { class: "bp-h", text: "減益（開玩笑的）" });
+        const b = el("button", { type: "button", "aria-pressed": String(!!mine && mine.buff === k), title: mine && mine.buff === k ? "再施放一次" : null },
+          icon(k, true), el("span", { text: BUFF_NAME[k] }), hints.includes(k) ? el("em", { class: "bp-hint", text: "推薦" }) : null);
         b.addEventListener("click", async () => {
           b.disabled = true;
           const r = await fetch(`/api/v1/feed/posts/${p.id}/buff`, { method: "PUT", headers: { ...auth, "content-type": "application/json" },
@@ -2141,6 +2200,23 @@ function recap(w) {
   for (const c of lv.values()) if (c.from != null && c.to > c.from) ms.push(el("span", { class: "up", text: `${lv.size > 1 ? c.name + " " : ""}升到 ${c.to} 級` }));
   if (runs.size) ms.push(el("span", { text: "副本：" + [...runs].slice(0, 3).join("、") + (runs.size > 3 ? ` 等 ${runs.size} 個` : "") }));
   if (ach.size) ms.push(el("span", { text: `🏆 成就 ${ach.size}` }));
+  // 一週擲骰王: the highest /roll thrown on the week's posts (all who threw it, if more than one did), tapped to its post
+  const thrown = w.posts.flatMap(p => (p.rolls || []).map(r => ({ ...r, post: p })));
+  const best = Math.max(0, ...thrown.map(r => r.points)), kings = thrown.filter(r => r.points === best);
+  const names = xs => { const u = [...new Set(xs)]; return u.slice(0, 2).join("、") + (u.length > 2 ? ` 等 ${u.length} 人` : ""); };
+  const king = thrown.length >= 2 ? el("button", { type: "button", class: "rc-king", title: "這週貼文上擲出的最高點，點一下看是哪一則" },
+    "🎲 ", el("small", { text: now ? "本週擲骰王" : "擲骰王" }), " ",
+    el("b", { text: names(kings.map(r => r.mine ? "你" : r.name || "有人")) }), ` ${best} 點`) : null;
+  if (king) king.addEventListener("click", () => goTo("#post-" + kings[0].post.id, 0));
+  // 增益大師: who gave the week's posts the most buffs; 話最多: who left the most comments (two at least, among three or more; not when three or more tie)
+  const most = (xs, icon, label, unit) => {
+    const n = new Map(); for (const x of xs) if (x) n.set(x, (n.get(x) || 0) + 1);
+    const top = Math.max(0, ...n.values()), who = [...n].filter(([, v]) => v === top).map(([k]) => k);
+    return xs.length >= 3 && top >= 2 && who.length <= 2 ? el("span", { class: "rc-king" }, icon + " ", el("small", { text: label }), " ", el("b", { text: names(who) }), ` ${top} ${unit}`) : null;
+  };
+  const giver = w.posts.flatMap(p => (p.buffs || []).map(b => b.mine ? "你" : b.name));
+  const talker = w.posts.flatMap(p => (p.comments || []).map(c => c.mine ? "你" : c.name));
+  const awards = [king, most(giver, "✦", "增益大師", "個"), most(talker, "💬", "話最多", "則")].filter(Boolean);
   const pics = w.posts.filter(p => p.image || (p.shots || []).length).slice(0, 5);
   const strip = pics.length >= 2 ? el("div", { class: "rc-pics" }, ...pics.map(p => {
     const b = el("button", { type: "button", "aria-label": `看這則：${p.title || ""}`, title: p.title || "" }, shown(p.image || p.shots[0].thumb || p.shots[0].image, "", p.title || ""));
@@ -2149,7 +2225,7 @@ function recap(w) {
   })) : null;
   return el("section", { class: "recap", "aria-label": "這週回顧" },
     el("div", { class: "rc-head" }, el("small", { text: now ? "本週到目前" : "一週回顧" }), el("b", { text: `${md(first)} – ${md(last)}` })),
-    el("div", { class: "rc-line" }, ...figures), ms.length ? el("div", { class: "rc-line" }, ...ms) : null, strip);
+    el("div", { class: "rc-line" }, ...figures), ms.length ? el("div", { class: "rc-line" }, ...ms) : null, awards.length ? el("div", { class: "rc-awards" }, ...awards) : null, strip);
 }
 
 // 剛發的: a post may go up hours after the stretch it tells (written, painted, put up later), and by when it was played
