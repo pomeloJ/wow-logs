@@ -250,6 +250,64 @@ def register(app, db, can_read, world=None) -> None:
                 break
         return {"character_id": character_id, "trades": out}
 
+    @app.get("/api/v1/characters/{character_id}/equipment-sets")
+    def character_equipment_sets(character_id: str, swaps: int = Query(20, ge=0, le=200),
+                                 scope: Optional[str] = Depends(can_read)):
+        """The equipment manager's sets (the character pane's 裝備管理員, addon 0.4.13 on), each piece
+        with where it is now, and the sets lately put on.
+
+        `equipped_set` is the name of the set worn now, or null. `sets` (null from an older addon):
+        `set_id`, `name`, `equipped`, `pieces`, `worn`, `in_bags`, `lost` as the game counts them, and
+        `slots`, each `slot`, `slot_name`, `item_id`, `name` and `where`: `worn` (on now, with `worn_slot`
+        when in another slot, e.g. the other ring), `bags`, `bank` (as last seen, when the bank is shown)
+        or `missing`; with the piece found, its `quality`, `item_level` and `enchant_id` / `enchant`
+        (see `/items`). The game counts banked pieces as lost. `missing` lists, per set, the pieces in
+        none of those places. `swaps`: the last sets put on, newest first (`timestamp`, `set_id`, `name`;
+        the event is `EQUIPMENT_SET_SWAPPED`), as many as `swaps` asks (0 for none)."""
+        captured, d = snapshot(character_id, scope)
+        ids = [x.get("item_id") for s in d.get("equipment_sets") or [] if isinstance(s, dict)
+               for x in s.get("slots") or [] if isinstance(x, dict) and not x.get("name") and isinstance(x.get("item_id"), int)]
+        names = world.item_names(ids) if world and ids else {}
+        sets = equipment_sets(d, names)
+        show_bank = parts.shows(getattr(scope, "sections", None), "bank")
+        worn = {e.get("item_id"): e for e in sorted(d.get("equipment") or [], key=lambda e: e.get("slot") or 0)}
+        worn_at = {(e.get("slot"), e.get("item_id")) for e in d.get("equipment") or []}
+        in_bags = {}
+        for it in (d.get("bags") or {}).get("items") or []:
+            in_bags.setdefault(it.get("item_id"), it)
+        in_bank = {}
+        if show_bank and isinstance(d.get("bank"), dict):
+            for it in d["bank"].get("items") or []:
+                in_bank.setdefault(it.get("item_id"), it)
+        for s in sets or []:
+            for x in s["slots"]:
+                iid = x["item_id"]
+                found, where = None, "missing"
+                if (x["slot"], iid) in worn_at or iid in worn:
+                    found, where = worn.get(iid), "worn"
+                    if (x["slot"], iid) not in worn_at:
+                        x["worn_slot"] = found.get("slot")
+                elif iid in in_bags:
+                    found, where = in_bags[iid], "bags"
+                elif iid in in_bank:
+                    found, where = in_bank[iid], "bank"
+                x["where"] = where
+                if found:
+                    x.update({"quality": found.get("quality"), "item_level": found.get("item_level"), **enchant_of(found)})
+            s["missing"] = [x["name"] or x["item_id"] for x in s["slots"] if x["where"] == "missing"]
+        recent = []
+        if swaps:
+            with db() as conn:
+                rows = conn.execute("SELECT timestamp, payload_json FROM events WHERE character_id=? AND "
+                                    "event_type='EQUIPMENT_SET_SWAPPED' ORDER BY timestamp DESC, event_id DESC LIMIT ?",
+                                    (character_id, swaps)).fetchall()
+            for r in rows:
+                p = json.loads(r["payload_json"]) or {}
+                recent.append({"timestamp": r["timestamp"], "set_id": p.get("set_id"), "name": p.get("name")})
+        return {"character_id": character_id, "captured_at": captured,
+                "equipped_set": next((s["name"] for s in sets or [] if s["equipped"]), None),
+                "sets": sets, "swaps": recent}
+
     @app.get("/api/v1/characters/{character_id}/items")
     def character_items(character_id: str, scope: Optional[str] = Depends(can_read)):
         """Gear and bags with stats, vendor value, and how each wearable bag item compares
@@ -266,7 +324,8 @@ def register(app, db, can_read, world=None) -> None:
         `equipment_sets`: the equipment manager's sets (the character pane's 裝備管理員), null from an
         older addon: `set_id`, `name`, `equipped` (the set worn now), `pieces` (in the set), `worn`
         (of them on now), `in_bags`, `lost` (in neither: banked, sold or gone), and `slots`, each
-        `slot`, `slot_name`, `item_id`, `name`. Putting one on is the `EQUIPMENT_SET_SWAPPED` event."""
+        `slot`, `slot_name`, `item_id`, `name`. Putting one on is the `EQUIPMENT_SET_SWAPPED` event.
+        `/equipment-sets` has the same sets with where each piece is now, and the sets lately put on."""
         captured, d = snapshot(character_id, scope)
         ids: List[int] = [e["item_id"] for e in d.get("equipment") or []
                           if not e.get("name") and isinstance(e.get("item_id"), int)]

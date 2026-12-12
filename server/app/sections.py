@@ -46,6 +46,7 @@ ROUTES = {
     f"{P}/locations": "location", f"{P}/world/route": "location", f"{P}/world/route/image": "location",
     f"{P}/events": "activity", f"{P}/stats/activity": "activity", f"{P}/stats/summary": "activity",
     f"{P}/characters/{{character_id}}/items": "items", f"{P}/characters/{{character_id}}/bank": "bank",
+    f"{P}/characters/{{character_id}}/equipment-sets": "items",
     f"{P}/characters/{{character_id}}/trades": "trades",
     f"{P}/characters/{{character_id}}/quests": "quests", f"{P}/world/quest-pins": "quests",
     f"{P}/world/quest-zones": "quests", f"{P}/world/zone-quests": "quests",

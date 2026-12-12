@@ -233,3 +233,40 @@ def test_items_from_an_addon_before_enchants_and_sets(client):
     r = client.get("/api/v1/characters/c1/items", headers=READ).json()
     assert r["equipment_sets"] is None
     assert all(e["enchant_id"] is None and e["enchant"] is None for e in r["equipment"] + r["bags"])
+
+
+def test_the_equipment_manager_endpoint_says_where_each_piece_is_and_the_sets_put_on(client):
+    snapshot(client, equipment=[
+        {"slot": 5, "item_id": 2041, "name": "西部荒野外套", "quality": 3, "item_level": 24, "enchant_id": 8481, "enchant": "附魔：耐力+2點，護甲+16點"},
+        {"slot": 12, "item_id": 50, "name": "舊戒指"}],
+        bags={"slots": 16, "free": 15, "items": [{"item_id": 273647, "name": "座狼皮護腿", "count": 1, "item_level": 26}]},
+        bank={"slots": 24, "free": 23, "items": [{"item_id": 9, "name": "舊斗篷", "count": 1}]},
+        equipment_sets=[
+            {"set_id": 3, "name": "貓裝", "equipped": True, "pieces": 2, "worn": 2,
+             "slots": [{"slot": 5, "item_id": 2041, "name": "西部荒野外套"}, {"slot": 11, "item_id": 50, "name": "舊戒指"}]},
+            {"set_id": 5, "name": "熊裝", "equipped": False, "pieces": 3, "worn": 0, "in_bags": 1, "lost": 2,
+             "slots": [{"slot": 7, "item_id": 273647, "name": "座狼皮護腿"}, {"slot": 15, "item_id": 9, "name": "舊斗篷"},
+                       {"slot": 1, "item_id": 77, "name": "熊頭盔"}]}])
+    evs = [{"event_id": f"inst-s:{i:010d}", "character_id": "c1", "event_type": "EQUIPMENT_SET_SWAPPED",
+            "timestamp": f"2026-12-12T1{i}:00:00Z", "payload": {"set_id": sid, "name": n}}
+           for i, (sid, n) in enumerate([(5, "熊裝"), (3, "貓裝")])]
+    assert client.post("/api/v1/events/batch", headers=AUTH,
+                       json={"schema_version": 1, "device_id": "mac", "events": evs}).status_code == 200
+    r = client.get("/api/v1/characters/c1/equipment-sets", headers=READ).json()
+    assert r["equipped_set"] == "貓裝"
+    cat, bear = r["sets"]
+    chest, ring = cat["slots"]
+    assert (chest["where"], chest["enchant"], chest["item_level"]) == ("worn", "附魔：耐力+2點，護甲+16點", 24)
+    assert (ring["where"], ring["worn_slot"], ring["slot_name"]) == ("worn", 12, "戒指一")    # on the other finger
+    assert [x["where"] for x in bear["slots"]] == ["missing", "bags", "bank"]              # by slot: 頭部, 腿部, 背部
+    assert bear["missing"] == ["熊頭盔"] and cat["missing"] == []
+    assert [(s["name"], s["timestamp"]) for s in r["swaps"]] == [("貓裝", "2026-12-12T11:00:00Z"), ("熊裝", "2026-12-12T10:00:00Z")]
+    assert client.get("/api/v1/characters/c1/equipment-sets?swaps=0", headers=READ).json()["swaps"] == []
+    from app import sections
+    assert sections.ROUTES["/api/v1/characters/{character_id}/equipment-sets"] == "items"
+
+
+def test_the_equipment_manager_endpoint_before_addon_0_4_13(client):
+    snapshot(client)
+    r = client.get("/api/v1/characters/c1/equipment-sets", headers=READ).json()
+    assert (r["equipped_set"], r["sets"], r["swaps"]) == (None, None, [])

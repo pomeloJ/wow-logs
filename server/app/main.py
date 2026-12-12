@@ -151,6 +151,8 @@ limited token ever shows chat messages. `GET /api/v1/token` says what a token is
 * how the character is doing now: `/characters/{id}/snapshot`, `/items`, `/bank`, `/quests`. Gear, bags and bank
   carry each piece's enchant (`enchant_id`, `enchant` in words); `/items` also has the equipment manager's sets
   (`equipment_sets`: which is worn, what each holds, how many pieces are on, in the bags or lost)
+* the equipment manager (裝備管理員) on its own: `/characters/{id}/equipment-sets`: the set worn now, each set's
+  pieces with where each is (worn, bags, bank, missing) and its enchant, and the sets lately put on
 * trades with other players (who, what each side gave, money): `/characters/{id}/trades`
 * what happened lately: `/stats/activity`, `/events`
 * group play: `/characters/{id}/groups`, then `/groups/{group_id}` (or `latest`) and its `/skills` and `/analysis`
