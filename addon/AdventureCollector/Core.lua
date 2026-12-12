@@ -4,7 +4,7 @@ local ADDON_NAME, ns = ...
 ADDON_NAME = ADDON_NAME or "AdventureCollector"
 ns = ns or {}
 
-local VERSION = "0.4.12"
+local VERSION = "0.4.13"
 local DEFAULTS = {
     enabled = true,
     locationEnabled = true,
@@ -328,7 +328,7 @@ end
 -- Bags, equipment, quests and professions are only rescanned after the game
 -- reports a change (dirty flag), not on every snapshot.
 local dirty = { equipment = true, bags = true, quests = true, professions = true, reputations = true, stats = true,
-                quests_done = true, spells = true }
+                quests_done = true, spells = true, equipment_sets = true }
 local cache = {}
 local questTitles = {}
 local scanners = {}
@@ -381,6 +381,75 @@ local function itemDetails(ref)
     return out
 end
 
+-- An enchant on an item, worn or in a bag or the bank: its id from the link (item:<id>:<enchant>:...), and
+-- its words as the tooltip says them (附魔 +8 敏捷). Read from the tooltip data where the client has it (the
+-- line it marks as a permanent enchant), else from a hidden tooltip: the green lines the item shows and the
+-- bare item not. Where it is: { slot = n } worn, { bag = b, slot = n } in a container.
+ns.enchant = {}
+function ns.enchant.id(link)
+    local e = type(link) == "string" and tonumber(link:match("item:%-?%d+:(%d*)") or "") or nil
+    return e and e > 0 and e or nil
+end
+
+function ns.enchant.read(at, id, link)
+    local e = ns.enchant.id(link)
+    if not e then return nil end
+    local out = { enchant_id = e }
+    local T = C_TooltipInfo
+    local fn = type(T) == "table" and (at.bag and T.GetBagItem or T.GetInventoryItem) or nil
+    if type(fn) == "function" then
+        local data
+        if at.bag then data = safe(fn, at.bag, at.slot) else data = safe(fn, "player", at.slot) end
+        if type(data) == "table" and not isSecret(data) and type(data.lines) == "table" then
+            for _, line in ipairs(data.lines) do
+                local text = type(line) == "table" and plain(line.leftText)
+                if plain(line.type) == 15 and type(text) == "string" and text ~= "" then out.enchant = text break end
+            end
+            if out.enchant then return out end
+        end
+    end
+    out.enchant = safe(ns.enchant.byTooltip, at, id)
+    return out
+end
+
+function ns.enchant.lines(set)
+    local tip = ns.enchant.tip
+    if not tip then
+        if type(CreateFrame) ~= "function" then return nil end
+        tip = CreateFrame("GameTooltip", "AdventureCollectorScanTip", UIParent, "GameTooltipTemplate")
+        ns.enchant.tip = tip
+    end
+    tip:SetOwner(UIParent, "ANCHOR_NONE")
+    tip:ClearLines()
+    set(tip)
+    local out = {}
+    for i = 1, (plain(tip:NumLines()) or 0) do
+        local fs = _G["AdventureCollectorScanTipTextLeft" .. i]
+        local text = fs and plain(fs:GetText())
+        if type(text) == "string" and text ~= "" then
+            local r, g, b = fs:GetTextColor()
+            out[#out + 1] = { text = text, green = (plain(g) or 0) > 0.9 and (plain(r) or 1) < 0.3 and (plain(b) or 1) < 0.3 }
+        end
+    end
+    tip:Hide()
+    return out
+end
+
+function ns.enchant.byTooltip(at, id)
+    local worn = ns.enchant.lines(function(tip)
+        if at.bag then tip:SetBagItem(at.bag, at.slot) else tip:SetInventoryItem("player", at.slot) end
+    end)
+    local bare = ns.enchant.lines(function(tip) tip:SetItemByID(id) end)
+    if type(worn) ~= "table" or type(bare) ~= "table" or #bare == 0 then return nil end
+    local seen = {}
+    for _, l in ipairs(bare) do seen[l.text] = true end
+    local found = {}
+    for _, l in ipairs(worn) do
+        if l.green and not seen[l.text] then found[#found + 1] = l.text end
+    end
+    return #found > 0 and table.concat(found, "；") or nil
+end
+
 function scanners.equipment()
     local out = {}
     for slot = 1, 19 do
@@ -392,7 +461,39 @@ function scanners.equipment()
             local e = itemDetails(link or id)
             e.slot, e.item_id, e.name, e.quality = slot, id, itemName(link, id), plain(quality)
             e.durability, e.durability_max = plain(cur), plain(max)
+            local ench = safe(ns.enchant.read, { slot = slot }, id, link)
+            if type(ench) == "table" then e.enchant_id, e.enchant = ench.enchant_id, ench.enchant end
             out[#out + 1] = e
+        end
+    end
+    return out
+end
+
+-- The equipment manager's sets (the character pane's 裝備管理員): each set's name, icon, whether it is
+-- worn now, how many of its pieces are worn, in the bags or lost, and the item of each slot it keeps.
+function scanners.equipment_sets()
+    local E = C_EquipmentSet
+    if type(E) ~= "table" or type(E.GetEquipmentSetIDs) ~= "function" then return nil end
+    local ids = safe(E.GetEquipmentSetIDs)
+    if type(ids) ~= "table" or isSecret(ids) then return nil end
+    local out = {}
+    for _, id in ipairs(ids) do
+        id = plain(id)
+        local name, icon, _, worn, total, onBody, inBags, lost = safe(E.GetEquipmentSetInfo, id)
+        name = plain(name)
+        if type(id) == "number" and type(name) == "string" then
+            local set = { set_id = id, name = name, icon = plain(icon), equipped = plain(worn) and true or false,
+                          pieces = plain(total), worn = plain(onBody), in_bags = plain(inBags), lost = plain(lost), slots = {} }
+            local items = safe(E.GetItemIDs, id)
+            if type(items) == "table" and not isSecret(items) then
+                for slot = 1, 19 do
+                    local item = plain(items[slot])
+                    if type(item) == "number" and item > 0 then
+                        set.slots[#set.slots + 1] = { slot = slot, item_id = item, name = itemName(nil, item) }
+                    end
+                end
+            end
+            out[#out + 1] = set
         end
     end
     return out
@@ -413,13 +514,21 @@ local function scanContainers(first, final, list)
                 local info = safe(C_Container.GetContainerItemInfo, bag, slot)
                 local id = type(info) == "table" and plain(info.itemID) or nil
                 if type(id) == "number" then
-                    local e = byId[id]
+                    -- an enchanted piece is kept apart from the bare ones of the same item
+                    local link = plain(info.hyperlink)
+                    local enchant = ns.enchant.id(link)
+                    local key = enchant and id .. ":" .. enchant or id
+                    local e = byId[key]
                     if not e then
-                        local link = plain(info.hyperlink)
                         e = itemDetails(type(link) == "string" and link or id)
                         e.item_id, e.count, e.quality = id, 0, plain(info.quality)
                         e.name = plain(info.itemName) or itemName(link, id)
-                        byId[id] = e
+                        if enchant then
+                            local ench = safe(ns.enchant.read, { bag = bag, slot = slot }, id, link)
+                            e.enchant_id = enchant
+                            e.enchant = type(ench) == "table" and ench.enchant or nil
+                        end
+                        byId[key] = e
                         items[#items + 1] = e
                     end
                     local c = plain(info.stackCount)
@@ -1166,7 +1275,17 @@ end
 
 -- The client loads item data lazily; rescan once it arrives so prices and stats fill in.
 function handlers.GET_ITEM_INFO_RECEIVED() dirty.equipment, dirty.bags = true, true end
-function handlers.PLAYER_EQUIPMENT_CHANGED() dirty.equipment, dirty.stats = true, true end
+function handlers.PLAYER_EQUIPMENT_CHANGED() dirty.equipment, dirty.stats, dirty.equipment_sets = true, true, true end
+function handlers.EQUIPMENT_SETS_CHANGED() dirty.equipment_sets = true end
+
+-- A set of the equipment manager put on: noted with its name, and the sets read again (which is worn).
+function handlers.EQUIPMENT_SWAP_FINISHED(result, setID)
+    dirty.equipment_sets = true
+    setID = plain(setID)
+    if not charId or not plain(result) or type(setID) ~= "number" then return end
+    local name = type(C_EquipmentSet) == "table" and plain((safe(C_EquipmentSet.GetEquipmentSetInfo, setID))) or nil
+    addEvent("EQUIPMENT_SET_SWAPPED", here({ set_id = setID, name = name }))
+end
 function handlers.SKILL_LINES_CHANGED() dirty.professions = true end
 function handlers.SPELLS_CHANGED() dirty.spells = true end
 

@@ -1267,3 +1267,72 @@ def test_the_15_second_default_of_older_versions_becomes_10():
     g.lua.execute('AdventureCollectorDB = { settings = { locationInterval = 15, minMove = 0.5 } }')
     g.login()
     assert g.db.settings.locationInterval == 10
+
+
+GEAR = """
+MOCK.equip[7] = { 273647, "|cff1eff00|Hitem:273647:15::::::::22:::::|h[座狼皮護腿]|h|r" }   -- enchanted
+local SETS = {
+    [3] = { "坦克裝", 134400, 3, true, 2, 2, 0, 0, 0, { [7] = 273647, [16] = 2140 } },
+    [5] = { "採集裝", 134401, 5, false, 3, 1, 1, 1, 0, { [16] = 2140, [17] = 0 } },
+}
+C_EquipmentSet = {
+    GetEquipmentSetIDs = function() return { 3, 5 } end,
+    GetEquipmentSetInfo = function(id) local s = SETS[id] return s[1], s[2], s[3], s[4], s[5], s[6], s[7], s[8], s[9] end,
+    GetItemIDs = function(id) return SETS[id][10] end,
+}
+C_Item = C_Item or {}
+C_Item.GetItemNameByID = function(id) return ({ [273647] = "座狼皮護腿", [2140] = "雕花匕首" })[id] end
+"""
+TIP = """
+C_TooltipInfo = { GetInventoryItem = function(unit, slot)
+    if slot ~= 7 then return { lines = {} } end
+    return { lines = { { type = 0, leftText = "座狼皮護腿" }, { type = 15, leftText = "附魔：+8 敏捷" } } }
+end }
+"""
+
+
+def test_equipment_sets_a_set_put_on_and_an_enchant_on_worn_gear():
+    g = Game()
+    g.lua.execute(GEAR + TIP)
+    g.login()
+    d = g.db.characters[CHAR].data
+    sets = lua_list(d.equipment_sets)
+    assert [(s.set_id, s.name, s.equipped, s.pieces, s.worn, s.in_bags, s.lost) for s in sets] == [
+        (3, "坦克裝", True, 2, 2, 0, 0), (5, "採集裝", False, 3, 1, 1, 1)]
+    assert [(x.slot, x.item_id, x.name) for x in lua_list(sets[0].slots)] == [(7, 273647, "座狼皮護腿"), (16, 2140, "雕花匕首")]
+    assert [x.slot for x in lua_list(sets[1].slots)] == [16]                         # an empty slot (0) left out
+    legs = next(e for e in lua_list(d.equipment) if e.slot == 7)
+    dagger = next(e for e in lua_list(d.equipment) if e.slot == 16)
+    assert (legs.enchant_id, legs.enchant) == (15, "附魔：+8 敏捷")
+    assert dagger.enchant_id is None and dagger.enchant is None                      # not enchanted
+    g.fire("EQUIPMENT_SWAP_FINISHED", True, 5)
+    g.fire("EQUIPMENT_SWAP_FINISHED", False, 3)                                      # failed: not noted
+    [e] = [e for e in g.events() if e["event_type"] == "EQUIPMENT_SET_SWAPPED"]
+    assert (e["payload"]["set_id"], e["payload"]["name"]) == (5, "採集裝")
+
+
+def test_an_enchant_without_tooltip_data_still_says_there_is_one():
+    g = Game()
+    g.lua.execute(GEAR)                                  # no C_TooltipInfo: the hidden tooltip is tried, and may say nothing
+    g.login()
+    legs = next(e for e in lua_list(g.db.characters[CHAR].data.equipment) if e.slot == 7)
+    assert legs.enchant_id == 15
+
+
+def test_an_enchant_on_gear_in_the_bags_and_enchanted_pieces_kept_apart():
+    g = Game()
+    g.lua.execute(GEAR + """
+local bare = { itemID = 273647, stackCount = 1, quality = 2, itemName = "座狼皮護腿",
+               hyperlink = "|cff1eff00|Hitem:273647::::::::22:::::|h[座狼皮護腿]|h|r" }
+local enchanted = { itemID = 273647, stackCount = 1, quality = 2, itemName = "座狼皮護腿",
+                    hyperlink = "|cff1eff00|Hitem:273647:15::::::::22:::::|h[座狼皮護腿]|h|r" }
+table.insert(MOCK.bags[0], bare); table.insert(MOCK.bags[0], enchanted)
+local slotOf = #MOCK.bags[0]
+C_TooltipInfo = { GetBagItem = function(bag, slot)
+    if bag == 0 and slot == slotOf then return { lines = { { type = 15, leftText = "附魔：+8 敏捷" } } } end
+    return { lines = {} }
+end, GetInventoryItem = function() return { lines = {} } end }
+""")
+    g.login()
+    legs = [i for i in lua_list(g.db.characters[CHAR].data.bags["items"]) if i.item_id == 273647]
+    assert sorted(((i.enchant_id or 0), i.enchant, i.count) for i in legs) == [(0, None, 1), (15, "附魔：+8 敏捷", 1)]

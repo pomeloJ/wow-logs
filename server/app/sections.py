@@ -64,7 +64,7 @@ ROUTES = {
 FIELDS = {
     "location": {"map_id", "x", "y", "zone_name", "sub_zone", "bind_location", "resting", "mounted", "flight_points",
                  "weather", "weather_intensity", "swimming"},
-    "items": {"equipment", "bags", "money"},
+    "items": {"equipment", "equipment_sets", "bags", "money"},
     "bank": {"bank"},
     "quests": {"quests", "quests_done"},
     "character": {"stats", "professions", "reputations", "spells"},
@@ -74,7 +74,7 @@ FIELDS = {
 EVENTS = {
     "location": {"LOCATION_SAMPLE", "ZONE_CHANGED", "FLIGHT_STARTED", "FLIGHT_ENDED", "PARTY_POSITIONS", "WEATHER_CHANGED",
                  "TERRAIN"},
-    "items": {"ITEM_LOOTED", "MONEY_CHANGED", "PARTY_LOOT", "LOOT_ROLL"},
+    "items": {"ITEM_LOOTED", "MONEY_CHANGED", "PARTY_LOOT", "LOOT_ROLL", "EQUIPMENT_SET_SWAPPED"},
     "trades": {"TRADE_COMPLETED"},
     "quests": {"QUEST_ACCEPTED", "QUEST_COMPLETED", "QUEST_REMOVED", "QUEST_PROGRESS"},
     "groups": {"GROUP_JOINED", "GROUP_LEFT", "GROUP_MEMBER_JOINED", "GROUP_MEMBER_LEFT", "PARTY_MEMBER_DIED",

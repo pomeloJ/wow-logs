@@ -167,3 +167,32 @@ def test_voice_and_shares_tell_the_spells(client):
     from app import sections
     assert "spells" not in sections.trim_snapshot({"spells": [], "name": "x"}, frozenset({"items"}))
     assert "SPELL_LEARNED" in sections.hidden_events(frozenset({"items"}))
+
+
+def test_voice_tells_the_equipment_sets_enchants_and_a_set_put_on(client):
+    snapshot(client, equipment=[
+        {"slot": 7, "item_id": 273647, "name": "座狼皮護腿", "item_level": 26, "enchant_id": 15, "enchant": "附魔：+8 敏捷"},
+        {"slot": 16, "item_id": 2140, "name": "雕花匕首", "enchant_id": 1897}],
+        equipment_sets=[{"set_id": 3, "name": "坦克裝", "equipped": True, "pieces": 2, "worn": 2,
+                         "slots": [{"slot": 7, "item_id": 273647, "name": "座狼皮護腿"}, {"slot": 16, "item_id": 2140, "name": "雕花匕首"}]},
+                        {"set_id": 5, "name": "採集裝", "equipped": False, "pieces": 3, "worn": 1, "in_bags": 1, "lost": 1,
+                         "slots": [{"slot": 16, "item_id": 2140, "name": "雕花匕首"}]}])
+    tok = client.post("/api/v1/characters/c1/voice-token", headers=AUTH).json()["token"]
+    text = client.get(f"/voice?t={tok}&show=gear").text
+    assert "- 腿部：座狼皮護腿，物品等級 26，附魔：+8 敏捷" in text
+    assert "有附魔（編號 1897）" in text                                   # an enchant whose words were not read
+    assert "裝備管理員的套裝（2 套）" in text and "- 坦克裝（穿著中）：腿部 座狼皮護腿、主手 雕花匕首" in text
+    assert "- 採集裝（身上 1/3 件，背包裡 1 件、找不到 1 件）" in text
+    from app import sections, voice
+    assert voice.describe("EQUIPMENT_SET_SWAPPED", {"set_id": 5, "name": "採集裝"}) == "換上裝備套裝「採集裝」"
+    assert "equipment_sets" not in sections.trim_snapshot({"equipment_sets": [], "name": "x"}, frozenset({"quests"}))
+    assert "EQUIPMENT_SET_SWAPPED" in sections.hidden_events(frozenset({"quests"}))
+
+
+def test_voice_tells_an_enchanted_piece_in_the_bags_apart(client):
+    snapshot(client, bags={"slots": 16, "free": 14, "items": [
+        {"item_id": 273647, "name": "座狼皮護腿", "count": 1},
+        {"item_id": 273647, "name": "座狼皮護腿", "count": 1, "enchant_id": 15, "enchant": "附魔：+8 敏捷"}]})
+    tok = client.post("/api/v1/characters/c1/voice-token", headers=AUTH).json()["token"]
+    text = client.get(f"/voice?t={tok}&show=bags").text
+    assert "- 座狼皮護腿（+8 敏捷） x1" in text and "- 座狼皮護腿 x1" in text

@@ -29,6 +29,7 @@ CLASSES = {"WARRIOR": "戰士", "PALADIN": "聖騎士", "HUNTER": "獵人", "ROG
 RACES = {"Human": "人類", "Dwarf": "矮人", "NightElf": "夜精靈", "Gnome": "地精", "Orc": "獸人",
          "Scourge": "不死族", "Tauren": "牛頭人", "Troll": "食人妖"}
 STANDING = {1: "仇恨", 2: "敵對", 3: "不友好", 4: "中立", 5: "友好", 6: "尊敬", 7: "崇敬", 8: "崇拜"}
+ENCHANT_LEAD = re.compile(r"^附魔[：:]\s*")                # the tooltip may say 附魔： itself
 SLOTS = {1: "頭部", 2: "頸部", 3: "肩部", 4: "襯衣", 5: "胸部", 6: "腰部", 7: "腿部", 8: "腳部", 9: "手腕",
          10: "手部", 11: "戒指一", 12: "戒指二", 13: "飾品一", 14: "飾品二", 15: "背部", 16: "主手",
          17: "副手", 18: "遠程", 19: "外袍"}
@@ -52,7 +53,7 @@ HELP = """# 冒險紀錄查詢說明
 - q：名稱關鍵字，篩選任務、背包、聲望、擊殺、拾取、事件
 - type：只用於 events，事件類型，例如 MOB_KILLED、ITEM_LOOTED、LEVEL_UP、
   QUEST_ACCEPTED、QUEST_COMPLETED、PLAYER_DIED、ZONE_CHANGED、SKILL_UP、WEATHER_CHANGED、
-  NPC_SPEECH（首領與 NPC 的台詞）、LOOT_ROLL（骰裝）、PET_SUMMONED、QUEST_PROGRESS、SPELL_LEARNED（學會技能）
+  NPC_SPEECH（首領與 NPC 的台詞）、LOOT_ROLL（骰裝）、PET_SUMMONED、QUEST_PROGRESS、SPELL_LEARNED（學會技能）、EQUIPMENT_SET_SWAPPED（換上裝備管理員的套裝）
 - limit：清單筆數上限，預設 20，最多 100
 - tz：時區與 UTC 的小時差，預設 8
 """
@@ -144,6 +145,8 @@ def describe(kind: str, p: Dict[str, Any]) -> str:
         return f"升到 {p.get('level')} 級"
     if kind == "SPELL_LEARNED":
         return f"學會 {p.get('name') or p.get('spell_id')}" + (f"（{p['rank']}）" if p.get("rank") else "")
+    if kind == "EQUIPMENT_SET_SWAPPED":
+        return f"換上裝備套裝「{p.get('name') or p.get('set_id')}」"
     if kind in ("QUEST_ACCEPTED", "QUEST_COMPLETED", "QUEST_REMOVED"):
         verb = {"QUEST_ACCEPTED": "接受任務", "QUEST_COMPLETED": "完成任務", "QUEST_REMOVED": "移除任務"}[kind]
         return f"{verb} {p.get('quest_name') or p.get('quest_id')}{where}"
@@ -409,8 +412,11 @@ def register(app, db, can_write, activity: Callable, world=None, claim=lambda wr
             elif s == "bags":
                 merged: Dict[Any, Dict[str, Any]] = {}
                 for it in ((d.get("bags") or {}).get("items") or []):
-                    m = merged.setdefault(it.get("item_id"), {"name": it.get("name"), "count": 0, "value": 0,
-                                                              "quality": it.get("quality")})
+                    name = it.get("name")
+                    if it.get("enchant_id"):          # an enchanted piece is told apart from the bare ones
+                        name = f"{name}（" + (ENCHANT_LEAD.sub("", it["enchant"]) if it.get("enchant") else "有附魔") + "）"
+                    m = merged.setdefault((it.get("item_id"), it.get("enchant_id")),
+                                          {"name": name, "count": 0, "value": 0, "quality": it.get("quality")})
                     n = it.get("count") or 1
                     m["count"] += n
                     m["value"] += (it.get("sell_price") or 0) * n
@@ -435,6 +441,8 @@ def register(app, db, can_write, activity: Callable, world=None, claim=lambda wr
                     label = e.get("name") or names.get(e.get("item_id")) or f"物品編號 {e.get('item_id')}"
                     more = [f"物品等級 {e['item_level']}" if e.get("item_level") else None,
                             e.get("item_subtype"), stat_text(e.get("stats")) or None,
+                            ("附魔：" + ENCHANT_LEAD.sub("", e["enchant"]) if e.get("enchant") else f"有附魔（編號 {e['enchant_id']}）")
+                            if e.get("enchant_id") else None,
                             f"耐久 {e['durability']}/{e['durability_max']}" if e.get("durability_max") else None,
                             f"賣店 {money(e['sell_price'])}" if e.get("sell_price") else None]
                     lines.append(f"- {SLOTS.get(e.get('slot'), e.get('slot'))}：{label}"
@@ -442,6 +450,19 @@ def register(app, db, can_write, activity: Callable, world=None, claim=lambda wr
                 if eq and not any(e.get("stats") for e in eq):
                     lines.append("- 還沒有屬性資料：更新插件後重新登入並存檔一次就會有。")
                 section("裝備", lines)
+                sets = d.get("equipment_sets") or []
+                if sets:
+                    set_lines = []
+                    for st in sets:
+                        state = "穿著中" if st.get("equipped") else (
+                            f"身上 {st.get('worn', '?')}/{st.get('pieces', '?')} 件" if st.get("pieces") else "")
+                        miss = "，" + "、".join(x for x in (f"背包裡 {st['in_bags']} 件" if st.get("in_bags") else "",
+                                                             f"找不到 {st['lost']} 件" if st.get("lost") else "") if x)
+                        pieces = "、".join(f"{SLOTS.get(sl.get('slot'), sl.get('slot'))} {sl.get('name') or sl.get('item_id')}"
+                                           for sl in st.get("slots") or [])
+                        set_lines.append(f"- {st.get('name')}" + (f"（{state}{miss if miss != '，' else ''}）" if state else "")
+                                         + (f"：{pieces}" if pieces else ""))
+                    section(f"裝備管理員的套裝（{len(sets)} 套）", set_lines)
             elif s == "compare":
                 info = build_items(d, world.item_names(
                     [e["item_id"] for e in d.get("equipment") or [] if isinstance(e.get("item_id"), int)]) if world else {})
