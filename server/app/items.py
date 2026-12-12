@@ -52,6 +52,35 @@ def diff_text(diff: Dict[str, float]) -> str:
     return "、".join(f"{STAT_NAMES.get(k, k)} {diff[k]:+g}" for k in keys)
 
 
+def enchant_of(e: Dict[str, Any]) -> Dict[str, Any]:
+    """The enchant on a piece (addon 0.4.13 on): its id from the item link and the words its tooltip
+    shows. Both None when it has none (or the addon is older); `enchant` None with an id when the
+    words could not be read."""
+    eid = e.get("enchant_id")
+    words = e.get("enchant")
+    return {"enchant_id": eid if isinstance(eid, int) else None,
+            "enchant": words if isinstance(words, str) and words else None}
+
+
+def equipment_sets(d: Dict[str, Any], names: Optional[Dict[int, str]] = None) -> Optional[List[Dict[str, Any]]]:
+    """The equipment manager's sets (addon 0.4.13 on), or None from an older addon."""
+    sets = d.get("equipment_sets")
+    if not isinstance(sets, list):
+        return None
+    names = names or {}
+    out = []
+    for s in sets:
+        if not isinstance(s, dict):
+            continue
+        slots = [{"slot": x.get("slot"), "slot_name": SLOT_NAMES.get(x.get("slot")), "item_id": x.get("item_id"),
+                  "name": x.get("name") or names.get(x.get("item_id"))}
+                 for x in sorted((x for x in s.get("slots") or [] if isinstance(x, dict)), key=lambda x: x.get("slot") or 0)]
+        out.append({"set_id": s.get("set_id"), "name": s.get("name"), "equipped": bool(s.get("equipped")),
+                    "pieces": s.get("pieces"), "worn": s.get("worn"), "in_bags": s.get("in_bags") or 0,
+                    "lost": s.get("lost") or 0, "slots": slots})
+    return out
+
+
 def build(d: Dict[str, Any], names: Optional[Dict[int, str]] = None) -> Dict[str, Any]:
     """Structured gear, bags and comparisons from a character snapshot."""
     names = names or {}
@@ -62,7 +91,7 @@ def build(d: Dict[str, Any], names: Optional[Dict[int, str]] = None) -> Dict[str
                 "quality": e.get("quality"), "item_level": e.get("item_level"), "req_level": e.get("req_level"),
                 "type": e.get("item_type"), "subtype": e.get("item_subtype"),
                 "stats": e.get("stats") if isinstance(e.get("stats"), dict) else None,
-                "sell_price": e.get("sell_price")}
+                "sell_price": e.get("sell_price"), **enchant_of(e)}
 
     equipment = []
     worn: Dict[int, Dict[str, Any]] = {}
@@ -126,10 +155,10 @@ def build(d: Dict[str, Any], names: Optional[Dict[int, str]] = None) -> Dict[str
                 if round(new.get(k, 0) - old.get(k, 0), 2) != 0}
         comparisons.append({
             "item": {k: row[k] for k in ("item_id", "name", "quality", "item_level", "req_level", "subtype", "stats",
-                                         "sell_price")},
+                                         "sell_price", "enchant_id", "enchant")},
             "slot": slot, "slot_name": SLOT_NAMES.get(slot),
             "equipped": {k: current[k] for k in ("item_id", "name", "quality", "item_level", "subtype", "stats",
-                                                 "sell_price")} if current else None,
+                                                 "sell_price", "enchant_id", "enchant")} if current else None,
             "usable": ok, "note": note,
             "stat_diff": diff if (row["stats"] is not None or current is None) else None,
             "item_level_diff": (row["item_level"] - current["item_level"])
@@ -142,7 +171,7 @@ def build(d: Dict[str, Any], names: Optional[Dict[int, str]] = None) -> Dict[str
         "level": level, "class": cls, "money": d.get("money"),
         "bag_slots": (d.get("bags") or {}).get("slots"), "bag_free": (d.get("bags") or {}).get("free"),
         "bag_value": total if priced else None, "junk_value": junk if priced else None,
-        "has_stats": has_stats, "equipment": equipment,
+        "has_stats": has_stats, "equipment": equipment, "equipment_sets": equipment_sets(d, names),
         "bags": sorted(bags, key=lambda b: -b["value"]), "comparisons": comparisons,
     }
 
@@ -164,7 +193,7 @@ def bank(d: Dict[str, Any], names: Optional[Dict[int, str]] = None) -> Optional[
                      "quality": it.get("quality"), "count": n, "item_level": it.get("item_level"),
                      "req_level": it.get("req_level"), "type": it.get("item_type"), "subtype": it.get("item_subtype"),
                      "stats": it.get("stats") if isinstance(it.get("stats"), dict) else None,
-                     "sell_price": price, "value": value})
+                     "sell_price": price, "value": value, **enchant_of(it)})
     seen = b.get("seen_at")
     return {"seen_at": datetime.fromtimestamp(seen, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             if isinstance(seen, (int, float)) else None,
@@ -188,7 +217,7 @@ def register(app, db, can_read, world=None) -> None:
         """What the character keeps in the bank: every item with its count and vendor value.
         The game only shows the bank while its window is open, so this is the bank as it was at
         `seen_at`, not now. `bank` is null when the character has not opened the bank since the
-        addon learned to record it."""
+        addon learned to record it. Each item carries `enchant_id` and `enchant` (see `/items`)."""
         captured, d = snapshot(character_id, scope)
         ids: List[int] = [e["item_id"] for e in (d.get("bank") or {}).get("items") or []
                           if not e.get("name") and isinstance(e.get("item_id"), int)]
@@ -225,7 +254,19 @@ def register(app, db, can_read, world=None) -> None:
     def character_items(character_id: str, scope: Optional[str] = Depends(can_read)):
         """Gear and bags with stats, vendor value, and how each wearable bag item compares
         with what is worn in its slot. `has_stats` is false until a recent addon has run.
-        `bank` is the bank as last seen (see `/bank`), or null."""
+        `bank` is the bank as last seen (see `/bank`), or null.
+
+        Enchants (addon 0.4.13 on): every piece worn, in the bags (and in `comparisons`, both sides)
+        carries `enchant_id` (from the item link) and `enchant`, the words its tooltip shows
+        ("附魔：耐力+2點，護甲+16點"); both null when it has none, `enchant` null with an id when the
+        words could not be read. `stats` are what the game gives for the item and may leave the enchant
+        out: its effect is in `enchant`. Swapping a piece for one in the bags leaves the old one's
+        enchant on it. An enchanted piece in the bags is its own row, apart from bare ones of the same item.
+
+        `equipment_sets`: the equipment manager's sets (the character pane's 裝備管理員), null from an
+        older addon: `set_id`, `name`, `equipped` (the set worn now), `pieces` (in the set), `worn`
+        (of them on now), `in_bags`, `lost` (in neither: banked, sold or gone), and `slots`, each
+        `slot`, `slot_name`, `item_id`, `name`. Putting one on is the `EQUIPMENT_SET_SWAPPED` event."""
         captured, d = snapshot(character_id, scope)
         ids: List[int] = [e["item_id"] for e in d.get("equipment") or []
                           if not e.get("name") and isinstance(e.get("item_id"), int)]

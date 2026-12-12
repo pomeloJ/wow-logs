@@ -148,7 +148,9 @@ limited token ever shows chat messages. `GET /api/v1/token` says what a token is
 **Where to start.** `GET /api/v1/characters` lists the characters; their `id` is the
 `character_id` everything else asks for. For a tool that answers questions:
 
-* how the character is doing now: `/characters/{id}/snapshot`, `/items`, `/bank`, `/quests`
+* how the character is doing now: `/characters/{id}/snapshot`, `/items`, `/bank`, `/quests`. Gear, bags and bank
+  carry each piece's enchant (`enchant_id`, `enchant` in words); `/items` also has the equipment manager's sets
+  (`equipment_sets`: which is worn, what each holds, how many pieces are on, in the bags or lost)
 * trades with other players (who, what each side gave, money): `/characters/{id}/trades`
 * what happened lately: `/stats/activity`, `/events`
 * group play: `/characters/{id}/groups`, then `/groups/{group_id}` (or `latest`) and its `/skills` and `/analysis`
@@ -810,7 +812,11 @@ def create_app(
     @app.get("/api/v1/characters/{character_id}/snapshot")
     def get_snapshot(character_id: str, scope: Optional[str] = Depends(can_read)):
         """The character as the addon last saw it: position, money, experience, gear, bags, bank (as last seen), quest log,
-        professions, reputations, stats, flight points and completed quests. `captured_at` says how old it is."""
+        professions, reputations, stats, flight points and completed quests. `captured_at` says how old it is.
+
+        As the addon sends it, unshaped: `/items` and `/bank` give the gear, bags and bank tidied, with slot names.
+        From addon 0.4.13 pieces in `equipment`, `bags.items` and `bank.items` carry `enchant_id` and `enchant`,
+        and `equipment_sets` lists the equipment manager's sets (see `/items`)."""
         allow(scope, character_id)
         with db() as conn:
             row = conn.execute(
@@ -894,7 +900,8 @@ def create_app(
         cursor: Optional[str] = None, exclude_type: Optional[str] = None,
         scope: Optional[str] = Depends(can_read),
     ):
-        """What happened, newest first: kills, loot, experience, quests, level-ups, deaths, group events and more.
+        """What happened, newest first: kills, loot, experience, quests, level-ups, deaths, group events and more
+        (an equipment manager set put on is `EQUIPMENT_SET_SWAPPED`, with `set_id` and `name`).
 
         Filter by `character_id`, `event_type`, time (`start_time`, `end_time`) and `map_id`; `exclude_type` drops
         the noisy kinds (comma separated, e.g. `LOCATION_SAMPLE,PARTY_POSITIONS`). `next_cursor` continues the list."""

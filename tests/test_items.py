@@ -196,3 +196,40 @@ def test_voice_tells_an_enchanted_piece_in_the_bags_apart(client):
     tok = client.post("/api/v1/characters/c1/voice-token", headers=AUTH).json()["token"]
     text = client.get(f"/voice?t={tok}&show=bags").text
     assert "- 座狼皮護腿（+8 敏捷） x1" in text and "- 座狼皮護腿 x1" in text
+
+
+def test_items_and_bank_carry_enchants_and_the_equipment_sets(client):
+    snapshot(client, equipment=[
+        {"slot": 5, "item_id": 2041, "name": "西部荒野外套", "item_level": 24, "equip_loc": "INVTYPE_CHEST",
+         "stats": {"armor": 92}, "enchant_id": 8481, "enchant": "附魔：耐力+2點，護甲+16點"},
+        {"slot": 16, "item_id": 2140, "name": "雕花匕首", "enchant_id": 1897}],
+        bags={"slots": 16, "free": 14, "items": [
+            {"item_id": 3000, "name": "流浪者外衣", "count": 1, "item_level": 24, "equip_loc": "INVTYPE_CHEST", "stats": {"armor": 88}},
+            {"item_id": 273647, "name": "座狼皮護腿", "count": 1, "enchant_id": 15, "enchant": "附魔：+8 敏捷"}]},
+        bank={"slots": 24, "free": 23, "items": [{"item_id": 9, "name": "舊斗篷", "count": 1, "enchant_id": 7, "enchant": "附魔：護甲+10點"}]},
+        equipment_sets=[{"set_id": 3, "name": "貓裝", "equipped": True, "pieces": 2, "worn": 2,
+                         "slots": [{"slot": 16, "item_id": 2140, "name": "雕花匕首"}, {"slot": 5, "item_id": 2041, "name": "西部荒野外套"}]},
+                        {"set_id": 5, "name": "熊裝", "equipped": False, "pieces": 3, "worn": 1, "in_bags": 1, "lost": 1, "slots": []}])
+    r = client.get("/api/v1/characters/c1/items", headers=READ).json()
+    chest, dagger = r["equipment"]
+    assert (chest["enchant_id"], chest["enchant"]) == (8481, "附魔：耐力+2點，護甲+16點")
+    assert (dagger["enchant_id"], dagger["enchant"]) == (1897, None)          # the words were not read
+    bags = {b["name"]: b for b in r["bags"]}
+    assert bags["座狼皮護腿"]["enchant"] == "附魔：+8 敏捷" and bags["流浪者外衣"]["enchant_id"] is None
+    cmp = next(c for c in r["comparisons"] if c["item"]["item_id"] == 3000)
+    assert cmp["equipped"]["enchant"] == "附魔：耐力+2點，護甲+16點" and cmp["item"]["enchant"] is None
+    cat, bear = r["equipment_sets"]
+    assert cat == {"set_id": 3, "name": "貓裝", "equipped": True, "pieces": 2, "worn": 2, "in_bags": 0, "lost": 0, "slots": [
+        {"slot": 5, "slot_name": "胸部", "item_id": 2041, "name": "西部荒野外套"},
+        {"slot": 16, "slot_name": "主手", "item_id": 2140, "name": "雕花匕首"}]}
+    assert (bear["equipped"], bear["worn"], bear["in_bags"], bear["lost"]) == (False, 1, 1, 1)
+    assert r["bank"]["items"][0]["enchant"] == "附魔：護甲+10點"
+    b = client.get("/api/v1/characters/c1/bank", headers=READ).json()["bank"]
+    assert (b["items"][0]["enchant_id"], b["items"][0]["enchant"]) == (7, "附魔：護甲+10點")
+
+
+def test_items_from_an_addon_before_enchants_and_sets(client):
+    snapshot(client)
+    r = client.get("/api/v1/characters/c1/items", headers=READ).json()
+    assert r["equipment_sets"] is None
+    assert all(e["enchant_id"] is None and e["enchant"] is None for e in r["equipment"] + r["bags"])
