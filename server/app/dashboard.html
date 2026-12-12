@@ -229,7 +229,14 @@ li.set.on .num { color: var(--ok); font-weight: 600; }
 .eqwhere { font-size: 12px; white-space: nowrap; }
 .eqwhere::before { content: "●"; margin-right: 4px; font-size: 9px; vertical-align: 1px; }
 .eqwhere.worn { color: var(--ok); } .eqwhere.bags { color: #3b82c4; } .eqwhere.bank { color: var(--muted); } .eqwhere.missing { color: #d9534f; }
-/* 換裝建議 and 附魔 */
+/* 換裝建議 and 附魔: a card of advice, told apart from the lists by a blue tint, edge and mark */
+.card.advice { --adv: #3b82c4; background: color-mix(in srgb, var(--adv) 9%, var(--panel)); border-color: color-mix(in srgb, var(--adv) 45%, var(--line));
+  border-top: 3px solid var(--adv); }
+.card.advice .cardhead h2 { color: color-mix(in srgb, var(--adv) 70%, var(--ink)); }
+.card.advice .cardhead h2::before { content: "💡"; margin-right: 6px; }
+.card.advice .rows li, .card.advice .eqhead { border-top-color: color-mix(in srgb, var(--adv) 25%, var(--line)); }
+.card.advice .tag { border-color: color-mix(in srgb, var(--adv) 40%, var(--line)); }
+@media (prefers-color-scheme: dark) { .card.advice { --adv: #5aa0e0; } }
 .upg .tag { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 99px; padding: 0 6px; margin-left: 6px; font-weight: 400; vertical-align: 1px; }
 .upg .diff { display: block; font-size: 12px; font-weight: 400; color: var(--muted); }
 .upg .diff .up { color: var(--ok); } .upg .diff .down { color: #c0564f; }
@@ -2957,7 +2964,7 @@ async function load(quiet) {
             diffLine(c), ...warn.map(w => el("span", { class: "warn", text: "⚠ " + w }))),
           el("span", { class: "num", text: (c.slot_name || "") + (eq ? "" : "（空）") }));
       });
-      upgradeCard = section("c-half", "換裝建議", cmps.length ? `背包裡能穿的 ${cmps.length} 件` : "", rows, "背包裡沒有能穿上去換的裝備。");
+      upgradeCard = section("c-half advice", "換裝建議", cmps.length ? `背包裡能穿的 ${cmps.length} 件` : "", rows, "背包裡沒有能穿上去換的裝備。");
       if (cmps.length > SHOWN) upgradeCard.append(el("div", { class: "small", text: `另有 ${cmps.length - SHOWN} 件排在後面（較差或現在不能穿），沒有列出。` }));
       upgradeCard.append(el("div", { class: "small", text: "綠字變多、紅字變少；標了套裝名稱的是那套的備用件。只比屬性，沒算附魔。" }));
       // 附魔: the enchanting profession's slots (chest, cloak, wrist, hands, feet, a weapon or shield), and whatever else carries one
