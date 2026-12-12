@@ -218,29 +218,19 @@ details.grow[open] > summary { background: var(--accent-soft); border: 1px solid
 details.grow[open] > summary .wname { font-weight: 600; }
 .wname .ench { display: block; font-size: 12px; font-weight: 400; color: #2f9e44; }
 li.set.on .num { color: var(--ok); font-weight: 600; }
-/* 裝備套裝: each set folds open; a piece is a tag coloured by where it is now */
-.eqsets { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
-.eqset { border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; }
-.eqset.on { border: 2px solid var(--ok); background: color-mix(in srgb, var(--ok) 7%, transparent); }
-.eqset > summary { cursor: pointer; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; list-style: none; }
-.eqset > summary::-webkit-details-marker { display: none; }
-.eqset > summary::before { content: "▸"; color: var(--muted); font-size: 11px; transition: transform .15s; }
-.eqset[open] > summary::before { transform: rotate(90deg); }
-.eqset > summary b { font-size: 15px; }
-.eqset .eqstate { font-size: 12px; color: var(--muted); }
-.eqset.on .eqstate { color: var(--ok); font-weight: 600; }
-.eqpieces { display: flex; flex-wrap: wrap; gap: 5px; margin: 8px 0 4px; }
-.eqp { font-size: 12px; padding: 2px 8px 2px 6px; border-radius: 6px; border: 1px solid var(--line); border-left: 4px solid var(--eqw, var(--line));
-  background: var(--bg); white-space: nowrap; }
-.eqp small { color: var(--muted); margin-right: 4px; }
-.eqp i { font-style: normal; color: #2f9e44; margin-left: 3px; }
-.eqp.worn { --eqw: #3d9a50; } .eqp.bags { --eqw: #3b82c4; } .eqp.bank { --eqw: #9a9a9a; }
-.eqp.missing { --eqw: #d9534f; border-style: dashed; border-left-style: solid; opacity: .85; }
-.eqlegend { display: flex; flex-wrap: wrap; gap: 10px; font-size: 12px; color: var(--muted); margin-top: 8px; }
-.eqlegend span::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; background: var(--eqw); }
-.eqlegend .eqnote::before { display: none; }
-.eqswaps { font-size: 12px; color: var(--muted); margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); }
-.eqswaps b { color: var(--ink); font-weight: 600; }
+/* 裝備套裝: the rows and opened panels of the 裝備 card beside it; inside, each piece with where it is now */
+.eqon { font-size: 11px; font-weight: 600; color: var(--ok); border: 1px solid var(--ok); border-radius: 99px; padding: 0 7px; margin-left: 6px; vertical-align: 1px; }
+.eqsub { display: block; font-size: 12px; font-weight: 400; color: var(--muted); }
+.eqsub .miss { color: #d9534f; }
+.eqlist { list-style: none; margin: 0; padding: 0; }
+.eqlist li { display: flex; gap: 10px; align-items: baseline; padding: 4px 0; border-top: 1px dashed var(--line); }
+.eqlist li:first-child { border-top: 0; }
+.eqlist .slot { width: 2.6em; flex: none; color: var(--muted); font-size: 12px; }
+.eqwhere { font-size: 12px; white-space: nowrap; }
+.eqwhere::before { content: "●"; margin-right: 4px; font-size: 9px; vertical-align: 1px; }
+.eqwhere.worn { color: var(--ok); } .eqwhere.bags { color: #3b82c4; } .eqwhere.bank { color: var(--muted); } .eqwhere.missing { color: #d9534f; }
+.eqswap { font-weight: 400; font-size: 14px; } .eqswap b { font-weight: 600; }
+.eqhead { font-size: 13px; font-weight: 600; color: var(--muted); margin: 16px 0 4px; padding-top: 10px; border-top: 1px solid var(--line); }
 .chip.eqchip { cursor: pointer; border-color: var(--ok); }
 .chip.eqchip:hover { background: color-mix(in srgb, var(--ok) 12%, transparent); }
 .rows li:has(> details[open]) { border-top-color: transparent; padding-top: 2px; }
@@ -2889,41 +2879,33 @@ async function load(quiet) {
         i.durability_max ? pbar(i.durability / i.durability_max, "sm" + (i.durability / i.durability_max < 0.25 ? " low" : " ok")) : null,
         el("span", { class: "num", text: i.durability_max ? `耐久 ${i.durability}/${i.durability_max}` : "" })])),
       "這份快照沒有裝備資料。");
-    // The equipment manager's sets (addon 0.4.13+): the one worn first and open, the others folded to a line
-    // (pieces on, in the bags, missing); each piece a tag coloured by where it is now (/equipment-sets says,
-    // else only the snapshot's counts), and the sets lately put on under them.
+    // The equipment manager's sets (addon 0.4.13+), in the 裝備 card's own rows: a set per row (the one worn first,
+    // marked), how many of its pieces are on as a bar, opened to its pieces with where each is now (/equipment-sets
+    // says; without it only the snapshot's counts), and under them the sets lately put on.
     const sets = list(eqSets && eqSets.sets ? eqSets.sets : d.equipment_sets).slice().sort((a, b) => (b.equipped ? 1 : 0) - (a.equipped ? 1 : 0));
     const WHERE = { worn: "身上", bags: "背包", bank: "銀行", missing: "找不到" };
     let setCard = null;
     if (sets.length) {
-      const piece = sl => {
-        const name = sl.name || itemNames[sl.item_id] || "#" + sl.item_id;
-        const where = WHERE[sl.where] ? sl.where : null;
-        const tip = [name, where ? "在" + WHERE[where] + (sl.worn_slot ? `（${SLOT[sl.worn_slot] || sl.worn_slot}）` : "") : null,
-          sl.item_level ? "物品等級 " + sl.item_level : null,
-          sl.enchant_id ? (sl.enchant || "已附魔（編號 " + sl.enchant_id + "）") : null].filter(Boolean).join("\n");
-        return el("span", { class: "eqp" + (where ? " " + where : ""), title: tip }, el("small", { text: SLOT[sl.slot] || sl.slot }),
-          el("span", { class: "q" + (sl.quality ?? 1), text: name }), sl.enchant_id ? el("i", { text: "✦" }) : null);
-      };
-      const box = el("div", { class: "eqsets" }, ...sets.map(st => {
-        const said = st.equipped ? "穿著中" : [st.pieces ? `身上 ${st.worn ?? "?"}/${st.pieces}` : "", st.in_bags ? `背包 ${st.in_bags}` : "",
-          st.lost ? `缺 ${st.lost}` : ""].filter(Boolean).join("・");
-        const det = el("details", { class: "eqset" + (st.equipped ? " on" : "") },
-          el("summary", null, el("b", { text: st.name }), el("span", { class: "eqstate", text: said }),
-            list(st.missing).length ? el("span", { class: "eqstate", text: "找不到：" + list(st.missing).join("、") }) : null),
-          el("div", { class: "eqpieces" }, ...list(st.slots).map(piece)));
-        det.open = !!st.equipped;
-        return det;
-      }));
-      setCard = el("section", { class: "card c-half", id: "eqcard" },
-        el("div", { class: "cardhead" }, el("h2", { text: "裝備套裝" }), el("span", { class: "small", text: sets.length + " 套・點套裝名展開" })), box);
-      if (eqSets && eqSets.sets) setCard.append(el("div", { class: "eqlegend" },
-        ...Object.entries(WHERE).map(([k, t]) => { const x = el("span", { text: t }); x.style.setProperty("--eqw", { worn: "#3d9a50", bags: "#3b82c4", bank: "#9a9a9a", missing: "#d9534f" }[k]); return x; }),
-        el("span", { class: "eqnote", text: "✦ 有附魔" })));
+      const pieceRow = sl => el("li", null, el("span", { class: "slot", text: SLOT[sl.slot] || sl.slot }),
+        el("span", { class: "grow wname q" + (sl.quality ?? 1), text: sl.name || itemNames[sl.item_id] || "物品 #" + sl.item_id }, enchLine(sl)),
+        WHERE[sl.where] ? el("span", { class: "eqwhere " + sl.where, text: WHERE[sl.where] + (sl.worn_slot ? `（${SLOT[sl.worn_slot] || sl.worn_slot}）` : "") }) : null);
+      const rows = sets.map(st => {
+        const missing = list(st.missing);
+        const sub = [st.in_bags ? `背包 ${st.in_bags} 件` : "", st.lost && !missing.length ? `缺 ${st.lost} 件` : ""].filter(Boolean).join("・");
+        const head = [el("span", { class: "grow wname" }, st.name, st.equipped ? el("span", { class: "eqon", text: "穿著中" }) : null,
+            sub || missing.length ? el("span", { class: "eqsub" }, sub, missing.length ? el("span", { class: "miss", text: (sub ? "・" : "") + "找不到：" + missing.join("、") }) : null) : null),
+          st.pieces ? pbar((st.worn || 0) / st.pieces, "sm" + (st.worn >= st.pieces ? " ok" : "")) : null,
+          el("span", { class: "num", text: st.pieces ? `身上 ${st.worn ?? "?"}/${st.pieces}` : "" })];
+        const det = el("details", { class: "grow" }, el("summary", null, ...head),
+          el("div", { class: "wbox" }, el("ul", { class: "eqlist" }, ...list(st.slots).map(pieceRow))));
+        return el("li", null, det);
+      });
+      setCard = section("c-half", "裝備套裝", sets.length + " 套 · 點套裝看每件在哪", rows, "");
+      setCard.id = "eqcard";
       const swaps = list(eqSets && eqSets.swaps);
-      if (swaps.length) setCard.append(el("div", { class: "eqswaps" }, "最近換套裝：",
-        ...swaps.flatMap((w, i) => [i ? " ← " : "", el("b", { text: w.name || "#" + w.set_id }),
-          el("span", { text: " " + (new Date(w.timestamp).toDateString() === new Date().toDateString() ? hm(w.timestamp) : full(w.timestamp).replace(/:\d\d$/, "")) })])));
+      if (swaps.length) setCard.append(el("div", { class: "eqhead", text: "最近換套裝" }),
+        el("ul", { class: "rows" }, ...swaps.map(w => el("li", null, el("span", { class: "grow eqswap" }, "換上 ", el("b", { text: w.name || "#" + w.set_id })),
+          el("span", { class: "num", title: full(w.timestamp), text: new Date(w.timestamp).toDateString() === new Date().toDateString() ? "今天 " + hm(w.timestamp) : ago(w.timestamp) })))));
     }
     const profCard = section("c-half", "專業技能", "", profs.map(pf =>
       el("li", null, el("span", { class: "grow", text: pf.name }),
