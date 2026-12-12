@@ -229,6 +229,15 @@ li.set.on .num { color: var(--ok); font-weight: 600; }
 .eqwhere { font-size: 12px; white-space: nowrap; }
 .eqwhere::before { content: "●"; margin-right: 4px; font-size: 9px; vertical-align: 1px; }
 .eqwhere.worn { color: var(--ok); } .eqwhere.bags { color: #3b82c4; } .eqwhere.bank { color: var(--muted); } .eqwhere.missing { color: #d9534f; }
+/* 換裝建議 and 附魔 */
+.upg .tag { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 99px; padding: 0 6px; margin-left: 6px; font-weight: 400; vertical-align: 1px; }
+.upg .diff { display: block; font-size: 12px; font-weight: 400; color: var(--muted); }
+.upg .diff .up { color: var(--ok); } .upg .diff .down { color: #c0564f; }
+.upg .warn { display: block; font-size: 12px; font-weight: 400; color: var(--warn); }
+.upg.worse .wname { opacity: .75; }
+.enchsum { font-size: 13px; line-height: 1.7; }
+.enchsum .ench { color: #2f9e44; }
+.enchsum .none { color: var(--muted); }
 .eqswap { font-weight: 400; font-size: 14px; } .eqswap b { font-weight: 600; }
 .eqhead { font-size: 13px; font-weight: 600; color: var(--muted); margin: 16px 0 4px; padding-top: 10px; border-top: 1px solid var(--line); }
 .chip.eqchip { cursor: pointer; border-color: var(--ok); }
@@ -2697,7 +2706,7 @@ async function load(quiet) {
       world.then(w => w.available && has("quests") ? optional(get(`/world/quest-zones?character_id=${cid}`), null) : null),
     ]);
     const kept = state.late && state.late.cid === state.charId && state.late.who === asWho.Authorization ? state.late : null;
-    const [snap, first, events, act, ws, shots, [nm, near], trades, eqSets] = await Promise.all([
+    const [snap, first, events, act, ws, shots, [nm, near], trades, eqSets, gear] = await Promise.all([
       snapshot, kept ? null : optional(firstPage, { items: [] }),
       want("activity", () => get(`/events?character_id=${cid}&limit=100` + (state.filter === "activity" ? "&exclude_type=LOCATION_SAMPLE,PARTY_POSITIONS,GROUP_METER,GROUP_ENCOUNTER,THREAT,TERRAIN"
         : state.filter === "all" ? "" : "&event_type=" + encodeURIComponent(state.filter))), { items: [], next_cursor: null }),
@@ -2709,6 +2718,8 @@ async function load(quiet) {
       want("trades", () => optional(get(`/characters/${encodeURIComponent(cid)}/trades?limit=100`).then(r => r.trades), []), []),
       // the equipment manager with where each piece is now and the sets lately put on (the snapshot's sets without it)
       want("items", () => optional(get(`/characters/${encodeURIComponent(cid)}/equipment-sets?swaps=6`), null), null),
+      // the bag pieces that could be worn, each beside what is worn in its slot (換裝建議)
+      want("items", () => optional(get(`/characters/${encodeURIComponent(cid)}/items`), null), null),
     ]);
     if (mine !== loads) return;                    // another character was picked meanwhile
     const draw = (locs, groups, solos, pins, zones, waiting, again) => {
@@ -2906,6 +2917,59 @@ async function load(quiet) {
       if (swaps.length) setCard.append(el("div", { class: "eqhead", text: "最近換套裝" }),
         el("ul", { class: "rows" }, ...swaps.map(w => el("li", null, el("span", { class: "grow eqswap" }, "換上 ", el("b", { text: w.name || "#" + w.set_id })),
           el("span", { class: "num", title: full(w.timestamp), text: new Date(w.timestamp).toDateString() === new Date().toDateString() ? "今天 " + hm(w.timestamp) : ago(w.timestamp) })))));
+    }
+    // 換裝建議: each bag piece that could be worn beside what is worn in its slot (/items), the better first; a set's
+    // spare piece says whose it is, an enchant lost by the swap is warned of. Under it the enchants: what is on, and
+    // the slots an enchanter could still do.
+    let upgradeCard = null;
+    if (gear) {
+      const STAT_ALL = { ...STAT_ZH, crit_rating: "致命一擊", hit_rating: "命中", dodge_rating: "閃躲", parry_rating: "招架", block_rating: "格擋",
+        block_value: "格擋值", defense_skill_rating: "防禦", health_regen: "生命回復", mana_regen: "法力回復", mana_regeneration: "法力回復", health_regeneration: "生命回復",
+        ranged_attack_power: "遠程攻擊強度", feral_attack_power: "野性攻擊強度", spell_damage_done: "法術傷害", spell_healing_done: "治療效果",
+        fire_resistance: "火焰抗性", frost_resistance: "冰霜抗性", nature_resistance: "自然抗性", shadow_resistance: "暗影抗性", arcane_resistance: "秘法抗性" };
+      const setOf = new Map();
+      for (const st of sets) for (const sl of list(st.slots)) if (!st.equipped) setOf.set(sl.item_id, setOf.has(sl.item_id) ? setOf.get(sl.item_id) + "、" + st.name : st.name);
+      const weigh = c => { const df = c.stat_diff || {}; let v = (c.item_level_diff || 0) * 0.5;
+        for (const [k, x] of Object.entries(df)) v += k === "armor" ? x / 10 : k === "damage_per_second" ? x * 3 : /^resistance\d/.test(k) ? 0 : x;
+        return c.equipped ? v : v + 5; };
+      // not wearable now: the class or level says no, or a two-hander holds the main hand
+      const blocked = c => c.usable === false || /雙手武器，要換成單手/.test(c.note || "");
+      const cmps = list(gear.comparisons).map(c => ({ ...c, score: weigh(c), blocked: blocked(c) }))
+        .sort((a, b) => a.blocked - b.blocked || b.score - a.score);
+      const diffLine = c => {
+        const parts = [];
+        if (!c.equipped && !c.blocked) parts.push(el("span", { class: "up", text: "這格現在空著" }));
+        else if (c.item_level_diff) parts.push(el("span", { class: c.item_level_diff > 0 ? "up" : "down", text: `物品等級 ${c.item_level_diff > 0 ? "+" : ""}${c.item_level_diff}` }));
+        const df = Object.entries(c.stat_diff || {}).filter(([k]) => !/^resistance\d/.test(k)).sort((a, b) => b[1] - a[1]);
+        for (const [k, x] of df) parts.push(el("span", { class: x > 0 ? "up" : "down", text: `${STAT_ALL[k] || k} ${x > 0 ? "+" : ""}${x}` }));
+        return parts.length ? el("span", { class: "diff" }, ...parts.flatMap((p, i) => i ? ["・", p] : [p])) : null;
+      };
+      const SHOWN = 6;
+      const rows = cmps.slice(0, SHOWN).map(c => {
+        const it = c.item, eq = c.equipped;
+        const warn = [c.note && (c.usable === false || !c.note.startsWith("武器能不能用")) ? c.note : null,
+          eq && eq.enchant_id && !it.enchant_id ? "身上那件有附魔，換下來附魔不會跟過去" : null].filter(Boolean);
+        return el("li", { class: "upg" + (c.score <= 0 || c.blocked ? " worse" : "") },
+          el("span", { class: "grow" },
+            el("span", { class: "wname q" + (it.quality ?? 1), text: it.name || itemNames[it.item_id] || "物品 #" + it.item_id },
+              it.enchant_id ? el("span", { class: "tag", text: "✦ 有附魔", title: it.enchant || "" }) : null,
+              setOf.has(it.item_id) ? el("span", { class: "tag", text: setOf.get(it.item_id) }) : null),
+            diffLine(c), ...warn.map(w => el("span", { class: "warn", text: "⚠ " + w }))),
+          el("span", { class: "num", text: (c.slot_name || "") + (eq ? "" : "（空）") }));
+      });
+      upgradeCard = section("c-half", "換裝建議", cmps.length ? `背包裡能穿的 ${cmps.length} 件` : "", rows, "背包裡沒有能穿上去換的裝備。");
+      if (cmps.length > SHOWN) upgradeCard.append(el("div", { class: "small", text: `另有 ${cmps.length - SHOWN} 件排在後面（較差或現在不能穿），沒有列出。` }));
+      upgradeCard.append(el("div", { class: "small", text: "綠字變多、紅字變少；標了套裝名稱的是那套的備用件。只比屬性，沒算附魔。" }));
+      // 附魔: the enchanting profession's slots (chest, cloak, wrist, hands, feet, a weapon or shield), and whatever else carries one
+      const ENCHANTABLE = [5, 15, 9, 10, 8, 16, 17];
+      const worn = list(gear.equipment);
+      const canEnchant = e => ENCHANTABLE.includes(e.slot) && (e.slot !== 17 || ["INVTYPE_SHIELD", "INVTYPE_WEAPON", "INVTYPE_WEAPONOFFHAND"].includes((equip.find(x => x.slot === 17) || {}).equip_loc));
+      const on = worn.filter(e => e.enchant_id), open = worn.filter(e => !e.enchant_id && canEnchant(e));
+      const can = worn.filter(canEnchant).length;
+      upgradeCard.append(el("div", { class: "eqhead", text: `附魔　${worn.filter(e => e.enchant_id && canEnchant(e)).length} / ${can} 個可附魔部位` }),
+        el("div", { class: "enchsum" },
+          ...on.map(e => el("div", null, el("b", { text: (e.slot_name || "") + "　" }), el("span", { class: "ench", text: "✦ " + (e.enchant || "已附魔（編號 " + e.enchant_id + "）") }))),
+          open.length ? el("div", { class: "none", text: "還沒附魔：" + open.map(e => e.slot_name).join("、") }) : el("div", { class: "none", text: "可附魔的部位都附魔了。" })));
     }
     const profCard = section("c-half", "專業技能", "", profs.map(pf =>
       el("li", null, el("span", { class: "grow", text: pf.name }),
@@ -3295,7 +3359,7 @@ async function load(quiet) {
     const only = (part, ...nodes) => has(part) ? nodes : [];
     const layout = { home: [...only("activity", summaryCard, evCard), ...only("location", nearCard), ...only("activity", monsterCard), ...(has("items") ? only("activity", itemCard) : []),
       ...only("groups", groupCard, soloCard)], map: only("location", mapCard, fpCard), quests: only("quests", questCard, zonesCard, zoneCard),
-      items: [...only("items", equipCard, ...(setCard ? [setCard] : []), bagCard), ...only("bank", bankCard), ...only("trades", tradeCard)], char: [charCard, ...only("character", attrCard, profCard, spellCard, repCard)],
+      items: [...only("items", equipCard, ...(setCard ? [setCard] : []), bagCard, ...(upgradeCard ? [upgradeCard] : [])), ...only("bank", bankCard), ...only("trades", tradeCard)], char: [charCard, ...only("character", attrCard, profCard, spellCard, repCard)],
       album: ownView() ? only("screenshots", albumCard) : [], data: [W.ok ? searchCard() : null, ...only("activity", statCard), foot] };
     const cards = [];
     for (const [name, nodes] of Object.entries(layout)) for (const n of nodes) if (n) { n.dataset.tab = name; cards.push(n); }
