@@ -229,6 +229,13 @@ li.set.on .num { color: var(--ok); font-weight: 600; }
 .eqwhere { font-size: 12px; white-space: nowrap; }
 .eqwhere::before { content: "●"; margin-right: 4px; font-size: 9px; vertical-align: 1px; }
 .eqwhere.worn { color: var(--ok); } .eqwhere.bags { color: #3b82c4; } .eqwhere.bank { color: var(--muted); } .eqwhere.missing { color: #d9534f; }
+/* 交易紀錄: a ledger, in the coins' gold, told apart from the item lists above it */
+.card.ledger { --led: #b8902a; background: color-mix(in srgb, var(--led) 8%, var(--panel)); border-color: color-mix(in srgb, var(--led) 40%, var(--line));
+  border-top: 3px solid var(--led); }
+.card.ledger .cardhead h2 { color: color-mix(in srgb, var(--led) 75%, var(--ink)); }
+.card.ledger .cardhead h2::before { content: "🤝"; margin-right: 6px; }
+.card.ledger .rows li { border-top-color: color-mix(in srgb, var(--led) 25%, var(--line)); }
+@media (prefers-color-scheme: dark) { .card.ledger { --led: #d4a93a; } }
 /* 換裝建議 and 附魔: a card of advice, told apart from the lists by a blue tint, edge and mark */
 .card.advice { --adv: #3b82c4; background: color-mix(in srgb, var(--adv) 9%, var(--panel)); border-color: color-mix(in srgb, var(--adv) 45%, var(--line));
   border-top: 3px solid var(--adv); }
@@ -2888,7 +2895,7 @@ async function load(quiet) {
         el("time", { datetime: t.timestamp, title: full(t.timestamp), text: ago(t.timestamp) + (t.zone_name ? "　" + t.zone_name : "") })), ...lines);
     });
     const topPartners = Object.entries(partners).sort((a, b) => b[1] - a[1]).slice(0, 5);
-    const tradeCard = section("c-full", "交易紀錄", trades.length ? `${trades.length} 筆　金錢淨${tradeNet >= 0 ? "收入 " : "支出 "}${shortMoney(Math.abs(tradeNet))}` : "", tradeRows,
+    const tradeCard = section("c-full ledger", "交易紀錄", trades.length ? `${trades.length} 筆　金錢淨${tradeNet >= 0 ? "收入 " : "支出 "}${shortMoney(Math.abs(tradeNet))}` : "", tradeRows,
       "還沒有交易紀錄。和其他玩家交易成功後（取消或失敗的不算），按「存檔」就會出現。");
     if (topPartners.length) tradeCard.append(el("div", { class: "small", text: "最常交易：" + topPartners.map(([n, c]) => `${n} ${c} 次`).join("、") }));
     const equipCard = section("c-half", "裝備", tip.slice(3), equip.map(i =>
