@@ -17,6 +17,9 @@ const GFX = [["graphicsShadowQuality", "陰影"], ["graphicsTextureResolution", 
   ["graphicsParticleDensity", "粒子"], ["graphicsSpellDensity", "法術"], ["graphicsSSAO", "SSAO"],
   ["graphicsDepthEffects", "景深"], ["graphicsComputeEffects", "運算效果"], ["graphicsOutlineMode", "外框"],
   ["graphicsProjectedTextures", "投射材質"]];
+// the game keeps its 1–10 sliders (整體畫質, 視距, 環境, 地面雜物) as 0–9: shown as the settings panel says them
+const FROM_ZERO = new Set(["graphicsQuality", "graphicsViewDistance", "graphicsEnvironmentDetail", "graphicsGroundClutter"]);
+const gfxVal = (g, k) => FROM_ZERO.has(k) && g[k] != null && g[k] !== "" && !isNaN(+g[k]) ? String(+g[k] + 1) : g[k];
 const POWER = { 0: "法力", 1: "怒氣", 2: "集中值", 3: "能量", 6: "符文能量" };
 const WEATHER = { clear: "晴", rain: "雨", snow: "雪", sandstorm: "沙塵暴" };
 const CLASS = { WARRIOR: "戰士", PALADIN: "聖騎士", HUNTER: "獵人", ROGUE: "盜賊", PRIEST: "牧師", SHAMAN: "薩滿", MAGE: "法師",
@@ -191,11 +194,11 @@ export function infoPanel(sh, opts = {}) {
     const tile = (v, label) => el("div", { class: "si-tile" }, el("b", { class: has(v) && String(v).length > 6 ? "s" : null, text: has(v) ? String(v) : "—" }), el("small", { text: label }));
     const pct = v => has(v) && !isNaN(+v) ? Math.round(+v * 100) + "%" : null;
     sec("畫質",
-      el("div", { class: "si-tiles" }, tile(has(g.graphicsQuality) ? g.graphicsQuality : null, "整體 /10"),
+      el("div", { class: "si-tiles" }, tile(has(g.graphicsQuality) ? gfxVal(g, "graphicsQuality") : null, "整體 /10"),
         tile(g.screen_w && g.screen_h ? `${g.screen_w}×${g.screen_h}` : null, "解析度"),
         tile(pct(g.renderScale), "渲染"), tile(mode, "顯示")),
       el("div", { class: "si-grid" },
-        GFX.filter(([k]) => has(g[k])).map(([k, n]) => el("div", null, el("span", { text: n }), el("b", { text: g[k] }))),
+        GFX.filter(([k]) => has(g[k])).map(([k, n]) => el("div", null, el("span", { text: n }), el("b", { text: gfxVal(g, k) }))),
         has(g.uiScale) || has(g.useUiScale) ? el("div", null, el("span", { text: "介面" }), el("b", { text: g.useUiScale === "0" ? "自動" : (g.uiScale ?? "—") })) : null,
         has(g.screenshotFormat) ? el("div", null, el("span", { text: "格式" }), el("b", { text: String(g.screenshotFormat).toUpperCase().replace("JPEG", "JPG") })) : null));
   }
@@ -345,7 +348,7 @@ function frameText(sh, who) {
   const date = `${when.getFullYear()}.${pad(when.getMonth() + 1)}.${pad(when.getDate())} ${pad(when.getHours())}:${pad(when.getMinutes())}`;
   const zone = [c.zone_name || p.zone, c.subzone].filter(has).join(" · ");
   const xy = typeof p.x === "number" ? `${p.x.toFixed(1)}, ${(p.y ?? 0).toFixed(1)}` : null;
-  const gfx = [has(g.graphicsQuality) ? `畫質 ${g.graphicsQuality}/10` : null, g.screen_w && g.screen_h ? `${g.screen_w}×${g.screen_h}` : null,
+  const gfx = [has(g.graphicsQuality) ? `畫質 ${gfxVal(g, "graphicsQuality")}/10` : null, g.screen_w && g.screen_h ? `${g.screen_w}×${g.screen_h}` : null,
     has(g.renderScale) && !isNaN(+g.renderScale) ? `渲染 ${Math.round(+g.renderScale * 100)}%` : null].filter(Boolean);
   return {
     name: w.name || "冒險者", level: has(w.level) ? "Lv " + w.level : "",
@@ -1726,10 +1729,10 @@ const QUALITY_WORD = ["最低", "低", "低", "中", "中", "良好", "良好", 
 function gfxOf(sh) {
   const g = (sh.clean || {}).graphics || {}, seed = seedOf(sh), num = v => has(v) && !isNaN(+v) ? +v : null;
   const real = num(g.graphicsQuality) != null;
-  const q = Math.min(10, Math.max(1, Math.round(real ? +g.graphicsQuality : 6 + seed % 5)));
+  const q = Math.min(10, Math.max(1, Math.round(real ? +gfxVal(g, "graphicsQuality") : 6 + seed % 5)));
   const w = num(g.screen_w) || 2560, h = num(g.screen_h) || 1440, scale = num(g.renderScale) ?? 1;
   const rows = GFX.filter(([k]) => GFX_MAX[k]).map(([k, n]) => {
-    const max = GFX_MAX[k], v = num(g[k]) ?? Math.round(max * q / 10);
+    const max = GFX_MAX[k], v = num(gfxVal(g, k)) ?? Math.round(max * q / 10);
     return [n, Math.min(max, Math.max(0, v)), max];
   });
   return { real, q, w, h, scale, rows, word: QUALITY_WORD[q - 1] };
