@@ -4,6 +4,11 @@ The sync program's 插件 tab (BETA) sends what it found in the game's AddOns fo
 with their versions, and the names of the other folders. They are kept per token ("owner" for the server's own)
 and per computer (its device name), so each computer can be shown what the others with the same token have, and
 the same set kept on all of them. Nothing here installs anything: the sync program does that, from GitHub.
+
+Keeping computers the same (the setup page): each computer may be told to follow another's list, or the merged list of
+all of them (same game), or its own (nothing asked). What it then lacks is its plan: the catalog's addons it will put in
+itself (they come from GitHub), and the other folders, which must be put in by hand (only their names are known here).
+What it has more is shown, never removed.
 """
 import json
 import re
@@ -12,11 +17,14 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from fastapi import Depends
+from fastapi import Depends, HTTPException
 from pydantic import BaseModel, Field
 
 SCHEMA = """CREATE TABLE IF NOT EXISTS client_addons (token TEXT NOT NULL, device_id TEXT NOT NULL, games TEXT NOT NULL,
             program TEXT, updated_at TEXT NOT NULL, PRIMARY KEY (token, device_id))"""
+# which list a computer is to have: another computer's device id, or "merge" (all of them); no row: its own
+PLANS = """CREATE TABLE IF NOT EXISTS client_addon_plans (token TEXT NOT NULL, device_id TEXT NOT NULL, follow TEXT NOT NULL,
+           updated_at TEXT NOT NULL, PRIMARY KEY (token, device_id))"""
 
 
 # The addons the sync program looks after (its addons.CATALOG), for the website's list: names, where they come from, and
@@ -66,6 +74,38 @@ def latest_all(fetch: Callable[[str], Optional[Dict[str, Any]]]) -> Dict[str, Op
     return {e["id"]: _latest[e["repo"]][1] for e in CATALOG}
 
 
+def plan_for(devices: List[Dict[str, Any]], device_id: str, follow: Optional[str]) -> Optional[Dict[str, Any]]:
+    """What a computer lacks of the list it is to have (another computer's, or all of them merged, game by game, the
+    same flavour) and what it has more. None when it keeps its own, or the computer it follows is not known."""
+    if not follow or follow == "self":
+        return None
+    me = next((d for d in devices if d["device_id"] == device_id), None)
+    if me is None:
+        return None
+    if follow == "merge":
+        sources = devices
+    else:
+        sources = [d for d in devices if d["device_id"] == follow]
+        if not sources:
+            return None
+    names = {e["id"]: e["name"] for e in CATALOG}
+    games = []
+    for g in me["games"]:
+        theirs = [x for d in sources for x in d["games"] if x.get("flavor") == g.get("flavor")]
+        if not theirs:
+            continue
+        want_ids = {a["id"] for x in theirs for a in x.get("addons") or [] if a.get("id") in names}
+        want_others = {o for x in theirs for o in x.get("others") or []}
+        have_ids = {a["id"] for a in g.get("addons") or []}
+        have_others = set(g.get("others") or [])
+        games.append({"flavor": g.get("flavor"),
+                      "install": [{"id": i, "name": names[i]} for i in names if i in want_ids - have_ids],
+                      "manual": sorted(want_others - have_others),
+                      "extra": [names[i] for i in names if i in have_ids - want_ids] + sorted(have_others - want_others)})
+    return {"follow": follow, "games": games,
+            "in_step": all(not g["install"] and not g["manual"] for g in games)}
+
+
 class AddonIn(BaseModel):
     id: str = Field(..., min_length=1, max_length=40)
     name: str = Field(..., min_length=1, max_length=80)
@@ -79,6 +119,11 @@ class GameIn(BaseModel):
     others: List[str] = Field(default_factory=list, max_length=400)
 
 
+class PlanIn(BaseModel):
+    device_id: str = Field(..., min_length=1, max_length=80)
+    follow: str = Field(..., min_length=1, max_length=80)        # "self", "merge" or another computer's device id
+
+
 class DeviceAddonsIn(BaseModel):
     device_id: str = Field(..., min_length=1, max_length=80)
     program: Optional[str] = Field(None, max_length=20)          # the sync program's version
@@ -89,13 +134,21 @@ def register(app, db, can_write, owner_of=None, fetch: Optional[Callable[[str], 
     """owner_of: for the website, whose list a request may see (from its token or its signed-in Google account)."""
     with db() as conn:
         conn.execute(SCHEMA)
+        conn.execute(PLANS)
 
     def held(writer: Optional[str]):
+        """Every computer's addons for this token, each with the list it is to follow and what it lacks of it."""
         with db() as conn:
             rows = conn.execute("SELECT device_id, games, program, updated_at FROM client_addons WHERE token=? "
                                 "ORDER BY updated_at DESC", (writer or "owner",)).fetchall()
-        return {"devices": [{"device_id": r["device_id"], "program": r["program"], "updated_at": r["updated_at"],
-                             "games": json.loads(r["games"])} for r in rows]}
+            plans = {r["device_id"]: r["follow"] for r in conn.execute(
+                "SELECT device_id, follow FROM client_addon_plans WHERE token=?", (writer or "owner",))}
+        devices = [{"device_id": r["device_id"], "program": r["program"], "updated_at": r["updated_at"],
+                    "games": json.loads(r["games"])} for r in rows]
+        for d in devices:
+            d["follow"] = plans.get(d["device_id"], "self")
+            d["plan"] = plan_for(devices, d["device_id"], d["follow"])
+        return {"devices": devices}
 
     @app.get("/api/v1/client/addons", include_in_schema=False)
     def get_client_addons(writer: Optional[str] = Depends(can_write)):
@@ -111,7 +164,10 @@ def register(app, db, can_write, owner_of=None, fetch: Optional[Callable[[str], 
             conn.execute("INSERT OR REPLACE INTO client_addons (token, device_id, games, program, updated_at) VALUES (?,?,?,?,?)",
                          (writer or "owner", body.device_id, json.dumps(games, ensure_ascii=False), body.program,
                           datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")))
-        return held(writer)
+        out = held(writer)
+        me = next((d for d in out["devices"] if d["device_id"] == body.device_id), None)
+        out["plan"] = me["plan"] if me else None              # what this computer is to put in, for its 插件 tab
+        return out
 
     if owner_of is not None:
         @app.get("/api/v1/client/addons/mine", include_in_schema=False)
@@ -122,3 +178,33 @@ def register(app, db, can_write, owner_of=None, fetch: Optional[Callable[[str], 
             return {**held(owner), "catalog": [{"id": e["id"], "name": e["name"], "about": e["about"],
                                                "page": f"https://github.com/{e['repo']}", "latest": newest[e["id"]]}
                                               for e in CATALOG]}
+
+        @app.put("/api/v1/client/addons/mine/plan", include_in_schema=False)
+        def set_plan(body: PlanIn, owner: str = Depends(owner_of)):
+            """Which list a computer is to have: its own ("self"), another computer's (its device id) or all of
+            them merged ("merge"). Its sync program puts in the catalog's addons it then lacks; the rest it lists."""
+            known = {d["device_id"] for d in held(owner)["devices"]}
+            if body.device_id not in known:
+                raise HTTPException(404, "沒有這台電腦的紀錄")
+            if body.follow not in ("self", "merge") and (body.follow not in known or body.follow == body.device_id):
+                raise HTTPException(400, "要跟的電腦不對")
+            with db() as conn:
+                if body.follow == "self":
+                    conn.execute("DELETE FROM client_addon_plans WHERE token=? AND device_id=?", (owner, body.device_id))
+                else:
+                    conn.execute("INSERT OR REPLACE INTO client_addon_plans (token, device_id, follow, updated_at) VALUES (?,?,?,?)",
+                                 (owner, body.device_id, body.follow, datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")))
+            return {**held(owner), "catalog": [{"id": e["id"], "name": e["name"], "about": e["about"],
+                                               "page": f"https://github.com/{e['repo']}", "latest": _latest.get(e["repo"], (0, None))[1]}
+                                              for e in CATALOG]}
+
+        @app.delete("/api/v1/client/addons/mine/{device_id}", include_in_schema=False)
+        def forget_device(device_id: str, owner: str = Depends(owner_of)):
+            """Forget a computer no longer used (it is listed again once its sync program tells its addons), and
+            any plan of it or following it."""
+            with db() as conn:
+                gone = conn.execute("DELETE FROM client_addons WHERE token=? AND device_id=?", (owner, device_id)).rowcount
+                conn.execute("DELETE FROM client_addon_plans WHERE token=? AND (device_id=? OR follow=?)", (owner, device_id, device_id))
+            if not gone:
+                raise HTTPException(404, "沒有這台電腦的紀錄")
+            return {"ok": True}

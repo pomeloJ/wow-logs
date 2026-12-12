@@ -281,3 +281,55 @@ def test_githubs_answers_are_kept_across_restarts_asked_again_as_unchanged_and_k
     replies.append(httpx.Response(403, text="API rate limit exceeded"))
     with pytest.raises(RuntimeError, match="60"):
         addons.latest(ZPERL, "Forever", home=home)
+
+
+def test_a_computer_can_be_told_to_follow_another_or_all_of_them_merged(make_client, tmp_path, monkeypatch):
+    """跨電腦同步 on the setup page: a computer follows another's list or all of them merged (same game); its plan
+    is the catalog's addons it lacks (its sync program puts them in), the others by hand, what it has more only shown."""
+    from app import plugins
+    from conftest import AUTH
+    monkeypatch.setattr(plugins, "github_latest", lambda repo: None)
+    monkeypatch.setattr(plugins, "_latest", {})
+    client = make_client()
+    q = {"id": "questie", "name": "Questie", "version": "12.19.1", "tag": "v12.19.1"}
+    z = {"id": "zperl", "name": "Z-Perl", "version": "8.1.2", "tag": None}
+    client.put("/api/v1/client/addons", headers=AUTH, json={"device_id": "desk", "program": "0.2.25", "games": [
+        {"flavor": "Forever", "addons": [q, z], "others": ["Details", "Bagnon"]}]})
+    client.put("/api/v1/client/addons", headers=AUTH, json={"device_id": "laptop", "program": "0.2.25", "games": [
+        {"flavor": "Forever", "addons": [{**q, "id": "offhand", "name": "Offhand"}], "others": ["Details", "WeakAuras"]}]})
+    got = client.get("/api/v1/client/addons/mine", headers=AUTH).json()
+    assert all(d["follow"] == "self" and d["plan"] is None for d in got["devices"])
+    got = client.put("/api/v1/client/addons/mine/plan", headers=AUTH, json={"device_id": "laptop", "follow": "desk"}).json()
+    lap = next(d for d in got["devices"] if d["device_id"] == "laptop")
+    assert lap["follow"] == "desk"
+    assert lap["plan"]["games"] == [{"flavor": "Forever", "install": [{"id": "questie", "name": "Questie"}, {"id": "zperl", "name": "Z-Perl"}],
+                                     "manual": ["Bagnon"], "extra": ["Offhand", "WeakAuras"]}]
+    assert lap["plan"]["in_step"] is False and len(got["catalog"]) == 5
+    # the laptop's sync program hears its plan when it tells its addons
+    told = client.put("/api/v1/client/addons", headers=AUTH, json={"device_id": "laptop", "program": "0.2.25", "games": [
+        {"flavor": "Forever", "addons": [q, z], "others": ["Details", "Bagnon", "WeakAuras"]}]}).json()
+    assert told["plan"]["in_step"] is True and told["plan"]["games"][0]["extra"] == ["WeakAuras"]
+    # merged: the desk lacks what the laptop has more
+    client.put("/api/v1/client/addons/mine/plan", headers=AUTH, json={"device_id": "desk", "follow": "merge"})
+    desk = next(d for d in client.get("/api/v1/client/addons", headers=AUTH).json()["devices"] if d["device_id"] == "desk")
+    assert desk["plan"]["games"][0]["manual"] == ["WeakAuras"] and desk["plan"]["games"][0]["install"] == []
+    # wrong choices refused; back to its own
+    assert client.put("/api/v1/client/addons/mine/plan", headers=AUTH, json={"device_id": "desk", "follow": "desk"}).status_code == 400
+    assert client.put("/api/v1/client/addons/mine/plan", headers=AUTH, json={"device_id": "desk", "follow": "nope"}).status_code == 400
+    assert client.put("/api/v1/client/addons/mine/plan", headers=AUTH, json={"device_id": "nope", "follow": "merge"}).status_code == 404
+    client.put("/api/v1/client/addons/mine/plan", headers=AUTH, json={"device_id": "desk", "follow": "self"})
+    assert next(d for d in client.get("/api/v1/client/addons", headers=AUTH).json()["devices"] if d["device_id"] == "desk")["plan"] is None
+    # forgetting a computer drops it and the plans following it
+    assert client.delete("/api/v1/client/addons/mine/desk", headers=AUTH).json() == {"ok": True}
+    devices = client.get("/api/v1/client/addons", headers=AUTH).json()["devices"]
+    assert [d["device_id"] for d in devices] == ["laptop"] and devices[0]["follow"] == "self"
+    assert client.delete("/api/v1/client/addons/mine/desk", headers=AUTH).status_code == 404
+    assert client.put("/api/v1/client/addons/mine/plan", json={"device_id": "laptop", "follow": "merge"}).status_code == 401
+
+
+def test_a_plan_only_looks_at_the_same_game():
+    from app.plugins import plan_for
+    devices = [{"device_id": "a", "games": [{"flavor": "Forever", "addons": [], "others": []}]},
+               {"device_id": "b", "games": [{"flavor": "Vanilla", "addons": [{"id": "questie"}], "others": ["X"]}]}]
+    assert plan_for(devices, "a", "b") == {"follow": "b", "games": [], "in_step": True}
+    assert plan_for(devices, "a", "gone") is None and plan_for(devices, "a", "self") is None

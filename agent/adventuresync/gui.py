@@ -1834,6 +1834,7 @@ def main(config: Optional[str] = None) -> int:
                                    f" · {time.strftime('%H:%M', time.localtime(cloud_at))} 清單已同步到雲端" if cloud_at else ""))
         others_pcs = plugins_elsewhere()
         plugins_all.configure(state="normal" if late and not busy else "disabled")
+        draw_plan(busy)
         for g in games:
             box = card(plugins_list, padding=0)
             box.pack(fill="x", pady=(0, px(12)))
@@ -1899,6 +1900,52 @@ def main(config: Optional[str] = None) -> int:
                          wraplength=px(660), justify="left", padx=px(16), pady=px(9)).pack(anchor="w")
         tk.Label(plugins_list, text="更新時先下載到旁邊的暫存資料夾，確認是這個遊戲版本用的才換上；遊戲開著的話，換好後輸入 /reload。",
                  bg=BG, fg=MUTED, font=font(8), wraplength=px(700), justify="left").pack(anchor="w")
+
+    def draw_plan(busy: bool) -> None:
+        """跨電腦同步: the list the website says this computer is to have (another computer's, or all of them
+        merged): the catalog's addons it lacks, put in with one click (from GitHub), and the others it lacks, which
+        only their names are known of and must be put in by hand; what it has more is only shown."""
+        me = next((pc for pc in plugins_seen["cloud"] or [] if pc["device_id"] == plugins_seen["device"]), None)
+        if me is None:
+            return
+        box = card(plugins_list, padding=0)
+        box.pack(fill="x", pady=(0, px(12)))
+        top_ = tk.Frame(box, bg=CARD, padx=px(16), pady=px(10))
+        top_.pack(fill="x")
+        follow, plan = me.get("follow") or "self", me.get("plan")
+        site = fields["url"].get().strip().rstrip("/") + "/setup"
+        title = ("跟所有電腦合併" if follow == "merge" else f"跟「{follow}」一樣") if follow != "self" else "用這台自己的清單"
+        tk.Label(top_, text="跨電腦同步　·　" + title, bg=CARD, fg=INK, font=font(11, "bold")).pack(side="left")
+        link_ = tk.Label(top_, text="到網站設定 ↗", bg=CARD, fg=ACCENT, cursor="hand2", font=font(9))
+        link_.pack(side="right")
+        link_.bind("<Button-1>", lambda _: webbrowser.open(site))
+        if not plan:
+            tk.Label(box, text="在網站的「設定」頁可以指定這台要和哪台電腦一樣，或合併所有電腦的插件；之後這裡會列出要補裝的。",
+                     bg=CARD, fg=MUTED, font=font(9), wraplength=px(660), justify="left", padx=px(16)).pack(anchor="w", pady=(0, px(10)))
+            return
+        if plan.get("in_step"):
+            tk.Label(box, text="✓ 已經和設定的清單一致", bg=CARD, fg=OK, font=font(9), padx=px(16)).pack(anchor="w", pady=(0, px(6)))
+        ids = []
+        for g in plan.get("games") or []:
+            lines = []
+            if g["install"]:
+                ids += [a["id"] for a in g["install"] if a["id"] not in ids]
+                lines.append(("會自動安裝：" + "、".join(a["name"] for a in g["install"]), INK))
+            if g["manual"]:
+                lines.append(("要自己安裝（沒有 GitHub 可自動下載）：" + "、".join(g["manual"]), WARN))
+            if g["extra"]:
+                lines.append(("這台多出來的（不會刪除）：" + "、".join(g["extra"]), MUTED))
+            for text, ink in lines:
+                tk.Label(box, text=(f"{g['flavor']}：" if len(plan["games"]) > 1 and g.get("flavor") else "") + text, bg=CARD, fg=ink,
+                         font=font(9), wraplength=px(660), justify="left", padx=px(16)).pack(anchor="w", pady=(0, px(4)))
+        if ids:
+            row_ = tk.Frame(box, bg=CARD, padx=px(16), pady=px(6))
+            row_.pack(fill="x")
+            b_ = ttk.Button(row_, text="照雲端設定安裝", style="Accent.TButton", command=lambda: plugins_update(list(ids)))
+            b_.pack(side="left")
+            if busy:
+                b_.configure(state="disabled")
+        tk.Frame(box, bg=CARD, height=px(6)).pack(fill="x")
 
     def plugin_shown(a: Dict[str, Any]) -> str:
         """An installed addon's version as compared between computers: the release put in, else its .toc's."""
@@ -1986,7 +2033,8 @@ def main(config: Optional[str] = None) -> int:
     beta_row.pack(anchor="w")
     ttk.Checkbutton(beta_row, text="插件管理", variable=beta_var, command=beta_changed).pack(side="left")
     tk.Label(beta_row, text="BETA", bg="#fff1d6", fg=WARN, font=font(8, "bold"), padx=px(6)).pack(side="left", padx=(px(6), 0))
-    ttk.Label(beta_card, text="多一個「插件 BETA」分頁：列出 Questie、Z-Perl 等插件裝的版本和 GitHub 上的最新版，可以一鍵更新全部。",
+    ttk.Label(beta_card, text="多一個「插件 BETA」分頁：列出 Questie、Z-Perl 等插件裝的版本和 GitHub 上的最新版，可以一鍵更新全部；"
+              "在網站的設定頁可以讓這台跟另一台電腦（或所有電腦合併）的插件一樣。",
               style="CardMuted.TLabel", wraplength=px(640), justify="left").pack(anchor="w", padx=(px(25), 0), pady=(px(2), 0))
     beta_changed(first=True)
 
