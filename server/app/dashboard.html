@@ -229,6 +229,31 @@ li.set.on .num { color: var(--ok); font-weight: 600; }
 .eqwhere { font-size: 12px; white-space: nowrap; }
 .eqwhere::before { content: "●"; margin-right: 4px; font-size: 9px; vertical-align: 1px; }
 .eqwhere.worn { color: var(--ok); } .eqwhere.bags { color: #3b82c4; } .eqwhere.bank { color: var(--muted); } .eqwhere.missing { color: #d9534f; }
+/* 插件: each computer's addons beside the newest releases, and 跨電腦同步 */
+.plg .pcs { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; padding: 0; list-style: none; }
+.plg .pcs li { border: 1px solid var(--line); border-radius: 10px; padding: 6px 12px; font-size: 14px; background: var(--bg); }
+.plg .pcs b { display: block; } .plg .pcs small { color: var(--muted); font-size: 12px; }
+.plg .wrap { overflow-x: auto; }
+.plg table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.plg th, .plg td { text-align: left; padding: 8px; border-top: 1px solid var(--line); vertical-align: top; white-space: nowrap; }
+.plg thead th { border-top: 0; color: var(--muted); font-weight: 600; font-size: 12px; }
+.plg td.plgname { white-space: normal; } .plg td.plgname small { display: block; color: var(--muted); font-size: 12px; }
+.plg td.plgname a { color: var(--ink); font-weight: 600; }
+.plg .v { font-variant-numeric: tabular-nums; } .plg .v.ok { color: var(--ok); } .plg .v.old { color: var(--warn); font-weight: 600; }
+.plg .v.none { color: var(--muted); } .plg a.v { color: var(--accent); }
+.plg .gone { margin: 12px 0 0; font-size: 13px; color: var(--muted); } .plg .gone b { color: var(--ink); font-weight: 600; }
+.plg .plgnote { margin: 10px 0 0; font-size: 13px; color: var(--muted); }
+.plg .intro { margin: 0 0 12px; font-size: 13px; color: var(--muted); line-height: 1.6; }
+.plg .dev { border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; margin: 0 0 10px; background: var(--bg); }
+.plg .dev.follows { border-left: 3px solid var(--accent); }
+.plg .dev .top { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+.plg .dev .top b { font-size: 15px; } .plg .dev .top small { color: var(--muted); font-size: 12px; }
+.plg .dev select { margin-left: 0; font: inherit; font-size: 14px; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
+.plg .dev .forget { margin-left: auto; font: inherit; font-size: 12px; color: var(--muted); background: none; border: 0; cursor: pointer; text-decoration: underline; }
+.plg .dev ul { margin: 8px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.7; }
+.plg .dev .inst { color: var(--ink); } .plg .dev .hand { color: var(--warn); } .plg .dev .more { color: var(--muted); }
+.plg .dev .same { margin: 8px 0 0; font-size: 13px; color: var(--ok); } .plg .dev .wait { margin: 6px 0 0; font-size: 12px; color: var(--muted); }
+.plg .merged { margin-top: 6px; font-size: 13px; color: var(--muted); line-height: 1.7; } .plg .merged b { color: var(--ink); }
 /* 交易紀錄: a ledger, in the coins' gold, told apart from the item lists above it */
 .card.ledger { --led: #b8902a; background: color-mix(in srgb, var(--led) 8%, var(--panel)); border-color: color-mix(in srgb, var(--led) 40%, var(--line));
   border-top: 3px solid var(--led); }
@@ -677,7 +702,7 @@ const CLASS_COLOR = { WARRIOR: "#C69B6D", PALADIN: "#F48CBA", HUNTER: "#AAD372",
   SHAMAN: "#2E8BE6", MAGE: "#3FC7EB", WARLOCK: "#8788EE", DRUID: "#FF7C0A" };
 // The album (screenshots) has a tab only for one's own characters, signed in: not through a sharing
 // link, a link's token visited, or a friend's characters (see ownView).
-const TABS = [["home", "總覽"], ["map", "地圖"], ["quests", "任務"], ["items", "物品"], ["char", "角色"], ["album", "相簿"], ["data", "資料"]];
+const TABS = [["home", "總覽"], ["map", "地圖"], ["quests", "任務"], ["items", "物品"], ["char", "角色"], ["album", "相簿"], ["plugins", "插件"], ["data", "資料"]];
 const TAB_KEY = "adventure-hub-tab";
 const CHAR_KEY = "adventure-hub-character";      // the character last looked at, per browser
 const FOLD_KEY = "adventure-hub-folds";          // which long lists were opened in full, per browser
@@ -2720,7 +2745,7 @@ async function load(quiet) {
       world.then(w => w.available && has("quests") ? optional(get(`/world/quest-zones?character_id=${cid}`), null) : null),
     ]);
     const kept = state.late && state.late.cid === state.charId && state.late.who === asWho.Authorization ? state.late : null;
-    const [snap, first, events, act, ws, shots, [nm, near], trades, eqSets, gear] = await Promise.all([
+    const [snap, first, events, act, ws, shots, [nm, near], trades, eqSets, gear, plugs] = await Promise.all([
       snapshot, kept ? null : optional(firstPage, { items: [] }),
       want("activity", () => get(`/events?character_id=${cid}&limit=100` + (state.filter === "activity" ? "&exclude_type=LOCATION_SAMPLE,PARTY_POSITIONS,GROUP_METER,GROUP_ENCOUNTER,THREAT,TERRAIN"
         : state.filter === "all" ? "" : "&event_type=" + encodeURIComponent(state.filter))), { items: [], next_cursor: null }),
@@ -2734,6 +2759,8 @@ async function load(quiet) {
       want("items", () => optional(get(`/characters/${encodeURIComponent(cid)}/equipment-sets?swaps=6`), null), null),
       // the bag pieces that could be worn, each beside what is worn in its slot (換裝建議)
       want("items", () => optional(get(`/characters/${encodeURIComponent(cid)}/items`), null), null),
+      // 插件: one's computers' addons and which list each is to have (one's own view only; never a share or a friend's)
+      ownView() ? optional(get("/client/addons/mine"), null) : null,
     ]);
     if (mine !== loads) return;                    // another character was picked meanwhile
     const draw = (locs, groups, solos, pins, zones, waiting, again) => {
@@ -2984,6 +3011,100 @@ async function load(quiet) {
         el("div", { class: "enchsum" },
           ...on.map(e => el("div", null, el("b", { text: (e.slot_name || "") + "　" }), el("span", { class: "ench", text: "✦ " + (e.enchant || "已附魔（編號 " + e.enchant_id + "）") }))),
           open.length ? el("div", { class: "none", text: "還沒附魔：" + open.map(e => e.slot_name).join("、") }) : el("div", { class: "none", text: "可附魔的部位都附魔了。" })));
+    }
+    // 插件 (BETA): each computer's addons as its sync program last told them, beside the newest release on GitHub; and
+    // 跨電腦同步: which list each computer is to have (its own, another's, or all merged), and what it then lacks. The
+    // sync program puts in the five with a GitHub release (照雲端設定安裝); the others are listed to put in by hand.
+    let plugCards = [];
+    if (plugs) {
+      const verNums = v => (String(v || "").match(/\d+/g) || []).slice(0, 6).map(Number);
+      const verOlder = (a, b) => { for (let i = 0; i < Math.max(a.length, b.length); i++) { const x = a[i] || 0, y = b[i] || 0; if (x !== y) return x < y; } return false; };
+      const tagName = t => String(t || "").split("/").pop().split("+")[0].replace(/^v(?=\d)/, "");
+      const pcCard = el("section", { class: "card c-full plg" }, el("div", { class: "cardhead" }, el("h2", { text: "我的電腦與插件" }),
+        el("span", { class: "small", text: "BETA・同步程式回報的" })));
+      plugCards.push(pcCard);
+      if (!plugs.devices.length) {
+        pcCard.append(el("p", { class: "intro", text: "還沒有電腦回報。在同步程式（0.2.25 以上）的「設定 → 實驗功能」打開「插件管理」，這裡就會列出每台電腦裝了哪些插件、是不是最新版，也能設定各台要用哪份清單。" }));
+      } else {
+        const cols = plugs.devices.flatMap(dv => (dv.games.length ? dv.games : [{ flavor: null, addons: [], others: [] }])
+          .map((g, i, all) => ({ dv, g, label: dv.device_id + (all.length > 1 && g.flavor ? " · " + g.flavor : "") })));
+        pcCard.append(el("ul", { class: "pcs" }, ...plugs.devices.map(dv => el("li", null, el("b", { text: dv.device_id }),
+          el("small", { text: `同步程式 ${dv.program || "—"}・${ago(dv.updated_at)}回報` })))));
+        const head = el("tr", null, el("th", { text: "插件" }), ...cols.map(c => el("th", { text: c.label })), el("th", { text: "GitHub 最新" }));
+        const rows = plugs.catalog.map(a => {
+          const newest = a.latest && a.latest.name;
+          const cells = cols.map(c => {
+            const got = c.g.addons.find(x => x.id === a.id);
+            if (!got) return el("td", null, el("span", { class: "v none", text: "未安裝" }));
+            const shown = got.tag ? tagName(got.tag) : got.version || "?";
+            const behind = newest && (got.tag ? tagName(got.tag) !== newest : !verNums(got.version).length || verOlder(verNums(got.version), verNums(newest)));
+            return el("td", null, el("span", { class: "v " + (!newest ? "" : behind ? "old" : "ok"), title: behind ? "有新版：到同步程式的插件分頁更新" : newest ? "最新" : "",
+              text: shown + (newest ? (behind ? " ↑" : " ✓") : "") }));
+          });
+          return el("tr", null, el("td", { class: "plgname" }, el("a", { href: a.page, target: "_blank", rel: "noreferrer", text: a.name }), el("small", { text: a.about })),
+            ...cells, el("td", null, a.latest ? el("a", { class: "v", href: a.latest.page || a.page, target: "_blank", rel: "noreferrer", text: newest }) : el("span", { class: "v none", text: "查不到" })));
+        });
+        pcCard.append(el("div", { class: "wrap" }, el("table", null, el("thead", null, head), el("tbody", null, ...rows))));
+        if (cols.length > 1) {
+          const lines = cols.map(c => {
+            const have = new Set(c.g.others), missing = new Set();
+            for (const o of cols) if (o !== c && o.g.flavor === c.g.flavor) for (const n of o.g.others) if (!have.has(n)) missing.add(n);
+            return missing.size ? el("div", null, el("b", { text: c.label }), ` 少了別台有的：${[...missing].sort().join("、")}`) : null;
+          }).filter(Boolean);
+          if (lines.length) pcCard.append(el("div", { class: "gone" }, ...lines));
+        }
+        pcCard.append(el("p", { class: "plgnote", text: "✓ 是最新版，橘色 ↑ 是有新版。安裝或更新在同步程式的「插件 BETA」分頁。" }));
+        // 跨電腦同步
+        const syncCard = el("section", { class: "card c-full plg" }, el("div", { class: "cardhead" }, el("h2", { text: "跨電腦同步" }),
+          el("span", { class: "small", text: "選每台要用哪份插件清單" })),
+          el("p", { class: "intro", text: "有 GitHub 的五個插件，那台的同步程式會在「插件 BETA」分頁列出來，按「照雲端設定安裝」就裝好；其他插件只知道名稱，會列出來請你自己安裝。多出來的不會被刪除。" }));
+        plugCards.push(syncCard);
+        const plugSend = async (method, path, body) => {
+          const r = await fetch(API + path, { method, headers: { ...asWho, ...(body ? { "Content-Type": "application/json" } : {}) },
+            body: body ? JSON.stringify(body) : undefined }).catch(() => null);
+          return !!(r && r.ok);
+        };
+        for (const dv of plugs.devices) {
+          const pick = el("select", { "aria-label": dv.device_id + " 要用的清單" },
+            el("option", { value: "self", text: "用自己的清單" }),
+            ...plugs.devices.filter(o => o.device_id !== dv.device_id).map(o => el("option", { value: o.device_id, text: `跟「${o.device_id}」一樣` })),
+            el("option", { value: "merge", text: "合併所有電腦" }));
+          pick.value = dv.follow || "self";
+          const forget = el("button", { type: "button", class: "forget", text: "忘記這台" });
+          const box = el("div", { class: "dev" + (dv.plan ? " follows" : "") },
+            el("div", { class: "top" }, el("b", { text: dv.device_id }), el("small", { text: "要用" }), pick, forget));
+          const plan = dv.plan;
+          if (plan) {
+            if (plan.in_step) box.append(el("div", { class: "same", text: "✓ 已經和選的清單一致" }));
+            const items = [];
+            for (const g of plan.games) {
+              const pre = plan.games.length > 1 && g.flavor ? g.flavor + "：" : "";
+              if (g.install.length) items.push(el("li", { class: "inst", text: pre + "同步程式會裝：" + g.install.map(x => x.name).join("、") }));
+              if (g.manual.length) items.push(el("li", { class: "hand", text: pre + "要自己安裝：" + g.manual.join("、") }));
+              if (g.extra.length) items.push(el("li", { class: "more", text: pre + "這台多出來的（不會刪除）：" + g.extra.join("、") }));
+            }
+            if (items.length) box.append(el("ul", null, ...items));
+            if (!plan.in_step) box.append(el("div", { class: "wait", text: "那台的同步程式下次檢查插件時就會看到（或在它的插件分頁按「檢查更新」）。" }));
+          }
+          pick.addEventListener("change", async () => {
+            pick.disabled = true;
+            if (await plugSend("PUT", "/client/addons/mine/plan", { device_id: dv.device_id, follow: pick.value })) load();
+            else { pick.disabled = false; pick.value = dv.follow || "self"; alert("沒存成，請再試一次。"); }
+          });
+          forget.addEventListener("click", async () => {
+            if (!confirm(`忘記「${dv.device_id}」？這台的插件紀錄和同步設定會拿掉；它的同步程式下次回報時會再出現。`)) return;
+            if (await plugSend("DELETE", "/client/addons/mine/" + encodeURIComponent(dv.device_id))) load(); else alert("沒刪成，請再試一次。");
+          });
+          syncCard.append(box);
+        }
+        const flavors = [...new Set(plugs.devices.flatMap(dv => dv.games.map(g => g.flavor)))];
+        if (plugs.devices.length > 1) syncCard.append(el("div", { class: "merged" }, ...flavors.map(f => {
+          const gs = plugs.devices.flatMap(dv => dv.games.filter(g => g.flavor === f));
+          const names = plugs.catalog.filter(c => gs.some(g => g.addons.some(x => x.id === c.id))).map(c => c.name);
+          const others = [...new Set(gs.flatMap(g => g.others))].sort();
+          return el("div", null, el("b", { text: "合併後" + (flavors.length > 1 && f ? `（${f}）` : "") + "：" }), [...names, ...others].join("、") || "（沒有插件）");
+        })));
+      }
     }
     const profCard = section("c-half", "專業技能", "", profs.map(pf =>
       el("li", null, el("span", { class: "grow", text: pf.name }),
@@ -3374,7 +3495,7 @@ async function load(quiet) {
     const layout = { home: [...only("activity", summaryCard, evCard), ...only("location", nearCard), ...only("activity", monsterCard), ...(has("items") ? only("activity", itemCard) : []),
       ...only("groups", groupCard, soloCard)], map: only("location", mapCard, fpCard), quests: only("quests", questCard, zonesCard, zoneCard),
       items: [...only("items", equipCard, ...(setCard ? [setCard] : []), bagCard, ...(upgradeCard ? [upgradeCard] : [])), ...only("bank", bankCard), ...only("trades", tradeCard)], char: [charCard, ...only("character", attrCard, profCard, spellCard, repCard)],
-      album: ownView() ? only("screenshots", albumCard) : [], data: [W.ok ? searchCard() : null, ...only("activity", statCard), foot] };
+      album: ownView() ? only("screenshots", albumCard) : [], plugins: plugCards, data: [W.ok ? searchCard() : null, ...only("activity", statCard), foot] };
     const cards = [];
     for (const [name, nodes] of Object.entries(layout)) for (const n of nodes) if (n) { n.dataset.tab = name; cards.push(n); }
     const bar = el("nav", { class: "tabs", role: "tablist", "aria-label": "區塊" });

@@ -76,6 +76,7 @@ kbd { font: inherit; font-weight: 600; background: var(--bg); border: 1px solid 
 .mine .dev .same { margin: 8px 0 0; font-size: 13px; color: #4f9a5c; }
 .mine .dev .wait { margin: 8px 0 0; font-size: 13px; color: var(--muted); }
 .mine .merged { margin-top: 10px; font-size: 13px; color: var(--muted); line-height: 1.7; } .mine .merged b { color: var(--ink); }
+.mine .golink { color: var(--accent); font-weight: 600; }
 footer { margin-top: 28px; color: var(--muted); font-size: 13px; text-align: center; }
 @media (max-width: 480px) { main { padding: 28px 14px 48px; } h1 { font-size: 25px; } .get { padding: 22px 16px; } .get a.main { display: block; padding: 13px 16px; } }
 </style>
@@ -215,58 +216,10 @@ function showMine(d) {
     if (lines.length) body.append(el("div", { class: "gone" }, ...lines));
   }
   body.append(el("p", { class: "note", text: "✓ 是最新版，橘色 ↑ 是有新版。安裝或更新在同步程式的「插件 BETA」分頁。" }));
-  body.append(syncBox(d));
-}
-// 跨電腦同步: a computer a box, a choice of the list it is to have, and what that means for it
-function syncBox(d) {
-  const box = el("div", { class: "sync" }, el("h3", { text: "跨電腦同步" }),
-    el("p", { text: "選每台電腦要用哪份插件清單。有 GitHub 的五個插件，那台的同步程式會在「插件 BETA」分頁列出來，按「照雲端設定安裝」就裝好；其他插件只知道名稱，會列出來請你自己安裝。多出來的不會被刪除。" }));
-  const nameOf = id => (d.catalog.find(c => c.id === id) || {}).name || id;
-  for (const dv of d.devices) {
-    const pick = el("select", { "aria-label": dv.device_id + " 要用的清單" },
-      el("option", { value: "self", text: "用自己的清單" }),
-      ...d.devices.filter(o => o.device_id !== dv.device_id).map(o => el("option", { value: o.device_id, text: `跟「${o.device_id}」一樣` })),
-      el("option", { value: "merge", text: "合併所有電腦" }));
-    pick.value = dv.follow || "self";
-    const forget = el("button", { type: "button", class: "forget", text: "忘記這台" });
-    const card = el("div", { class: "dev" }, el("div", { class: "top" }, el("b", { text: dv.device_id }), pick, forget));
-    const plan = dv.plan;
-    if (plan) {
-      if (plan.in_step) card.append(el("div", { class: "same", text: "✓ 已經和選的清單一致" }));
-      const items = [];
-      for (const g of plan.games) {
-        const pre = plan.games.length > 1 && g.flavor ? g.flavor + "：" : "";
-        if (g.install.length) items.push(el("li", { class: "inst", text: pre + "同步程式會裝：" + g.install.map(a => a.name).join("、") }));
-        if (g.manual.length) items.push(el("li", { class: "hand", text: pre + "要自己安裝：" + g.manual.join("、") }));
-        if (g.extra.length) items.push(el("li", { class: "more", text: pre + "這台多出來的（不會刪除）：" + g.extra.join("、") }));
-      }
-      if (items.length) card.append(el("ul", null, ...items));
-      if (!plan.in_step) card.append(el("div", { class: "wait", text: "等那台的同步程式下次檢查插件時就會看到（或在它的插件分頁按「檢查更新」）。" }));
-    }
-    pick.addEventListener("change", async () => {
-      pick.disabled = true;
-      const r = await fetch("/api/v1/client/addons/mine/plan", { method: "PUT", headers: { ...mineAuth, "Content-Type": "application/json" },
-        body: JSON.stringify({ device_id: dv.device_id, follow: pick.value }) }).catch(() => null);
-      if (r && r.ok) showMine(await r.json());
-      else { pick.disabled = false; pick.value = dv.follow || "self"; alert("沒存成，請再試一次。"); }
-    });
-    forget.addEventListener("click", async () => {
-      if (!confirm(`忘記「${dv.device_id}」？這台的插件紀錄和同步設定會拿掉；它的同步程式下次回報時會再出現。`)) return;
-      const r = await fetch("/api/v1/client/addons/mine/" + encodeURIComponent(dv.device_id), { method: "DELETE", headers: mineAuth }).catch(() => null);
-      if (r && r.ok) mine(); else alert("沒刪成，請再試一次。");
-    });
-    box.append(card);
-  }
-  // the merged list: every computer's, game by game
-  const flavors = [...new Set(d.devices.flatMap(dv => dv.games.map(g => g.flavor)))];
-  if (d.devices.length > 1) box.append(el("div", { class: "merged" }, ...flavors.map(f => {
-    const gs = d.devices.flatMap(dv => dv.games.filter(g => g.flavor === f));
-    const ids = d.catalog.map(c => c.id).filter(id => gs.some(g => g.addons.some(a => a.id === id)));
-    const others = [...new Set(gs.flatMap(g => g.others))].sort();
-    return el("div", null, el("b", { text: "合併後" + (flavors.length > 1 && f ? `（${f}）` : "") + "：" }),
-      [...ids.map(nameOf), ...others].join("、") || "（沒有插件）");
-  })));
-  return box;
+  // choosing which list each computer is to have is on the main page's 插件 tab
+  const go = el("a", { href: "/", class: "golink", text: "到主頁的「插件」分頁管理跨電腦同步 →" });
+  go.addEventListener("click", () => { try { localStorage.setItem("adventure-hub-tab", "plugins"); } catch (e) { /* the page's own tab */ } });
+  body.append(el("p", { class: "note" }, go));
 }
 mine();
 </script>
