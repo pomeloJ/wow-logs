@@ -122,7 +122,9 @@ def test_party_page_preview_and_the_picture(make_client, monkeypatch):
     page = client.get(f"/party/{tok}", headers={"x-forwarded-proto": "https", "host": "hub.example"})
     assert 'property="og:title"' in page.text and "https://hub.example/party/" + tok in page.text
     html = client.get(f"/party/{tok}/cover.html?size=tall").text
-    paper = client.get(f"/party/{tok}/news.html").text                # 號外: the tabloid, its stories in it
+    r = client.get(f"/party/{tok}/news.html")                          # 號外: the tabloid, its stories in it
+    assert r.headers["x-frame-options"] == "SAMEORIGIN"                  # the party page frames it; no one else
+    paper = r.text
     assert "冒險小報" in paper and "/*NEWS*/" not in paper and '"paras"' in paper
     assert "小德" in html and "/*COVER*/" not in html and "3D" not in html
     assert f"/party/{tok}/cover.png?v=" in page.text and "summary_large_image" in page.text

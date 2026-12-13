@@ -456,7 +456,10 @@ def register(app, db, told: Dict[str, Callable], maps_dir: str, shots, folder: s
         data = json.dumps(p, ensure_ascii=False).replace("</", "<\\/")
         with open(os.path.join(os.path.dirname(__file__), "news.html"), encoding="utf-8") as fh:
             page_html = fh.read().replace("/*NEWS*/null", data)
-        return HTMLResponse(page_html, headers={"Cache-Control": "no-cache", "X-Robots-Tag": "noindex"})
+        # shown inside the party page (its 號外 window): framed by this site only, never elsewhere
+        return HTMLResponse(page_html, headers={"Cache-Control": "no-cache", "X-Robots-Tag": "noindex",
+                                                "X-Frame-Options": "SAMEORIGIN",
+                                                "Content-Security-Policy": "frame-ancestors 'self'"})
 
     @app.get("/party/{token}/cover.json", include_in_schema=False)
     def cover_json(token: str, request: Request, part: Optional[str] = None):
