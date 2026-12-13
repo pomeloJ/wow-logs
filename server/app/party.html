@@ -546,7 +546,7 @@ function banner(d, title, label) {
   const kick = el("div", { class: "kick" }), res = el("div", { class: "res" }), pick = el("div", { class: "pickb", hidden: true });
   const n = [...title].length;                       // a long title smaller, so it keeps to a line or two
   ban.style.setProperty("--title", n <= 8 ? "52px" : n <= 12 ? "46px" : n <= 16 ? "40px" : "34px");
-  const words = title.split("、").flatMap((w, i) => [i ? "、" : null, el("span", { class: "w", text: w })]);   // lines break between names, not inside one
+  const words = title.split("、").map((w, i, all) => el("span", { class: "w", text: w + (i < all.length - 1 ? "、" : "") }));   // lines break between names, not inside one
   const h1 = el("h1", null, ...words, el("small", { text: label }), d.ongoing ? el("span", { class: "live", text: "進行中" }) : null);
   const share = el("button", { type: "button", class: "share", text: "分享封面" });
   share.addEventListener("click", () => coverDialog(d));
