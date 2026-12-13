@@ -37,7 +37,7 @@ h2 { font-size: 13px; margin: 0 0 10px; color: var(--muted); font-weight: 600; l
 .chip.left { opacity: .55; text-decoration: line-through; }
 .chip small { color: var(--muted); margin-left: 4px; }
 .grid { display: grid; gap: 14px; grid-template-columns: repeat(12, 1fr); }
-.c-full { grid-column: 1 / -1; } .c-half { grid-column: span 6; } .c-map { grid-column: span 7; } .c-side { grid-column: span 5; }
+.c-full { grid-column: 1 / -1; } .grid > .lone { grid-column: 1 / -1; } .c-half { grid-column: span 6; } .c-map { grid-column: span 7; } .c-side { grid-column: span 5; }
 @media (max-width: 820px) { .grid > * { grid-column: 1 / -1 !important; } main { padding: 12px 12px 40px; } h1 { font-size: 21px; } }
 .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(105px, 1fr)); gap: 10px; }
 .tile { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
@@ -2387,6 +2387,16 @@ function render(d) {
   let view = "o", seen = null;
   const place = () => {                             // (re)build the grid, the links and the watcher for the current view
     parts.forEach(([, card], i) => { card.id = "s" + i; card.hidden = parts[i][2] !== view; });
+    // A half-width card with nothing beside it on its row is stretched across the row, so no gap is left beside it.
+    const wide = c => c.classList.contains("c-half") ? 6 : c.classList.contains("c-map") ? 7 : c.classList.contains("c-side") ? 5 : 12;
+    const shown = parts.filter(p => p[2] === view).map(p => p[1]);
+    let col = 0;
+    shown.forEach((c, i) => {
+      c.classList.remove("lone");
+      const w = wide(c), next = shown[i + 1];
+      if (w < 12 && col === 0 && (!next || w + wide(next) > 12)) { c.classList.add("lone"); return; }
+      col = col + w >= 12 ? 0 : col + w;
+    });
     grid.replaceChildren(...parts.map(([, card]) => card));
     nav.replaceChildren(...parts.map(([label, , v], i) => v === view ? el("a", { href: "#s" + i, text: label }) : null).filter(Boolean));
     for (const b of tabs.children) { b.setAttribute("aria-selected", String(b.dataset.view === view)); b.hidden = !parts.some(p => p[2] === b.dataset.view) && b.dataset.view !== "o"; }
@@ -2415,6 +2425,8 @@ function render(d) {
     const more = [["治療", healCard2(R, P, d), "a"], ["活躍", activityCard(R, P), "a"],
       ["防禦", defenceCard(R, P), "r"], ["怪物", npcCard(R), "r"], ["跨目標", acrossCard(d, P), "r"], ["等級差", gapCard(R), "r"], ["持續傷害", dotCard(R, P), "r"], [d.solo ? "承受" : "隊員防禦", guardCard(R, P, d.solo), "r"],
       ["增益", buffCard(R, P), "r"], ["減益", debuffCard(R, P, d.solo), "r"], ["寵物", petFightCard(R, P), "r"], ["射擊", shotCard(R, P), "r"], ["資源", costCard(R, P), "r"]].filter(([, card]) => card);
+    const act = more.findIndex(p => p[0] === "活躍"), pet = parts.findIndex(p => p[0] === "寵物" && p[2] === "a");
+    if (act >= 0 && pet >= 0) parts.splice(pet + 1, 0, ...more.splice(act, 1));  // beside the pet card, the two halves on one row
     parts.push(...more);
     if (location.hash === "#r" && more.length) view = "r";
     place();
