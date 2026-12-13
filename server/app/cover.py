@@ -37,6 +37,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 
 VERSION = "3"                                 # bump when cover.html changes how a cover looks
 SIZES = {"og": (1200, 630), "tall": (1080, 1350)}
+NEWS_VERSION = "1"                            # bump when news.html changes how the paper looks
 KINDS = ("faster", "nemesis", "oneshot", "levelup")
 NUM = "零一兩三四五六七八九十"
 WEEK = "一二三四五六日"
@@ -354,6 +355,19 @@ def photograph(chrome: str, html_text: str, w: int, h: int, timeout: float = 40)
         return buf.getvalue()
 
 
+def fit_page(png: bytes, ground: Tuple[int, int, int] = (42, 37, 32)) -> bytes:
+    """A page photographed in a tall window, cut where the page ends (below it only the ground colour)."""
+    from PIL import Image, ImageChops
+    with Image.open(io.BytesIO(png)) as im:
+        im = im.convert("RGB")
+        box = ImageChops.difference(im, Image.new("RGB", im.size, ground)).getbbox()
+        if box and box[3] < im.size[1]:
+            im = im.crop((0, 0, im.size[0], box[3]))
+        buf = io.BytesIO()
+        im.save(buf, "PNG", optimize=True)
+        return buf.getvalue()
+
+
 def register(app, db, told: Dict[str, Callable], maps_dir: str, shots, folder: str, tz: float = 8,
              chrome: Optional[str] = None, photo: Optional[Callable] = None) -> Dict[str, Callable]:
     """GET /party/{token}/cover.png (?size=og|tall), /party/{token}/cover.html (the same page, to look at),
@@ -447,19 +461,57 @@ def register(app, db, told: Dict[str, Callable], maps_dir: str, shots, folder: s
         return HTMLResponse(page(g["facts"], size, g["bg"]["url"] if g["bg"] else None),
                             headers={"Cache-Control": "no-cache", "X-Robots-Tag": "noindex"})
 
-    @app.get("/party/{token}/news.html", include_in_schema=False)
-    def news_html(token: str, request: Request, part: Optional[str] = None):
-        """號外: the session's tabloid front page (news.py), drawn by news.html."""
+    def newspaper(token: str, request: Request, part: Optional[str], local_files: bool = False) -> Tuple[Dict[str, Any], str]:
+        """號外: the stories (news.py) and news.html with them in it. For the picture the photo is the file itself."""
         from . import news
         g = gather(token, base_of(request), part)
-        p = news.paper(g["d"], g["parts"], g["facts"], g["group_id"], g["url"], g["photo"], tz)
+        photo = g["photo"]
+        if photo and local_files:
+            photo = {**photo, "url": Path(photo["file"]).as_uri()}
+        p = news.paper(g["d"], g["parts"], g["facts"], g["group_id"], g["url"], photo, tz)
         data = json.dumps(p, ensure_ascii=False).replace("</", "<\\/")
         with open(os.path.join(os.path.dirname(__file__), "news.html"), encoding="utf-8") as fh:
-            page_html = fh.read().replace("/*NEWS*/null", data)
+            return {**p, "_g": g}, fh.read().replace("/*NEWS*/null", data)
+
+    @app.get("/party/{token}/news.html", include_in_schema=False)
+    def news_html(token: str, request: Request, part: Optional[str] = None):
+        """號外: the session's tabloid front page, drawn by news.html."""
+        _, page_html = newspaper(token, request, part)
         # shown inside the party page (its 號外 window): framed by this site only, never elsewhere
         return HTMLResponse(page_html, headers={"Cache-Control": "no-cache", "X-Robots-Tag": "noindex",
                                                 "X-Frame-Options": "SAMEORIGIN",
                                                 "Content-Security-Policy": "frame-ancestors 'self'"})
+
+    @app.get("/party/{token}/news.png", include_in_schema=False)
+    def news_png(token: str, request: Request, part: Optional[str] = None):
+        """號外 as a picture to pass round: the front page 1080 px wide, as tall as its stories make it.
+        Drawn on first asking and kept until the stories change."""
+        if not chrome:
+            raise HTTPException(503, "no browser on the server to draw the paper")
+        p, page_html = newspaper(token, request, part, local_files=True)
+        g = p.pop("_g")
+        key = hashlib.sha1((NEWS_VERSION + json.dumps(p, ensure_ascii=False, sort_keys=True)).encode()).hexdigest()[:12]
+        base = f"{chosen(token, part)[0]}-{g['tag']}-news"
+        path = os.path.join(folder, f"{base}-{key}.png")
+        if not os.path.isfile(path):
+            with lock:
+                if not os.path.isfile(path):
+                    try:
+                        png = fit_page((photo or photograph)(chrome, page_html, 1080, 3000))
+                    except Exception:
+                        raise HTTPException(503, "the paper could not be drawn")
+                    for old in os.listdir(folder):
+                        if old.startswith(base + "-"):
+                            try:
+                                os.remove(os.path.join(folder, old))
+                            except OSError:
+                                pass
+                    with open(path + ".tmp", "wb") as fh:
+                        fh.write(png)
+                    os.replace(path + ".tmp", path)
+        with open(path, "rb") as fh:
+            return Response(fh.read(), media_type="image/png",
+                            headers={"Cache-Control": "private, no-cache", "X-Robots-Tag": "noindex"})
 
     @app.get("/party/{token}/cover.json", include_in_schema=False)
     def cover_json(token: str, request: Request, part: Optional[str] = None):

@@ -146,6 +146,12 @@ def test_party_page_preview_and_the_picture(make_client, monkeypatch):
     assert client.get(f"/party/{tok}/cover.png?part={part}").content == r.content and len(shots) == 2
     client.get(f"/party/{tok}/cover.png")
     assert len(shots) == 2                                      # the whole session's cover is still kept
+    # the 號外 as a picture: 1080 wide, photographed tall and cut where it ends; kept until its stories change
+    monkeypatch.setattr(cover, "fit_page", lambda png: png)
+    assert client.get(f"/party/{tok}/news.png").content == b"\x89PNG fake" and shots[-1][:2] == (1080, 3000)
+    assert "冒險小報" in shots[-1][2]
+    client.get(f"/party/{tok}/news.png")
+    assert len(shots) == 3
 
 
 def test_a_part_that_starts_inside_the_dungeon_still_has_a_place():
@@ -187,3 +193,12 @@ def test_the_tabloid_tells_what_the_night_had():
     p2 = news.paper(d2, parts, f, "seed", "http://h/party/t")
     assert p2["obit"]["lines"] == ["沉痛哀悼　戴恩　倒下 2 次"] and "陣亡 2 次" in p2["flash"]
     assert (news.cnum(35), news.cnum(10), news.cnum(12), news.long(2105)) == ("三十五", "十", "十二", "三十五分鐘")
+
+
+def test_a_page_photographed_tall_is_cut_where_it_ends():
+    import io
+    from PIL import Image
+    im = Image.new("RGB", (50, 300), (42, 37, 32))
+    im.paste((239, 231, 214), (0, 0, 50, 120))
+    buf = io.BytesIO(); im.save(buf, "PNG")
+    assert Image.open(io.BytesIO(cover.fit_page(buf.getvalue()))).size == (50, 120)

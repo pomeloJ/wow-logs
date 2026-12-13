@@ -111,6 +111,15 @@ html { overflow-x: clip; }
 .banner .acts button:hover { background: rgba(18,14,28,.85); }
 .banner .acts .hot { background: #b3261e; border-color: #b3261e; color: #fff7ec; font-weight: 800; letter-spacing: .1em; }
 .banner .acts .hot:hover { background: #8f1e18; }
+.banner .acts .hot { position: relative; }
+.banner .acts .hot .new { position: absolute; top: -8px; right: -10px; font-style: normal; font-size: 10px; font-weight: 900; letter-spacing: .05em;
+  background: #f2c14e; color: #3b2410; border-radius: 99px; padding: 1px 6px; line-height: 1.5; box-shadow: 0 1px 4px rgba(0,0,0,.4); }
+.banner .acts .hot.call { animation: news-ring 1.8s ease-out infinite, news-nudge 6s ease-in-out infinite; }
+@keyframes news-ring { 0% { box-shadow: 0 0 0 0 rgba(229,72,58,.75); } 70%, 100% { box-shadow: 0 0 0 14px rgba(229,72,58,0); } }
+@keyframes news-nudge { 0%, 88%, 100% { transform: none; } 90% { transform: rotate(-8deg) scale(1.08); } 92% { transform: rotate(7deg) scale(1.08); }
+  94% { transform: rotate(-5deg) scale(1.05); } 96% { transform: rotate(3deg); } }
+@media (prefers-reduced-motion: reduce) { .banner .acts .hot.call { animation: none; box-shadow: 0 0 0 3px rgba(242,193,78,.8); } }
+dialog.news-dlg .bar a.save { border-color: #b3261e; background: #b3261e; color: #fff7ec; font-weight: 700; }
 dialog.news-dlg { width: min(1140px, calc(100vw - 16px)); height: calc(100vh - 16px); max-height: none; max-width: none; padding: 0; border: 0; border-radius: 10px; background: #2a2520; overflow: hidden; }
 dialog.news-dlg[open] { display: flex; flex-direction: column; }
 dialog.news-dlg::backdrop { background: rgba(0,0,0,.7); }
@@ -576,7 +585,14 @@ function banner(d, title, label) {
   const h1 = el("h1", null, ...words, el("small", { text: label }), d.ongoing ? el("span", { class: "live", text: "進行中" }) : null);
   const share = el("button", { type: "button", text: "分享封面" }), extra = el("button", { type: "button", class: "hot", text: "號外" });
   share.addEventListener("click", () => coverDialog(d));
-  extra.addEventListener("click", () => newsDialog(d));
+  // until someone has opened it once, the button calls out: a ring that pulses, a nudge now and then, a NEW tag
+  let seen = false; try { seen = localStorage.getItem("ah-news-seen") === "1"; } catch (e) { /* fine */ }
+  if (!seen) { extra.classList.add("call"); extra.append(el("i", { class: "new", text: "NEW" })); extra.title = "這場冒險的小報，點開看看"; }
+  extra.addEventListener("click", () => {
+    try { localStorage.setItem("ah-news-seen", "1"); } catch (e) { /* fine */ }
+    extra.classList.remove("call"); const tag = extra.querySelector(".new"); if (tag) tag.remove();
+    newsDialog(d);
+  });
   const when = el("div", { class: "bwhen" });         // the date and time (wide screens; filled by render)
   const main = el("div", { class: "bmain" }, when, kick, h1, res), frames = el("div", { class: "bframes" }), side = el("div", { class: "bside" }, pick, frames);
   // the party's frames (wide screens): everyone the page names, with level, class, who recorded, who left or was away;
@@ -642,7 +658,10 @@ function newsDialog(d) {
   const close = el("button", { type: "button", text: "關閉" });
   close.addEventListener("click", () => dlg.close());
   dlg.addEventListener("close", () => dlg.remove());
-  dlg.append(el("div", { class: "bar" }, el("b", { text: "冒險小報・號外" }), el("a", { href: src, target: "_blank", rel: "noopener", text: "新分頁開啟" }), close),
+  const png = src.replace("news.html", "news.png");
+  const save = el("a", { href: png, download: `冒險小報-${token}.png`, class: "save", text: "下載圖片" });
+  save.addEventListener("click", () => { save.textContent = "圖片產生中…"; setTimeout(() => { save.textContent = "下載圖片"; }, 6000); });
+  dlg.append(el("div", { class: "bar" }, el("b", { text: "冒險小報・號外" }), save, el("a", { href: src, target: "_blank", rel: "noopener", text: "新分頁開啟" }), close),
     el("iframe", { src, title: "冒險小報 號外" }));
   document.body.append(dlg);
   dlg.showModal();
