@@ -446,6 +446,10 @@ button.link { background: none; color: var(--muted); padding: 0; font-size: 13px
 .google { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
 .gbtn { display: inline-block; padding: 7px 16px; border: 1px solid var(--line); border-radius: 6px; color: var(--ink); text-decoration: none; }
 .gbtn:hover { border-color: var(--accent); }
+.welcome { text-align: center; } .welcome p { margin: 10px 0; line-height: 1.7; }
+.welcome .gbtn.main { margin: 14px 0 4px; padding: 9px 26px; font-weight: 600; background: var(--accent); color: #fff; border-color: var(--accent); }
+.welcome .invite { font-size: 13px; color: var(--muted); }
+.welcome .setup { display: inline-block; margin-top: 6px; padding-top: 12px; border-top: 1px solid var(--line); width: 100%; color: var(--accent); }
 .shade { position: fixed; inset: 0; z-index: 40; background: rgba(0, 0, 0, .45); display: flex; align-items: flex-start;
   justify-content: center; padding: 6vh 16px; overflow-y: auto; }
 .sheet { width: 100%; max-width: 620px; }
@@ -905,61 +909,53 @@ function showLogin(failed, me) {
   }
   state.friend = null;
   document.getElementById("sync").textContent = "";
-  const binding = !!(me && me.account && !me.link);
-  const input = el("input", { type: "password", placeholder: "Token", autocomplete: "off" });
-  const note = el("div", { class: "detail", text: binding
-    ? `已用 Google 帳號 ${me.account.email} 登入。第一次使用請貼上你的 Token（同步程式裡的那串）綁定這個帳號，之後只要用 Google 登入就好。`
-    : failed ? "Token 無效，請重新輸入。" : "請貼上唯讀 Token（只會存在這個瀏覽器）。" });
+  // Signed in with Google, not bound yet: the token the owner gave is pasted once to open the account.
+  if (me === undefined) return whoAmI().then(m => showLogin(failed, m || null));
+  if (me && me.account && !me.link) return showBind(me);
+  // Not signed in: a few words about the site, Google sign-in, and where to start.
   let waiting = null;
   try { waiting = localStorage.getItem(INVITE_KEY); } catch (e) { /* none */ }
-  if (waiting) note.textContent = "你收到一個好友邀請：請先用 Google 登入" + (binding ? "並綁定權杖" : "") + "，之後會再問你要不要接受。　" + note.textContent;
-  const form = el("form", { class: "card login" },
-    el("h2", { text: binding ? "綁定 Google 帳號" : "需要存取 Token" }), note,
-    input, el("button", { text: binding ? "綁定並進入" : "進入" }));
+  const card = el("div", { class: "card login welcome" },
+    el("h2", { text: "歡迎" }),
+    el("p", { class: "detail", text: "魔獸世界的冒險紀錄：角色、任務、物品、地圖、組隊與戰鬥分析。遊戲電腦上的同步程式把紀錄送到這裡，登入後就能看自己的冒險。" }),
+    waiting ? el("p", { class: "detail", text: "你收到一個好友邀請：請先用 Google 登入，之後會再問你要不要接受。" }) : null,
+    me && me.google === false ? el("p", { class: "detail", text: "這台伺服器還沒有設定 Google 登入。" })
+      : el("a", { class: "gbtn main", href: "/auth/google/start?next=/" }, "用 Google 登入"),
+    el("p", { class: "invite", text: "此為邀請制，請聯絡管理員。" }),
+    el("a", { class: "setup", href: "/setup" }, "安裝說明 →"));
+  app.replaceChildren(card);
+}
+
+// A Google account signed in but not bound to a person yet: the token the owner gave is pasted once,
+// and Google sign-in is enough after that.
+function showBind(me) {
+  const input = el("input", { type: "password", placeholder: "權杖", autocomplete: "off" });
+  const note = el("div", { class: "detail", text: `已用 Google 帳號 ${me.account.email} 登入，但這個帳號還沒開通。此為邀請制，請聯絡管理員；拿到權杖後貼上一次即可開通，之後只要用 Google 登入。` });
+  const out = el("button", { type: "button", class: "btn2 mini", text: "登出 Google" });
+  out.addEventListener("click", async () => {
+    try { await fetch("/auth/logout", { method: "POST" }); } catch (e) { /* the cookie lapses by itself */ }
+    showLogin(false, await whoAmI());
+  });
+  const form = el("form", { class: "card login" }, el("h2", { text: "開通帳號" }), note,
+    input, el("button", { text: "開通並進入" }), el("div", { class: "detail google" }, out, " ", el("a", { href: "/setup", text: "安裝說明" })));
   form.addEventListener("submit", async e => {
     e.preventDefault();
     const typed = input.value.trim();
     if (!typed) return;
-    if (binding) {
-      let r = null;
-      try { r = await fetch(API + "/me/link", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: typed }) }); } catch (err) { /* below */ }
-      if (!r || !r.ok) {
-        note.textContent = !r ? "連不上伺服器，請稍後再試。" : r.status === 400 ? "這是語音頁面用的角色代碼，請貼同步程式裡的 Token。"
-          : r.status === 401 ? "Google 登入已過期，請重新整理頁面再登入一次。" : "Token 無效，請重新輸入。";
-        return;
-      }
-      token = "";
-      session = true;
-      try { localStorage.removeItem(KEY); } catch (err) { /* nothing stored */ }
-    } else {
-      token = typed;
-      try { localStorage.setItem(KEY, token); } catch (err) { /* keep in memory only */ }
+    let r = null;
+    try { r = await fetch(API + "/me/link", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: typed }) }); } catch (err) { /* below */ }
+    if (!r || !r.ok) {
+      note.textContent = !r ? "連不上伺服器，請稍後再試。" : r.status === 400 ? "這是語音頁面用的角色代碼，請貼同步程式裡的權杖。"
+        : r.status === 401 ? "Google 登入已過期，請重新整理頁面再登入一次。" : "權杖無效，請確認後再試，或聯絡管理員。";
+      return;
     }
+    token = "";
+    session = true;
+    try { localStorage.removeItem(KEY); } catch (err) { /* nothing stored */ }
     app.replaceChildren(el("div", { class: "loading", role: "status" }, el("i"), "載入冒險紀錄中…"));
     load();
   });
   app.replaceChildren(form);
-  googleBox(form, me);
-}
-
-// Signing in with Google, when the server has it set up. It tells the site who is at the
-// browser; what a Google account may see comes later (tied to a person's token), so the
-// token is still what opens the page for now.
-async function googleBox(form, me) {
-  if (me === undefined) me = await whoAmI();
-  if (!me || !me.google || !form.isConnected) return;
-  const box = el("div", { class: "detail google" });
-  if (me.account) {
-    const out = el("button", { type: "button", class: "btn2 mini", text: "登出 Google" });
-    out.addEventListener("click", async () => {
-      try { await fetch("/auth/logout", { method: "POST" }); } catch (e) { /* the cookie lapses by itself */ }
-      showLogin(false, await whoAmI());
-    });
-    box.append(me.link ? `已用 Google 帳號 ${me.account.email} 登入。` : "不想綁定的話，可以登出 Google，改用 Token 進入。", " ", out);
-  } else {
-    box.append(el("a", { class: "gbtn", href: "/auth/google/start?next=/" }, "用 Google 登入", el("span", { class: "beta", text: "BETA" })));
-  }
-  form.append(box);
 }
 
 // ---- dialogs shared by the token and friend panels

@@ -22,7 +22,7 @@ a { color: var(--accent); }
 
 header { text-align: center; margin-bottom: 28px; }
 h1 { font-size: 30px; line-height: 1.2; margin: 0 0 8px; letter-spacing: .01em; }
-header p { margin: 0; color: var(--muted); }
+header p { margin: 0; color: var(--muted); } header .invite { margin-top: 6px; font-size: 14px; color: var(--accent); }
 
 .get { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 28px 24px; text-align: center;
   background-image: radial-gradient(420px 160px at 50% 0%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 75%); }
@@ -86,6 +86,7 @@ footer { margin-top: 28px; color: var(--muted); font-size: 13px; text-align: cen
   <header>
     <h1>AdventureSync</h1>
     <p>裝在玩遊戲的電腦上，把冒險紀錄送到這台伺服器。</p>
+    <p class="invite">此為邀請制，請聯絡管理員。</p>
   </header>
 
   <section class="get" aria-label="下載">
@@ -100,11 +101,9 @@ footer { margin-top: 28px; color: var(--muted); font-size: 13px; text-align: cen
       <small id="open">系統會提醒這是未簽署的程式。</small></li>
     <li><b>填入伺服器網址和你的權杖</b>
       <div class="copy"><code id="url"></code><button type="button" data-copy="url">複製</button></div>
-      <small>權杖向伺服器的主人要。一個人一個，你的每個角色都用同一個。</small></li>
+      <small>此為邀請制，請聯絡管理員取得權杖。一個人一個，你的每個角色都用同一個。</small></li>
     <li><b>按 <kbd>安裝插件到遊戲</kbd>，再按 <kbd>開始自動同步</kbd></b>
-      <small>進遊戲後按畫面上方的「存檔」，資料才會送出。</small>
-      <small>要有傷害統計，在遊戲的聊天輸入框輸入下面這行，再按 Enter：</small>
-      <div class="copy"><code id="cmd">/combatlog</code><button type="button" data-copy="cmd">複製</button></div></li>
+      <small>進遊戲後按畫面上方的「存檔」，資料才會送出。戰鬥紀錄會自動開啟，不用另外輸入指令。</small></li>
   </ol>
 
   <section class="mine" id="mine" hidden aria-label="我的電腦與插件">
