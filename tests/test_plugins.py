@@ -157,7 +157,7 @@ def test_the_server_keeps_each_computers_addons_per_token(make_client, tmp_path)
     client = make_client()
     one = {"device_id": "desk", "program": "0.2.22", "games": [{"flavor": "Forever", "others": ["Details"], "addons": [
         {"id": "questie", "name": "Questie", "version": "12.19.1", "tag": "v12.19.1"}]}]}
-    assert client.get("/api/v1/client/addons", headers=AUTH).json() == {"devices": []}
+    assert client.get("/api/v1/client/addons", headers=AUTH).json()["devices"] == []
     got = client.put("/api/v1/client/addons", headers=AUTH, json=one).json()["devices"]
     assert got[0]["device_id"] == "desk" and got[0]["games"][0]["addons"][0]["tag"] == "v12.19.1"
     client.put("/api/v1/client/addons", headers=AUTH, json={**one, "device_id": "laptop", "games": []})
@@ -170,7 +170,7 @@ def test_the_server_keeps_each_computers_addons_per_token(make_client, tmp_path)
     db = sqlite3.connect(tmp_path / "server.db")
     with db:
         db.execute("INSERT INTO upload_tokens VALUES ('person1', 'p', NULL, '2026-11-26T00:00:00Z', NULL, NULL)")
-    assert client.get("/api/v1/client/addons", headers={"Authorization": "Bearer person1"}).json() == {"devices": []}
+    assert client.get("/api/v1/client/addons", headers={"Authorization": "Bearer person1"}).json()["devices"] == []
     assert client.get("/api/v1/client/addons", headers={"Authorization": f"Bearer {READ_TOKEN}"}).status_code == 403
     assert client.put("/api/v1/client/addons", headers=AUTH, json={"device_id": "", "games": []}).status_code == 422
 
@@ -236,6 +236,13 @@ def test_the_sync_program_tells_the_server_its_addons_and_hears_the_other_comput
     assert {pc["device_id"] for pc in seen} == {"laptop", "desk"}
     assert next(pc for pc in seen if pc["device_id"] == "desk")["games"] == told
     assert laptop.client_addons() == seen                                       # only asking
+    # the sync program chooses its own list too (the 插件 tab's 套用), and hears the default with the computers
+    state = laptop.client_addon_plan("desk")
+    assert next(pc for pc in state["devices"] if pc["device_id"] == "laptop")["follow"] == "desk"
+    assert laptop.client_addons_state()["default"] == "self"
+    assert laptop.client_addon_plan("default")["devices"][0]["choice"] in ("default",)
+    with pytest.raises(RuntimeError):
+        laptop.client_addon_plan("nobody")
     with pytest.raises(RuntimeError):
         Uploader(Config(url="http://testserver", api_token="nope", device_id="x", db_path=str(tmp_path / "c.db")),
                  Queue(str(tmp_path / "c.db")), web).client_addons()
@@ -333,3 +340,101 @@ def test_a_plan_only_looks_at_the_same_game():
                {"device_id": "b", "games": [{"flavor": "Vanilla", "addons": [{"id": "questie"}], "others": ["X"]}]}]
     assert plan_for(devices, "a", "b") == {"follow": "b", "games": [], "in_step": True}
     assert plan_for(devices, "a", "gone") is None and plan_for(devices, "a", "self") is None
+
+
+def test_the_read_only_token_may_look_at_the_computers_addons_but_not_change_their_plans(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import plugins
+    from app.main import create_app
+    monkeypatch.setattr(plugins, "github_latest", lambda repo: None)
+    app = create_app(db_path=str(tmp_path / "t.db"), write_token="w-test", read_token="r-test")
+    c = TestClient(app)
+    W, R = {"Authorization": "Bearer w-test"}, {"Authorization": "Bearer r-test"}
+    for dev in ("desk", "laptop"):
+        assert c.put("/api/v1/client/addons", headers=W, json={"device_id": dev, "games": [{"flavor": "Forever"}]}).status_code == 200
+    assert c.get("/api/v1/client/addons/mine", headers=W).json()["can_change"] is True
+    seen = c.get("/api/v1/client/addons/mine", headers=R)
+    assert seen.status_code == 200 and seen.json()["can_change"] is False and len(seen.json()["devices"]) == 2
+    assert c.put("/api/v1/client/addons/mine/plan", headers=R, json={"device_id": "laptop", "follow": "desk"}).status_code == 403
+    assert c.delete("/api/v1/client/addons/mine/laptop", headers=R).status_code == 403
+    assert c.put("/api/v1/client/addons/mine/plan", headers=W, json={"device_id": "laptop", "follow": "desk"}).status_code == 200
+    assert c.delete("/api/v1/client/addons/mine/laptop", headers=W).status_code == 200
+
+
+def test_newest_releases_held_but_due_are_given_at_once_and_asked_behind(monkeypatch):
+    import threading, time
+    from app import plugins
+    gate, asked = threading.Event(), []
+
+    def slow(repo):
+        asked.append(repo)
+        gate.wait(5)
+        return {"tag": "v2", "name": "2"}
+    old = time.monotonic() - plugins.KEEP_FOR - 1
+    monkeypatch.setattr(plugins, "_latest", {e["repo"]: (old, {"tag": "v1", "name": "1"}) for e in plugins.CATALOG})
+    monkeypatch.setattr(plugins, "_asking", set())
+    t = time.monotonic()
+    got = plugins.latest_all(slow)
+    assert time.monotonic() - t < 1 and got["questie"]["name"] == "1"            # not waited for
+    plugins.latest_all(slow)                                                     # already being asked: not again
+    gate.set()
+    for _ in range(50):
+        if all(v[1]["name"] == "2" for v in plugins._latest.values()):
+            break
+        time.sleep(0.05)
+    assert plugins.latest_all(slow)["questie"]["name"] == "2" and len(asked) == len(plugins.CATALOG)
+
+
+def test_a_default_list_for_every_computer_without_its_own_choice_new_ones_too(make_client):
+    from conftest import AUTH
+    client = make_client()
+    tell = lambda dev, others: client.put("/api/v1/client/addons", headers=AUTH, json={"device_id": dev, "games": [
+        {"flavor": "Forever", "addons": [], "others": others}]})
+    tell("desk", ["Details", "Bagnon"]), tell("laptop", ["Details"]), tell("den", [])
+    plan = lambda dev, follow: client.put("/api/v1/client/addons/mine/plan", headers=AUTH, json={"device_id": dev, "follow": follow})
+    got = client.get("/api/v1/client/addons/mine", headers=AUTH).json()
+    assert got["default"] == "self" and all(d["choice"] == "default" and d["follow"] == "self" for d in got["devices"])
+    assert plan("*", "desk").status_code == 200
+    plan("den", "self")                                                           # its own, whatever the default
+    devs = {d["device_id"]: d for d in client.get("/api/v1/client/addons/mine", headers=AUTH).json()["devices"]}
+    assert devs["laptop"]["follow"] == "desk" and devs["laptop"]["plan"]["games"][0]["manual"] == ["Bagnon"]
+    assert devs["desk"]["follow"] == "self" and devs["desk"]["plan"] is None       # the default's own computer: its own
+    assert devs["den"]["choice"] == "self" and devs["den"]["plan"] is None
+    tell("new", [])                                                               # a computer told later follows it too
+    out = tell("new", []).json()
+    assert out["plan"]["follow"] == "desk" and out["plan"]["games"][0]["manual"] == ["Bagnon", "Details"]
+    plan("den", "default")
+    assert {d["device_id"]: d["follow"] for d in client.get("/api/v1/client/addons/mine", headers=AUTH).json()["devices"]}["den"] == "desk"
+    assert plan("*", "default").status_code == 400 and plan("*", "nope").status_code == 400
+    assert client.put("/api/v1/client/addons", headers=AUTH, json={"device_id": "*", "games": []}).status_code == 422
+    client.delete("/api/v1/client/addons/mine/desk", headers=AUTH)                # forgetting it drops the default following it
+    assert client.get("/api/v1/client/addons/mine", headers=AUTH).json()["default"] == "self"
+    plan("*", "merge")
+    assert client.get("/api/v1/client/addons/mine", headers=AUTH).json()["default"] == "merge"
+    plan("*", "self")
+    assert client.get("/api/v1/client/addons/mine", headers=AUTH).json()["default"] == "self"
+
+
+def test_addons_taken_out_are_moved_aside_never_deleted(tmp_path):
+    d, home = game(tmp_path), tmp_path / "home"
+    put(d, "Questie", "12.14.0")
+    for f in ("ZPerl", "ZPerl_Options"):
+        put(d, f, "8.1")
+    put(d, "Details", "1.0")
+    res = addons.remove(d, home, ["zperl", "Details", "AdventureCollector", "../x", "Nope"])
+    assert res["done"] == ["Z-Perl", "Details"]
+    assert [n for n, _ in res["failed"]] == ["AdventureCollector", "../x", "Nope"]
+    kept = Path(res["kept_in"])
+    assert kept.parent.parent.name == addons.REMOVED and kept.name == "_forever_"
+    assert sorted(p.name for p in kept.iterdir()) == ["Details", "ZPerl", "ZPerl_Options"]
+    assert (kept / "Details" / "old.lua").read_text(encoding="utf-8") == "-- old"           # moved whole, to be put back
+    assert sorted(p.name for p in d.iterdir()) == ["AdventureCollector", "Questie"]
+    assert addons.remove(d, home, ["Details"]) == {"done": [], "failed": [("Details", "找不到")], "kept_in": None}
+
+
+def test_a_plan_never_asks_for_or_counts_this_projects_own_addon():
+    from app.plugins import plan_for
+    devices = [{"device_id": "a", "games": [{"flavor": "Forever", "addons": [], "others": ["Bagnon"]}]},
+               {"device_id": "b", "games": [{"flavor": "Forever", "addons": [], "others": ["AdventureCollector", "Details"]}]}]
+    g = plan_for(devices, "a", "b")["games"][0]
+    assert g["manual"] == ["Details"] and g["extra"] == ["Bagnon"]

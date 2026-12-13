@@ -218,10 +218,26 @@ class Worker(threading.Thread):
         if up is None:
             return
         try:                                                # kept on the server too, beside the other computers'
-            self._say(plugins_cloud=up.client_addons(addons.for_cloud(games), __version__),
+            state = up.client_addons_state(addons.for_cloud(games), __version__)
+            self._say(plugins_cloud=state.get("devices") or [], plugins_default=state.get("default") or "self",
                       plugins_device=up.cfg.device_id, plugins_cloud_at=time.time())
         except Exception as e:
             self._say(plugins_cloud_error=str(e))
+
+    def _plugins_cloud(self, follow: Optional[str]) -> None:
+        """The other computers' lists and the default as the server holds them now (follow None), or this
+        computer's choice of list saved there first."""
+        up = self._up
+        if up is None:
+            self._say(plugins_cloud_error="還沒連上伺服器")
+            return
+        try:
+            state = up.client_addon_plan(follow) if follow else up.client_addons_state()
+            self._say(plugins_cloud=state.get("devices") or [], plugins_default=state.get("default") or "self",
+                      plugins_device=up.cfg.device_id, plugins_cloud_at=time.time(),
+                      **({"message": "已改好這台要用的清單。", "ok": True} if follow else {}))
+        except Exception as e:
+            self._say(plugins_cloud_error=str(e), **({"message": f"沒改成：{e}", "ok": False} if follow else {}))
 
     def _plugins_update(self, ids: Optional[List[str]]) -> None:
         """Download and install, on a thread of its own so syncing goes on; told as it goes and when done."""
@@ -249,6 +265,45 @@ class Worker(threading.Thread):
                 self._say(plugins_progress=None)
                 self._plugins_look(ask=True)
         threading.Thread(target=work, name="plugins", daemon=True).start()
+
+    def _plugins_custom(self, todo: Dict[str, Any]) -> None:
+        """自訂: the addons ticked to take out (moved aside, never deleted) and to put in, game by game
+        ({"remove": {flavor: [names]}, "install": {flavor: [ids]}}); told as it goes and when done."""
+        if self._plugins_busy:
+            return
+        self._plugins_busy = True
+        folders = game_folders(self._wow)
+
+        def work() -> None:
+            said, ok = [], True
+            try:
+                for flavor, names in (todo.get("remove") or {}).items():
+                    for d in [f for f in folders if addons.flavor_of(f) == flavor]:
+                        self._say(plugins_progress="移除中…")
+                        res = addons.remove(d, HOME, names)
+                        if res["done"]:
+                            said.append("已移除：" + "、".join(res["done"]) + f"（移到 {res['kept_in']}，要還原就搬回 AddOns）")
+                        if res["failed"]:
+                            ok = False
+                            said.append("沒移除：" + "、".join(f"{n}（{why}）" for n, why in res["failed"]))
+                for flavor, ids in (todo.get("install") or {}).items():
+                    dirs = [f for f in folders if addons.flavor_of(f) == flavor]
+                    if not dirs or not ids:
+                        continue
+                    res = addons.update(dirs, HOME, ids, progress=lambda text: self._say(plugins_progress=text))
+                    if res["done"]:
+                        said.append("已安裝：" + "、".join(res["done"]))
+                    if res["failed"]:
+                        ok = False
+                        said.append("沒裝成：" + "、".join(f"{n}（{why}）" for n, why in res["failed"]))
+                self._say(message="；".join(said or ["沒有要改的"]) + ("。遊戲開著的話，輸入 /reload。" if said else "。"), ok=ok)
+            except Exception as e:
+                self._say(message=f"自訂沒做完：{e}", ok=False)
+            finally:
+                self._plugins_busy = False
+                self._say(plugins_progress=None)
+                self._plugins_look(ask=False)
+        threading.Thread(target=work, name="plugins-custom", daemon=True).start()
 
     def run(self) -> None:
         store: Optional[Queue] = None
@@ -290,6 +345,12 @@ class Worker(threading.Thread):
                 threading.Thread(target=self._plugins_look, args=(True,), name="plugins-look", daemon=True).start()
                 if what == "plugins":
                     continue
+            if what == "plugins_custom":                        # cfg: {"remove": {flavor: [...]}, "install": {flavor: [...]}}
+                self._plugins_custom(cfg)
+                continue
+            if what == "plugins_cloud":                         # cfg: this computer's choice of list, or None only to ask
+                threading.Thread(target=self._plugins_cloud, args=(cfg,), name="plugins-cloud", daemon=True).start()
+                continue
             if what == "plugins_update":                        # cfg: the addons' ids, or None for every one behind
                 self._plugins_update(cfg)
                 continue
@@ -803,7 +864,9 @@ def main(config: Optional[str] = None) -> int:
     style.map("TButton", background=[("active", "#eef1fb"), ("disabled", BG)], bordercolor=[("active", ACCENT)])
     style.configure("Accent.TButton", background=ACCENT, foreground="#ffffff", bordercolor=ACCENT, lightcolor=ACCENT,
                     darkcolor=ACCENT, font=font(10, "bold"), padding=(16, 6))
-    style.map("Accent.TButton", background=[("active", ACCENT_DARK), ("disabled", "#9aa8dc")], bordercolor=[("active", ACCENT_DARK)])
+    style.map("Accent.TButton", background=[("active", ACCENT_DARK), ("disabled", "#b9c3e8")],
+              foreground=[("disabled", "#ffffff")], bordercolor=[("active", ACCENT_DARK), ("disabled", "#b9c3e8")],
+              lightcolor=[("disabled", "#b9c3e8")], darkcolor=[("disabled", "#b9c3e8")])
     # to the website (and nothing waiting there): pale blue, not the white of the bar and the boxes above it
     style.configure("Web.TButton", background="#eef2fd", foreground=ACCENT, bordercolor="#c5d0f4", lightcolor="#eef2fd",
                     darkcolor="#eef2fd", font=font(10, "bold"))
@@ -838,6 +901,10 @@ def main(config: Optional[str] = None) -> int:
         ("Checkbutton.focus", {"side": "left", "sticky": "w", "children": [("Checkbutton.label", {"sticky": "nswe"})]})]})])
     style.configure("TCheckbutton", background=CARD, foreground=INK, font=font(10, "bold"))
     style.map("TCheckbutton", background=[("active", CARD)])
+    style.configure("Plain.TCheckbutton", background=CARD, foreground=INK, font=font(9))      # 自訂's lists
+    style.map("Plain.TCheckbutton", background=[("active", CARD)])
+    style.configure("Drop.TCheckbutton", background=CARD, foreground=BAD, font=font(9))
+    style.map("Drop.TCheckbutton", background=[("active", CARD)])
     style.configure("TNotebook", background=BG, borderwidth=0, bordercolor=LINE, lightcolor=BG, darkcolor=BG,
                     tabmargins=(px(18), px(10), px(18), 0))
     style.configure("TNotebook.Tab", padding=(px(20), px(8)), background=BG, foreground=MUTED, borderwidth=1,
@@ -1798,12 +1865,35 @@ def main(config: Optional[str] = None) -> int:
     plugins_all.pack(side="right")
     plugins_check = ttk.Button(plugins_head, text="檢查更新", command=plugins_ask)
     plugins_check.pack(side="right", padx=(0, px(8)))
-    plugins_list = tk.Frame(tab_plugins, bg=BG)
-    plugins_list.pack(fill="both", expand=True)
+    # the list scrolls (a computer's addons and the cloud's plan run past the window's foot), as the 冒險 tab does
+    plug_scroller = tk.Canvas(tab_plugins, bg=BG, highlightthickness=0, bd=0)
+    plug_bar = ttk.Scrollbar(tab_plugins, orient="vertical", command=plug_scroller.yview)
+    plug_scroller.configure(yscrollcommand=plug_bar.set)
+    plug_scroller.pack(side="left", fill="both", expand=True)
+    plugins_list = tk.Frame(plug_scroller, bg=BG)
+    plug_window = plug_scroller.create_window((0, 0), window=plugins_list, anchor="nw")
+
+    def plug_fit(_: Any = None) -> None:
+        plug_scroller.configure(scrollregion=plug_scroller.bbox("all"))
+        if plugins_list.winfo_reqheight() > plug_scroller.winfo_height() + 2:
+            if not plug_bar.winfo_ismapped():
+                plug_bar.pack(side="right", fill="y", before=plug_scroller)
+        elif plug_bar.winfo_ismapped():
+            plug_bar.pack_forget()
+            plug_scroller.yview_moveto(0)
+    plugins_list.bind("<Configure>", plug_fit)
+    plug_scroller.bind("<Configure>", lambda e: (plug_scroller.itemconfigure(plug_window, width=e.width), plug_fit()))
+
+    def plug_wheel(event: Any) -> None:
+        if plugins_list.winfo_height() > plug_scroller.winfo_height():
+            plug_scroller.yview_scroll(int(-event.delta / (120 if sys.platform.startswith("win") else 1)), "units")
+    plug_scroller.bind("<Enter>", lambda e: plug_scroller.bind_all("<MouseWheel>", plug_wheel))
+    plug_scroller.bind("<Leave>", lambda e: plug_scroller.unbind_all("<MouseWheel>"))
     PILLS = {"ok": ("最新", "#e6f4ea", OK), "behind": ("有新版", "#fff1d6", WARN), "missing": ("未安裝", "#eef0f4", MUTED),
              "problem": ("無法檢查", "#fde2e1", BAD), "unknown": ("—", "#eef0f4", MUTED)}
     plugins_seen: Dict[str, Any] = {"games": None, "at": None, "busy": False, "cloud": None, "cloud_at": None,
-                                    "cloud_error": None, "device": None}
+                                    "cloud_error": None, "device": None, "default": "self", "asking": False,
+                                    "pick": None, "custom": None}
 
     def plugin_state(a: Dict[str, Any]) -> str:
         if not a["present"]:
@@ -1860,9 +1950,10 @@ def main(config: Optional[str] = None) -> int:
                 if there:
                     mine_ = plugin_shown(a) if a["present"] else None
                     differs = any(v != mine_ for _, v in there)
-                    tk.Label(left_, text=("其他電腦（不一樣）：" if differs else "其他電腦：") +
+                    tk.Label(row_, text=("其他電腦（不一樣）：" if differs else "其他電腦：") +
                              " · ".join(f"{pc['device_id']} {v or '沒裝'}" for pc, v in there),
-                             bg=CARD, fg=WARN if differs else "#a0a6b2", font=font(8)).pack(anchor="w")
+                             bg=CARD, fg=WARN if differs else "#a0a6b2", font=font(8), wraplength=px(640), justify="left").grid(
+                        row=1, column=0, columnspan=3, sticky="w")
                 newest = addons.release_name(a["latest"]["tag"]) if a["latest"] else None
                 have = a["version"] or ("裝了，版本不明" if a["present"] else "沒有")
                 if a["partly"]:
@@ -1883,7 +1974,7 @@ def main(config: Optional[str] = None) -> int:
                 link_.pack(side="left", padx=(px(10), 0))
                 link_.bind("<Button-1>", lambda _, u=(a["latest"] or {}).get("page") or a["page"]: webbrowser.open(u))
                 if a["problem"]:
-                    tk.Label(row_, text=a["problem"], bg=CARD, fg=BAD, font=font(8)).grid(row=1, column=0, columnspan=3, sticky="w")
+                    tk.Label(row_, text=a["problem"], bg=CARD, fg=BAD, font=font(8)).grid(row=2, column=0, columnspan=3, sticky="w")
             extra = []
             for pc in others_pcs:
                 theirs = next((x for x in pc["games"] if x.get("flavor") == g["flavor"]), None)
@@ -1902,50 +1993,288 @@ def main(config: Optional[str] = None) -> int:
                  bg=BG, fg=MUTED, font=font(8), wraplength=px(700), justify="left").pack(anchor="w")
 
     def draw_plan(busy: bool) -> None:
-        """跨電腦同步: the list the website says this computer is to have (another computer's, or all of them
-        merged): the catalog's addons it lacks, put in with one click (from GitHub), and the others it lacks, which
-        only their names are known of and must be put in by hand; what it has more is only shown."""
+        """跨電腦同步: which list this computer is to have (the default, its own, another computer's, or all of them
+        merged), chosen here or on the website, and asked of the server again with 重新整理; then what it lacks:
+        the catalog's addons put in with one click (from GitHub), the others to put in by hand; what it has more stays."""
         me = next((pc for pc in plugins_seen["cloud"] or [] if pc["device_id"] == plugins_seen["device"]), None)
-        if me is None:
-            return
         box = card(plugins_list, padding=0)
         box.pack(fill="x", pady=(0, px(12)))
         top_ = tk.Frame(box, bg=CARD, padx=px(16), pady=px(10))
         top_.pack(fill="x")
-        follow, plan = me.get("follow") or "self", me.get("plan")
         site = fields["url"].get().strip().rstrip("/") + "/?tab=plugins"
-        title = ("跟所有電腦合併" if follow == "merge" else f"跟「{follow}」一樣") if follow != "self" else "用這台自己的清單"
-        tk.Label(top_, text="跨電腦同步　·　" + title, bg=CARD, fg=INK, font=font(11, "bold")).pack(side="left")
+        mode_text = lambda f: "合併所有電腦" if f == "merge" else f"跟「{f}」一樣" if f and f != "self" else "用自己的清單"
+        default = plugins_seen.get("default") or "self"
+        follow, plan = (me.get("follow") or "self", me.get("plan")) if me else ("self", None)
+        choice = (me.get("choice") or "default") if me else "default"
+        tk.Label(top_, text="跨電腦同步　·　" + mode_text(follow), bg=CARD, fg=INK, font=font(11, "bold")).pack(side="left")
         link_ = tk.Label(top_, text="到網站管理 ↗", bg=CARD, fg=ACCENT, cursor="hand2", font=font(9))
         link_.pack(side="right")
         link_.bind("<Button-1>", lambda _: webbrowser.open(site))
-        if not plan:
-            tk.Label(box, text="在網站主頁的「插件」分頁可以指定這台要和哪台電腦一樣，或合併所有電腦的插件；之後這裡會列出要補裝的。",
-                     bg=CARD, fg=MUTED, font=font(9), wraplength=px(660), justify="left", padx=px(16)).pack(anchor="w", pady=(0, px(10)))
+        again_ = ttk.Button(top_, text="重新整理中…" if plugins_seen["asking"] else "重新整理", command=plugins_cloud_ask)
+        again_.pack(side="right", padx=(0, px(12)))
+        if plugins_seen["asking"]:
+            again_.configure(state="disabled")
+        at = plugins_seen["cloud_at"]
+        tk.Label(box, text=(f"雲端的清單：{time.strftime('%H:%M', time.localtime(at))} 取得" if at else "還沒取得雲端的清單") +
+                 (f"　·　{plugins_seen['cloud_error']}" if plugins_seen["cloud_error"] else ""),
+                 bg=CARD, fg=BAD if plugins_seen["cloud_error"] else MUTED, font=font(8), padx=px(16)).pack(anchor="w")
+        if me is None:
+            tk.Label(box, text="雲端還沒有這台的紀錄：按上面的「檢查更新」，這台的插件清單就會送上去。", bg=CARD, fg=MUTED, font=font(9),
+                     wraplength=px(640), justify="left", padx=px(16)).pack(anchor="w", pady=(px(4), px(10)))
             return
-        if plan.get("in_step"):
-            tk.Label(box, text="✓ 已經和設定的清單一致", bg=CARD, fg=OK, font=font(9), padx=px(16)).pack(anchor="w", pady=(0, px(6)))
-        ids = []
-        for g in plan.get("games") or []:
-            lines = []
-            if g["install"]:
-                ids += [a["id"] for a in g["install"] if a["id"] not in ids]
-                lines.append(("會自動安裝：" + "、".join(a["name"] for a in g["install"]), INK))
-            if g["manual"]:
-                lines.append(("要自己安裝（沒有 GitHub 可自動下載）：" + "、".join(g["manual"]), WARN))
-            if g["extra"]:
-                lines.append(("這台多出來的（不會刪除）：" + "、".join(g["extra"]), MUTED))
-            for text, ink in lines:
-                tk.Label(box, text=(f"{g['flavor']}：" if len(plan["games"]) > 1 and g.get("flavor") else "") + text, bg=CARD, fg=ink,
-                         font=font(9), wraplength=px(660), justify="left", padx=px(16)).pack(anchor="w", pady=(0, px(4)))
+        # the choice: a list to pick from and 套用 (nothing is saved by picking alone)
+        pick_row = tk.Frame(box, bg=CARD, padx=px(16), pady=px(8))
+        pick_row.pack(fill="x")
+        tk.Label(pick_row, text="這台要用", bg=CARD, fg=INK, font=font(9)).pack(side="left")
+        # 預設 and 用自己的清單 are two choices (the default may change later); 預設 named alone unless it is another's list
+        values = ["default", "self"] + [pc["device_id"] for pc in plugins_elsewhere()] + ["merge"]
+        names = [("預設" if default == "self" else f"預設（{mode_text(default)}）") if v == "default" else mode_text(v)
+                 for v in values]
+        chosen = tk.StringVar(value=names[values.index(choice)] if choice in values else names[0])
+        combo = ttk.Combobox(pick_row, textvariable=chosen, values=names, state="readonly", width=24)
+        combo.pack(side="left", padx=(px(8), px(8)))
+        apply_ = ttk.Button(pick_row, text="套用", state="disabled",
+                            command=lambda: plugins_cloud_ask(values[names.index(chosen.get())]))
+        apply_.pack(side="left")
+        cancel_ = ttk.Button(pick_row, text="改回目前", command=lambda: (plugins_seen.update(pick=None),
+                             chosen.set(names[values.index(choice)] if choice in values else names[0]), picked()))
+        # fixed places, in order: a pick's preview, 自訂's panel, then what this computer has now to do (hidden while
+        # a pick is previewed); each place stays packed (empty, it takes no room), so nothing is packed "before" a hidden one
+        preview_slot = tk.Frame(box, bg=CARD)
+        preview_slot.pack(fill="x")
+        custom_slot = tk.Frame(box, bg=CARD)
+        custom_slot.pack(fill="x")
+        preview = tk.Frame(preview_slot, bg="#f6f8fd", padx=px(12), pady=px(8), highlightthickness=1, highlightbackground="#c5d0f4")
+        shown = tk.Frame(box, bg=CARD)
+
+        def picked(_: Any = None) -> None:
+            """A pick previewed (nothing saved): what it would put in and what would stay, beside the current list."""
+            v = values[names.index(chosen.get())]
+            new = v != choice
+            apply_.configure(state="normal" if new and not plugins_seen["asking"] else "disabled",
+                             style="Accent.TButton" if new else "TButton")
+            for child in preview.winfo_children():
+                child.destroy()
+            follow_ = target_of(v)
+            if not new or follow_ == target_of(choice):       # the same list in the end: nothing to preview or undo
+                cancel_.pack_forget()
+                preview.pack_forget()
+                shown.pack(fill="x")
+                if new:
+                    tk.Label(preview, text="用的清單不變；套用後這台" + ("跟著預設，預設改了就跟著改。" if v == "default" else "不再跟著預設改。"),
+                             bg="#f6f8fd", fg=MUTED,
+                             font=font(9)).pack(anchor="w")
+                    preview.pack(fill="x", padx=px(16), pady=(0, px(6)))
+                return
+            cancel_.pack(side="left", padx=(px(8), 0))
+            shown.pack_forget()
+            plan_ = plan_preview(me, follow_)
+            if plugins_seen.get("custom"):                  # 自訂 open below: the preview kept to a line
+                c_ = {"inst": sum(len(g["install"]) for g in (plan_ or {}).get("games") or []),
+                      "hand": sum(len(g["manual"]) for g in (plan_ or {}).get("games") or [])}
+                tk.Label(preview, text=f"預覽：改成「{chosen.get()}」" + (f"　·　自動 {c_['inst']}・手動 {c_['hand']}" if plan_ else "　·　不同步") +
+                         "（按套用才會存）", bg="#f6f8fd", fg=ACCENT, font=font(9)).pack(anchor="w")
+                preview.pack(fill="x", padx=px(16), pady=(0, px(6)))
+                return
+            tk.Label(preview, text=f"預覽：改成「{chosen.get()}」之後（按套用才會存）", bg="#f6f8fd", fg=ACCENT,
+                     font=font(9, "bold")).pack(anchor="w")
+            if plan_ is None:
+                tk.Label(preview, text="照自己裝的，不跟別台同步；不會裝也不會刪任何插件。", bg="#f6f8fd", fg=MUTED, font=font(9)).pack(anchor="w")
+            else:
+                plan_rows(preview, plan_, "#f6f8fd")
+            preview.pack(fill="x", padx=px(16), pady=(0, px(8)))
+        def chose(_: Any = None) -> None:
+            plugins_seen["pick"] = values[names.index(chosen.get())]
+            if plugins_seen.get("custom"):                  # 自訂 open: it follows the new pick (or closes for 自己的)
+                plugins_seen["custom"] = None
+                if target_of(plugins_seen["pick"]) != "self":
+                    open_custom()
+                    return
+                draw_plugins()
+                return
+            picked()
+        combo.bind("<<ComboboxSelected>>", chose)
+
+        # 自訂: against the list picked (or the one in use), tick what to put in and what to take out. Only here is
+        # anything ever taken out (moved aside, to be put back); 套用 and 照雲端設定安裝 only ever add.
+        def target_of(v: str) -> str:
+            f = default if v == "default" else v
+            return "self" if f == me["device_id"] else f
+
+        def open_custom() -> None:
+            t = target_of(values[names.index(chosen.get())])
+            if t == "self":
+                messagebox.showinfo("自訂", "先在「這台要用」選一台電腦或「合併所有電腦」，自訂才知道要和哪份清單比。")
+                return
+            plan_ = plan_preview(me, t) or {"games": []}
+            plugins_seen["custom"] = {"target": t,
+                                      "add": {(g["flavor"], a["id"]) for g in plan_["games"] for a in g["install"]},
+                                      "drop": set()}
+            draw_plugins()
+        custom_ = ttk.Button(pick_row, text="自訂…", command=open_custom)
+        custom_.pack(side="right")
+        shown.pack(fill="x")
+        if plugins_seen.get("pick") in values and plugins_seen["pick"] != choice:      # a pick still being looked at
+            chosen.set(names[values.index(plugins_seen["pick"])])
+            picked()
+        if plugins_seen.get("custom"):
+            draw_custom(custom_slot, me, busy)
+        if not plan:
+            tk.Label(shown, text="照自己裝的，不跟別台同步。", bg=CARD, fg=MUTED, font=font(9), padx=px(16)).pack(anchor="w", pady=(0, px(10)))
+            return
+        holder = tk.Frame(shown, bg=CARD, padx=px(16))
+        holder.pack(fill="x")
+        ids = plan_rows(holder, plan, CARD)
         if ids:
-            row_ = tk.Frame(box, bg=CARD, padx=px(16), pady=px(6))
+            row_ = tk.Frame(shown, bg=CARD, padx=px(16), pady=px(6))
             row_.pack(fill="x")
             b_ = ttk.Button(row_, text="照雲端設定安裝", style="Accent.TButton", command=lambda: plugins_update(list(ids)))
             b_.pack(side="left")
             if busy:
                 b_.configure(state="disabled")
-        tk.Frame(box, bg=CARD, height=px(6)).pack(fill="x")
+        tk.Frame(shown, bg=CARD, height=px(6)).pack(fill="x")
+
+    def draw_custom(box: Any, me: Dict[str, Any], busy: bool) -> None:
+        """自訂's panel: per game, what the list has and this computer not (ticked to put in; those without a GitHub
+        release only named) and what this computer has more (ticked to take out; none ticked at first)."""
+        cu = plugins_seen["custom"]
+        plan_ = plan_preview(me, cu["target"]) or {"games": []}
+        by_name = {e["name"]: e["id"] for e in addons.CATALOG}
+        panel = tk.Frame(box, bg=CARD, padx=px(12), pady=px(10), highlightthickness=1, highlightbackground=WARN)
+        panel.pack(fill="x", padx=px(16), pady=(0, px(10)))
+        target_name = "合併所有電腦" if cu["target"] == "merge" else f"「{cu['target']}」"
+        tk.Label(panel, text=f"自訂：和{target_name}比，勾要做的", bg=CARD, fg=INK, font=font(10, "bold")).pack(anchor="w")
+        tk.Label(panel, text="沒勾的不會動。刪除的插件會移到備份資料夾，可以搬回來還原。", bg=CARD, fg=MUTED, font=font(8)).pack(anchor="w")
+        run_: Any = None
+
+        def counts() -> None:
+            n, m = len(cu["add"]), len(cu["drop"])
+            if run_ is None:
+                return
+            run_.configure(text=f"執行（新增 {n}・刪除 {m}）", state="normal" if (n or m) and not busy else "disabled")
+
+        def tick(group: str, key: Any, var: Any) -> None:
+            (cu[group].add if var.get() else cu[group].discard)(key)
+            counts()
+        anything = False
+        for g in plan_["games"]:
+            fl = g["flavor"]
+            if len(plan_["games"]) > 1 and fl:
+                tk.Label(panel, text=fl, bg=CARD, fg=MUTED, font=font(8, "bold")).pack(anchor="w", pady=(px(6), 0))
+            if g["install"] or g["manual"]:
+                anything = True
+                tk.Label(panel, text="預計新增", bg=CARD, fg=OK, font=font(9, "bold")).pack(anchor="w", pady=(px(6), 0))
+                row_ = tk.Frame(panel, bg=CARD)
+                row_.pack(fill="x")
+                for a in g["install"]:
+                    var = tk.BooleanVar(value=(fl, a["id"]) in cu["add"])
+                    ttk.Checkbutton(row_, text=a["name"], variable=var, style="Plain.TCheckbutton",
+                                    command=lambda k=(fl, a["id"]), v=var: tick("add", k, v)).pack(side="left", padx=(0, px(12)))
+                if g["manual"]:
+                    tk.Label(panel, text="要自己裝（沒有下載來源）：" + "、".join(g["manual"]), bg=CARD, fg=WARN, font=font(9),
+                             wraplength=px(560), justify="left").pack(anchor="w")
+            if g["extra"]:
+                anything = True
+                tk.Label(panel, text="預計刪除（這台多的）", bg=CARD, fg=BAD, font=font(9, "bold")).pack(anchor="w", pady=(px(6), 0))
+                row_ = tk.Frame(panel, bg=CARD)
+                row_.pack(fill="x")
+                for i, name in enumerate(g["extra"]):
+                    key = (fl, by_name.get(name, name))
+                    var = tk.BooleanVar(value=key in cu["drop"])
+                    ttk.Checkbutton(row_, text=name, variable=var, style="Drop.TCheckbutton",
+                                    command=lambda k=key, v=var: tick("drop", k, v)).grid(row=i // 4, column=i % 4, sticky="w", padx=(0, px(12)))
+        if not anything:
+            tk.Label(panel, text="和這份清單一樣，沒有要新增或刪除的。", bg=CARD, fg=OK, font=font(9)).pack(anchor="w", pady=(px(6), 0))
+        acts = tk.Frame(panel, bg=CARD)
+        acts.pack(fill="x", pady=(px(10), 0))
+        run_ = ttk.Button(acts, text="", style="Accent.TButton")
+
+        def run() -> None:
+            names_ = {e["id"]: e["name"] for e in addons.CATALOG}
+            add = sorted(cu["add"], key=str)
+            drop = sorted(cu["drop"], key=str)
+            lines = []
+            if add:
+                lines.append("新增：" + "、".join(names_.get(i, i) for _, i in add))
+            if drop:
+                lines.append("刪除（移到備份資料夾）：" + "、".join(names_.get(n, n) for _, n in drop))
+            if not messagebox.askyesno("確定要這樣改嗎？", "\n".join(lines)):
+                return
+            todo: Dict[str, Dict[str, List[str]]] = {"install": {}, "remove": {}}
+            for fl, i in add:
+                todo["install"].setdefault(fl, []).append(i)
+            for fl, n in drop:
+                todo["remove"].setdefault(fl, []).append(n)
+            plugins_seen["custom"] = None
+            plugins_seen["busy"] = True
+            draw_plugins()
+            worker.ask("plugins_custom", todo)
+        run_.configure(command=run)
+        ttk.Button(acts, text="關閉", command=lambda: (plugins_seen.update(custom=None), draw_plugins())).pack(side="right")
+        run_.pack(side="right", padx=(0, px(8)))                # 執行 on the left of 關閉
+        counts()
+
+    def plan_rows(parent: Any, plan: Dict[str, Any], bg: str) -> List[str]:
+        """A plan as three short rows a game (自動裝 / 手動裝 / 保留) and the key under them. -> the ids to put in."""
+        if plan.get("in_step"):
+            tk.Label(parent, text="✓ 已經一致", bg=bg, fg=OK, font=font(9, "bold")).pack(anchor="w", pady=(0, px(4)))
+        ids: List[str] = []
+        for g in plan.get("games") or []:
+            rows = []
+            if g["install"]:
+                ids += [a["id"] for a in g["install"] if a["id"] not in ids]
+                rows.append(("自動裝", "、".join(a["name"] for a in g["install"]), OK))
+            if g["manual"]:
+                rows.append(("手動裝", "、".join(g["manual"]), WARN))
+            if g["extra"]:
+                rows.append(("保留", "、".join(g["extra"]), MUTED))
+            if len(plan["games"]) > 1 and g.get("flavor"):
+                tk.Label(parent, text=g["flavor"], bg=bg, fg=MUTED, font=font(8, "bold")).pack(anchor="w")
+            for label, text, ink in rows:
+                line_ = tk.Frame(parent, bg=bg)
+                line_.pack(fill="x", pady=(0, px(4)))
+                tk.Label(line_, text=label, bg=bg, fg=ink, font=font(9, "bold"), width=6, anchor="w").pack(side="left", anchor="n")
+                tk.Label(line_, text=text, bg=bg, fg=INK if ink != MUTED else MUTED, font=font(9), wraplength=px(540),
+                         justify="left").pack(side="left", anchor="w")
+        for f in plan.get("skipped") or []:
+            tk.Label(parent, text=f"{f}：對方沒有，不變", bg=bg, fg=MUTED, font=font(8)).pack(anchor="w")
+        tk.Label(parent, text="自動裝：同步程式從 GitHub 裝　手動裝：要自己裝　保留：這台多的，不會刪", bg=bg, fg="#a0a6b2",
+                 font=font(8)).pack(anchor="w", pady=(px(2), 0))
+        return ids
+
+    def plan_preview(me: Dict[str, Any], follow: str) -> Optional[Dict[str, Any]]:
+        """What this computer would lack of a list not chosen yet, worked out as the server does (plugins.plan_for)."""
+        if follow == "self":
+            return None
+        devices = plugins_seen["cloud"] or []
+        sources = devices if follow == "merge" else [pc for pc in devices if pc["device_id"] == follow]
+        if not sources:
+            return None
+        names = {e["id"]: e["name"] for e in addons.CATALOG}
+        games, skipped = [], []
+        for g in me["games"]:
+            theirs = [x for pc in sources for x in pc["games"] if x.get("flavor") == g.get("flavor")]
+            if not theirs:
+                skipped.append(g.get("flavor") or "這個遊戲")
+                continue
+            want_ids = {a["id"] for x in theirs for a in x.get("addons") or [] if a.get("id") in names}
+            want_others = {o for x in theirs for o in x.get("others") or []} - {"AdventureCollector"}
+            have_ids = {a["id"] for a in g.get("addons") or []}
+            have_others = set(g.get("others") or []) - {"AdventureCollector"}
+            games.append({"flavor": g.get("flavor"),
+                          "install": [{"id": i, "name": names[i]} for i in names if i in want_ids - have_ids],
+                          "manual": sorted(want_others - have_others),
+                          "extra": [names[i] for i in names if i in have_ids - want_ids] + sorted(have_others - want_others)})
+        return {"follow": follow, "games": games, "skipped": skipped,
+                "in_step": all(not g["install"] and not g["manual"] for g in games)}
+
+    def plugins_cloud_ask(follow: Optional[str] = None) -> None:
+        """重新整理 (the other computers and the default as the server holds them now), or 套用 a choice of list."""
+        plugins_seen["asking"] = True
+        if follow:
+            plugins_seen["pick"] = None
+        draw_plugins()
+        worker.ask("plugins_cloud", follow)
 
     def plugin_shown(a: Dict[str, Any]) -> str:
         """An installed addon's version as compared between computers: the release put in, else its .toc's."""
@@ -1963,9 +2292,9 @@ def main(config: Optional[str] = None) -> int:
     def plugins_came(r: Dict[str, Any]) -> None:
         if "plugins_cloud" in r:
             plugins_seen.update(cloud=r["plugins_cloud"], cloud_at=r["plugins_cloud_at"], cloud_error=None,
-                                device=r["plugins_device"])
+                                device=r["plugins_device"], default=r.get("plugins_default") or "self", asking=False)
         if "plugins_cloud_error" in r:
-            plugins_seen["cloud_error"] = r["plugins_cloud_error"]
+            plugins_seen.update(cloud_error=r["plugins_cloud_error"], asking=False)
         if "plugins" in r:
             plugins_seen["games"] = r["plugins"]
             if r.get("plugins_at"):

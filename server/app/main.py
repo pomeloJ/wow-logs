@@ -1126,7 +1126,18 @@ def create_app(
         if who:
             return who
         raise HTTPException(403, "not a sync token")
-    plugins.register(app, db, can_write, addons_owner)   # each computer's other addons (the sync program's 插件 BETA)
+    def addons_read_only(request: Request) -> bool:
+        """The read-only token (the dashboard link's) may look at the computers' addons, not change their plans."""
+        auth = request.headers.get("authorization") or ""
+        t = auth[7:] if auth.startswith("Bearer ") else ""
+        return bool(t) and _eq(t, read_token) and not _eq(t, write_token)
+
+    def addons_changer(request: Request, authorization: Optional[str] = Header(None)) -> str:
+        if addons_read_only(request):
+            raise HTTPException(403, "唯讀 Token 不能改插件設定")
+        return addons_owner(request, authorization)
+    # each computer's other addons (the sync program's 插件 BETA)
+    plugins.register(app, db, can_write, addons_owner, changer_of=addons_changer, read_only=addons_read_only)
     from . import admin
     admin.register(app, db)
     from . import auth

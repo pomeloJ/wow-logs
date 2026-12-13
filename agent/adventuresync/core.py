@@ -555,6 +555,27 @@ class Uploader:
         """This computer's other addons (the 插件 BETA tab's list) kept on the server under its device name, when
         `games` is given; -> every computer's with the same token, the one told last first. Asked with this
         computer's own token (the first one). Raises RuntimeError when the server does not take it."""
+        return self.client_addons_state(games, program).get("devices") or []
+
+    def client_addon_plan(self, follow: str) -> Dict[str, Any]:
+        """Which list this computer is to have, chosen here: "default", "self", "merge" or another computer's
+        device name (as the website's 跨電腦同步 sets it). -> {"devices": [...], "default": ...}."""
+        tokens = self._tokens()
+        if not tokens:
+            raise RuntimeError("沒有權杖")
+        try:
+            r = self.client.put("/api/v1/client/addons/mine/plan", headers={"Authorization": f"Bearer {tokens[0]}"},
+                                json={"device_id": self.cfg.device_id, "follow": follow})
+        except httpx.HTTPError as e:
+            raise RuntimeError(f"連不上伺服器（{type(e).__name__}）")
+        if r.status_code == 404:
+            raise RuntimeError("伺服器還沒有這台的紀錄，先按「檢查更新」")
+        if r.status_code != 200:
+            raise RuntimeError(_outcome(r)[1])
+        return r.json()
+
+    def client_addons_state(self, games: Optional[List[Dict[str, Any]]] = None, program: Optional[str] = None) -> Dict[str, Any]:
+        """As client_addons, the server's whole answer: {"devices": [...], "default": the default list}."""
         tokens = self._tokens()
         if not tokens:
             raise RuntimeError("沒有權杖")
@@ -571,7 +592,7 @@ class Uploader:
             raise RuntimeError("伺服器還不支援（要更新伺服器）")
         if r.status_code != 200:
             raise RuntimeError(_outcome(r)[1])
-        return r.json().get("devices") or []
+        return r.json()
 
     def feed_notices(self) -> Dict[str, Any]:
         """The 通知 of the Google account each token is bound to, newest first (the same ones twice told once):

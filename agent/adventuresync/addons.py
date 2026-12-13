@@ -472,3 +472,44 @@ def update(addons_dirs: List[Path], home: Path, ids: Optional[List[str]] = None,
                 log.warning("could not update %s: %s", e["name"], err)
                 failed.append((e["name"], str(err)))
     return {"done": done, "failed": failed, "same": same}
+
+
+# ------------------------------------------------------------------ taking addons out (跨電腦同步 · 自訂)
+REMOVED = "removed-addons"                  # under the program's home: what was taken out, a folder each time
+
+
+def remove(addons_dir: Path, home: Path, names: List[str]) -> Dict[str, Any]:
+    """Take addons out of one AddOns folder: each name a catalog addon's id (all its folders) or another folder's
+    name. Nothing is deleted: the folders are moved to <home>/removed-addons/<time>/<game>/, to be put back by
+    hand. Never the program's own addon, nothing hidden, nothing that is not a folder right in AddOns.
+    -> {"done": [names], "failed": [(name, why)], "kept_in": the folder they went to, or None}."""
+    by_id = {e["id"]: e for e in CATALOG}
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    where = home / REMOVED / stamp / (addons_dir.parent.parent.name or "game")
+    state = read_state(home)
+    done, failed = [], []
+    for name in names:
+        entry = by_id.get(name)
+        folders = entry["folders"] if entry else [name]
+        shown = entry["name"] if entry else name
+        bad = [f for f in folders if not f or f.startswith(".") or "/" in f or "\\" in f or f in ("..", "AdventureCollector")]
+        if bad:
+            failed.append((shown, "不能刪這個"))
+            continue
+        there = [f for f in folders if (addons_dir / f).is_dir() and not (addons_dir / f).is_symlink()]
+        if not there:
+            failed.append((shown, "找不到"))
+            continue
+        try:
+            where.mkdir(parents=True, exist_ok=True)
+            for f in there:
+                shutil.move(str(addons_dir / f), str(where / f))
+            if entry:
+                state.get(str(addons_dir), {}).pop(entry["id"], None)
+            done.append(shown)
+        except OSError as err:
+            log.warning("could not take out %s: %s", shown, err)
+            failed.append((shown, str(err)))
+    if done:
+        write_state(home, state)
+    return {"done": done, "failed": failed, "kept_in": str(where) if done else None}
