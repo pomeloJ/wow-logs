@@ -199,9 +199,9 @@ def test_the_website_shows_ones_computers_addons_with_the_newest_releases(make_c
     assert [d["device_id"] for d in got["devices"]] == ["desk"]
     cat = {c["id"]: c for c in got["catalog"]}
     assert cat["questie"]["latest"]["name"] == "12.20.0" and cat["zperl"]["latest"] is None
-    assert cat["offhand"]["page"] == "https://github.com/N4UX-GIT/Offhand-DualMonitor" and len(asked) == 5
+    assert cat["offhand"]["page"] == "https://github.com/N4UX-GIT/Offhand-DualMonitor" and len(asked) == 7
     client.get("/api/v1/client/addons/mine", headers=AUTH)
-    assert len(asked) == 5                                                      # kept, not asked again
+    assert len(asked) == 7                                                      # kept, not asked again
     # the server's read token is the owner's too; a person's token its own computers; no one else
     assert client.get("/api/v1/client/addons/mine", headers={"Authorization": f"Bearer {READ_TOKEN}"}).json()["devices"]
     db = sqlite3.connect(tmp_path / "server.db")
@@ -311,7 +311,7 @@ def test_a_computer_can_be_told_to_follow_another_or_all_of_them_merged(make_cli
     assert lap["follow"] == "desk"
     assert lap["plan"]["games"] == [{"flavor": "Forever", "install": [{"id": "questie", "name": "Questie"}, {"id": "zperl", "name": "Z-Perl"}],
                                      "manual": ["Bagnon"], "extra": ["Offhand", "WeakAuras"]}]
-    assert lap["plan"]["in_step"] is False and len(got["catalog"]) == 5
+    assert lap["plan"]["in_step"] is False and len(got["catalog"]) == 7
     # the laptop's sync program hears its plan when it tells its addons
     told = client.put("/api/v1/client/addons", headers=AUTH, json={"device_id": "laptop", "program": "0.2.25", "games": [
         {"flavor": "Forever", "addons": [q, z], "others": ["Details", "Bagnon", "WeakAuras"]}]}).json()
@@ -438,3 +438,70 @@ def test_a_plan_never_asks_for_or_counts_this_projects_own_addon():
                {"device_id": "b", "games": [{"flavor": "Forever", "addons": [], "others": ["AdventureCollector", "Details"]}]}]
     g = plan_for(devices, "a", "b")["games"][0]
     assert g["manual"] == ["Details"] and g["extra"] == ["Bagnon"]
+
+
+def test_an_addon_whose_toc_names_its_github_is_found_checked_and_added_only_when_asked(tmp_path):
+    d, home = game(tmp_path), tmp_path / "home"
+    for f, extra in (("Pathy", "## X-Website: https://github.com/someone/pathy-forever\n## X-Donate: https://github.com/sponsors/someone\n"),
+                     ("Pathy_Data", "## X-Website: https://github.com/someone/pathy-forever.git\n"),
+                     ("Wrongy", "## X-Website: https://github.com/other/wrongy\n"),
+                     ("Plain", "")):
+        (d / f).mkdir()
+        (d / f / f"{f}.toc").write_text(f"## Interface: 16001\n## Version: 1.0\n{extra}", encoding="utf-8")
+    good = zipped({"Pathy/Pathy.toc": "## Interface: 16001\n## Version: 2.0\n", "Pathy/a.lua": "x",
+                   "Pathy_Data/Pathy_Data.toc": "## Interface: 16001\n"})
+    retail = zipped({"Pathy/Pathy.toc": "## Interface: 110000\n", "Pathy_Data/Pathy_Data.toc": "## Interface: 110000\n"})
+    wrong = zipped({"Wrongy/Wrongy.toc": "## Interface: 11507\n"})
+    c = github({"someone/pathy-forever": {"tag_name": "v2.0", "assets": [
+                    {"name": "Pathy-v2.0-retail.zip", "browser_download_url": "https://dl/r.zip"},
+                    {"name": "Pathy-v2.0-forever.zip", "browser_download_url": "https://dl/f.zip"}]},
+                "other/wrongy": {"tag_name": "v1", "assets": [{"name": "Wrongy-v1.zip", "browser_download_url": "https://dl/w.zip"}]}},
+               {"https://dl/f.zip": good, "https://dl/r.zip": retail, "https://dl/w.zip": wrong})
+    found = {r["repo"]: r for r in addons.discover(d, home, client=c)}
+    assert set(found) == {"someone/pathy-forever", "other/wrongy"}                       # Plain names no home
+    p = found["someone/pathy-forever"]
+    assert p["ok"] and p["folders"] == ["Pathy", "Pathy_Data"] and p["asset"] == "Pathy-v2.0-forever.zip"
+    assert p["entry"]["folders"] == ["Pathy", "Pathy_Data"] and p["entry"]["asset"] == r"^Pathy\-v.+\-forever\.zip$"
+    assert not found["other/wrongy"]["ok"] and found["other/wrongy"]["why"] == "最新版不是這個遊戲版本用的"
+    assert not any(e["id"] == p["entry"]["id"] for e in addons.CATALOG)                   # nothing added by itself
+    try:
+        assert addons.add_found(home, p["entry"])
+        [g] = addons.look([d], home, client=c)
+        row = next(a for a in g["addons"] if a["id"] == p["entry"]["id"])
+        assert row["present"] and row["behind"] and row["latest"]["tag"] == "v2.0"
+        assert "Pathy" not in g["others"] and "Pathy_Data" not in g["others"]
+        assert addons.for_cloud([g])[0]["addons"][-1]["repo"] == "someone/pathy-forever"   # another computer can put it in
+        assert addons.update([d], home, [p["entry"]["id"]], client=c)["done"] == ["Pathy"]
+        assert (d / "Pathy" / "a.lua").read_text() == "x"
+        assert json.loads((home / addons.FOUND).read_text(encoding="utf-8"))[0]["repo"] == "someone/pathy-forever"
+        assert not addons.add_found(home, {**p["entry"], "folders": ["Questie"]})          # never the catalog's folders
+    finally:
+        addons.forget_found(home, p["entry"]["id"])
+    assert not any(e.get("found") for e in addons.CATALOG)
+
+
+def test_an_addon_one_computer_found_on_github_can_be_put_in_on_another():
+    from app.plugins import catalog_for, found_id, plan_for
+    rid = found_id("someone/pathy-forever")
+    found = {"id": rid, "name": "Pathy", "repo": "someone/pathy-forever", "folders": ["Pathy"], "asset": "^Pathy.+\\.zip$"}
+    bogus = {"id": "gh-x", "name": "Bad", "repo": "../../etc"}
+    devices = [{"device_id": "a", "games": [{"flavor": "Forever", "addons": [], "others": []}]},
+               {"device_id": "b", "games": [{"flavor": "Forever", "addons": [found, bogus], "others": []}]}]
+    assert [e["id"] for e in catalog_for(devices) if e.get("found")] == [rid]
+    assert plan_for(devices, "a", "b")["games"][0]["install"] == [{"id": rid, "name": "Pathy"}]
+
+
+def test_a_found_addons_source_is_kept_by_the_server(make_client, monkeypatch):
+    from app import plugins
+    from conftest import AUTH
+    monkeypatch.setattr(plugins, "github_latest", lambda repo: {"tag": "v2", "name": "2", "published": None, "page": None})
+    monkeypatch.setattr(plugins, "_latest", {})
+    client = make_client()
+    a = {"id": plugins.found_id("someone/pathy"), "name": "Pathy", "version": "1", "repo": "someone/pathy",
+         "folders": ["Pathy"], "asset": "^Pathy.+\\.zip$"}
+    client.put("/api/v1/client/addons", headers=AUTH, json={"device_id": "desk", "games": [
+        {"flavor": "Forever", "addons": [a], "others": []}]})
+    got = client.get("/api/v1/client/addons/mine", headers=AUTH).json()
+    assert got["devices"][0]["games"][0]["addons"][0]["folders"] == ["Pathy"]
+    cat = {c["id"]: c for c in got["catalog"]}
+    assert cat[a["id"]]["found"] and cat[a["id"]]["latest"]["name"] == "2" and cat[a["id"]]["page"] == "https://github.com/someone/pathy"

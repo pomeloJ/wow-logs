@@ -219,10 +219,33 @@ class Worker(threading.Thread):
             return
         try:                                                # kept on the server too, beside the other computers'
             state = up.client_addons_state(addons.for_cloud(games), __version__)
+            self._cloud_devices = state.get("devices") or []
             self._say(plugins_cloud=state.get("devices") or [], plugins_default=state.get("default") or "self",
                       plugins_device=up.cfg.device_id, plugins_cloud_at=time.time())
         except Exception as e:
             self._say(plugins_cloud_error=str(e))
+
+    def _plugins_discover(self) -> None:
+        """尋找下載來源: for the addons not looked after, the GitHub home their .toc names, checked (nothing added)."""
+        def work() -> None:
+            try:
+                found = {str(d): addons.discover(d, HOME) for d in game_folders(self._wow)}
+                n = sum(1 for rows in found.values() for r in rows if r["ok"])
+                self._say(plugins_found=found, message=f"找到 {n} 個可以自動更新的插件，按「加入自動更新」才會加入。" if n else
+                          "沒有找到新的下載來源（插件的 .toc 沒寫 GitHub，或 GitHub 上沒有這個遊戲版本用的檔案）。", ok=True)
+            except Exception as e:
+                self._say(plugins_found={}, message=f"尋找下載來源失敗：{e}", ok=False)
+        threading.Thread(target=work, name="plugins-discover", daemon=True).start()
+
+    def _plugins_source(self, todo: Dict[str, Any]) -> None:
+        """加入自動更新 ({"add": entry}) or 不再自動更新 ({"forget": id}); then looked at again (and told the server)."""
+        if todo.get("add"):
+            ok = addons.add_found(HOME, todo["add"])
+            self._say(message=f"已加入自動更新：{todo['add']['name']}" if ok else "沒加入（這個來源不對或已經在清單裡）", ok=ok)
+        elif todo.get("forget"):
+            ok = addons.forget_found(HOME, todo["forget"])
+            self._say(message="已不再自動更新（插件本身還在）" if ok else "清單裡沒有這個", ok=ok)
+        self._plugins_look(ask=True)
 
     def _plugins_cloud(self, follow: Optional[str]) -> None:
         """The other computers' lists and the default as the server holds them now (follow None), or this
@@ -233,6 +256,7 @@ class Worker(threading.Thread):
             return
         try:
             state = up.client_addon_plan(follow) if follow else up.client_addons_state()
+            self._cloud_devices = state.get("devices") or []
             self._say(plugins_cloud=state.get("devices") or [], plugins_default=state.get("default") or "self",
                       plugins_device=up.cfg.device_id, plugins_cloud_at=time.time(),
                       **({"message": "已改好這台要用的清單。", "ok": True} if follow else {}))
@@ -248,6 +272,7 @@ class Worker(threading.Thread):
 
         def work() -> None:
             try:
+                addons.adopt(HOME, getattr(self, "_cloud_devices", []), ids)     # found on another computer of this player
                 res = addons.update(folders, HOME, ids, progress=lambda text: self._say(plugins_progress=text))
                 said = []
                 if res["done"]:
@@ -287,6 +312,7 @@ class Worker(threading.Thread):
                             ok = False
                             said.append("沒移除：" + "、".join(f"{n}（{why}）" for n, why in res["failed"]))
                 for flavor, ids in (todo.get("install") or {}).items():
+                    addons.adopt(HOME, getattr(self, "_cloud_devices", []), ids)
                     dirs = [f for f in folders if addons.flavor_of(f) == flavor]
                     if not dirs or not ids:
                         continue
@@ -345,6 +371,12 @@ class Worker(threading.Thread):
                 threading.Thread(target=self._plugins_look, args=(True,), name="plugins-look", daemon=True).start()
                 if what == "plugins":
                     continue
+            if what == "plugins_discover":
+                self._plugins_discover()
+                continue
+            if what == "plugins_source":                        # cfg: {"add": entry} or {"forget": id}
+                threading.Thread(target=self._plugins_source, args=(cfg,), name="plugins-source", daemon=True).start()
+                continue
             if what == "plugins_custom":                        # cfg: {"remove": {flavor: [...]}, "install": {flavor: [...]}}
                 self._plugins_custom(cfg)
                 continue
@@ -1970,6 +2002,11 @@ def main(config: Optional[str] = None) -> int:
                     b_.pack(side="left")
                     if busy:
                         b_.configure(state="disabled")
+                if a.get("found"):
+                    stop_ = tk.Label(right_, text="不再自動更新", bg=CARD, fg=MUTED, cursor="hand2", font=font(8))
+                    stop_.pack(side="left", padx=(px(10), 0))
+                    stop_.bind("<Button-1>", lambda _, i=a["id"], n=a["name"]: messagebox.askyesno(
+                        "不再自動更新", f"{n} 不再由同步程式更新（插件本身留著）？") and worker.ask("plugins_source", {"forget": i}))
                 link_ = tk.Label(right_, text="GitHub ↗", bg=CARD, fg=ACCENT, cursor="hand2", font=font(9))
                 link_.pack(side="left", padx=(px(10), 0))
                 link_.bind("<Button-1>", lambda _, u=(a["latest"] or {}).get("page") or a["page"]: webbrowser.open(u))
@@ -1987,8 +2024,25 @@ def main(config: Optional[str] = None) -> int:
                          wraplength=px(660), justify="left", padx=px(16), pady=px(9)).pack(anchor="w")
             if g["others"]:
                 tk.Frame(box, bg=LINE, height=1).pack(fill="x")
-                tk.Label(box, text="其他插件（不在這裡管理）：" + "、".join(g["others"]), bg=CARD, fg=MUTED, font=font(9),
-                         wraplength=px(660), justify="left", padx=px(16), pady=px(9)).pack(anchor="w")
+                other_row = tk.Frame(box, bg=CARD, padx=px(16), pady=px(9))
+                other_row.pack(fill="x")
+                ttk.Button(other_row, text="尋找下載來源", command=plugins_discover,
+                           state="disabled" if busy or plugins_seen.get("finding") else "normal").pack(side="right", anchor="n")
+                tk.Label(other_row, text="其他插件（不在這裡管理）：" + "、".join(g["others"]), bg=CARD, fg=MUTED, font=font(9),
+                         wraplength=px(540), justify="left").pack(side="left", anchor="w")
+                for r in (plugins_seen.get("found") or {}).get(g["folder"]) or []:
+                    if not any(f in g["others"] for f in r["folders"]):
+                        continue                                # added since
+                    fr = tk.Frame(box, bg=CARD, padx=px(16))
+                    fr.pack(fill="x", pady=(0, px(6)))
+                    if r["ok"]:
+                        tk.Label(fr, text=f"✓ {'、'.join(r['folders'])}：github.com/{r['repo']}（最新 {addons.release_name(r['tag'])}）",
+                                 bg=CARD, fg=OK, font=font(9)).pack(side="left")
+                        ttk.Button(fr, text="加入自動更新", style="Accent.TButton",
+                                   command=lambda e=r["entry"]: worker.ask("plugins_source", {"add": e})).pack(side="right")
+                    else:
+                        tk.Label(fr, text=f"✕ {'、'.join(r['folders'])}：github.com/{r['repo']} — {r.get('why') or '不能用'}",
+                                 bg=CARD, fg=MUTED, font=font(9), wraplength=px(640), justify="left").pack(side="left")
         tk.Label(plugins_list, text="更新時先下載到旁邊的暫存資料夾，確認是這個遊戲版本用的才換上；遊戲開著的話，換好後輸入 /reload。",
                  bg=BG, fg=MUTED, font=font(8), wraplength=px(700), justify="left").pack(anchor="w")
 
@@ -2251,6 +2305,11 @@ def main(config: Optional[str] = None) -> int:
         if not sources:
             return None
         names = {e["id"]: e["name"] for e in addons.CATALOG}
+        for pc in devices:                                  # found on GitHub by some computer of this player
+            for x in pc.get("games") or []:
+                for a in x.get("addons") or []:
+                    if a.get("repo") and a.get("id") == addons.found_id(a["repo"]):
+                        names.setdefault(a["id"], a["name"])
         games, skipped = [], []
         for g in me["games"]:
             theirs = [x for pc in sources for x in pc["games"] if x.get("flavor") == g.get("flavor")]
@@ -2267,6 +2326,12 @@ def main(config: Optional[str] = None) -> int:
                           "extra": [names[i] for i in names if i in have_ids - want_ids] + sorted(have_others - want_others)})
         return {"follow": follow, "games": games, "skipped": skipped,
                 "in_step": all(not g["install"] and not g["manual"] for g in games)}
+
+    def plugins_discover() -> None:
+        plugins_seen["finding"] = True
+        plugins_summary.configure(text="尋找下載來源中…")
+        draw_plugins()
+        worker.ask("plugins_discover", None)
 
     def plugins_cloud_ask(follow: Optional[str] = None) -> None:
         """重新整理 (the other computers and the default as the server holds them now), or 套用 a choice of list."""
@@ -2293,6 +2358,8 @@ def main(config: Optional[str] = None) -> int:
         if "plugins_cloud" in r:
             plugins_seen.update(cloud=r["plugins_cloud"], cloud_at=r["plugins_cloud_at"], cloud_error=None,
                                 device=r["plugins_device"], default=r.get("plugins_default") or "self", asking=False)
+        if "plugins_found" in r:
+            plugins_seen.update(found=r["plugins_found"], finding=False)
         if "plugins_cloud_error" in r:
             plugins_seen.update(cloud_error=r["plugins_cloud_error"], asking=False)
         if "plugins" in r:
@@ -2493,7 +2560,7 @@ def main(config: Optional[str] = None) -> int:
                     feed_came(r["feed"], r.get("feed_error"))
                 if "notices" in r:
                     notices_came(r["notices"])
-                if any(k in r for k in ("plugins", "plugins_error", "plugins_progress", "plugins_cloud", "plugins_cloud_error")):
+                if any(k in r for k in ("plugins", "plugins_error", "plugins_progress", "plugins_cloud", "plugins_cloud_error", "plugins_found")):
                     plugins_came(r)
                 if "update" in r:
                     offer(r["update"])

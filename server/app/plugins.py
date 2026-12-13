@@ -37,6 +37,10 @@ CATALOG = [
     {"id": "questietrace", "name": "QuestieTrace", "repo": "Questie/QuestieTrace", "about": "Questie 的回報工具"},
     {"id": "zperl", "name": "Z-Perl", "repo": "Resike/Z-Perl", "about": "頭像框架"},
     {"id": "offhand", "name": "Offhand", "repo": "N4UX-GIT/Offhand-DualMonitor", "about": "雙螢幕／多螢幕介面"},
+    {"id": "waypointtracker", "name": "WaypointTracker", "repo": "sanjaygbhat/wowforever-waypoint-tracker",
+     "about": "3D 導航箭頭、任務／NPC／物品搜尋"},
+    {"id": "shortestpath", "name": "Shortest Path Forever", "repo": "cjber/shortest-path-forever",
+     "about": "最短路線規劃（含飛行點、船、傳送）"},
 ]
 KEEP_FOR, KEEP_FAILED = 3600, 600
 _latest: Dict[str, Tuple[float, Optional[Dict[str, Any]]]] = {}
@@ -60,10 +64,34 @@ def github_latest(repo: str) -> Optional[Dict[str, Any]]:
     return {"tag": tag, "name": release_name(tag), "published": rel.get("published_at"), "page": rel.get("html_url")} if tag else None
 
 
-def latest_all(fetch: Callable[[str], Optional[Dict[str, Any]]]) -> Dict[str, Optional[Dict[str, Any]]]:
+REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$")
+
+
+def found_id(repo: str) -> str:
+    """The id the sync program gives an addon it found on GitHub (its addons.found_id)."""
+    return "gh-" + re.sub(r"[^a-z0-9]+", "-", repo.lower()).strip("-")[:37]
+
+
+def catalog_for(devices: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The catalog, and the addons a player's computers found on GitHub themselves (尋找下載來源): those can be
+    put in by the sync program too, as their .toc named a GitHub repo checked there."""
+    out, ids = list(CATALOG), {e["id"] for e in CATALOG}
+    for d in devices:
+        for g in d.get("games") or []:
+            for a in g.get("addons") or []:
+                repo = a.get("repo")
+                if repo and REPO.match(repo) and a.get("id") == found_id(repo) and a["id"] not in ids:
+                    ids.add(a["id"])
+                    out.append({"id": a["id"], "name": a["name"], "repo": repo, "about": "從 GitHub 找到", "found": True})
+    return out
+
+
+def latest_all(fetch: Callable[[str], Optional[Dict[str, Any]]],
+               entries: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Optional[Dict[str, Any]]]:
     """The newest release of each addon, kept a while; asked together when some are due."""
+    entries = CATALOG if entries is None else entries
     now = time.monotonic()
-    due = [e["repo"] for e in CATALOG if e["repo"] not in _latest
+    due = [e["repo"] for e in entries if e["repo"] not in _latest
            or now - _latest[e["repo"]][0] > (KEEP_FOR if _latest[e["repo"]][1] else KEEP_FAILED)]
 
     def ask(repo: str):
@@ -92,7 +120,7 @@ def latest_all(fetch: Callable[[str], Optional[Dict[str, Any]]]) -> Dict[str, Op
         _asking.update(later)
     if later:
         threading.Thread(target=refresh, args=(later,), daemon=True).start()
-    return {e["id"]: _latest[e["repo"]][1] for e in CATALOG}
+    return {e["id"]: _latest[e["repo"]][1] for e in entries}
 
 
 def plan_for(devices: List[Dict[str, Any]], device_id: str, follow: Optional[str]) -> Optional[Dict[str, Any]]:
@@ -109,7 +137,7 @@ def plan_for(devices: List[Dict[str, Any]], device_id: str, follow: Optional[str
         sources = [d for d in devices if d["device_id"] == follow]
         if not sources:
             return None
-    names = {e["id"]: e["name"] for e in CATALOG}
+    names = {e["id"]: e["name"] for e in catalog_for(devices)}
     games = []
     for g in me["games"]:
         theirs = [x for d in sources for x in d["games"] if x.get("flavor") == g.get("flavor")]
@@ -132,6 +160,9 @@ class AddonIn(BaseModel):
     name: str = Field(..., min_length=1, max_length=80)
     version: Optional[str] = Field(None, max_length=60)          # as the addon's .toc says
     tag: Optional[str] = Field(None, max_length=120)             # the GitHub release the sync program put in
+    repo: Optional[str] = Field(None, max_length=140)            # found on GitHub by the sync program: where, its folders
+    folders: Optional[List[str]] = Field(None, max_length=10)    # and the release file's pattern, for another computer
+    asset: Optional[str] = Field(None, max_length=200)
 
 
 class GameIn(BaseModel):
@@ -193,7 +224,7 @@ def register(app, db, can_write, owner_of=None, fetch: Optional[Callable[[str], 
         """One computer's addons as they are now, in place of what it told before. -> every computer's."""
         if body.device_id == DEFAULT:
             raise HTTPException(422, "這個名稱留給預設設定")
-        games = [{"flavor": g.flavor, "addons": [a.model_dump() for a in g.addons],
+        games = [{"flavor": g.flavor, "addons": [{k: v for k, v in a.model_dump().items() if v is not None or k in ("version", "tag")} for a in g.addons],
                   "others": [o[:80] for o in g.others]} for g in body.games]
         with db() as conn:
             conn.execute("INSERT OR REPLACE INTO client_addons (token, device_id, games, program, updated_at) VALUES (?,?,?,?,?)",
@@ -209,10 +240,12 @@ def register(app, db, can_write, owner_of=None, fetch: Optional[Callable[[str], 
         def my_client_addons(request: Request, owner: str = Depends(owner_of)):
             """For the website (the setup page): every computer's addons for the one asking, the catalog with
             each addon's newest release on GitHub. Only looked at here; installing is the sync program's."""
-            newest = latest_all(fetch or github_latest)           # looked up now, so a test can stand in for GitHub
-            return {**held(owner), "can_change": not (read_only and read_only(request)),
-                    "catalog": [{"id": e["id"], "name": e["name"], "about": e["about"],
-                                 "page": f"https://github.com/{e['repo']}", "latest": newest[e["id"]]} for e in CATALOG]}
+            state = held(owner)
+            entries = catalog_for(state["devices"])
+            newest = latest_all(fetch or github_latest, entries)  # looked up now, so a test can stand in for GitHub
+            return {**state, "can_change": not (read_only and read_only(request)),
+                    "catalog": [{"id": e["id"], "name": e["name"], "about": e["about"], "found": bool(e.get("found")),
+                                 "page": f"https://github.com/{e['repo']}", "latest": newest[e["id"]]} for e in entries]}
 
         @app.put("/api/v1/client/addons/mine/plan", include_in_schema=False)
         def set_plan(body: PlanIn, owner: str = Depends(changer_of)):
@@ -232,9 +265,10 @@ def register(app, db, can_write, owner_of=None, fetch: Optional[Callable[[str], 
                 else:
                     conn.execute("INSERT OR REPLACE INTO client_addon_plans (token, device_id, follow, updated_at) VALUES (?,?,?,?)",
                                  (owner, body.device_id, body.follow, datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")))
-            return {**held(owner), "can_change": True, "catalog": [{"id": e["id"], "name": e["name"], "about": e["about"],
-                                               "page": f"https://github.com/{e['repo']}", "latest": _latest.get(e["repo"], (0, None))[1]}
-                                              for e in CATALOG]}
+            state = held(owner)
+            return {**state, "can_change": True, "catalog": [{"id": e["id"], "name": e["name"], "about": e["about"],
+                                              "found": bool(e.get("found")), "page": f"https://github.com/{e['repo']}",
+                                              "latest": _latest.get(e["repo"], (0, None))[1]} for e in catalog_for(state["devices"])]}
 
         @app.delete("/api/v1/client/addons/mine/{device_id}", include_in_schema=False)
         def forget_device(device_id: str, owner: str = Depends(changer_of)):

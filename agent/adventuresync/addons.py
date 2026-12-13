@@ -50,6 +50,12 @@ CATALOG: List[Dict[str, Any]] = [
      "about": "頭像框架"},
     {"id": "offhand", "name": "Offhand", "repo": "N4UX-GIT/Offhand-DualMonitor", "asset": r"^Offhand-v.+\.zip$",
      "folders": ["Offhand"], "about": "雙螢幕／多螢幕介面"},
+    {"id": "waypointtracker", "name": "WaypointTracker", "repo": "sanjaygbhat/wowforever-waypoint-tracker",
+     "asset": r"^WaypointTracker-v.+\.zip$", "folders": ["WaypointTracker", "WaypointTracker_Data"],
+     "about": "3D 導航箭頭、任務／NPC／物品搜尋"},
+    {"id": "shortestpath", "name": "Shortest Path Forever", "repo": "cjber/shortest-path-forever",
+     "asset": r"^ShortestPathForever-v.+-forever\.zip$", "folders": ["ShortestPathForever"],
+     "about": "最短路線規劃（含飛行點、船、傳送）"},
 ]
 
 # The game's folder -> the word its addons' .toc files are named with (Questie_Forever.toc, QuestieTrace-Forever.toc)
@@ -409,6 +415,7 @@ def look(addons_dirs: List[Path], home: Path, client: Optional[httpx.Client] = N
          ask: bool = True) -> List[Dict[str, Any]]:
     """Each AddOns folder with each addon of the catalog: what is installed, the newest release (asked of GitHub
     when `ask`), whether it is behind, and any problem; and the folders not looked after here."""
+    load_found(home)
     state = read_state(home)
     asked: Dict[Tuple[str, Optional[str]], Any] = {}
     out = []
@@ -427,7 +434,8 @@ def look(addons_dirs: List[Path], home: Path, client: Optional[httpx.Client] = N
                         asked[key] = err
                 got = asked[key]
                 rel, problem = (None, str(got)) if isinstance(got, Exception) else (got, None)
-            rows.append({"id": e["id"], "name": e["name"], "about": e["about"], "repo": e["repo"],
+            rows.append({"id": e["id"], "name": e["name"], "about": e["about"], "repo": e["repo"], "found": bool(e.get("found")),
+                         "folders": e["folders"], **({"asset": e["asset"]} if e.get("asset") else {}),
                          "page": f"https://github.com/{e['repo']}", **have, "latest": rel, "problem": problem,
                          "behind": behind(have, rel)})
         out.append({"folder": str(d), "game": d.parent.parent.name, "flavor": flavor, "addons": rows, "others": others(d)})
@@ -438,7 +446,8 @@ def for_cloud(games: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """What look() found, as the server keeps it for this computer: per game, the catalog's addons installed
     (version and the release put in) and the other folders' names; not where the game is."""
     return [{"flavor": g["flavor"], "others": g["others"],
-             "addons": [{"id": a["id"], "name": a["name"], "version": a["version"], "tag": a["tag"]}
+             "addons": [{"id": a["id"], "name": a["name"], "version": a["version"], "tag": a["tag"],
+                         **({"repo": a["repo"], "folders": a["folders"], "asset": a.get("asset")} if a.get("found") else {})}
                         for a in g["addons"] if a["present"]]} for g in games]
 
 
@@ -446,6 +455,7 @@ def update(addons_dirs: List[Path], home: Path, ids: Optional[List[str]] = None,
            progress: Optional[Callable[[str], None]] = None, install_missing: bool = False) -> Dict[str, Any]:
     """Bring addons up to date: those named in `ids` (installed or not), or every installed one that is behind.
     -> {"done": [names], "failed": [(name, why)], "same": [names]}."""
+    load_found(home)
     c = _client(client)
     state = read_state(home)
     done, failed, same = [], [], []
@@ -483,6 +493,7 @@ def remove(addons_dir: Path, home: Path, names: List[str]) -> Dict[str, Any]:
     name. Nothing is deleted: the folders are moved to <home>/removed-addons/<time>/<game>/, to be put back by
     hand. Never the program's own addon, nothing hidden, nothing that is not a folder right in AddOns.
     -> {"done": [names], "failed": [(name, why)], "kept_in": the folder they went to, or None}."""
+    load_found(home)
     by_id = {e["id"]: e for e in CATALOG}
     stamp = time.strftime("%Y%m%d-%H%M%S")
     where = home / REMOVED / stamp / (addons_dir.parent.parent.name or "game")
@@ -513,3 +524,166 @@ def remove(addons_dir: Path, home: Path, names: List[str]) -> Dict[str, Any]:
     if done:
         write_state(home, state)
     return {"done": done, "failed": failed, "kept_in": str(where) if done else None}
+
+
+# ------------------------------------------------------------------ finding where other addons come from
+# An addon's .toc often names its home (## X-Website: https://github.com/owner/repo). For the addons not in the
+# catalog, that home is asked for its newest release; a release whose zip holds the addon's own folders, made for
+# this game, is offered (never added by itself). Added ones are kept in <home>/found-addons.json and join CATALOG.
+FOUND = "found-addons.json"
+GITHUB_URL = re.compile(r"github\.com/([A-Za-z0-9][A-Za-z0-9-]{0,38})/([A-Za-z0-9._-]{1,100}?)(?:\.git)?(?=$|[/#?\s\"'])", re.I)
+REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$")
+OTHER_GAMES = ("classic", "vanilla", "era", "retail", "mainline", "wrath", "wotlk", "cata", "mists", "mop", "bcc", "tbc", "sod")
+_found_loaded: set = set()
+
+
+def found_id(repo: str) -> str:
+    return "gh-" + re.sub(r"[^a-z0-9]+", "-", repo.lower()).strip("-")[:37]
+
+
+def good_entry(e: Any) -> bool:
+    """A found addon as kept or as told by another computer: a GitHub repo, folders right in AddOns, not the catalog's."""
+    if not isinstance(e, dict) or not REPO.match(str(e.get("repo") or "")) or e.get("id") != found_id(e["repo"]):
+        return False
+    folders = e.get("folders")
+    taken = {f for x in CATALOG if not x.get("found") for f in x["folders"]} | {"AdventureCollector"}
+    return (isinstance(folders, list) and 0 < len(folders) <= 10 and isinstance(e.get("name"), str) and
+            all(isinstance(f, str) and re.match(r"^[A-Za-z0-9_.-]{1,80}$", f) and not f.startswith(".") and f not in taken
+                for f in folders) and (e.get("asset") is None or isinstance(e.get("asset"), str)))
+
+
+def _join(e: Dict[str, Any]) -> bool:
+    if not good_entry(e) or any(x["id"] == e["id"] for x in CATALOG):
+        return False
+    CATALOG.append({"id": e["id"], "name": e["name"][:80], "repo": e["repo"], "folders": list(e["folders"]),
+                    **({"asset": e["asset"]} if e.get("asset") else {}), "about": (e.get("about") or "從 GitHub 找到")[:80],
+                    "found": True})
+    return True
+
+
+def load_found(home: Path) -> None:
+    """The addons added from 尋找下載來源, joined to CATALOG (once a home)."""
+    if str(home) in _found_loaded:
+        return
+    _found_loaded.add(str(home))
+    try:
+        for e in json.loads((home / FOUND).read_text(encoding="utf-8")):
+            _join(e)
+    except (OSError, ValueError, TypeError):
+        pass
+
+
+def _save_found(home: Path) -> None:
+    home.mkdir(parents=True, exist_ok=True)
+    keep = [{k: e[k] for k in ("id", "name", "repo", "folders", "asset", "about") if k in e} for e in CATALOG if e.get("found")]
+    (home / FOUND).write_text(json.dumps(keep, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def add_found(home: Path, entry: Dict[str, Any]) -> bool:
+    """Look after an addon found (or told by another of this player's computers) from now on."""
+    load_found(home)
+    if not _join(entry):
+        return False
+    _save_found(home)
+    return True
+
+
+def forget_found(home: Path, addon_id: str) -> bool:
+    """No longer look after a found addon (its folders stay where they are)."""
+    load_found(home)
+    before = len(CATALOG)
+    CATALOG[:] = [e for e in CATALOG if not (e.get("found") and e["id"] == addon_id)]
+    if len(CATALOG) == before:
+        return False
+    _save_found(home)
+    return True
+
+
+def adopt(home: Path, devices: List[Dict[str, Any]], ids: Optional[List[str]]) -> List[str]:
+    """Found addons another computer looks after, to be put in here too (asked for by id): joined to CATALOG."""
+    load_found(home)
+    added = []
+    for pc in devices or []:
+        for g in pc.get("games") or []:
+            for a in g.get("addons") or []:
+                if ids is not None and a.get("id") in ids and a.get("repo") and add_found(home, a):
+                    added.append(a["name"])
+    return added
+
+
+def asset_pattern(name: str, tag: str) -> str:
+    """A release file's name as a pattern for the next releases: its version left open (WaypointTracker-v1.6.0.zip
+    -> ^WaypointTracker\\-v.+\\.zip$)."""
+    ver = release_name(tag)
+    if ver and ver in name:
+        head, tail = name.split(ver, 1)
+        return "^" + re.escape(head) + ".+" + re.escape(tail) + "$"
+    return "^" + re.escape(name) + "$"
+
+
+def toc_home(addons_dir: Path, folder: str, flavor: Optional[str]) -> Optional[str]:
+    """The GitHub repo an addon's .toc names (any ## field), or None."""
+    text = _toc_text(addons_dir / folder, folder, flavor) or ""
+    for line in text.splitlines():
+        if line.startswith("##"):
+            m = GITHUB_URL.search(line)
+            if m and m.group(2).lower() not in ("sponsors",) and m.group(1).lower() != "sponsors":
+                return f"{m.group(1)}/{m.group(2)}"
+    return None
+
+
+def discover(addons_dir: Path, home: Path, client: Optional[httpx.Client] = None) -> List[Dict[str, Any]]:
+    """For the addons here not looked after: where each comes from, as its .toc says, checked against the newest
+    release. -> [{"folders": [the ones here], "repo", "ok": bool, "entry" (when ok), "tag", "why" (when not)}]."""
+    load_found(home)
+    flavor, interface = flavor_of(addons_dir), game_interface(addons_dir)
+    by_repo: Dict[str, List[str]] = {}
+    for folder in others(addons_dir):
+        repo = toc_home(addons_dir, folder, flavor)
+        if repo:
+            by_repo.setdefault(repo, []).append(folder)
+    c = _client(client)
+    out = []
+    for repo, here in by_repo.items():
+        row: Dict[str, Any] = {"folders": here, "repo": repo, "ok": False}
+        try:
+            r = c.get(f"{API}/repos/{repo}/releases/latest")
+            if r.status_code in (403, 429):
+                raise RuntimeError("GitHub 暫時不讓再問，等一下再試")
+            if r.status_code != 200:
+                raise RuntimeError("GitHub 上沒有發布的版本" if r.status_code == 404 else f"GitHub 回 HTTP {r.status_code}")
+            rel = r.json()
+            tag = rel.get("tag_name") or ""
+            zips = [a for a in rel.get("assets") or [] if str(a.get("name", "")).lower().endswith(".zip")]
+
+            def rank(a: Dict[str, Any]) -> int:
+                n = a["name"].lower()
+                return (2 if flavor and flavor.lower() in n else 0) - (1 if any(w in re.split(r"[^a-z]+", n) for w in OTHER_GAMES) else 0)
+            zips.sort(key=rank, reverse=True)
+            why = "最新版沒有附 zip 檔" if not zips else "壓縮檔裡沒有這個插件的資料夾"
+            for a in zips[:3]:
+                z = _open_zip(c, a["browser_download_url"], whole=False)
+                tops: Dict[str, Dict[str, bytes]] = {}
+                for info in z.infolist():
+                    parts = info.filename.replace("\\", "/").split("/")
+                    if len(parts) == 2 and parts[1].lower().endswith(".toc"):
+                        tops.setdefault(parts[0], {})[info.filename] = z.read(info) if info.file_size < 64 * 1024 else b""
+                if not all(f in tops for f in here):
+                    continue
+                if not made_for(tops[here[0]], here[0], flavor, interface):
+                    why = "最新版不是這個遊戲版本用的"
+                    continue
+                folders = sorted(tops)
+                entry = {"id": found_id(repo), "name": here[0], "repo": repo, "folders": folders,
+                         "asset": asset_pattern(a["name"], tag), "about": "從 GitHub 找到"}
+                if not good_entry(entry):
+                    why = "壓縮檔裡有這裡已經管理的資料夾"
+                    continue
+                row.update(ok=True, entry=entry, tag=tag, asset=a["name"])
+                break
+            else:
+                row["why"] = why
+        except (RuntimeError, httpx.HTTPError, zipfile.BadZipFile, ValueError, OSError) as e:
+            row["why"] = str(e)
+        out.append(row)
+    return out
