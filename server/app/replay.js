@@ -130,7 +130,9 @@ function placeAt(list, t, gap, hold) {
 // ------------------------------------------------------------------ the session as scenes and events
 // Narration lines as the replay tells them. An aside (a line about no moment in particular: background, a
 // number, a word on the game) is moved into the silence between the lines around it, the asides of one
-// silence spread evenly over it; the ones a silence has no room for are left out. Lines are {r, by, text, aside}.
+// silence spread evenly over it. A silence too short for its asides still has them all, closer together: the
+// lines are told one after another and the replay waits for each (a narration is told end to end, no line left out).
+// Lines are {r, by, text, aside}.
 function spread(lines, total) {
   const need = l => 1 + l.text.length / 5.2;                        // seconds a line takes to say, and a breath
   const out = [];
@@ -138,11 +140,13 @@ function spread(lines, total) {
     if (!lines[i].aside) { out.push(lines[i++]); continue; }
     let j = i; while (j < lines.length && lines[j].aside) j++;
     const prev = out[out.length - 1], run = lines.slice(i, j);
-    const a = prev ? Math.max(prev.r + need(prev), prev.by || 0) : 0.5, b = (j < lines.length ? lines[j].r : total) - 0.5;
-    let sum = run.reduce((n, l) => n + need(l), 0);
-    while (run.length && sum > b - a + 2) sum -= need(run.pop());
-    const slack = Math.max(0, b - a - sum) / (run.length + 1); let at = a;
-    for (const l of run) { at += slack; l.r = at; l.by = null; at += need(l); out.push(l); }
+    const lo = prev ? prev.r : 0, hi = j < lines.length ? lines[j].r : total;
+    const b = Math.max(lo, hi - 0.5), a = Math.min(prev ? Math.max(prev.r + need(prev), prev.by || 0) : 0.5, b);
+    const sum = run.reduce((n, l) => n + need(l), 0);
+    if (sum <= b - a + 2) {
+      const slack = Math.max(0, b - a - sum) / (run.length + 1); let at = a;
+      for (const l of run) { at += slack; l.r = at; l.by = null; at += need(l); out.push(l); }
+    } else run.forEach((l, k) => { l.r = a + (b - a) * k / run.length; l.by = null; out.push(l); });   // no room: evenly, each waited for
     i = j;
   }
   return out;
@@ -1387,10 +1391,12 @@ export async function openReplay(d, ctx) {
   // at its end: it is said a little faster (a tenth at most) and the film runs slower from the line's start
   // (to three tenths of its speed at the slowest), the two ending together; only what is left after that is waited for.
   const told = ctx.narration || [];
+  // every line is told: one at a moment no scene shows (between two, before the first, after the last) at the nearest edge of what is
+  const sayAt = t => { const r = M.replayOf(t); if (r != null) return r; const s = M.scenes.find(x => x.t0 > t); return s ? s.off : M.total; };
   const STYLES = (told.length && told[0] && Array.isArray(told[0].lines) ? told : [{ style: "story", label: "旁白", lines: told }]).map(st => {
-    const lines = spread((st.lines || []).filter(l => l && l.text && l.t).map(l => ({ text: String(l.text), audio: l.audio || null, aside: !!l.aside, r: M.replayOf(T(l.t)), by: l.by ? M.replayOf(T(l.by)) : null }))
+    const lines = spread((st.lines || []).filter(l => l && l.text && l.t).map(l => ({ text: String(l.text), audio: l.audio || null, aside: !!l.aside, r: sayAt(T(l.t)), by: l.by ? sayAt(T(l.by)) : null }))
       .filter(l => l.r != null).sort((a, b) => a.r - b.r), M.total);
-    lines.forEach((l, i) => { l.by = Math.max(l.r + 1, Math.min(l.by ?? Infinity, lines[i + 1] ? lines[i + 1].r - 0.4 : M.total)); });
+    lines.forEach((l, i) => { l.r = clamp(l.r, 0, M.total); l.by =Math.max(l.r + 1, Math.min(l.by ?? Infinity, lines[i + 1] ? lines[i + 1].r - 0.4 : M.total)); });
     return { style: st.style, label: st.label || st.style, lines };
   }).filter(st => st.lines.length);
   let NAR = STYLES.length ? STYLES[0].lines : [];
@@ -2195,7 +2201,8 @@ export async function openReplay(d, ctx) {
       }
       if (cine && (cine.age += dt) >= cine.dur) endCine();
       slider.value = Math.round(g / M.total * 1000);
-      if (g >= M.total) { setPlaying(false); credits(); }
+      // the end waits for the narration: a line still told, or one whose moment is the very end, is heard out first
+      if (g >= M.total && !(narMode !== "off" && (narNow || (narAt < NAR.length && NAR[narAt].r <= g + 0.01)))) { setPlaying(false); credits(); }
     }
     update(dt);
     for (let k = fx.length - 1; k >= 0; k--) {
