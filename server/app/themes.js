@@ -37,6 +37,11 @@ const DUNGEON = {
   // earth walls, arches of twisted vine, roots hanging from above, red drops falling from them; the quilboar's huts in the wider hollows
   bramble: { wall: 0xa07a56, floor: 0xa08462, roof: 0x8a6c48, rock: true, fog: 0x140c06, far: 50, hemi: [0xffd8a0, 0x2a1a0a, 0.58], torch: 0xffa040, hall: 0xff8a3a, rune: 0xc8ff5a,
     supports: "vine", vines: 0x6a5430, roots: true, camp: true, props: ["thorn", "bones", "totem", "thorn", "barrel"], air: AIR.blood, glow: 0xffb050 },
+  // the crusaders' monastery: pale stone under pointed arches, a red carpet edged in gold down the middle, windows of
+  // coloured glass, red banners with a golden sun, candelabras; further in, the library, its walls lined with books
+  monastery: { wall: 0xd8d2c8, floor: 0xb8b0a4, roof: 0x9a8e80, rock: false, fog: 0x0e0a08, far: 56, hemi: [0xfff0dc, 0x1c140e, 0.52], torch: 0xffc070, hall: 0xffd27a, rune: 0xffd24a,
+    supports: "gothic", carpet: 0x8a1414, trim: 0xd8a83a, glass: [0xd0202a, 0xf0c030, 0x2a5ae0, 0xf4ecd8, 0x9a2ac8], banner: 0xa01818, emblem: 0xf0c84a,
+    props: ["candle", "urn", "crate", "candle", "barrel"], air: AIR.motes, glow: 0xffd27a },
   jungle: { open: "jungle", fog: 0x2a4a2a, far: 60, hemi: [0xd8ffc0, 0x1a2a10, 0.6], torch: 0xffc060, hall: 0xc8ff5a, rune: 0xc8ff5a, air: AIR.leaves, glow: 0x8aff6a },
   mine: { wall: 0xb8b0a6, floor: 0xb8b8b8, roof: 0xb0a8a0, rock: false, fog: 0x0a0706, far: 48, hemi: [0xffd6a8, 0x1a120c, 0.32], torch: 0xffa040, hall: 0xff8a30, rune: 0xff9a3c,
     supports: "timber", props: ["barrel", "crate", "rubble"], rails: true, air: AIR.dust, glow: 0xffa040 },
@@ -67,7 +72,7 @@ const DUNGEON = {
     supports: "column", props: ["urn", "mushroom", "thorn", "bones"], water: 0x1a5a3a, air: AIR.spores, glow: 0x6affb0 },
 };
 const DUNGEON_BY_NAME = [
-  [/挖掘場/, "jungle"], [/達拉然|下水道|水道/, "sewer"], [/剃刀沼澤/, "bramble"],
+  [/挖掘場/, "jungle"], [/達拉然|下水道|水道/, "sewer"], [/剃刀沼澤/, "bramble"], [/修道院/, "monastery"],
   [/礦|坑道/, "mine"], [/哀嚎|洞穴|巢穴|瑪拉頓/, "cave"], [/黑澗|黑暗深淵|深淵|水|海|毒蛇神殿/, "deep"], [/影牙|城堡|監獄|要塞|卡拉贊/, "castle"],
   [/修道院|教堂|大教堂|聖/, "cathedral"], [/通靈|斯坦索姆|納克薩|墓|陵|亡/, "crypt"], [/黑石|熔火|怒焰|火|熔/, "lava"], [/諾姆瑞根|諾莫瑞根/, "gnome"], [/機|工廠/, "tech"],
   [/剃刀|荊棘/, "thorn"], [/奧達曼|祖爾法拉克|厄運|遺跡|廢墟/, "ruins"], [/神廟|神殿|祖爾/, "temple"],
@@ -87,6 +92,7 @@ const LATER = {
     vines: 0x4a5a28, props: ["thorn", "totem", "bones", "thorn"] },
   gnome: { wall: 0x8a9a86, floor: 0x848e80, roof: 0x6a7a66, fog: 0x081008, hemi: [0xc8ffb0, 0x0c140a, 0.4], torch: 0xc8ff9a, hall: 0x9dff3a, glow: 0xb0ff3a,   // deeper, where the fallout is thickest
     props: ["vat", "bot", "console", "vat", "pipe"], air: AIR.fallout },
+  monastery: { wall: 0xc8b8a0, floor: 0xa89880, roof: 0x7a6a58, hemi: [0xffe0b0, 0x1c120a, 0.46], torch: 0xffa850, shelves: true, props: ["candle", "urn", "candle"], air: AIR.dust },   // the library
   crypt: { wall: 0x9a8aa0, floor: 0x948a9a, roof: 0x6a5a72, fog: 0x08050c, hemi: [0xd8b8ff, 0x100a14, 0.32], torch: 0xb07aff, hall: 0xc08aff, rune: 0xb07aff, glow: 0xb07aff,
     supports: "column", props: ["coffin", "urn", "bones", "coffin"] },
 };
@@ -108,6 +114,18 @@ function shifted(look, i) {
     wall: mix(dim(look.wall, 0.88), glow, 0.12), floor: dim(look.floor, 0.9), roof: mix(dim(look.roof, 0.88), glow, 0.1), fog: mix(look.fog, glow, 0.08),
     hemi: [mix(look.hemi[0], glow, 0.2), look.hemi[1], look.hemi[2]], banner: look.banner && turn(look.banner, by),
     supports: { rib: "column", column: "rib" }[look.supports] || look.supports, props: [...look.props.slice(1), look.props[0], look.rock ? "crystal" : "urn"] };
+}
+// a dungeon of several wings: which one a run was in, by the bosses fought there
+const WINGS = {
+  monastery: [
+    [/洛克希|杜安/, "library", LATER.monastery],
+    [/韋沙斯|薩爾諾斯/, "graveyard", { wall: 0xa8aca8, floor: 0x9a9e98, roof: 0x6a6e6a, fog: 0x060a0c, hemi: [0xc8e0f0, 0x0a1014, 0.44], torch: 0x9ad0ff, hall: 0x9ad0ff, rune: 0xb8e0ff, glow: 0x9ad0ff,
+      props: ["coffin", "bones", "urn", "candle"], air: AIR.wisps }],     // the graveyard: cold light, coffins and the restless dead
+  ],
+};
+export function wingOf(look, bosses) {
+  const w = (WINGS[look.key] || []).find(([re]) => bosses.some(n => re.test(n)));
+  return w ? { ...look, ...w[2], key: look.key + ":" + w[1] } : look;
 }
 // n looks for a run in n parts
 export function dungeonActs(look, n) {

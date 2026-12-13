@@ -284,10 +284,10 @@ function model(d, ctx, hitsJson) {
     if (e.type === "ITEM_LOOTED" && e.item_name) events.push({ t, kind: "loot", who: me, text: `拾取 ${e.item_name}` + (e.count > 1 ? ` ×${e.count}` : "") });
     else if (e.type === "QUEST_COMPLETED") events.push({ t, kind: "quest", who: me, text: `完成任務 ${e.quest_name || ""}` });
   }
-  for (const p of roster) {                                        // comings and goings, from the spans
-    for (const [a, b] of p.spans) {
-      if (isFinite(a) && a > S + 1000) events.push({ t: a, kind: "join", who: p.name, text: `${N(p.name)} 加入隊伍` });
-      if (isFinite(b)) events.push({ t: b, kind: "leave", who: p.name, text: `${N(p.name)} 離開隊伍` });
+  for (const p of roster) {                                        // comings and goings, from the spans: a part's spans are the
+    for (const [a, b] of p.spans) {                                // whole group's, and one outside the part does not stretch its last scene
+      if (isFinite(a) && a > S + 1000 && a <= E) events.push({ t: a, kind: "join", who: p.name, text: `${N(p.name)} 加入隊伍` });
+      if (isFinite(b) && b >= S && b <= E) events.push({ t: b, kind: "leave", who: p.name, text: `${N(p.name)} 離開隊伍` });
     }
   }
   events.sort((a, b) => a.t - b.t);
@@ -1009,7 +1009,7 @@ export async function openReplay(d, ctx) {
       }
     } else {
       Object.assign(w, walkway(sc, r));
-      const look = sc.look;
+      const look = TH.wingOf(sc.look, M.monsters.filter(m => m.scene === sc && m.boss).map(m => m.title || m.name || ""));   // which wing, by who is fought in it
       if (chase && sc.theme === "dungeon" && !look.open) {
         // a long run does not stay the same all the way: from half way (a third, two thirds when longer still) a look of the same family
         const n = sc.dur >= 480 ? 3 : sc.dur >= 240 ? 2 : 1, cuts = [];
