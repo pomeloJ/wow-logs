@@ -110,7 +110,23 @@ html { overflow-x: clip; }
 .banner .share:hover { background: rgba(18,14,28,.85); }
 .banner .live { margin-left: 10px; }
 .banner .bmain, .banner .bside { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.banner .bframes, .banner .bwhen { display: none; }
+/* the party's frames and the date: on the cover at every width (the card under the head goes) */
+.banner .bframes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+.banner .bfr { display: flex; align-items: center; gap: 8px; background: rgba(0,0,0,.45); border: 1px solid #3d3456; border-radius: 6px; padding: 5px 9px; font-size: 14px; min-width: 0; }
+.banner .bfr i { width: 4px; height: 28px; border-radius: 2px; flex-shrink: 0; }
+.banner .bfr .who { flex-grow: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
+.banner .bfr .who b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.banner .bfr .who small { color: #a99bc9; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.banner .bfr.left { opacity: .55; } .banner .bfr.left b { text-decoration: line-through; }
+.banner .bfr em { font-style: normal; font-size: 12px; color: #fff; border-radius: 4px; padding: 0 6px; flex-shrink: 0; }
+.banner .bmore { font-size: 12px; color: #a99bc9; padding-left: 4px; }
+.hero.framed { display: none; }                /* the frames and the date on the cover say it all already */
+.banner .bwhen { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 4px; font-size: 15px; color: #fff7e2; }
+.banner .bwhen b { font-size: 17px; font-weight: 800; color: #f1d58a; letter-spacing: .04em; }
+.banner .bwhen .t { font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: .03em; }
+.banner .bwhen .d { font-size: 12px; font-weight: 600; color: #e8c873; border: 1px solid rgba(232,200,115,.5); border-radius: 99px; padding: 1px 9px; }
+.banner .bwhen small { flex-basis: 100%; font-size: 12px; color: #b9a6e8; }
+.banner .bwhen:empty { display: none; }
 /* wide screens: the shape of the shared picture, the title on the left, the highlight and the party on the right */
 @media (min-width: 821px) {
   .banner { flex-direction: row; align-items: flex-end; gap: 32px; min-height: clamp(330px, 22vw, 400px); padding: 64px 16px 26px; }
@@ -121,20 +137,8 @@ html { overflow-x: clip; }
   .banner .bside { width: 290px; flex-shrink: 0; }
   .banner .pickb { align-self: stretch; flex-direction: column; gap: 2px; padding: 10px 14px; margin: 0; }
   .banner .pickb b { font-size: 26px; }
-  .banner .bframes { display: flex; flex-direction: column; gap: 5px; }
-  .banner .bfr { display: flex; align-items: center; gap: 9px; background: rgba(0,0,0,.45); border: 1px solid #3d3456; border-radius: 6px; padding: 5px 10px; font-size: 14px; }
-  .banner .bfr i { width: 4px; height: 20px; border-radius: 2px; flex-shrink: 0; }
-  .banner .bfr b { flex-grow: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .banner .bfr small { color: #d9cba6; font-size: 12px; }
-  .banner .bfr .who { flex-grow: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
-  .banner .bfr .who b { flex-grow: 0; } .banner .bfr .who small { color: #a99bc9; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .banner .bfr.left { opacity: .55; } .banner .bfr.left b { text-decoration: line-through; }
-  .banner .bfr i { height: 28px; }
-  .hero.framed { display: none; }              /* the frames and the date on the cover say it all already */
-  .banner .bwhen { display: block; font-size: 14px; color: #d9cba6; letter-spacing: .04em; margin-bottom: 2px; }
-  .banner .bwhen small { display: block; font-size: 12px; color: #a99bc9; letter-spacing: 0; }
-  .banner .bfr em { font-style: normal; font-size: 12px; color: #fff; border-radius: 4px; padding: 0 7px; }
-  .banner .bmore { font-size: 12px; color: #a99bc9; padding-left: 4px; }
+  .banner .bframes { grid-template-columns: 1fr; }
+  .banner .bwhen { font-size: 17px; } .banner .bwhen b { font-size: 20px; } .banner .bwhen .d { font-size: 13px; }
 }
 /* dark theme: the cover's foot fades into the page (a light page would wash its words out, so it keeps its edge there) */
 @media (prefers-color-scheme: dark) {
@@ -142,7 +146,7 @@ html { overflow-x: clip; }
     background: linear-gradient(0deg, var(--bg) 0%, color-mix(in srgb, var(--bg) 70%, transparent) 35%, transparent 100%); }
 }
 @media (max-width: 820px) { .cover-top { margin-top: -12px; margin-bottom: 12px; } .banner { min-height: 190px; padding: 58px 14px 18px; } .banner h1 { font-size: 30px; } .banner .pickb b { font-size: 17px; } }
-dialog.cover-dlg { width: min(760px, calc(100vw - 24px)); max-height: calc(100vh - 24px); border: 1px solid var(--line); border-radius: 12px;
+dialog.cover-dlg { width: min(1120px, calc(100vw - 24px)); max-height: calc(100vh - 24px); border: 1px solid var(--line); border-radius: 12px;
   background: var(--panel); color: var(--ink); padding: 16px; }
 dialog.cover-dlg::backdrop { background: rgba(0,0,0,.6); }
 dialog.cover-dlg .x { font: inherit; font-size: 13px; cursor: pointer; border: 1px solid var(--line); background: transparent; color: var(--ink); border-radius: 8px; padding: 7px 12px; min-height: 36px; }
@@ -634,7 +638,9 @@ function coverDialog(d) {
 }
 
 function coverCard(d) {
-  const SIZES = { og: ["橫式", "連結預覽的樣子", "1200 / 630", "100%"], tall: ["直式", "適合發到社群", "1080 / 1350", "420px"] };
+  // as big as the window lets it be, the whole picture in view
+  const SIZES = { og: ["橫式", "連結預覽的樣子", "1200 / 630", "min(100%, calc((100vh - 190px) * 1.905))"],
+    tall: ["直式", "適合發到社群", "1080 / 1350", "min(100%, 560px, calc((100vh - 190px) * .8))"] };
   const src = size => `/party/${encodeURIComponent(token)}/cover.png?` + (d.part && d.part !== "all" ? `part=${d.part}&` : "") + `size=${size}` + (d.coverKey ? `&v=${d.coverKey}` : "");
   const pic = el("div", { class: "cover-pic" }), seg = el("div", { class: "seg", role: "group", "aria-label": "封面尺寸" });
   const dl = el("a", { class: "dl", text: "下載圖片" });
@@ -2262,7 +2268,9 @@ function render(d) {
   const partNote = partBar && d.part !== "all" ?
     `整場 ${hm(d.whole.started_at)} – ${d.whole.ongoing ? "現在" : hm(d.whole.ended_at)}，這裡只看${d.part.includes(",") ? "所選的 " + d.part.split(",").length + " 段，中間不算" : "這一段"}` : "";
   if (partNote) hero.querySelector(".sub").append(`（${partNote}）`);
-  if (d.framed) cover.querySelector(".bwhen").replaceChildren(hero.querySelector(".sub").firstChild.textContent, partNote ? el("small", { text: partNote }) : "");
+  if (d.framed) cover.querySelector(".bwhen").replaceChildren(el("b", { text: day(d.started_at) }),
+    el("span", { class: "t", text: `${hm(d.started_at)} – ${d.ongoing ? "現在" : hm(d.ended_at)}` }), el("span", { class: "d", text: dur(d.duration) }),
+    partNote ? el("small", { text: partNote }) : "");
   const s = d.stats, tile = (n, label) => el("div", { class: "tile" }, el("b", { text: n }), el("span", { text: label }));
   const hours = d.duration / 3600;
   const tiles = el("section", { class: "card c-full" }, el("h2", { text: "這次的成果" }), el("div", { class: "tiles" },
