@@ -110,7 +110,7 @@ html { overflow-x: clip; }
 .banner .share:hover { background: rgba(18,14,28,.85); }
 .banner .live { margin-left: 10px; }
 .banner .bmain, .banner .bside { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.banner .bframes { display: none; }
+.banner .bframes, .banner .bwhen { display: none; }
 /* wide screens: the shape of the shared picture, the title on the left, the highlight and the party on the right */
 @media (min-width: 821px) {
   .banner { flex-direction: row; align-items: flex-end; gap: 32px; min-height: clamp(330px, 22vw, 400px); padding: 64px 16px 26px; }
@@ -130,7 +130,9 @@ html { overflow-x: clip; }
   .banner .bfr .who b { flex-grow: 0; } .banner .bfr .who small { color: #a99bc9; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .banner .bfr.left { opacity: .55; } .banner .bfr.left b { text-decoration: line-through; }
   .banner .bfr i { height: 28px; }
-  .hero.framed .chips { display: none; }       /* the frames on the cover say it already */
+  .hero.framed { display: none; }              /* the frames and the date on the cover say it all already */
+  .banner .bwhen { display: block; font-size: 14px; color: #d9cba6; letter-spacing: .04em; margin-bottom: 2px; }
+  .banner .bwhen small { display: block; font-size: 12px; color: #a99bc9; letter-spacing: 0; }
   .banner .bfr em { font-style: normal; font-size: 12px; color: #fff; border-radius: 4px; padding: 0 7px; }
   .banner .bmore { font-size: 12px; color: #a99bc9; padding-left: 4px; }
 }
@@ -560,7 +562,8 @@ function banner(d, title, label) {
   const h1 = el("h1", null, ...words, el("small", { text: label }), d.ongoing ? el("span", { class: "live", text: "進行中" }) : null);
   const share = el("button", { type: "button", class: "share", text: "分享封面" });
   share.addEventListener("click", () => coverDialog(d));
-  const main = el("div", { class: "bmain" }, kick, h1, res), frames = el("div", { class: "bframes" }), side = el("div", { class: "bside" }, pick, frames);
+  const when = el("div", { class: "bwhen" });         // the date and time (wide screens; filled by render)
+  const main = el("div", { class: "bmain" }, when, kick, h1, res), frames = el("div", { class: "bframes" }), side = el("div", { class: "bside" }, pick, frames);
   // the party's frames (wide screens): everyone the page names, with level, class, who recorded, who left or was away;
   // the roles come with the cover's facts, and put tank, healer, the rest in that order. They stand in for the row of
   // name chips under the head, so a raid, too many for frames, keeps its chips instead
@@ -2256,8 +2259,10 @@ function render(d) {
     el("div", { class: "sub", text: `${day(d.started_at)}　${hm(d.started_at)} – ${d.ongoing ? "現在" : hm(d.ended_at)}　共 ${dur(d.duration)}` }),
     el("div", { class: "chips" }, member(d.owner, true), ...d.members.map(m => member(m, false))));
   const partBar = partsBar(d);
-  if (partBar && d.part !== "all") hero.querySelector(".sub").append(
-    `（整場 ${hm(d.whole.started_at)} – ${d.whole.ongoing ? "現在" : hm(d.whole.ended_at)}，這裡只看${d.part.includes(",") ? "所選的 " + d.part.split(",").length + " 段，中間不算" : "這一段"}）`);
+  const partNote = partBar && d.part !== "all" ?
+    `整場 ${hm(d.whole.started_at)} – ${d.whole.ongoing ? "現在" : hm(d.whole.ended_at)}，這裡只看${d.part.includes(",") ? "所選的 " + d.part.split(",").length + " 段，中間不算" : "這一段"}` : "";
+  if (partNote) hero.querySelector(".sub").append(`（${partNote}）`);
+  if (d.framed) cover.querySelector(".bwhen").replaceChildren(hero.querySelector(".sub").firstChild.textContent, partNote ? el("small", { text: partNote }) : "");
   const s = d.stats, tile = (n, label) => el("div", { class: "tile" }, el("b", { text: n }), el("span", { text: label }));
   const hours = d.duration / 3600;
   const tiles = el("section", { class: "card c-full" }, el("h2", { text: "這次的成果" }), el("div", { class: "tiles" },
