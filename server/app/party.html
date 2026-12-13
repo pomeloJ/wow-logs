@@ -95,6 +95,7 @@ html { overflow-x: clip; }
 .banner .kick { font-size: 12px; letter-spacing: .3em; color: #b9a6e8; }
 .banner h1 { font-family: "Noto Serif CJK TC", "Noto Serif TC", "Source Han Serif TC", serif; font-weight: 900; font-size: 40px; color: #f1d58a;
   letter-spacing: .03em; text-shadow: 0 3px 18px rgba(0,0,0,.6); text-wrap: balance; }
+.banner h1 .w { display: inline-block; }
 .banner h1 small { font-family: inherit; font-size: 15px; font-weight: 600; color: #d9cba6; margin-left: 10px; letter-spacing: .1em; text-shadow: none; }
 .banner .res { display: flex; flex-wrap: wrap; gap: 0 10px; font-weight: 700; color: #fff7e2; font-size: 15px; }
 .banner .res i { font-style: normal; color: #8f7fb8; font-weight: 400; }
@@ -545,7 +546,8 @@ function banner(d, title, label) {
   const kick = el("div", { class: "kick" }), res = el("div", { class: "res" }), pick = el("div", { class: "pickb", hidden: true });
   const n = [...title].length;                       // a long title smaller, so it keeps to a line or two
   ban.style.setProperty("--title", n <= 8 ? "52px" : n <= 12 ? "46px" : n <= 16 ? "40px" : "34px");
-  const h1 = el("h1", null, title, el("small", { text: label }), d.ongoing ? el("span", { class: "live", text: "進行中" }) : null);
+  const words = title.split("、").flatMap((w, i) => [i ? "、" : null, el("span", { class: "w", text: w })]);   // lines break between names, not inside one
+  const h1 = el("h1", null, ...words, el("small", { text: label }), d.ongoing ? el("span", { class: "live", text: "進行中" }) : null);
   const share = el("button", { type: "button", class: "share", text: "分享封面" });
   share.addEventListener("click", () => coverDialog(d));
   const main = el("div", { class: "bmain" }, kick, h1, res), frames = el("div", { class: "bframes" }), side = el("div", { class: "bside" }, pick, frames);
