@@ -777,6 +777,10 @@ const has = part => !state.parts || state.parts.has(part);
 const ownView = () => !SHARED && !visiting && !state.friend;
 const state = { friend: null, mine: null, parts: null, charId: null, mapId: null, locs: [], maps: {}, filter: "activity", range: "today", tab: "home", pins: [], redraw: null };
 try { const t = localStorage.getItem(TAB_KEY); if (TABS.some(x => x[0] === t)) state.tab = t; } catch (e) { /* default tab */ }
+{ // ?tab=plugins (the sync program opens the page there): taken once, then dropped from the address
+  const t = new URLSearchParams(location.search).get("tab");
+  if (t) { if (TABS.some(x => x[0] === t)) state.tab = t; try { const u = new URL(location.href); u.searchParams.delete("tab"); history.replaceState(null, "", u); } catch (e) { /* stays in the address */ } }
+}
 try { state.charId = localStorage.getItem(CHAR_KEY); } catch (e) { /* the one played last */ }
 
 function el(tag, attrs, ...kids) {

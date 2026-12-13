@@ -1913,14 +1913,14 @@ def main(config: Optional[str] = None) -> int:
         top_ = tk.Frame(box, bg=CARD, padx=px(16), pady=px(10))
         top_.pack(fill="x")
         follow, plan = me.get("follow") or "self", me.get("plan")
-        site = fields["url"].get().strip().rstrip("/") + "/setup"
+        site = fields["url"].get().strip().rstrip("/") + "/?tab=plugins"
         title = ("跟所有電腦合併" if follow == "merge" else f"跟「{follow}」一樣") if follow != "self" else "用這台自己的清單"
         tk.Label(top_, text="跨電腦同步　·　" + title, bg=CARD, fg=INK, font=font(11, "bold")).pack(side="left")
-        link_ = tk.Label(top_, text="到網站設定 ↗", bg=CARD, fg=ACCENT, cursor="hand2", font=font(9))
+        link_ = tk.Label(top_, text="到網站管理 ↗", bg=CARD, fg=ACCENT, cursor="hand2", font=font(9))
         link_.pack(side="right")
         link_.bind("<Button-1>", lambda _: webbrowser.open(site))
         if not plan:
-            tk.Label(box, text="在網站的「設定」頁可以指定這台要和哪台電腦一樣，或合併所有電腦的插件；之後這裡會列出要補裝的。",
+            tk.Label(box, text="在網站主頁的「插件」分頁可以指定這台要和哪台電腦一樣，或合併所有電腦的插件；之後這裡會列出要補裝的。",
                      bg=CARD, fg=MUTED, font=font(9), wraplength=px(660), justify="left", padx=px(16)).pack(anchor="w", pady=(0, px(10)))
             return
         if plan.get("in_step"):
