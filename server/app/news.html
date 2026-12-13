@@ -61,7 +61,8 @@ thead th { border-bottom: 2px solid #1d1a17; } tbody tr:last-child td, tbody tr:
 .foot { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; color: var(--muted); border-top: 3px double #1d1a17; padding-top: 8px; }
 @media (max-width: 760px) {
   .paper { padding: 18px 16px 18px; gap: 12px; }
-  .mast { gap: 12px; } .mast h1 { font-size: 38px; padding: 4px 12px 6px; } .mast .motto { font-size: 15px; } .stamp { font-size: 24px; }
+  .mast { flex-direction: column; gap: 10px; } .mast h1 { font-size: 44px; padding: 6px 14px 8px; justify-content: center; }
+  .mast .side { flex-direction: row; align-items: center; justify-content: space-between; flex-wrap: wrap; } .mast .motto { font-size: 15px; } .stamp { font-size: 24px; }
   .lead { flex-direction: column; } .vhead { writing-mode: horizontal-tb; font-size: 40px; } .vhead span { display: block; }
   .photo { height: 210px; } .deck { font-size: 24px; } .cols2 { columns: 1; }
   .mid { grid-template-columns: 1fr; gap: 14px; } .mid > * { padding: 0; border-left: 0; }

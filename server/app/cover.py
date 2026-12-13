@@ -37,7 +37,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 
 VERSION = "3"                                 # bump when cover.html changes how a cover looks
 SIZES = {"og": (1200, 630), "tall": (1080, 1350)}
-NEWS_VERSION = "1"                            # bump when news.html changes how the paper looks
+NEWS_VERSION = "2"                            # bump when news.html changes how the paper looks
 KINDS = ("faster", "nemesis", "oneshot", "levelup")
 NUM = "零一兩三四五六七八九十"
 WEEK = "一二三四五六日"
