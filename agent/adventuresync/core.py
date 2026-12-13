@@ -657,6 +657,17 @@ class Uploader:
             return "retry", f"network: {type(e).__name__}"
         return _outcome(r)
 
+    def delete_screenshot(self, shot_id: str, character_id: str) -> Tuple[str, str]:
+        """Take a screenshot back (sent as the wrong character). Gone already counts as done."""
+        auth = self.auth(character_id)
+        if auth is None:
+            return "skip", "no token for this character"
+        try:
+            r = self.client.delete(f"/api/v1/screenshots/{shot_id}", headers=auth)
+        except httpx.HTTPError as e:
+            return "retry", f"network: {type(e).__name__}"
+        return ("ok", "") if r.status_code == 404 else _outcome(r)
+
     def upload_hits(self, character_id: str, source: str, rows: List[List[Any]]) -> Tuple[str, str]:
         """Send rows read from a combat log file, a few thousand at a time."""
         for i in range(0, len(rows), 2000):
@@ -873,6 +884,13 @@ def scan(cfg: Config, queue: Queue, seen: Dict[Path, Tuple[int, int]],
             if uploader is not None:
                 process_map_shots(path, parsed, queue, uploader)
             _last_db[path] = parsed.get(DB_GLOBAL)
+            try:
+                from . import extras
+                moved = extras.settle_screenshot_owners(path.parents[4], _last_db[path], st.st_mtime, queue, uploader)
+                if moved:
+                    log.info("screenshots: %d moved to the character playing when they were taken", moved)
+            except Exception as e:      # never let a picture stop the sync
+                log.warning("screenshot owners: %s", e)
             scan_extras(path, queue, uploader)
             log.info("read %s: %d new events, %d new snapshots, %d invalid",
                      path.name, new_e, new_s, bad)

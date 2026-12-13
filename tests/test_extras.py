@@ -594,3 +594,28 @@ def test_drowning_and_falls_are_kept_as_damage_nobody_dealt(tmp_path):
     assert (fell["who"], fell["spell"], fell["amount"], fell["raw"], fell["overkill"]) == ("", "摔落", 40, None, -1)
     minute, = [e["payload"] for e in queued(q) if e["event_type"] == "GROUP_METER"]         # counted in what they took
     assert minute["taken"] == {"小鈴": 96, "": 40} and minute["hurt"] == {"環境｜溺水": 96, "環境｜摔落": 40}
+
+
+def test_a_screenshot_sent_as_the_last_saved_character_is_moved_once_the_game_saves(tmp_path):
+    """Changed character and took a picture before the game saved: it went up as the one before; when the
+    game saves, the session that began before the picture says whose it is, and it is moved there."""
+    g, q, up = game(tmp_path), on_long_ago(Queue(":memory:")), FakeUploader()
+    taken = shot(g, "WoWScrnShot_121326_164526.jpg", age=120)
+    before = {"characters": {ME: {"captured_at": taken - 3600}}, "events": [
+        {"event_type": "SESSION_START", "character_id": ME, "ts": taken - 3600}]}
+    assert extras.process_screenshots(g, before, q, up) == 1 and up.sent[0][1] == ME
+    up.deleted = []
+    up.delete_screenshot = lambda sid, cid: (up.deleted.append((sid, cid)), ("ok", ""))[1]
+    assert extras.settle_screenshot_owners(g, before, taken - 10, q, up) == 0          # not saved since: not known
+    saved = {"characters": {ME: {"captured_at": taken - 3600}, "Player-ALT": {"captured_at": taken + 60}},
+             "events": before["events"] + [{"event_type": "SESSION_START", "character_id": "Player-ALT", "ts": taken - 240}]}
+    assert extras.settle_screenshot_owners(g, saved, taken + 60, q, up) == 1
+    assert up.deleted == [("WoWScrnShot_121326_164526", ME)]
+    assert up.sent[-1][:3] == ("WoWScrnShot_121326_164526", "Player-ALT", extras.iso(taken))
+    assert extras.kv_get(q, "screenshot_guess") == {}                                  # settled: never again
+    assert extras.settle_screenshot_owners(g, saved, taken + 90, q, up) == 0 and len(up.deleted) == 1
+
+
+def test_a_screenshot_already_right_is_only_settled():
+    db = {"events": [{"event_type": "SESSION_START", "character_id": ME, "ts": 100}]}
+    assert extras.player_at(db, 50) is None and extras.player_at(db, 150) == ME

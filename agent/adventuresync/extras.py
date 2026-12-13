@@ -189,6 +189,9 @@ def process_screenshots(game_dir: Path, db: Any, queue, uploader) -> int:
                                                    **({"place": place} if place else {}))
         if state == "ok":
             done[f.name] = "uploaded"
+            guessed = kv_get(queue, "screenshot_guess", {})          # whose it is checked when the game saves
+            guessed[f.name] = {"shot_id": shot_id, "character": character, "at": st.st_mtime}
+            kv_set(queue, "screenshot_guess", guessed)
             sent += 1
             log.info("uploaded screenshot %s", f.name)
         elif state == "invalid":
@@ -204,6 +207,61 @@ def process_screenshots(game_dir: Path, db: Any, queue, uploader) -> int:
     if all(f.name in done for f in new):           # nothing left waiting: rest until the folder changes
         _settled[key] = stamp
     return sent
+
+
+def player_at(db: Any, at: float) -> Optional[str]:
+    """Who was playing at a moment: the character of the last session that began before it (SESSION_START,
+    written at each login and /reload). None when no session began before it."""
+    best: Tuple[float, Optional[str]] = (-1.0, None)
+    for e in (db.get("events") or []) if isinstance(db, dict) and isinstance(db.get("events"), list) else []:
+        if isinstance(e, dict) and e.get("event_type") == "SESSION_START" and e.get("character_id"):
+            try:
+                ts = float(e.get("ts") or 0)
+            except (TypeError, ValueError):
+                continue
+            if best[0] < ts <= at + 2:
+                best = (ts, str(e["character_id"]))
+    return best[1]
+
+
+def settle_screenshot_owners(game_dir: Path, db: Any, saved_at: float, queue, uploader) -> int:
+    """A screenshot goes up at once, as the character the game last saved; but the game saves only at logout
+    and /reload, so one taken just after changing character went up as the one before. When the game has
+    saved after the picture was taken, who was playing then is known: a picture that went to the wrong one
+    is taken back from it and sent as the right one. -> how many were moved."""
+    guessed = kv_get(queue, "screenshot_guess", {})
+    if not guessed or uploader is None:
+        return 0
+    moved, changed = 0, False
+    for name, g in list(guessed.items()):
+        if saved_at < g["at"]:                          # the game has not saved since: not known yet
+            continue
+        owner = player_at(db, g["at"])
+        if owner is None or owner == g["character"]:
+            del guessed[name]
+            changed = True
+            continue
+        f = game_dir / "Screenshots" / name
+        try:
+            full, w, h = scaled_jpeg(f, FULL_WIDTH, 85)
+            thumb, _, _ = scaled_jpeg(f, THUMB_WIDTH, 80)
+            place = read_code(f)
+        except Exception:
+            del guessed[name]                           # gone or unreadable: left where it is
+            changed = True
+            continue
+        if uploader.delete_screenshot(g["shot_id"], g["character"])[0] not in ("ok", "invalid"):
+            continue                                    # try again at the next save
+        state, detail = uploader.upload_screenshot(g["shot_id"], owner, iso(g["at"]), w, h, full, thumb,
+                                                   **({"place": place} if place else {}))
+        if state in ("ok", "invalid"):
+            log.info("screenshot %s moved to the character playing then (%s)", name, state)
+            del guessed[name]
+            changed = True
+            moved += state == "ok"
+    if changed:
+        kv_set(queue, "screenshot_guess", guessed)
+    return moved
 
 
 # ------------------------------------------------------------- combat log
