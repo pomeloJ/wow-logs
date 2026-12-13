@@ -105,9 +105,19 @@ html { overflow-x: clip; }
 .banner .pickb b { font-family: "Noto Serif CJK TC", "Noto Serif TC", serif; font-size: 20px; font-weight: 900; color: #fff3cf; }
 .banner .pickb.wanted { background: rgba(226,204,156,.94); border-color: #6d4f22; } .banner .pickb.wanted span { color: #6a1d12; } .banner .pickb.wanted b { color: #3b2410; }
 .banner .pickb.lvl { border-color: #e8c873; background: rgba(74,54,18,.9); }
-.banner .share { position: absolute; top: 16px; right: 16px; z-index: 2; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+.banner .acts { position: absolute; top: 16px; right: 16px; z-index: 2; display: flex; gap: 8px; }
+.banner .acts button { font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
   color: #f1d58a; background: rgba(18,14,28,.6); border: 1px solid rgba(232,200,115,.55); border-radius: 99px; padding: 6px 14px; min-height: 34px; }
-.banner .share:hover { background: rgba(18,14,28,.85); }
+.banner .acts button:hover { background: rgba(18,14,28,.85); }
+.banner .acts .hot { background: #b3261e; border-color: #b3261e; color: #fff7ec; font-weight: 800; letter-spacing: .1em; }
+.banner .acts .hot:hover { background: #8f1e18; }
+dialog.news-dlg { width: min(1140px, calc(100vw - 16px)); height: calc(100vh - 16px); max-height: none; max-width: none; padding: 0; border: 0; border-radius: 10px; background: #2a2520; overflow: hidden; }
+dialog.news-dlg[open] { display: flex; flex-direction: column; }
+dialog.news-dlg::backdrop { background: rgba(0,0,0,.7); }
+dialog.news-dlg .bar { display: flex; align-items: center; gap: 10px; padding: 8px 12px; color: #efe7d6; font-size: 14px; }
+dialog.news-dlg .bar b { margin-right: auto; letter-spacing: .1em; }
+dialog.news-dlg .bar a, dialog.news-dlg .bar button { font: inherit; font-size: 13px; color: #efe7d6; background: transparent; border: 1px solid #6b6052; border-radius: 8px; padding: 6px 12px; min-height: 34px; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; }
+dialog.news-dlg iframe { flex-grow: 1; border: 0; width: 100%; background: #2a2520; }
 .banner .live { margin-left: 10px; }
 .banner .bmain, .banner .bside { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 /* the party's frames and the date: on the cover at every width (the card under the head goes) */
@@ -564,8 +574,9 @@ function banner(d, title, label) {
   ban.style.setProperty("--title", n <= 8 ? "52px" : n <= 12 ? "46px" : n <= 16 ? "40px" : "34px");
   const words = title.split("、").map((w, i, all) => el("span", { class: "w", text: w + (i < all.length - 1 ? "、" : "") }));   // lines break between names, not inside one
   const h1 = el("h1", null, ...words, el("small", { text: label }), d.ongoing ? el("span", { class: "live", text: "進行中" }) : null);
-  const share = el("button", { type: "button", class: "share", text: "分享封面" });
+  const share = el("button", { type: "button", text: "分享封面" }), extra = el("button", { type: "button", class: "hot", text: "號外" });
   share.addEventListener("click", () => coverDialog(d));
+  extra.addEventListener("click", () => newsDialog(d));
   const when = el("div", { class: "bwhen" });         // the date and time (wide screens; filled by render)
   const main = el("div", { class: "bmain" }, when, kick, h1, res), frames = el("div", { class: "bframes" }), side = el("div", { class: "bside" }, pick, frames);
   // the party's frames (wide screens): everyone the page names, with level, class, who recorded, who left or was away;
@@ -585,7 +596,7 @@ function banner(d, title, label) {
     }));
   };
   if (d.framed) drawFrames();
-  ban.append(share, main, side);
+  ban.append(el("div", { class: "acts" }, extra, share), main, side);
   const q = d.part && d.part !== "all" ? `?part=${d.part}` : "";
   fetch(`/party/${encodeURIComponent(token)}/cover.json${q}`).then(r => r.ok ? r.json() : null).then(c => {
     if (!c) return;
@@ -624,6 +635,19 @@ function banner(d, title, label) {
 
 // 封面戰報 to share: the picture the server draws of the part shown (this link's preview), wide or tall, to look
 // at and to save; opened from the head. Drawn on first asking, which takes a few seconds; kept after that.
+// 號外: the session's tabloid front page (news.html, put together by news.py from the record), over the page
+function newsDialog(d) {
+  const src = `/party/${encodeURIComponent(token)}/news.html` + (d.part && d.part !== "all" ? `?part=${d.part}` : "");
+  const dlg = el("dialog", { class: "news-dlg", "aria-label": "號外" });
+  const close = el("button", { type: "button", text: "關閉" });
+  close.addEventListener("click", () => dlg.close());
+  dlg.addEventListener("close", () => dlg.remove());
+  dlg.append(el("div", { class: "bar" }, el("b", { text: "冒險小報・號外" }), el("a", { href: src, target: "_blank", rel: "noopener", text: "新分頁開啟" }), close),
+    el("iframe", { src, title: "冒險小報 號外" }));
+  document.body.append(dlg);
+  dlg.showModal();
+}
+
 function coverDialog(d) {
   const dlg = el("dialog", { class: "cover-dlg", "aria-label": "分享封面" });
   const close = el("button", { type: "button", class: "x", text: "關閉" });

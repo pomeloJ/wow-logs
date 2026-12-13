@@ -122,6 +122,8 @@ def test_party_page_preview_and_the_picture(make_client, monkeypatch):
     page = client.get(f"/party/{tok}", headers={"x-forwarded-proto": "https", "host": "hub.example"})
     assert 'property="og:title"' in page.text and "https://hub.example/party/" + tok in page.text
     html = client.get(f"/party/{tok}/cover.html?size=tall").text
+    paper = client.get(f"/party/{tok}/news.html").text                # 號外: the tabloid, its stories in it
+    assert "冒險小報" in paper and "/*NEWS*/" not in paper and '"paras"' in paper
     assert "小德" in html and "/*COVER*/" not in html and "3D" not in html
     assert f"/party/{tok}/cover.png?v=" in page.text and "summary_large_image" in page.text
     r = client.get(f"/party/{tok}/cover.png")
@@ -160,3 +162,26 @@ def test_a_healer_beside_hard_hitters_is_still_the_healer():
     # one who deals more than they heal is not taken for the healer
     meter[3] = {"name": "亞克", "damage": 90000, "healing": 45659, "taken": 1984}
     assert cover.roles_of(meter)["亞克"] == "火力"
+
+
+def test_the_tabloid_tells_what_the_night_had():
+    from app import news
+    parts = [run(1, "16:07", 50, BOSSES)]
+    d = session(encounters=boss_fights(parts), top_monsters=[{"name": "骷髏", "count": 12}],
+                kills_by=[{"name": "霍克艾", "kills": 14}], deaths_by=[],
+                highlights=[{"type": "INSTANCE_ENTERED", "name": "達拉然城", "timestamp": "2026-12-05T16:07:00Z"},
+                            {"type": "INSTANCE_ENTERED", "name": "達拉然城", "timestamp": "2026-12-05T16:20:00Z"}])
+    c = cover.candidates(d, parts)
+    f = cover.facts(d, parts, next(x for x in c if x["kind"] == "oneshot"), "http://h/party/t")
+    p = news.paper(d, parts, f, "seed", "http://h/party/t")
+    assert p["deck"] == "三首領全數一次過　全隊無人倒地"
+    assert p["paras"][0].startswith("【本報訊】六日凌晨零點七分，亞克、戴恩、霍克艾、有事一行四人踏入達拉然城")
+    assert "相繼落敗" in p["paras"][1] or "接連倒下" in p["paras"][1]
+    assert p["wanted"]["name"] == "骷髏" and p["odd"]["tag"] == "怪談"          # went in again: odd
+    assert p["obit"]["empty"] and "補刀王霍克艾 14 刀" in p["flash"]
+    assert news.paper(d, parts, f, "seed", "http://h/party/t") == p          # the same page each time it opens
+    # someone fell: the obituaries carry them
+    d2 = {**d, "deaths_by": [{"name": "戴恩", "deaths": 2}]}
+    p2 = news.paper(d2, parts, f, "seed", "http://h/party/t")
+    assert p2["obit"]["lines"] == ["沉痛哀悼　戴恩　倒下 2 次"] and "陣亡 2 次" in p2["flash"]
+    assert (news.cnum(35), news.cnum(10), news.cnum(12), news.long(2105)) == ("三十五", "十", "十二", "三十五分鐘")

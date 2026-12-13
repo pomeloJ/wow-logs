@@ -420,7 +420,10 @@ def register(app, db, told: Dict[str, Callable], maps_dir: str, shots, folder: s
         out = {"facts": f, "bg": bg, "key": key, "ongoing": bool(s.get("ongoing")), "base": base, "url": link,
                "part": part, "tag": hashlib.sha1(part.encode()).hexdigest()[:8] if part else "all",
                "title": f"{f['title']}・{'・'.join(f['result'])}" if f["result"] else f["title"],
-               "description": f"{f['when']} {f['hours']}・" + "、".join(p["name"] for p in f["party"])}
+               "description": f"{f['when']} {f['hours']}・" + "、".join(p["name"] for p in f["party"]),
+               # for the 號外 (news.py): the record itself, and the photo behind the cover
+               "d": d, "parts": parts, "group_id": s["group_id"],
+               "photo": {**bg, "taken_at": shot["taken_at"], "moment": shot.get("moment")} if shot else bg}
         memo[mkey] = (time.time(), out)
         return out
 
@@ -443,6 +446,17 @@ def register(app, db, told: Dict[str, Callable], maps_dir: str, shots, folder: s
         g = gather(token, base_of(request), part)
         return HTMLResponse(page(g["facts"], size, g["bg"]["url"] if g["bg"] else None),
                             headers={"Cache-Control": "no-cache", "X-Robots-Tag": "noindex"})
+
+    @app.get("/party/{token}/news.html", include_in_schema=False)
+    def news_html(token: str, request: Request, part: Optional[str] = None):
+        """號外: the session's tabloid front page (news.py), drawn by news.html."""
+        from . import news
+        g = gather(token, base_of(request), part)
+        p = news.paper(g["d"], g["parts"], g["facts"], g["group_id"], g["url"], g["photo"], tz)
+        data = json.dumps(p, ensure_ascii=False).replace("</", "<\\/")
+        with open(os.path.join(os.path.dirname(__file__), "news.html"), encoding="utf-8") as fh:
+            page_html = fh.read().replace("/*NEWS*/null", data)
+        return HTMLResponse(page_html, headers={"Cache-Control": "no-cache", "X-Robots-Tag": "noindex"})
 
     @app.get("/party/{token}/cover.json", include_in_schema=False)
     def cover_json(token: str, request: Request, part: Optional[str] = None):

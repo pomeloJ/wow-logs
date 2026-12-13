@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>冒險小報・號外</title>
+<!-- 號外: a party's tabloid front page. news.py puts the stories where NEWS is; this page lays them out.
+     As wide as 1080 px, the columns stacking on a phone. -->
+<style>
+* { box-sizing: border-box; }
+html { background: #2a2520; }
+body { margin: 0; color: #1d1a17; font: 16px/1.7 "Noto Sans CJK TC", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+  --serif: "Noto Serif CJK TC", "Noto Serif TC", "Source Han Serif TC", "Songti TC", "PMingLiU", serif; --red: #b3261e; --rule: #b9ab8e; --muted: #5b5144; }
+.paper { max-width: 1080px; margin: 0 auto; background: #efe7d6; padding: 32px 40px 26px; display: flex; flex-direction: column; gap: 14px;
+  background-image: radial-gradient(rgba(120,96,60,.07) 1px, transparent 1px); background-size: 3px 3px; }
+.serif { font-family: var(--serif); font-weight: 900; }
+.top { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 16px; font-size: 14px; letter-spacing: .06em; border-bottom: 1px solid #1d1a17; padding-bottom: 8px; }
+.mast { display: flex; gap: 18px; align-items: stretch; }
+.mast h1 { margin: 0; background: var(--red); color: #fff7ec; padding: 6px 26px 10px; font-size: 96px; line-height: 1; letter-spacing: .06em; display: flex; align-items: center; }
+.mast .side { flex-grow: 1; display: flex; flex-direction: column; justify-content: space-between; gap: 8px; padding: 4px 0; }
+.mast .motto { font-family: var(--serif); font-weight: 700; font-size: 22px; line-height: 1.4; }
+.stamp { border: 3px solid var(--red); color: var(--red); font-size: 34px; padding: 0 12px; transform: rotate(-6deg); display: inline-block; line-height: 1.3; }
+.mast .when { display: flex; align-items: center; gap: 14px; font-size: 14px; color: var(--muted); line-height: 1.5; }
+.flash { background: #1d1a17; color: #efe6d6; font-weight: 700; font-size: 17px; padding: 8px 16px; display: flex; flex-wrap: wrap; gap: 4px 20px; }
+.flash b { color: #f2c14e; }
+.lead { display: flex; gap: 22px; border-bottom: 3px double #1d1a17; padding-bottom: 16px; }
+.vhead { writing-mode: vertical-rl; font-size: var(--vh, 92px); line-height: 1.05; flex-shrink: 0; margin: 0; }
+.vhead span { color: var(--red); }
+.lead .body { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.photo { position: relative; height: 330px; overflow: hidden; border: 1px solid #1d1a17; background: #cfc4ad; }
+.photo img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 45%; filter: grayscale(1) contrast(1.45) brightness(1.15) sepia(.18); display: block; }
+.photo.map img { filter: grayscale(.6) sepia(.6) contrast(1.2) brightness(1.05); }
+.photo::after { content: ""; position: absolute; inset: 0; background-image: radial-gradient(rgba(29,26,23,.55) 32%, transparent 34%); background-size: 4px 4px; mix-blend-mode: multiply; opacity: .55; }
+.cap { font-size: 13px; color: var(--muted); }
+.deck { margin: 2px 0 0; font-size: 34px; line-height: 1.25; }
+.cols2 { columns: 2; column-gap: 22px; column-rule: 1px solid var(--rule); text-align: justify; }
+.cols2 p { margin: 0 0 8px; break-inside: avoid-column; }
+.mid { display: grid; grid-template-columns: repeat(var(--n, 3), minmax(0, 1fr)); border-bottom: 1px solid #1d1a17; padding-bottom: 16px; }
+.mid > * { padding: 0 18px; border-left: 1px solid var(--rule); display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.mid > :first-child { padding-left: 0; border-left: 0; } .mid > :last-child { padding-right: 0; }
+.tag { align-self: flex-start; font-size: 13px; font-weight: 900; color: #fff7ec; background: #1d1a17; padding: 1px 8px; line-height: 1.6; }
+.tag.red { background: var(--red); }
+.story h3 { margin: 0; font-size: 26px; line-height: 1.3; }
+.story p { margin: 0; font-size: 15px; line-height: 1.7; }
+.wanted { flex-grow: 1; background: #e2cc9c; border: 3px solid #6d4f22; padding: 12px 14px; text-align: center; color: #3b2410; display: flex; flex-direction: column; gap: 4px; }
+.wanted .k { font-size: 34px; letter-spacing: .3em; color: #6a1d12; } .wanted hr { border: 0; height: 2px; background: #6d4f22; margin: 0; width: 100%; }
+.wanted .who { font-size: 28px; } .wanted p { margin: 0; font-size: 14px; line-height: 1.6; }
+.low { display: flex; gap: 24px; }
+.low .l { flex: 3 1 0; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.low .r { flex: 2 1 0; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+.sect { font-family: var(--serif); font-weight: 900; font-size: 22px; border-bottom: 2px solid #1d1a17; padding-bottom: 4px; }
+table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 15px; font-variant-numeric: tabular-nums; }
+th, td { border-bottom: 1px solid var(--rule); padding: 6px 8px; text-align: right; } th:first-child, td:first-child, th:nth-child(2), td:nth-child(2) { text-align: left; }
+thead th { border-bottom: 2px solid #1d1a17; } tbody tr:last-child td, tbody tr:last-child th { border-bottom: 0; } .hi { font-weight: 800; }
+.odd h3 { margin: 2px 0 0; font-size: 22px; } .odd p, .box p { margin: 0; font-size: 15px; line-height: 1.7; }
+.joy { border: 2px solid #1d1a17; padding: 10px 14px; text-align: center; }
+.joy .k { font-size: 24px; color: var(--red); letter-spacing: .4em; } .joy div { font-size: 16px; line-height: 1.8; }
+.box { border-top: 2px solid #1d1a17; padding-top: 8px; display: flex; flex-direction: column; gap: 4px; } .box .k { font-size: 20px; }
+.box.quiet p { color: var(--muted); }
+.foot { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; color: var(--muted); border-top: 3px double #1d1a17; padding-top: 8px; }
+@media (max-width: 760px) {
+  .paper { padding: 18px 16px 18px; gap: 12px; }
+  .mast h1 { font-size: 52px; padding: 4px 14px 6px; } .mast .motto { font-size: 15px; } .stamp { font-size: 24px; }
+  .lead { flex-direction: column; } .vhead { writing-mode: horizontal-tb; font-size: 40px; } .vhead span { display: block; }
+  .photo { height: 210px; } .deck { font-size: 24px; } .cols2 { columns: 1; }
+  .mid { grid-template-columns: 1fr; gap: 14px; } .mid > * { padding: 0; border-left: 0; }
+  .low { flex-direction: column; } table { font-size: 13px; } th, td { padding: 5px 4px; }
+}
+</style>
+</head>
+<body>
+<main class="paper" id="paper"></main>
+<script>
+(() => {
+const P = /*NEWS*/null;
+const el = (tag, cls, text, ...kids) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; for (const k of kids) if (k) e.append(k); return e; };
+const paper = document.getElementById("paper");
+
+const top = el("div", "top", null, el("span", null, P.date), el("span", null, [P.weather, "本報資料全取自戰鬥紀錄", "每份 1 銅"].filter(Boolean).join("　·　")));
+const mast = el("div", "mast", null, el("h1", "serif", "冒險小報"),
+  el("div", "side", null, el("div", "motto", null, "全艾澤拉斯", el("br"), "最愛管閒事的報紙"),
+    el("div", "when", null, el("span", "stamp serif", "號外"), el("span", null, P.topic, el("br"), P.window))));
+const flash = el("div", "flash", null, el("b", null, "快訊"), ...P.flash.map(t => el("span", null, "▸ " + t)));
+
+// the headline, set upright in two lines, the second in red; its size from the longer line
+const vh = el("h2", "vhead serif", P.head[0], el("br"), el("span", null, P.head[1]));
+const longest = Math.max(...P.head.map(s => [...s].length));
+vh.style.setProperty("--vh", (longest <= 5 ? 92 : longest <= 6 ? 80 : longest <= 7 ? 70 : 60) + "px");
+const body = el("div", "body");
+if (P.photo) {
+  const ph = el("div", "photo" + (P.photo.kind === "map" ? " map" : ""), null, Object.assign(el("img"), { src: P.photo.url, alt: P.photo.caption || "" }));
+  body.append(ph, el("div", "cap", P.photo.caption));
+}
+body.append(el("h2", "deck serif", P.deck), el("div", "cols2", null, ...P.paras.map((t, i) => {
+  const p = el("p"); if (i === 0 && t.startsWith("【本報訊】")) { p.append(el("b", null, "【本報訊】"), t.slice(5)); } else p.textContent = t; return p;
+})));
+const lead = el("div", "lead", null, vh, body);
+
+const mid = el("div", "mid");
+for (const s of P.stories) mid.append(el("div", "story", null, el("span", "tag" + (s.red ? " red" : ""), s.tag),
+  el("h3", "serif", s.title[0], el("br"), s.title[1]), el("p", null, s.body)));
+if (P.wanted) mid.append(el("div", null, null, el("div", "wanted", null, el("div", "k serif", "通緝"), el("hr"),
+  el("div", "who serif", P.wanted.name), ...P.wanted.lines.map(t => el("p", null, t)))));
+mid.style.setProperty("--n", mid.children.length || 1);
+
+const left = el("div", "l");
+if (P.table.length) {
+  const t = el("table");
+  const cols = [["name", "隊員"], ["role", "職責"], ["damage", "傷害"], ["healing", "治療"], ["taken", "承受"], ["hits", "補刀"]];
+  const best = {}; for (const [k] of cols.slice(2)) best[k] = Math.max(...P.table.map(r => +r[k].replace(/,/g, "")));
+  t.append(el("thead", null, null, el("tr", null, null, ...cols.map(([, h]) => Object.assign(el("th", null, h), { scope: "col" })))),
+    el("tbody", null, null, ...P.table.map(r => el("tr", null, null, ...cols.map(([k], i) => {
+      const c = el(i ? "td" : "th", i > 1 && best[k] > 0 && +r[k].replace(/,/g, "") === best[k] ? "hi" : null, r[k]); if (!i) c.scope = "row"; return c;
+    })))));
+  left.append(el("div", "sect", "戰況一覽"), t);
+}
+if (P.odd) left.append(el("div", "odd", null, el("div", "sect", P.odd.tag), el("h3", "serif", P.odd.title), el("p", null, P.odd.body)));
+const right = el("div", "r");
+if (P.joy.length) right.append(el("div", "joy", null, el("div", "k serif", "喜訊"), ...P.joy.map(t => el("div", null, t))));
+if (P.market) right.append(el("div", "box", null, el("div", "k serif", "拍賣行情"), el("p", null, P.market)));
+right.append(el("div", "box" + (P.obit.empty ? " quiet" : ""), null, el("div", "k serif", "訃聞"),
+  ...P.obit.lines.map(t => el("p", null, t)), el("p", null, P.obit.note)));
+const low = el("div", "low", null, left.children.length ? left : null, right);
+
+const foot = el("div", "foot", null, el("span", null, "冒險小報・本報不採訪、不杜撰，只翻紀錄"), el("span", null, P.link));
+paper.append(...[top, mast, flash, lead, mid.children.length ? mid : null, low, foot].filter(Boolean));
+})();
+</script>
+</body>
+</html>
