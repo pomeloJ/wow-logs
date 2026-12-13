@@ -149,3 +149,14 @@ def test_a_part_that_starts_inside_the_dungeon_still_has_a_place():
     inside = [{"map_id": 1414, "name": "達拉然城", "has_image": True, "points": [["2026-12-05T16:20:00Z", 40.0, 60.0]]}]
     f = cover.facts(session(maps=inside), parts, cover.fallback(session()), "http://h/party/t")
     assert f["place"]["map_id"] == 1414 and f["kicker"] == "地城"     # the dungeon's own map, not named twice
+
+
+def test_a_healer_beside_hard_hitters_is_still_the_healer():
+    meter = [{"name": "鈴鳴綴", "damage": 192309, "healing": 0, "taken": 1484},
+             {"name": "霍克艾", "damage": 175061, "healing": 0, "taken": 1651},
+             {"name": "戴恩", "damage": 140281, "healing": 1259, "taken": 47599},
+             {"name": "亞克", "damage": 1191, "healing": 45659, "taken": 1984}]
+    assert cover.roles_of(meter) == {"戴恩": "坦", "亞克": "補", "鈴鳴綴": "火力", "霍克艾": "火力"}
+    # one who deals more than they heal is not taken for the healer
+    meter[3] = {"name": "亞克", "damage": 90000, "healing": 45659, "taken": 1984}
+    assert cover.roles_of(meter)["亞克"] == "火力"

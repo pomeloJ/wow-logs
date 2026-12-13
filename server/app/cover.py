@@ -125,7 +125,11 @@ def roles_of(meter: List[Dict[str, Any]]) -> Dict[str, str]:
     if len(meter) >= 3 and taken and (tank.get("taken") or 0) >= 0.35 * taken:
         out[tank["name"]] = "坦"
     healer = max(meter, key=lambda m: m.get("healing") or 0)
-    if healer["name"] not in out and (healer.get("healing") or 0) >= max(1, 0.3 * top_dmg):
+    heal = healer.get("healing") or 0
+    # a healer heals a good part of what the hardest hitter deals, or heals more than they deal themselves
+    # (a party of strong hunters can deal four times what the healer heals)
+    if healer["name"] not in out and (heal >= max(1, 0.3 * top_dmg)
+                                      or heal >= max(1, 0.1 * top_dmg) and heal > (healer.get("damage") or 0)):
         out[healer["name"]] = "補"
     for m in meter:
         if m["name"] not in out and (m.get("damage") or 0) >= 0.15 * top_dmg:
