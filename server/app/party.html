@@ -126,6 +126,11 @@ html { overflow-x: clip; }
   .banner .bfr i { width: 4px; height: 20px; border-radius: 2px; flex-shrink: 0; }
   .banner .bfr b { flex-grow: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .banner .bfr small { color: #d9cba6; font-size: 12px; }
+  .banner .bfr .who { flex-grow: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; }
+  .banner .bfr .who b { flex-grow: 0; } .banner .bfr .who small { color: #a99bc9; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .banner .bfr.left { opacity: .55; } .banner .bfr.left b { text-decoration: line-through; }
+  .banner .bfr i { height: 28px; }
+  .hero.framed .chips { display: none; }       /* the frames on the cover say it already */
   .banner .bfr em { font-style: normal; font-size: 12px; color: #fff; border-radius: 4px; padding: 0 7px; }
   .banner .bmore { font-size: 12px; color: #a99bc9; padding-left: 4px; }
 }
@@ -556,6 +561,23 @@ function banner(d, title, label) {
   const share = el("button", { type: "button", class: "share", text: "分享封面" });
   share.addEventListener("click", () => coverDialog(d));
   const main = el("div", { class: "bmain" }, kick, h1, res), frames = el("div", { class: "bframes" }), side = el("div", { class: "bside" }, pick, frames);
+  // the party's frames (wide screens): everyone the page names, with level, class, who recorded, who left or was away;
+  // the roles come with the cover's facts, and put tank, healer, the rest in that order. They stand in for the row of
+  // name chips under the head, so a raid, too many for frames, keeps its chips instead
+  const ROLE = { 坦: "#2b4a7a", 補: "#2d6146", 火力: "#6e2f2f" };
+  const people = [[d.owner, true], ...d.members.map(m => [m, false])];
+  const drawFrames = (roles = {}) => {
+    const rank = { 坦: 0, 補: 1, 火力: 2 };
+    const sorted = people.map((p, i) => [...p, i]).sort((a, b) => (rank[roles[a[0].name]] ?? 3) - (rank[roles[b[0].name]] ?? 3) || a[2] - b[2]);
+    frames.replaceChildren(...sorted.map(([m, me]) => {
+      const col = COLOR[m.class] || "#d9cba6", bar = el("i"), role = roles[m.name] ? el("em", { text: roles[m.name] }) : null;
+      bar.style.background = col; if (role) role.style.background = ROLE[roles[m.name]];
+      const nm = el("b", { text: N(m.name) }); nm.style.color = col;
+      const info = [m.level ? m.level + " 級" : null, CLASS[m.class] || m.class, me ? "紀錄者" : null, m.away ? "不在附近" : null].filter(Boolean).join(" ");
+      return el("div", { class: "bfr" + (m.left ? " left" : "") }, bar, el("span", { class: "who" }, nm, el("small", { text: info })), role);
+    }));
+  };
+  if (d.framed) drawFrames();
   ban.append(share, main, side);
   const q = d.part && d.part !== "all" ? `?part=${d.part}` : "";
   fetch(`/party/${encodeURIComponent(token)}/cover.json${q}`).then(r => r.ok ? r.json() : null).then(c => {
@@ -570,8 +592,8 @@ function banner(d, title, label) {
       if (h.note) pick.title = h.note;
       pick.hidden = false;
     }
-    const ROLE = { 坦: "#2b4a7a", 補: "#2d6146", 火力: "#6e2f2f" };
-    for (const m of c.party || []) {                 // the party as the picture shows it: tank, healer, the rest (wide screens)
+    if (d.framed) drawFrames(Object.fromEntries((c.party || []).filter(m => m.role).map(m => [m.name, m.role])));
+    else for (const m of c.party || []) {            // a raid: the party as the picture shows it
       const col = COLOR[m.class] || "#d9cba6", bar = el("i"), role = m.role ? el("em", { text: m.role }) : null;
       bar.style.background = col; if (role) role.style.background = ROLE[m.role];
       const nm = el("b", { text: N(m.name) }); nm.style.color = col;
@@ -2228,8 +2250,9 @@ function render(d) {
   const where = [...d.instances, ...d.zones.filter(z => !d.instances.includes(z))].slice(0, 3).join("、") || "冒險";
   const member = (m, me) => el("span", { class: "chip" + (m.left ? " left" : "") + (m.away ? " away" : "") }, (() => { const i = el("i"); if (COLOR[m.class]) i.style.background = COLOR[m.class]; return i; })(),
     N(m.name), el("small", { text: [m.level ? m.level + " 級" : null, CLASS[m.class] || m.class, me ? "紀錄者" : null, m.away ? "不在附近" : null].filter(Boolean).join(" ") }));
+  d.framed = !d.raid && d.members.length <= 4;      // a party's frames on the cover; a raid keeps its chips
   const cover = banner(d, where, d.solo ? "單人練功" : d.raid ? "團隊" : `${names.length} 人小隊`);
-  const hero = el("section", { class: "card hero" },
+  const hero = el("section", { class: "card hero" + (d.framed ? " framed" : "") },
     el("div", { class: "sub", text: `${day(d.started_at)}　${hm(d.started_at)} – ${d.ongoing ? "現在" : hm(d.ended_at)}　共 ${dur(d.duration)}` }),
     el("div", { class: "chips" }, member(d.owner, true), ...d.members.map(m => member(m, false))));
   const partBar = partsBar(d);
