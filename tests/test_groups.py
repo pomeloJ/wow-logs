@@ -1501,3 +1501,22 @@ def test_a_players_token_writes_its_own_lore_drafts_only(tmp_path):
     back = lan.post(f"/api/v1/lore/notes/{made['id']}/revert", params={"version": 2}, headers=AUTH).json()
     assert (back["text"], back["status"], back["version"]) == ("第二版", "confirmed", 4)
     assert lan.post(f"/api/v1/lore/notes/{made['id']}/revert", params={"version": 9}, headers=AUTH).status_code == 404
+
+
+def test_a_character_is_shown_at_the_level_it_was_then():
+    import sqlite3
+    from app.groups import level_at
+    c = sqlite3.connect(":memory:")
+    c.row_factory = sqlite3.Row
+    c.execute("CREATE TABLE events (event_id INTEGER PRIMARY KEY, character_id TEXT, event_type TEXT, timestamp TEXT, payload_json TEXT)")
+    for t, kind, lv in [("2026-12-01T10:00:00Z", "SESSION_START", 30), ("2026-12-01T12:00:00Z", "LEVEL_UP", 31),
+                        ("2026-12-05T10:00:00Z", "LEVEL_UP", 32), ("2026-12-09T10:00:00Z", "SESSION_START", 33)]:
+        c.execute("INSERT INTO events (character_id, event_type, timestamp, payload_json) VALUES ('c', ?, ?, ?)",
+                  (kind, t, f'{{"level": {lv}}}'))
+    assert level_at(c, "c", "2026-12-01T11:00:00Z", 39) == 30          # logged in at 30, not yet up
+    assert level_at(c, "c", "2026-12-03T00:00:00Z", 39) == 31          # after the first level-up
+    assert level_at(c, "c", "2026-11-20T00:00:00Z", 39) == 30          # before anything: what the next login found
+    assert level_at(c, "c", "2026-12-20T00:00:00Z", 39) == 33
+    assert level_at(c, "x", "2026-12-20T00:00:00Z", 39) == 39          # nothing told: today's
+    c.execute("DELETE FROM events WHERE event_type='SESSION_START'")
+    assert level_at(c, "c", "2026-11-20T00:00:00Z", 39) == 30          # before a level-up to 31: one below

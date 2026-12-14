@@ -47,6 +47,27 @@ def _ms(ts: str) -> int:
     return int(_dt(ts).timestamp() * 1000)
 
 
+def level_at(conn, character_id: str, ts: str, now: Optional[int] = None) -> Optional[int]:
+    """The character's level at `ts`, not today's: the last level the game told (a login or reload, a level-up) at or
+    before it; else one below the first level-up after it, or the level the next login found; else `now`."""
+    told = "event_type IN ('SESSION_START','LEVEL_UP') AND character_id=? AND payload_json LIKE '%\"level\"%'"
+    queries = ((f"SELECT event_type, payload_json FROM events WHERE {told} AND timestamp<=? "
+                "ORDER BY timestamp DESC, event_id DESC LIMIT 1", False),
+               (f"SELECT event_type, payload_json FROM events WHERE {told} AND timestamp>? "
+                "ORDER BY timestamp, event_id LIMIT 1", True))
+    for sql, later in queries:
+        row = conn.execute(sql, (character_id, ts)).fetchone()
+        if not row:
+            continue
+        try:
+            lv = int(json.loads(row["payload_json"]).get("level") or 0)
+        except (ValueError, TypeError, AttributeError):
+            continue
+        if lv:
+            return lv - 1 if later and row["event_type"] == "LEVEL_UP" else lv
+    return now
+
+
 def _amounts(table: Any) -> List[Any]:
     """(name, number) pairs of a table that came from outside."""
     if not isinstance(table, dict):
@@ -427,7 +448,8 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
         out["owner_looks"] = {"race": who["race"] if who else None, "sex": sdata.get("sex"),
                               "pet": s.get("my_pet") or (sdata.get("pet") if isinstance(sdata.get("pet"), dict) else None)}
         out.update({
-            "owner": {"name": me, "class": who["class"] if who else None, "level": who["level"] if who else None},
+            "owner": {"name": me, "class": who["class"] if who else None,   # the level they were then, not today's
+                      "level": level_at(conn, cid, s["ended_at"], who["level"] if who else None)},
             "zones": zones, "instances": instances,
             "stats": {k: act[k] for k in ("kills", "xp", "items_looted", "loot_value", "fights", "combat_seconds",
                                           "money_in", "money_out")},
@@ -609,8 +631,10 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
                  limit: int) -> Dict[str, Any]:
         who = owner(conn, character_id)
         me = (who["name"] if who else None) or "我"
-        if who and who["level"]:
-            levels = {**levels, me: who["level"]}
+        lv = level_at(conn, character_id, datetime.fromtimestamp(b // 1000, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                      who["level"] if who else None)
+        if lv:
+            levels = {**levels, me: lv}
         wanted = [p.strip() for p in parts.split(",") if p.strip()] if parts else list(PARTS)
         unknown = [p for p in wanted if p not in PARTS]
         if unknown:
@@ -1340,8 +1364,9 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
             cid, a, b, me = window(conn, token, None, None)
             who = conn.execute("SELECT level FROM characters WHERE id=?", (cid,)).fetchone()
             levels = {m["name"]: m["level"] for m in s["members"] if m.get("level")}
-            if who and who["level"]:
-                levels[me] = who["level"]
+            lv = level_at(conn, cid, datetime.fromtimestamp(b // 1000, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), who["level"] if who else None)
+            if lv:
+                levels[me] = lv
             return {"defence": combat.defence(conn, cid, a, b, me, world.npc_info if world else None),
                     "level_gaps": combat.level_gaps(conn, cid, a, b, me, levels), "levels": levels,
                     "pets": combat.pets(conn, cid, a, b, me), "autoshot": combat.autoshot(conn, cid, a, b, me),
