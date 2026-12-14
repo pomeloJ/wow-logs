@@ -1,3 +1,4 @@
+import io
 from datetime import datetime, timedelta, timezone
 
 from conftest import AUTH, READ_TOKEN
@@ -77,7 +78,10 @@ def test_group_list_and_share_page(client):
 
 def test_shared_map_only_for_maps_of_that_session(client):
     seed(client)
-    jpeg = b"\xff\xd8\xff\xe0" + b"0" * 64
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 64), (40, 90, 40)).save(buf, "JPEG")
+    jpeg = buf.getvalue()
     for m in (1436, 1429):
         client.put(f"/api/v1/maps/{m}/image", content=jpeg, headers=AUTH)
     tok = client.get("/api/v1/groups?character_id=c1", headers=READ).json()["items"][0]["token"]
@@ -1460,3 +1464,40 @@ def test_what_npcs_say_and_quest_items_tell_what_was_being_done():
     at = lambda m: datetime(2026, 12, 7, 16, m, tzinfo=timezone.utc)                           # noqa: E731
     ms = lambda m: int(at(m).timestamp() * 1000)                                                 # noqa: E731
     assert narration.lulls([ms(31), ms(33), ms(44), ms(46)], [(at(30), at(55))]) == [(at(33), at(44)), (at(46), at(55))]
+
+
+def test_a_players_token_writes_its_own_lore_drafts_only(tmp_path):
+    from fastapi.testclient import TestClient
+    from app.main import create_app
+    from conftest import TOKEN
+    asked = []
+
+    def wiki(site, title):
+        asked.append(title)
+        return {"title": title, "url": None, "revision": 1, "revised_at": None, "text": "text of " + title}
+    lan = TestClient(create_app(str(tmp_path / "lore2.db"), TOKEN, READ_TOKEN, lore_fetch=wiki), client=("192.168.1.50", 50000))
+    ming = {"Authorization": "Bearer " + lan.post("/api/v1/admin/tokens", json={"label": "小明"}).json()["token"]}
+    hua = {"Authorization": "Bearer " + lan.post("/api/v1/admin/tokens", json={"label": "小華"}).json()["token"]}
+    # pages: a player keeps a new one, but only the server's own token asks the wiki again for a kept one
+    assert lan.post("/api/v1/lore/pages/fetch", json={"title": "Deadmines"}, headers=ming).json()["cached"] is False
+    assert lan.post("/api/v1/lore/pages/fetch", json={"title": "Deadmines", "refresh": True}, headers=hua).status_code == 403
+    assert lan.post("/api/v1/lore/pages/fetch", json={"title": "Deadmines", "refresh": True}, headers=AUTH).json()["cached"] is False
+    assert asked == ["Deadmines", "Deadmines"]
+    # notes: written by a player, shown with its label, never its token
+    note = {"title": "礦坑", "text": "第一版", "about": ["死亡礦坑"]}
+    made = lan.put("/api/v1/lore/notes", json=note, headers=ming).json()
+    assert made["written_by"] == "小明" and ming["Authorization"][7:] not in str(lan.get("/api/v1/lore/notes", headers=READ).json())
+    assert lan.put("/api/v1/lore/notes", json={**note, "id": made["id"], "text": "第二版"}, headers=ming).json()["version"] == 2
+    assert lan.put("/api/v1/lore/notes", json={**note, "id": made["id"], "text": "亂改"}, headers=hua).status_code == 403
+    lan.post(f"/api/v1/lore/notes/{made['id']}/confirm", headers=AUTH)
+    assert lan.put("/api/v1/lore/notes", json={**note, "id": made["id"], "text": "確認後再改"}, headers=ming).status_code == 403
+    theirs = lan.put("/api/v1/lore/notes", json=note, headers=AUTH).json()                # the owner's note: no player changes it
+    assert lan.put("/api/v1/lore/notes", json={**note, "id": theirs["id"]}, headers=ming).status_code == 403
+    # the owner changes any; each change keeps what was there, and an earlier version can be put back
+    assert lan.put("/api/v1/lore/notes", json={**note, "id": made["id"], "text": "站長改的"}, headers=AUTH).json()["status"] == "draft"
+    assert lan.get(f"/api/v1/lore/notes/{made['id']}/history", headers=ming).status_code == 403
+    h = lan.get(f"/api/v1/lore/notes/{made['id']}/history", headers=AUTH).json()
+    assert [(v["version"], v["text"], v["status"]) for v in h["versions"]] == [(2, "第二版", "confirmed"), (1, "第一版", "draft")]
+    back = lan.post(f"/api/v1/lore/notes/{made['id']}/revert", params={"version": 2}, headers=AUTH).json()
+    assert (back["text"], back["status"], back["version"]) == ("第二版", "confirmed", 4)
+    assert lan.post(f"/api/v1/lore/notes/{made['id']}/revert", params={"version": 9}, headers=AUTH).status_code == 404

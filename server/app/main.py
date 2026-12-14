@@ -4,6 +4,7 @@ import hashlib
 import math
 from collections import Counter
 import hmac
+import io
 import json
 import os
 import sqlite3
@@ -324,6 +325,9 @@ def create_app(
         conn.execute("INSERT OR IGNORE INTO token_characters SELECT character_id, token, COALESCE(bound_at, created_at) "
                      "FROM upload_tokens WHERE character_id IS NOT NULL")
         conn.execute("UPDATE upload_tokens SET character_id=NULL, bound_at=NULL WHERE character_id IS NOT NULL")
+        if "uploaded_by" not in [r["name"] for r in conn.execute("PRAGMA table_info(map_images)")]:
+            # the player's token that sent a map's picture (NULL: the server's own token, or sent before this was kept)
+            conn.execute("ALTER TABLE map_images ADD COLUMN uploaded_by TEXT")
 
     def _token(authorization: Optional[str]) -> str:
         if not authorization or not authorization.startswith("Bearer "):
@@ -924,15 +928,35 @@ def create_app(
     maps_dir = os.path.join(os.path.dirname(os.path.abspath(db_path)), "maps")
     os.makedirs(maps_dir, exist_ok=True)
 
-    @app.put("/api/v1/maps/{map_id}/image", dependencies=[Depends(can_write)])
+    @app.put("/api/v1/maps/{map_id}/image")
     async def put_map_image(map_id: int, request: Request, name: Optional[str] = None,
-                            captured_at: Optional[datetime] = None):
-        """Body is a JPEG covering the whole map (top-left = 0,0; bottom-right = 100,100)."""
+                            captured_at: Optional[datetime] = None, writer: Optional[str] = Depends(can_write)):
+        """Body is a JPEG covering the whole map (top-left = 0,0; bottom-right = 100,100).
+
+        A map's picture is shared by the whole server. A player's token may send a map that has none yet, or
+        replace the one it sent itself; a picture sent by someone else (or by the server's own token) is kept,
+        answered with `kept: true` and nothing changed. The server's own token may replace any."""
         body = await request.body()
         if len(body) > 8 * 1024 * 1024:
             raise HTTPException(413, "image too large")
         if body[:3] != b"\xff\xd8\xff":
             raise HTTPException(400, "body must be a JPEG image")
+        try:
+            from PIL import Image
+            with Image.open(io.BytesIO(body)) as im:
+                if im.format != "JPEG":
+                    raise ValueError(im.format)
+                w, h = im.size
+                im.verify()
+        except Exception:
+            raise HTTPException(400, "body must be a JPEG image that opens")
+        if not (64 <= w <= 4096 and 64 <= h <= 4096):
+            raise HTTPException(400, "a map picture is between 64 and 4096 pixels each way")
+        with db() as conn:
+            had = conn.execute("SELECT uploaded_by, updated_at FROM map_images WHERE map_id=?", (map_id,)).fetchone()
+        if had is not None and writer is not None and had["uploaded_by"] != writer:
+            return {"success": True, "map_id": map_id, "kept": True, "updated_at": had["updated_at"],
+                    "note": "this map already has a picture sent by someone else; only the server's own token may replace it"}
         tmp = os.path.join(maps_dir, f"{map_id}.jpg.tmp")
         with open(tmp, "wb") as f:
             f.write(body)
@@ -940,15 +964,25 @@ def create_app(
         updated = now_iso()
         with db() as conn:
             conn.execute(
-                "INSERT OR REPLACE INTO map_images VALUES(?,?,?,?)",
-                (map_id, name, iso(_aware_q(captured_at)) if captured_at else None, updated))
-        return {"success": True, "map_id": map_id, "updated_at": updated}
+                "INSERT OR REPLACE INTO map_images (map_id, name, captured_at, updated_at, uploaded_by) VALUES(?,?,?,?,?)",
+                (map_id, name, iso(_aware_q(captured_at)) if captured_at else None, updated, writer))
+        return {"success": True, "map_id": map_id, "kept": False, "updated_at": updated}
+
+    @app.delete("/api/v1/maps/{map_id}/image", dependencies=[Depends(owner_only)])
+    def drop_map_image(map_id: int):
+        """Remove a map's picture (the server's own token only), so the next one sent is taken."""
+        try:
+            os.remove(os.path.join(maps_dir, f"{map_id}.jpg"))
+        except FileNotFoundError:
+            pass
+        with db() as conn:
+            return {"removed": bool(conn.execute("DELETE FROM map_images WHERE map_id=?", (map_id,)).rowcount)}
 
     @app.get("/api/v1/maps", dependencies=[Depends(can_read)])
     def list_maps():
         """The maps that have a background image on this server."""
         with db() as conn:
-            rows = conn.execute("SELECT * FROM map_images ORDER BY map_id").fetchall()
+            rows = conn.execute("SELECT map_id, name, captured_at, updated_at FROM map_images ORDER BY map_id").fetchall()   # never who sent it
         return {"items": [dict(r) for r in rows]}
 
     @app.get("/api/v1/maps/{map_id}/image", dependencies=[Depends(can_read)])

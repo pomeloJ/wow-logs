@@ -123,9 +123,11 @@ def test_map_screenshot_is_cropped_and_uploaded(tmp_path, client):
         assert g_ > 120 and r < 60 and b < 60
 
     # Processed once: a second scan does not upload again even if the image is replaced.
-    client.put("/api/v1/maps/1436/image", content=b"\xff\xd8\xff" + b"0" * 10, headers=AUTH)
+    other = io.BytesIO()
+    Image.new("RGB", (64, 64), (200, 0, 0)).save(other, "JPEG")
+    client.put("/api/v1/maps/1436/image", content=other.getvalue(), headers=AUTH)
     scan(cfg, queue, {}, up)
-    assert len(client.get("/api/v1/maps/1436/image", headers=AUTH).content) == 13
+    assert client.get("/api/v1/maps/1436/image", headers=AUTH).content == other.getvalue()
 
 
 def test_threat_readings_reach_the_server_whole(tmp_path, client):

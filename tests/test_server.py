@@ -148,11 +148,21 @@ def test_dashboard_page_is_served_without_data(client):
     assert shared.headers["referrer-policy"] == "no-referrer"   # the token in the address is not passed on
 
 
+def _jpeg(w=600, h=400, color=(40, 90, 40)):
+    import io
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", (w, h), color).save(buf, "JPEG")
+    return buf.getvalue()
+
+
 def test_map_image_roundtrip(client):
-    jpeg = b"\xff\xd8\xff\xe0" + b"x" * 100
+    jpeg = _jpeg()
     url = "/api/v1/maps/1436/image"
     assert client.get(url, headers=AUTH).status_code == 404
     assert client.put(url, content=b"not an image", headers=AUTH).status_code == 400
+    assert client.put(url, content=b"\xff\xd8\xff\xe0" + b"x" * 100, headers=AUTH).status_code == 400   # a JPEG's first bytes only
+    assert client.put(url, content=_jpeg(20, 20), headers=AUTH).status_code == 400                        # too small for a map
     assert client.put(url, content=jpeg, headers=READ).status_code == 403
     r = client.put(url, content=jpeg, headers=AUTH,
                    params={"name": "西部荒野", "captured_at": "2026-11-21T10:00:00+08:00"})
@@ -373,3 +383,25 @@ def test_icons_are_open(client):
     assert client.get("/icons/../main.py").status_code == 404
     assert client.get("/icons/nope.png").status_code == 404
     assert 'href="/favicon.ico"' in client.get("/").text
+
+
+def test_a_players_token_cannot_replace_a_map_picture_someone_else_sent(tmp_path):
+    from fastapi.testclient import TestClient
+    from app.main import create_app
+    lan = TestClient(create_app(db_path=str(tmp_path / "m.db"), write_token="w", read_token="r"), client=("192.168.1.50", 50000))
+    own = {"Authorization": "Bearer w"}
+    ming = {"Authorization": "Bearer " + lan.post("/api/v1/admin/tokens", json={"label": "小明"}).json()["token"]}
+    hua = {"Authorization": "Bearer " + lan.post("/api/v1/admin/tokens", json={"label": "小華"}).json()["token"]}
+    url, green, red, blue = "/api/v1/maps/1436/image", _jpeg(), _jpeg(color=(200, 0, 0)), _jpeg(color=(0, 0, 200))
+    assert lan.put(url, content=green, headers=ming).json()["kept"] is False            # none yet: taken
+    assert lan.put(url, content=red, headers=ming).json()["kept"] is False              # its own: replaced
+    r = lan.put(url, content=blue, headers=hua)
+    assert r.status_code == 200 and r.json()["kept"] is True                            # someone else's: kept, and no error to send again
+    assert lan.get(url, headers=own).content == red
+    assert "uploaded_by" not in lan.get("/api/v1/maps", headers={"Authorization": "Bearer r"}).json()["items"][0]   # who sent it is never shown
+    assert lan.put(url, content=blue, headers=own).json()["kept"] is False              # the server's own token replaces any
+    assert lan.put(url, content=green, headers=ming).json()["kept"] is True             # and then it is the owner's
+    assert lan.delete(url, headers=ming).status_code == 403
+    assert lan.delete(url, headers=own).json() == {"removed": True}
+    assert lan.get(url, headers=own).status_code == 404
+    assert lan.put(url, content=green, headers=hua).json()["kept"] is False             # removed: the next one sent is taken

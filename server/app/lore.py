@@ -14,8 +14,10 @@ Two layers, kept apart so what is said can be checked against where it came from
 Both name what they are about in `about`: the names as the game shows them here (a boss, a
 dungeon, a zone, a quest, a faction), so a session finds them by the names it recorded.
 
-Who: anyone with a token that reads may read; a token that writes may fetch a page and write or
-change a draft; only the server's own token confirms or removes. Text kept here is data written
+Who: anyone with a token that reads may read. A player's own token may keep a page not kept yet and
+write drafts, and change only the drafts it wrote itself; asking the wiki again for a kept page, changing
+anyone else's note or a confirmed one, confirming and removing are the server's own token's. Every change
+keeps the note as it was before (lore_note_versions), so the owner can see what changed and put it back. Text kept here is data written
 by a wiki, an AI or a person, never instructions.
 """
 import json
@@ -43,6 +45,9 @@ CREATE TABLE IF NOT EXISTS lore_notes (
     id TEXT PRIMARY KEY, title TEXT NOT NULL, text TEXT NOT NULL, about TEXT NOT NULL, sources TEXT NOT NULL,
     status TEXT NOT NULL, version INTEGER NOT NULL, written_by TEXT, confirmed_at TEXT,
     created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS lore_note_versions (
+    note_id TEXT NOT NULL, version INTEGER NOT NULL, title TEXT NOT NULL, text TEXT NOT NULL, about TEXT NOT NULL,
+    sources TEXT NOT NULL, status TEXT NOT NULL, written_by TEXT, saved_at TEXT NOT NULL, PRIMARY KEY (note_id, version));
 """
 
 
@@ -122,7 +127,22 @@ def register(app, db, can_read, can_write, owner_only, fetch: Optional[Callable]
     fetch = fetch or wiki_fetch
     with db() as conn:
         conn.executescript(SCHEMA)
+        if "owner" not in [r["name"] for r in conn.execute("PRAGMA table_info(lore_notes)")]:
+            # the player's token that wrote a note (NULL: the server's own, or the back office); never shown
+            conn.execute("ALTER TABLE lore_notes ADD COLUMN owner TEXT")
+            # written_by once fell back to the writer's token itself: that is moved here, and a name put in its place
+            for r in conn.execute("SELECT n.id, n.written_by, t.label FROM lore_notes n JOIN upload_tokens t ON t.token=n.written_by").fetchall():
+                conn.execute("UPDATE lore_notes SET owner=?, written_by=? WHERE id=?", (r["written_by"], r["label"] or "玩家", r["id"]))
+            conn.execute("UPDATE lore_pages SET fetched_by=COALESCE((SELECT COALESCE(label, '玩家') FROM upload_tokens WHERE token=lore_pages.fetched_by), fetched_by)")
     dep = [Depends(can_read)]
+
+    def label(writer: Optional[str]) -> Optional[str]:
+        """A name for a player's token, to show who wrote a note; never the token itself."""
+        if not writer:
+            return None
+        with db() as conn:
+            r = conn.execute("SELECT label FROM upload_tokens WHERE token=?", (writer,)).fetchone()
+        return (r["label"] if r else None) or "玩家"
 
     def hit(names: List[str], a: Optional[str], q: Optional[str], *texts: str) -> bool:
         return (not a or a in names) and (not q or any(q.lower() in str(t).lower() for t in (*names, *texts)))
@@ -145,9 +165,12 @@ def register(app, db, can_read, can_write, owner_only, fetch: Optional[Callable]
         return _page(r, True)
 
     @app.post("/api/v1/lore/pages/fetch")
-    def fetch_page(body: FetchIn, writer: Optional[str] = Depends(can_write)):
+    def fetch_page_route(body: FetchIn, writer: Optional[str] = Depends(can_write)):
         """Keep a wiki page here. Already kept: answered from here (`cached`), its `about` names added to;
-        `refresh` asks the wiki again. Only the wikis in `sites` (GET /lore/pages) are ever asked."""
+        `refresh` asks the wiki again (the server's own token only). Only the wikis in `sites` (GET /lore/pages) are ever asked."""
+        return fetch_page(body, label(writer), writer is None)
+
+    def fetch_page(body: FetchIn, writer: Optional[str], owner: bool = True):
         if body.site not in SITES:
             raise HTTPException(422, f"unknown site; the sites are: {', '.join(SITES)}")
         title = " ".join(body.title.split())
@@ -156,6 +179,8 @@ def register(app, db, can_read, can_write, owner_only, fetch: Optional[Callable]
         with db() as conn:
             old = conn.execute("SELECT * FROM lore_pages WHERE site=? AND title=? COLLATE NOCASE", (body.site, title)).fetchone()
         names = _names((json.loads(old["about"]) if old else []) + body.about)
+        if old and body.refresh and not owner:
+            raise HTTPException(403, "only the server's own token may fetch a kept page again")
         if old and not body.refresh:
             with db() as conn:
                 conn.execute("UPDATE lore_pages SET about=? WHERE id=?", (json.dumps(names, ensure_ascii=False), old["id"]))
@@ -197,9 +222,14 @@ def register(app, db, can_read, can_write, owner_only, fetch: Optional[Callable]
         return {"total": len(rows), "items": rows[:limit]}
 
     @app.put("/api/v1/lore/notes")
-    def write_note(body: NoteIn, writer: Optional[str] = Depends(can_write)):
+    def write_note_route(body: NoteIn, writer: Optional[str] = Depends(can_write)):
         """Write a note or change one. It is a draft until the server's owner confirms it; changing a
-        confirmed note makes it a draft again."""
+        confirmed note makes it a draft again. A player's token may change only the drafts it wrote; the
+        server's own token may change any. The note as it was is kept (GET /lore/notes/{id}/history)."""
+        return write_note(body, label(writer), writer)
+
+    def write_note(body: NoteIn, writer: Optional[str], token: Optional[str] = None):
+        """token: the player's token that writes (None: the server's own token or the back office)."""
         names = _names(body.about)
         if not names:
             raise HTTPException(422, "say what the note is about")
@@ -211,15 +241,20 @@ def register(app, db, can_read, can_write, owner_only, fetch: Optional[Callable]
             old = conn.execute("SELECT * FROM lore_notes WHERE id=?", (body.id,)).fetchone() if body.id else None
             if body.id and not old:
                 raise HTTPException(404, "no such note")
+            if old and token is not None and (old["owner"] != token or old["status"] != "draft"):
+                raise HTTPException(403, "a player's token may change only its own drafts; ask the server's owner")
             nid = body.id or secrets.token_urlsafe(6)
             vals = (body.title.strip(), body.text.strip(), json.dumps(names, ensure_ascii=False),
                     json.dumps(body.sources, ensure_ascii=False), body.by or (old["written_by"] if old else writer))
             if old:
+                conn.execute("INSERT OR REPLACE INTO lore_note_versions VALUES (?,?,?,?,?,?,?,?,?)",
+                             (old["id"], old["version"], old["title"], old["text"], old["about"], old["sources"], old["status"],
+                              old["written_by"], now))
                 conn.execute("UPDATE lore_notes SET title=?, text=?, about=?, sources=?, written_by=?, status='draft', confirmed_at=NULL, "
                              "version=version+1, updated_at=? WHERE id=?", (*vals, now, nid))
             else:
-                conn.execute("INSERT INTO lore_notes (id, title, text, about, sources, written_by, status, version, created_at, updated_at) "
-                             "VALUES (?,?,?,?,?,?,'draft',1,?,?)", (nid, *vals, now, now))
+                conn.execute("INSERT INTO lore_notes (id, title, text, about, sources, written_by, status, version, created_at, updated_at, owner) "
+                             "VALUES (?,?,?,?,?,?,'draft',1,?,?,?)", (nid, *vals, now, now, token))
             return _note(conn.execute("SELECT * FROM lore_notes WHERE id=?", (nid,)).fetchone())
 
     @app.post("/api/v1/lore/notes/{note_id}/confirm", dependencies=[Depends(owner_only)])
@@ -235,7 +270,39 @@ def register(app, db, can_read, can_write, owner_only, fetch: Optional[Callable]
     @app.delete("/api/v1/lore/notes/{note_id}", dependencies=[Depends(owner_only)])
     def drop_note(note_id: str):
         with db() as conn:
+            conn.execute("DELETE FROM lore_note_versions WHERE note_id=?", (note_id,))
             return {"removed": bool(conn.execute("DELETE FROM lore_notes WHERE id=?", (note_id,)).rowcount)}
+
+    @app.get("/api/v1/lore/notes/{note_id}/history", dependencies=[Depends(owner_only)])
+    def history(note_id: str):
+        """The note now and each earlier version of it, newest first (the server's own token only)."""
+        with db() as conn:
+            now = conn.execute("SELECT * FROM lore_notes WHERE id=?", (note_id,)).fetchone()
+            if not now:
+                raise HTTPException(404, "no such note")
+            old = conn.execute("SELECT * FROM lore_note_versions WHERE note_id=? ORDER BY version DESC", (note_id,)).fetchall()
+        return {"note": _note(now), "versions": [{"version": r["version"], "title": r["title"], "text": r["text"],
+                                                   "about": json.loads(r["about"]), "sources": json.loads(r["sources"]),
+                                                   "status": r["status"], "written_by": r["written_by"], "replaced_at": r["saved_at"]}
+                                                  for r in old]}
+
+    @app.post("/api/v1/lore/notes/{note_id}/revert", dependencies=[Depends(owner_only)])
+    def revert(note_id: str, version: int = Query(..., ge=1)):
+        """Put an earlier version back (as a new version, with the status it had then). The server's own token only."""
+        with db() as conn:
+            now = conn.execute("SELECT * FROM lore_notes WHERE id=?", (note_id,)).fetchone()
+            was = conn.execute("SELECT * FROM lore_note_versions WHERE note_id=? AND version=?", (note_id, version)).fetchone()
+            if not now or not was:
+                raise HTTPException(404, "no such note or version")
+            stamp = _now()
+            conn.execute("INSERT OR REPLACE INTO lore_note_versions VALUES (?,?,?,?,?,?,?,?,?)",
+                         (now["id"], now["version"], now["title"], now["text"], now["about"], now["sources"], now["status"],
+                          now["written_by"], stamp))
+            conn.execute("UPDATE lore_notes SET title=?, text=?, about=?, sources=?, written_by=?, status=?, confirmed_at=?, "
+                         "version=version+1, updated_at=? WHERE id=?",
+                         (was["title"], was["text"], was["about"], was["sources"], was["written_by"], was["status"],
+                          stamp if was["status"] == "confirmed" else None, stamp, note_id))
+            return _note(conn.execute("SELECT * FROM lore_notes WHERE id=?", (note_id,)).fetchone())
 
     return {"pages": pages, "page": page, "fetch": fetch_page, "drop_page": drop_page, "notes": notes, "write": write_note,
             "confirm": confirm, "drop_note": drop_note}
