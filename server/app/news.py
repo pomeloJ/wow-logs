@@ -68,6 +68,7 @@ def paper(d: Dict[str, Any], parts: List[Dict[str, Any]], f: Dict[str, Any], see
     full = d.get("full_names") or {}
     me = (d.get("owner") or {}).get("name") or "我"
     names = [me] + [m["name"] for m in d.get("members") or []]
+    solo = len(names) == 1
     fn = lambda n: full.get(n) or n
     meter = (d.get("meter") or {}).get("members") or []
     roles = roles_of(meter)
@@ -109,7 +110,7 @@ def paper(d: Dict[str, Any], parts: List[Dict[str, Any]], f: Dict[str, Any], see
         ways = [[f"{cnum(mins)}分鐘", f"血洗{place}"] if mins < 100 else [place, "一夜血洗"],
                 ["一次不滅", f"橫掃{place}"], [place, f"{two(len(falls))}首領全倒"]]
         if not deaths:
-            ways += [[place, "零失誤"], ["全員健在", f"拿下{place}"]]
+            ways += [[place, "零失誤"], [f"{me}毫髮無傷" if solo else "全員健在", f"拿下{place}"]]
         head = pick_one(*ways)
     elif kind == "nemesis":
         count = next((m["count"] for m in d.get("top_monsters") or [] if m["name"] == pick["big"]), 0)
@@ -138,7 +139,7 @@ def paper(d: Dict[str, Any], parts: List[Dict[str, Any]], f: Dict[str, Any], see
     if name and falls:
         deck = (f"{two(len(falls))}首領全數一次過" if not wipes and len(falls) >= total else
                 f"拿下 {len(falls)} / {total} 首領" + (f"　滅團 {wipes} 次" if wipes else ""))
-        deck += "　全隊無人倒地" if not deaths else f"　陣亡 {deaths} 次"
+        deck += ("　一次也沒倒下" if solo else "　全隊無人倒地") if not deaths else f"　陣亡 {deaths} 次"
     else:
         zones = d.get("zones") or []
         bits = [f"走過 {len(zones)} 個區域" if len(zones) >= 3 else "",
@@ -170,13 +171,13 @@ def paper(d: Dict[str, Any], parts: List[Dict[str, Any]], f: Dict[str, Any], see
             p2 += "各趟用時：" + "、".join(f"第{cnum(i + 1)}趟 {round(r['duration'] / 60)} 分" for i, r in enumerate(runs[:4])) + "。"
         p2 += f"全程{long(d.get('duration') or 0)}，擊殺 {kills} 名敵人，"
         if falls and not wipes and not deaths:
-            p2 += pick_one(f"{two(len(falls))}名首領全數一次拿下，全隊無一人倒地。", "沒有滅團，也沒有人倒下，乾淨俐落。")
+            p2 += pick_one(f"{two(len(falls))}名首領全數一次拿下，" + ("自己一次也沒倒下。" if solo else "全隊無一人倒地。"), "沒有滅團，也沒有人倒下，乾淨俐落。")
         elif wipes:
             p2 += f"途中滅團 {wipes} 次，最終拿下 {len(falls)} 名首領。"
         elif dead:
             p2 += "、".join(dead) + "曾經倒下，所幸無礙大局。"
         else:
-            p2 += pick_one("全隊平安歸來。", "一路無人倒下。")
+            p2 += pick_one("平安歸來。", "一路沒有倒下。") if solo else pick_one("全隊平安歸來。", "一路無人倒下。")
         paras.append(p2)
         tail = [f"{me}進帳 {num(stats['xp'])} 點經驗" if stats.get("xp") else "",
                 f"拾獲物合計值 {money(stats['loot_value'])}" if stats.get("loot_value") else "",
@@ -248,7 +249,7 @@ def paper(d: Dict[str, Any], parts: List[Dict[str, Any]], f: Dict[str, Any], see
         n, k = max(dead.items(), key=lambda kv: kv[1])
         if k >= 0.6 * deaths and k >= 2:
             stories.append({"score": 2.2, "tag": "社會", "title": [n, f"{two(k)}度倒地"],
-                            "body": f"全隊陣亡 {deaths} 次，其中 {k} 次是{n}，" +
+                            "body": (f"{n}本場倒下 {k} 次，" if solo else f"全隊陣亡 {deaths} 次，其中 {k} 次是{n}，") +
                                     pick_one("地板似乎對其特別有吸引力。", "靈魂醫者已記住這張臉。")})
     if stats.get("money_in") and stats.get("money_in", 0) >= 10000:
         out_ = stats.get("money_out") or 0
@@ -327,18 +328,19 @@ def paper(d: Dict[str, Any], parts: List[Dict[str, Any]], f: Dict[str, Any], see
     if bulk:
         market.append(f"大宗商品：「{bulk['name']}」入手 {bulk['count']} 份" + (f"，約值 {money(bulk['value'])}。" if bulk.get("value") else "。"))
     if stats.get("loot_value"):
-        market.append(f"全隊拾獲物合計值 {money(stats['loot_value'])}。")
+        market.append(("拾獲物" if solo else "全隊拾獲物") + f"合計值 {money(stats['loot_value'])}。")
     if dead:
         obit = {"empty": False, "lines": [f"沉痛哀悼　{fn(n)}" + (f"　倒下 {k} 次" if k > 1 else "") for n, k in dead.items()],
                 "note": pick_one("願其早日跑回屍體。", "靈魂醫者已在路上。")}
     else:
-        obit = {"empty": True, "lines": [], "note": pick_one("本期無人倒下，本欄停刊一日。", "全員健在，本欄無稿可登。")}
+        obit = {"empty": True, "lines": [], "note": pick_one(f"{me}本期一次也沒倒下，本欄停刊一日。", f"{me}安然無恙，本欄無稿可登。", "單人出征、全身而退，本欄只好開天窗。")
+                if solo else pick_one("本期無人倒下，本欄停刊一日。", "全員健在，本欄無稿可登。")}
 
     # ------------------------------------------------ the strip of news flashes and the top of the page
     flash = []
     if falls:
         flash.append(f"{two(len(falls))}首領全數一次過" if not wipes and len(falls) >= total else f"拿下 {len(falls)} 名首領")
-    flash.append("全隊零陣亡" if not deaths else f"陣亡 {deaths} 次")
+    flash.append(("零陣亡" if solo else "全隊零陣亡") if not deaths else f"陣亡 {deaths} 次")
     if ups:
         flash.append(f"{two(len({n for n, _ in ups}))}人當場升級" if len({n for n, _ in ups}) > 1 else f"{ups[0][0]}升上 {ups[-1][1]} 級")
     if last_hits:
@@ -350,7 +352,7 @@ def paper(d: Dict[str, Any], parts: List[Dict[str, Any]], f: Dict[str, Any], see
     edition = "凌晨版" if start.hour < 5 else "早報" if start.hour < 11 else "午後版" if start.hour < 17 else "晚報"
     caption = None
     if photo:
-        caption = (f"▲ 一行人於{place}" + (f"內{photo['moment'].replace('擊殺 ', '擊殺')}" if photo.get("moment") else "") +
+        caption = (f"▲ {me if solo else '一行人'}於{place}" + (f"內{photo['moment'].replace('擊殺 ', '擊殺')}" if photo.get("moment") else "") +
                    f"。（圖／{me} 攝於 {hm(photo['taken_at'])}）") if photo.get("kind") == "shot" else f"▲ {f['place']['zone'] if f.get('place') else place}一帶。（地圖）"
     # ------------------------------------------------ the paper's own voice (社論), and the night in numbers
     if name and falls and wipes >= 3:
@@ -361,7 +363,7 @@ def paper(d: Dict[str, Any], parts: List[Dict[str, Any]], f: Dict[str, Any], see
                               "本報要說：不簡單。"},
                              {"title": "乾淨，是一種實力", "body": f"全程{long(d.get('duration') or 0)}，沒有人倒下。本報認為，這比任何戰利品都值得一提。"})
     elif deaths >= 3:
-        editorial = {"title": "地板很涼，別躺太久", "body": f"今晚全隊陣亡 {deaths} 次。本報呼籲各位冒險者：該跑就跑，該補就補，命只有一條（其實有很多條）。"}
+        editorial = {"title": "地板很涼，別躺太久", "body": f"今晚{me if solo else '全隊'}陣亡 {deaths} 次。本報呼籲各位冒險者：該跑就跑，該補就補，命只有一條（其實有很多條）。"}
     elif len(names) == 1:
         editorial = {"title": "一個人也要好好打", "body": "沒有隊友催，也沒有人等。本報認為，這樣的冒險同樣值得刊登。"}
     elif not name and stats.get("xp") and d.get("duration", 0) >= 1800:

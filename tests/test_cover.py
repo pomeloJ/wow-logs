@@ -198,6 +198,9 @@ def test_the_tabloid_tells_what_the_night_had():
     assert len(looks) >= 4 and {l[0] for l in looks} <= {"tower", "banner", "photo", "wanted"}
     assert p["editorial"]["title"] == "零失誤不是運氣" or p["editorial"]["title"] == "乾淨，是一種實力"
     assert p["figures"][0] == {"n": "3", "unit": "名", "label": "首領倒下"}
+    # alone: no 全隊 / 全員, the paper speaks of the one who went
+    solo = news.paper({**d, "members": [], "meter": {"members": []}}, parts, f, "seed", "http://h/party/t")
+    assert "全員" not in solo["obit"]["note"] and "全隊" not in solo["deck"] + "".join(solo["flash"])
 
 
 def test_a_page_photographed_tall_is_cut_where_it_ends():
