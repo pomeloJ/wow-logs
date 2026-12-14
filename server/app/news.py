@@ -6,6 +6,7 @@ Where a story has more than one way of saying it, the session picks one, the sam
 Nothing is made up: no quotes, no figures the record does not hold."""
 import hashlib
 import random
+import re
 from datetime import timedelta
 from typing import Any, Dict, List, Optional
 
@@ -52,6 +53,7 @@ def paper(d: Dict[str, Any], parts: List[Dict[str, Any]], f: Dict[str, Any], see
           photo: Optional[Dict[str, Any]] = None, tz: float = 8) -> Dict[str, Any]:
     """The front page's stories. `f` is the cover's facts (its title, highlight, party with roles)."""
     rng = random.Random(int(hashlib.sha1(seed.encode()).hexdigest()[:8], 16))
+    look = random.Random(int(hashlib.sha1((seed + "/look").encode()).hexdigest()[:8], 16))   # the page's dress, apart from its words
     pick_one = lambda *ways: rng.choice(ways)
     local = lambda ts: _at(ts) + timedelta(hours=tz)
     hm = lambda ts: f"{local(ts):%H:%M}"
@@ -97,32 +99,53 @@ def paper(d: Dict[str, Any], parts: List[Dict[str, Any]], f: Dict[str, Any], see
     kind = pick.get("kind")
     if kind == "faster":
         mins = max(1, round((pick["runs"][0]["seconds"] - min(r["seconds"] for r in pick["runs"])) / 60))
-        head = pick_one([pick["label"].replace("快了", ""), f"快了{cnum(mins)}分鐘"], [place, f"快{cnum(mins)}分破紀錄"])
+        head = pick_one([pick["label"].replace("快了", ""), f"快了{cnum(mins)}分鐘"], [place, f"快{cnum(mins)}分破紀錄"],
+                        ["刷新紀錄", f"{place}快{cnum(mins)}分"], [f"{place}", "再創新猷"])
     elif kind == "oneshot" and pick.get("label", "").startswith("滅了"):
-        head = [f"滅{two(wipes or 1)}次", f"終斬{pick['big']}"]
+        head = pick_one([f"滅{two(wipes or 1)}次", f"終斬{pick['big']}"], [pick["big"], f"{two(wipes or 1)}度滅團後伏誅"],
+                        ["屢敗屢戰", f"拿下{pick['big']}"])
     elif kind == "oneshot":
         mins = round(d.get("duration", 0) / 60)
-        head = pick_one([f"{cnum(mins)}分鐘", f"血洗{place}"] if mins < 100 else [place, "一夜血洗"],
-                        ["一次不滅", f"橫掃{place}"], [place, f"{two(len(falls))}首領全倒"])
+        ways = [[f"{cnum(mins)}分鐘", f"血洗{place}"] if mins < 100 else [place, "一夜血洗"],
+                ["一次不滅", f"橫掃{place}"], [place, f"{two(len(falls))}首領全倒"]]
+        if not deaths:
+            ways += [[place, "零失誤"], ["全員健在", f"拿下{place}"]]
+        head = pick_one(*ways)
     elif kind == "nemesis":
         count = next((m["count"] for m in d.get("top_monsters") or [] if m["name"] == pick["big"]), 0)
-        head = pick_one([pick["big"], f"{cnum(count)}隻落網" if count else "肆虐" + place], [pick["big"], "肆虐" + place])
+        ways = [[pick["big"], "肆虐" + place]]
+        if count:
+            ways += [[pick["big"], f"{cnum(count)}隻落網"], [f"{cnum(count)}隻{pick['big']}", "全數伏法"]]
+        head = pick_one(*ways)
     elif kind == "levelup":
-        head = pick_one([f"{two(len({n for n, _ in ups}))}人升級" if len({n for n, _ in ups}) > 1 else f"{me}升級",
-                         f"{place}之夜"], [place, "喜迎升級"])
+        who_up = list(dict.fromkeys(n for n, _ in ups))
+        ways = [[f"{two(len(who_up))}人升級" if len(who_up) > 1 else f"{who_up[0] if who_up else me}升級", f"{place}之夜"],
+                [place, "喜迎升級"]]
+        if len(who_up) == 1:
+            ways.append([who_up[0], f"升上{cnum(max(lv for _, lv in ups))}級"])
+        head = pick_one(*ways)
+    elif name and falls:
+        head = pick_one([place, f"{two(len(falls))}首領倒下"], [f"夜探{place}", f"{two(len(falls))}首領伏誅"])
     else:
         hours = d.get("duration", 0) / 3600
-        head = [place, f"漫遊{cnum(round(hours))}小時" if hours >= 1 else f"{cnum(round(hours * 60))}分鐘巡禮"]
+        zones = d.get("zones") or []
+        ways = [[place, f"漫遊{cnum(round(hours))}小時" if hours >= 1 else f"{cnum(round(hours * 60))}分鐘巡禮"]]
+        if len(zones) >= 3:
+            ways += [[f"走過{two(len(zones))}區域", "一路漫遊"], [f"{zones[0]}出發", f"橫越{two(len(zones))}區域"]]
+        head = pick_one(*ways)
 
     # the line under it
-    if name:
-        deck = (f"{two(len(falls))}首領全數一次過" if falls and not wipes and len(falls) >= total else
-                f"拿下 {len(falls)} / {total} 首領" + (f"　滅團 {wipes} 次" if wipes else "")) if falls else f"{len(runs)} 趟{place}"
+    if name and falls:
+        deck = (f"{two(len(falls))}首領全數一次過" if not wipes and len(falls) >= total else
+                f"拿下 {len(falls)} / {total} 首領" + (f"　滅團 {wipes} 次" if wipes else ""))
         deck += "　全隊無人倒地" if not deaths else f"　陣亡 {deaths} 次"
     else:
-        bits = [f"擊殺 {kills} 名敵人" if kills else "", f"交了 {d.get('quests_completed')} 個任務" if d.get("quests_completed") else "",
-                f"{two(len({n for n, _ in ups}))}人升級" if ups else ""]
-        deck = "　".join(b for b in bits if b) or f"共 {span(d.get('duration') or 0)}"
+        zones = d.get("zones") or []
+        bits = [f"走過 {len(zones)} 個區域" if len(zones) >= 3 else "",
+                f"擊殺 {kills} 名敵人" if kills > 1 else "", f"交了 {d.get('quests_completed')} 個任務" if d.get("quests_completed") else "",
+                f"{two(len({n for n, _ in ups}))}人升級" if ups else "",
+                f"進帳 {num(stats['xp'])} 經驗" if stats.get("xp") else ""]
+        deck = "　".join([b for b in bits if b][:3]) or f"共 {span(d.get('duration') or 0)}"
 
     # ------------------------------------------------ the lead story
     who = "、".join(names)
@@ -150,9 +173,17 @@ def paper(d: Dict[str, Any], parts: List[Dict[str, Any]], f: Dict[str, Any], see
             p2 += pick_one(f"{two(len(falls))}名首領全數一次拿下，全隊無一人倒地。", "沒有滅團，也沒有人倒下，乾淨俐落。")
         elif wipes:
             p2 += f"途中滅團 {wipes} 次，最終拿下 {len(falls)} 名首領。"
-        else:
+        elif dead:
             p2 += "、".join(dead) + "曾經倒下，所幸無礙大局。"
+        else:
+            p2 += pick_one("全隊平安歸來。", "一路無人倒下。")
         paras.append(p2)
+        tail = [f"{me}進帳 {num(stats['xp'])} 點經驗" if stats.get("xp") else "",
+                f"拾獲物合計值 {money(stats['loot_value'])}" if stats.get("loot_value") else "",
+                f"{two(len({n for n, _ in ups}))}人在途中升級" if len({n for n, _ in ups}) > 1 else
+                f"{ups[0][0]}在途中升上 {ups[-1][1]} 級" if ups else ""]
+        if any(tail):
+            paras.append(pick_one("此行", "清點戰果：", "盤點此役，") + "，".join(t for t in tail if t) + "。")
     else:
         zones = (d.get("zones") or [])[:3]
         paras.append(f"【本報訊】{cnum(start.day)}日{said(d['started_at'])}起，{party}在{'、'.join(zones) or place}一帶活動。")
@@ -201,6 +232,30 @@ def paper(d: Dict[str, Any], parts: List[Dict[str, Any]], f: Dict[str, Any], see
         stories.append({"score": 1.2, "tag": "財經", "title": [me, f"進帳{num(stats['xp'])}經驗"],
                         "body": f"{me}全程獲得 {num(stats['xp'])} 點經驗" +
                                 (f"，換算每小時約 {num(stats['xp'] / (d['duration'] / 3600))} 點。" if d.get("duration", 0) >= 600 else "。")})
+    if len(names) == 1:
+        stories.append({"score": 1.5, "tag": "人物", "title": ["獨行俠", f"{me}單人上陣"],
+                        "body": f"沒有隊友，{me}獨自走完這{long(d.get('duration') or 0)}" +
+                                (f"，擊殺 {kills} 名敵人" if kills > 1 else "") + "。" + pick_one("本報向其致敬。", "孤單，但不寂寞。")})
+    zones = d.get("zones") or []
+    if not falls and len(zones) >= 3:
+        stories.append({"score": 1.4, "tag": "行腳", "title": ["一路走過", f"{two(len(zones))}個區域"],
+                        "body": ("一行人" if len(names) > 1 else me) + f"從{zones[0]}出發，足跡遍及" + "、".join(zones[1:]) + "。" + (f"沿途打了 {stats['fights']} 場仗。" if stats.get("fights") else "")})
+    if (d.get("duration") or 0) >= 3 * 3600:
+        stories.append({"score": 1.9, "tag": "長征", "title": [f"連戰{long(d['duration'])}", "鐵人行程"],
+                        "body": f"自{said(d['started_at'])}一路打到{said(d['ended_at'])}，全程{long(d['duration'])}。" +
+                                (f"期間共打了 {stats['fights']} 場仗。" if stats.get("fights") else "")})
+    if deaths >= 3 and dead:
+        n, k = max(dead.items(), key=lambda kv: kv[1])
+        if k >= 0.6 * deaths and k >= 2:
+            stories.append({"score": 2.2, "tag": "社會", "title": [n, f"{two(k)}度倒地"],
+                            "body": f"全隊陣亡 {deaths} 次，其中 {k} 次是{n}，" +
+                                    pick_one("地板似乎對其特別有吸引力。", "靈魂醫者已記住這張臉。")})
+    if stats.get("money_in") and stats.get("money_in", 0) >= 10000:
+        out_ = stats.get("money_out") or 0
+        net = stats["money_in"] - out_
+        stories.append({"score": 1.3, "tag": "財經", "title": [f"{me}荷包", "進帳" + money(stats["money_in"]).replace(" ", "") if net >= 0 else "本期赤字"],
+                        "body": f"{me}本場進帳 {money(stats['money_in'])}，花出 {money(out_)}，" +
+                                (f"淨賺 {money(net)}。" if net >= 0 else f"倒貼 {money(-net)}。" + pick_one("錢花在哪，本報不便追問。", "修裝備費想必不少。"))})
     # the wanted poster: what was felled most, or hit hardest
     hurt: Dict[str, int] = {}
     for t in (d.get("meter") or {}).get("threats") or []:
@@ -230,9 +285,10 @@ def paper(d: Dict[str, Any], parts: List[Dict[str, Any]], f: Dict[str, Any], see
         if extra:
             before = sum(1 for b in falls if b["at"] < extra[0])
             mins = max(1, round((_at(extra[-1]) - _at(extra[0])).total_seconds() / 60))
-            odd.append({"score": 2, "tag": "怪談", "title": f"{said(extra[0])[2:]}　{two(len(extra))}度進出{place}大門",
+            again = "再度" if len(extra) == 1 else f"{two(len(extra))}度"
+            odd.append({"score": 2, "tag": "怪談", "title": f"{said(extra[0])[2:]}　{again}踏進{place}大門",
                         "body": "紀錄顯示，" + ("一行人" if len(names) > 1 else me) + (f"在擊敗第{cnum(before)}名首領後，" if before else "進門後不久，") +
-                                f"於{cnum(mins)}分鐘內{two(len(extra))}度重新踏入{place}。" +
+                                (f"又走進了{place}一次。" if len(extra) == 1 else f"於{cnum(mins)}分鐘內{again}重新踏入{place}。") +
                                 pick_one("究竟是走錯門還是忘了東西，本報仍在追查。", "是迷路還是回頭撿東西，眾說紛紜。")})
     for m in d.get("members") or []:
         end = next((s[1] for s in m.get("spans") or [] if s[1]), None)
@@ -245,21 +301,33 @@ def paper(d: Dict[str, Any], parts: List[Dict[str, Any]], f: Dict[str, Any], see
             odd.append({"score": 1.2, "tag": "八卦", "title": f"{cnum(round((1 - share) * 10))}成時間不在戰鬥",
                         "body": f"全程{span(d['duration'])}，真正在戰鬥的只有{span(stats['combat_seconds'])}（{round(share * 100)}%）。"
                                 "其餘時間在做什麼，本報不便多問。"})
+    late = local(d["ended_at"])
+    if start.hour < 5 or (late.hour < 5 and late.date() > start.date()):
+        odd.append({"score": 1.5, "tag": "夜貓", "title": f"{said(d['ended_at'])}　還沒睡",
+                    "body": f"紀錄停在{said(d['ended_at'])}。" + ("一行人" if len(names) > 1 else me) +
+                            pick_one("明天的精神狀況，本報不予置評。", "本報提醒：肝也是要顧的。")})
     odd.sort(key=lambda s: -s["score"])
 
     # ------------------------------------------------ the small boxes: good news, the market, the dead
     joy = [f"賀　{fn(n)}　榮升 {lv} 級" for n, lv in ups]
     joy += [f"賀　{fn(me)}　達成成就「{h['name']}」" for h in d.get("highlights") or []
             if h.get("type") == "ACHIEVEMENT_EARNED" and h.get("name")]
+    skills = [m.groups() for m in (re.search(r"你的(.+?)技能提高到了(\d+)", s) for s in d.get("skill_ups") or []) if m]
+    if len(joy) < 2 and skills:
+        joy.append(f"賀　{fn(me)}　" + "、".join(f"{k} {v}" for k, v in skills[:3]))
     if not joy and d.get("quests"):
         joy = [f"賀　完成任務「{q['name']}」" for q in d["quests"][:3]]
     loot = [(i, me) for i in d.get("my_loot") or []] + [(i, m["name"]) for m in d.get("member_loot") or [] for i in m.get("items") or []]
     gear = [x for x in loot if x[0].get("count", 1) == 1 and x[0].get("value")]
-    market = None
+    market = []
     if gear:
         item, finder = max(gear, key=lambda x: x[0]["value"])
-        market = f"今晚最值錢拾獲物：「{item['name']}」，店價 {money(item['value'])}，落入{finder}手中。" + \
-                 (f"全隊拾獲物合計值 {money(stats['loot_value'])}。" if stats.get("loot_value") else "")
+        market.append(f"最值錢拾獲物：「{item['name']}」，店價 {money(item['value'])}，落入{finder}手中。")
+    bulk = max((i for i in d.get("top_items") or [] if (i.get("count") or 0) >= 5), key=lambda i: i["count"], default=None)
+    if bulk:
+        market.append(f"大宗商品：「{bulk['name']}」入手 {bulk['count']} 份" + (f"，約值 {money(bulk['value'])}。" if bulk.get("value") else "。"))
+    if stats.get("loot_value"):
+        market.append(f"全隊拾獲物合計值 {money(stats['loot_value'])}。")
     if dead:
         obit = {"empty": False, "lines": [f"沉痛哀悼　{fn(n)}" + (f"　倒下 {k} 次" if k > 1 else "") for n, k in dead.items()],
                 "note": pick_one("願其早日跑回屍體。", "靈魂醫者已在路上。")}
@@ -284,8 +352,53 @@ def paper(d: Dict[str, Any], parts: List[Dict[str, Any]], f: Dict[str, Any], see
     if photo:
         caption = (f"▲ 一行人於{place}" + (f"內{photo['moment'].replace('擊殺 ', '擊殺')}" if photo.get("moment") else "") +
                    f"。（圖／{me} 攝於 {hm(photo['taken_at'])}）") if photo.get("kind") == "shot" else f"▲ {f['place']['zone'] if f.get('place') else place}一帶。（地圖）"
+    # ------------------------------------------------ the paper's own voice (社論), and the night in numbers
+    if name and falls and wipes >= 3:
+        editorial = {"title": f"滅團{two(wipes)}次，然後呢", "body": f"本報統計，今晚滅團 {wipes} 次。但最後，{falls[-1]['name']}還是倒了。"
+                     "本報認為：滅團不可恥，放棄才可恥。"}
+    elif name and falls and not deaths and not wipes:
+        editorial = pick_one({"title": "零失誤不是運氣", "body": f"{two(len(falls))}名首領、零陣亡、零滅團。這種場面看多了，會讓人以為很簡單。"
+                              "本報要說：不簡單。"},
+                             {"title": "乾淨，是一種實力", "body": f"全程{long(d.get('duration') or 0)}，沒有人倒下。本報認為，這比任何戰利品都值得一提。"})
+    elif deaths >= 3:
+        editorial = {"title": "地板很涼，別躺太久", "body": f"今晚全隊陣亡 {deaths} 次。本報呼籲各位冒險者：該跑就跑，該補就補，命只有一條（其實有很多條）。"}
+    elif len(names) == 1:
+        editorial = {"title": "一個人也要好好打", "body": "沒有隊友催，也沒有人等。本報認為，這樣的冒險同樣值得刊登。"}
+    elif not name and stats.get("xp") and d.get("duration", 0) >= 1800:
+        editorial = {"title": "練功之道", "body": f"每小時 {num(stats['xp'] / (d['duration'] / 3600))} 點經驗。快不快見仁見智，"
+                     "但本報認為：有在動，就有在前進。"}
+    else:
+        editorial = {"title": "今晚值得一記", "body": f"{who}的這{long(d.get('duration') or 0)}，" +
+                     pick_one("本報照實刊登，不加油添醋。", "沒有驚天動地，但都寫在紀錄裡了。")}
+    figures = [(len(falls), "名", "首領倒下") if falls else None,
+               (wipes, "次", "滅團") if wipes else None,
+               (deaths, "次", "陣亡"),
+               (kills, "隻", "擊殺") if kills > 1 else None,
+               (round((d.get("duration") or 0) / 60), "分", "全程"),
+               (len(d.get("zones") or []), "區", "走過") if not falls and len(d.get("zones") or []) >= 2 else None,
+               (d.get("quests_completed"), "個", "任務") if d.get("quests_completed") else None,
+               (round(stats["loot_value"] / 10000), "金", "拾獲價值") if stats.get("loot_value", 0) >= 10000 else None,
+               (num(stats["xp"]), "", "經驗") if stats.get("xp") else None]
+    figures = [{"n": str(x[0]), "unit": x[1], "label": x[2]} for x in figures if x][:4]
+
+    # ------------------------------------------------ the page's dress: which layout, which ink, which stamp
+    shot = bool(photo and photo.get("kind") == "shot")
+    layouts = ["tower", "banner"] + (["photo", "photo"] if shot else []) + (["wanted"] if wanted else [])
+    layout = "wanted" if kind == "nemesis" and wanted else look.choice(layouts)
+    inks = {"nemesis": ["red", "black"], "faster": ["blue", "red"], "levelup": ["green", "red"],
+            "oneshot": ["red", "blue", "black"]}.get(kind, ["red", "blue", "green", "black"])
+    stamps = {"nemesis": ["通緝", "號外"], "faster": ["破紀錄", "號外"], "levelup": ["喜報", "號外"],
+              "oneshot": ["號外", "快報"]}.get(kind, ["號外", "特刊"])
+    if kind == "oneshot" and wipes:
+        stamps = ["特刊", "號外"]
+    dress = {"layout": layout, "ink": look.choice(inks), "tone": look.choice(["cream", "cream", "grey", "salmon"]),
+             "mast": look.choice(["block", "classic", "bar"]), "stamp": look.choice(stamps), "flip": look.random() < 0.5,
+             "motto": look.choice([["全艾澤拉斯", "最愛管閒事的報紙"], ["不採訪、不杜撰", "只翻戰鬥紀錄"], ["你打的每一刀", "本報都看見了"],
+                                   ["艾澤拉斯第一八卦", "專挖冒險者隱私"], ["今日事今日報", "昨夜的事也報"]]),
+             "price": look.choice(["每份 1 銅", "每份 5 銅", "免費贈閱", "每份 1 銀（含稅）"])}
     end = local(d["ended_at"])
     return {
+        **dress, "editorial": editorial, "figures": figures,
         "date": f"{start:%Y}年{start.month}月{start.day}日　星期{WEEK[start.weekday()]}　{edition}",
         "weather": f"天氣：{weather[-1].get('zone_name') or ''} {WEATHER[weather[-1]['weather']]}" if weather else None,
         "topic": f"{place}專題", "window": f"{start:%H:%M} – {'現在' if d.get('ongoing') else f'{end:%H:%M}'} 現場直擊",
@@ -297,5 +410,5 @@ def paper(d: Dict[str, Any], parts: List[Dict[str, Any]], f: Dict[str, Any], see
                    "hits": str(last_hits.get(m["name"], 0))}
                   for m in sorted(meter, key=lambda m: ({"坦": 0, "補": 1}.get(roles.get(m["name"]), 2), -(m.get("damage") or 0)))]
         if len(meter) >= 2 else [],
-        "joy": joy[:4], "market": market, "obit": obit, "link": link.split("://", 1)[-1],
+        "joy": joy[:4], "market": market[:3], "obit": obit, "link": link.split("://", 1)[-1],
     }

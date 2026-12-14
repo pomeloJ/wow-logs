@@ -193,6 +193,11 @@ def test_the_tabloid_tells_what_the_night_had():
     p2 = news.paper(d2, parts, f, "seed", "http://h/party/t")
     assert p2["obit"]["lines"] == ["沉痛哀悼　戴恩　倒下 2 次"] and "陣亡 2 次" in p2["flash"]
     assert (news.cnum(35), news.cnum(10), news.cnum(12), news.long(2105)) == ("三十五", "十", "十二", "三十五分鐘")
+    # each session is dressed its own way (layout, ink, masthead), the same each time it opens
+    looks = {(x["layout"], x["ink"], x["mast"], x["tone"]) for x in (news.paper(d, parts, f, f"s{i}", "http://h/party/t") for i in range(12))}
+    assert len(looks) >= 4 and {l[0] for l in looks} <= {"tower", "banner", "photo", "wanted"}
+    assert p["editorial"]["title"] == "零失誤不是運氣" or p["editorial"]["title"] == "乾淨，是一種實力"
+    assert p["figures"][0] == {"n": "3", "unit": "名", "label": "首領倒下"}
 
 
 def test_a_page_photographed_tall_is_cut_where_it_ends():
