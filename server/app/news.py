@@ -108,11 +108,9 @@ def paper(d: Dict[str, Any], parts: List[Dict[str, Any]], f: Dict[str, Any], see
         mins = max(1, round((pick["runs"][0]["seconds"] - min(r["seconds"] for r in pick["runs"])) / 60))
         head = pick_one([pick["label"].replace("快了", ""), f"快了{cnum(mins)}分鐘"], [place, f"快{cnum(mins)}分破紀錄"],
                         ["刷新紀錄", f"{place}快{cnum(mins)}分"], [f"{place}", "再創新猷"])
-        head = wit(head, head, ["上次那個紀錄", "已經不算數了"], [place, "越打越熟"])
     elif kind == "oneshot" and pick.get("label", "").startswith("滅了"):
         head = pick_one([f"滅{two(wipes or 1)}次", f"終斬{pick['big']}"], [pick["big"], f"{two(wipes or 1)}度滅團後伏誅"],
                         ["屢敗屢戰", f"拿下{pick['big']}"])
-        head = wit(head, head, [f"滅{two(wipes or 1)}次後", f"{pick['big']}終於累了"])
     elif kind == "oneshot":
         mins = round(d.get("duration", 0) / 60)
         ways = [[f"{cnum(mins)}分鐘", f"血洗{place}"] if mins < 100 else [place, "一夜血洗"],
@@ -120,8 +118,6 @@ def paper(d: Dict[str, Any], parts: List[Dict[str, Any]], f: Dict[str, Any], see
         if not deaths:
             ways += [[place, "零失誤"], [f"{me}毫髮無傷" if solo else "全員健在", f"拿下{place}"]]
         head = pick_one(*ways)
-        if not deaths:
-            head = wit(head, head, [place, "淪為觀光景點"], [f"{place}首領", "集體請假"])
     elif kind == "nemesis":
         count = next((m["count"] for m in d.get("top_monsters") or [] if m["name"] == pick["big"]), 0)
         ways = [[pick["big"], "肆虐" + place]]
@@ -135,7 +131,6 @@ def paper(d: Dict[str, Any], parts: List[Dict[str, Any]], f: Dict[str, Any], see
         if len(who_up) == 1:
             ways.append([who_up[0], f"升上{cnum(max(lv for _, lv in ups))}級"])
         head = pick_one(*ways)
-        head = wit(head, head, [place, "升級畢業典禮"])
     elif name and falls:
         head = pick_one([place, f"{two(len(falls))}首領倒下"], [f"夜探{place}", f"{two(len(falls))}首領伏誅"])
     else:
@@ -145,8 +140,35 @@ def paper(d: Dict[str, Any], parts: List[Dict[str, Any]], f: Dict[str, Any], see
         if len(zones) >= 3:
             ways += [[f"走過{two(len(zones))}區域", "一路漫遊"], [f"{zones[0]}出發", f"橫越{two(len(zones))}區域"]]
         head = pick_one(*ways)
-        if name and len(zones) >= 3:                # went into a dungeon, felled no one there, walked a lot
-            head = wit(head, head, ["說好的副本", "變成旅遊團"])
+
+    if funny:                                       # in a joking mood the headline jokes too
+        big = pick.get("big") or place
+        zones = d.get("zones") or []
+        if kind == "faster":
+            mins = max(1, round((pick["runs"][0]["seconds"] - min(r["seconds"] for r in pick["runs"])) / 60))
+            ways = [["上次那個紀錄", "已經不算數了"], [place, "越打越熟"], [f"快了{cnum(mins)}分鐘", "首領來不及反應"]]
+        elif kind == "oneshot" and pick.get("label", "").startswith("滅了"):
+            ways = [[f"滅{two(wipes or 1)}次後", f"{big}終於累了"], [big, "被耐心磨死"]]
+        elif kind == "oneshot" and not deaths:
+            ways = [[place, "淪為觀光景點"], [f"{place}首領", "集體請假"]]
+        elif kind == "oneshot":
+            ways = [[place, "打完收工"]] + ([[f"倒了{two(deaths)}次", "但首領倒更多"]] if len(falls) > deaths else [])
+        elif kind == "nemesis":
+            count = next((m["count"] for m in d.get("top_monsters") or [] if m["name"] == big), 0)
+            ways = [[big, "今晚很忙"]] + ([[f"{cnum(count)}隻{big}", "排隊領便當"]] if count else [])
+        elif kind == "levelup":
+            n_up = len({n for n, _ in ups})
+            ways = [[place, "升級畢業典禮"], ["經驗條", "又滿了"], [place, "升級吃到飽"]] + \
+                ([[f"{two(n_up)}人升級", "隊伍等級通膨"]] if n_up > 1 else [])
+        elif name and falls:
+            ways = [[place, f"{two(len(falls))}首領下班"]]
+        elif name and len(zones) >= 3:
+            ways = [["說好的副本", "變成旅遊團"]]
+        elif len(zones) >= 3:
+            ways = [[f"{two(len(zones))}區域", "一日遊"], ["地圖", "快被走完了"]]
+        else:
+            ways = [[place, "散步順便打怪"]]
+        head = joke.choice(ways)
 
     # the line under it
     if name and falls:
