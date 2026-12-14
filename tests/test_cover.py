@@ -196,7 +196,10 @@ def test_the_tabloid_tells_what_the_night_had():
     # each session is dressed its own way (layout, ink, masthead), the same each time it opens
     looks = {(x["layout"], x["ink"], x["mast"], x["tone"]) for x in (news.paper(d, parts, f, f"s{i}", "http://h/party/t") for i in range(12))}
     assert len(looks) >= 4 and {l[0] for l in looks} <= {"tower", "banner", "photo", "wanted"}
-    assert p["editorial"]["title"] == "零失誤不是運氣" or p["editorial"]["title"] == "乾淨，是一種實力"
+    assert p["editorial"]["title"] in ("零失誤不是運氣", "乾淨，是一種實力", "太順了，本報不太習慣")
+    # some nights in a joking mood, some not; a joke never says someone was lost who was not
+    moods = [news.paper(d, parts, f, f"m{i}", "http://h/party/t") for i in range(12)]
+    assert len({m["editorial"]["title"] for m in moods}) >= 2 and all(m["obit"]["empty"] for m in moods)
     assert p["figures"][0] == {"n": "3", "unit": "名", "label": "首領倒下"}
     # alone: no 全隊 / 全員, the paper speaks of the one who went
     solo = news.paper({**d, "members": [], "meter": {"members": []}}, parts, f, "seed", "http://h/party/t")

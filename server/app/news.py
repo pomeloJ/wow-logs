@@ -55,6 +55,12 @@ def paper(d: Dict[str, Any], parts: List[Dict[str, Any]], f: Dict[str, Any], see
     rng = random.Random(int(hashlib.sha1(seed.encode()).hexdigest()[:8], 16))
     look = random.Random(int(hashlib.sha1((seed + "/look").encode()).hexdigest()[:8], 16))   # the page's dress, apart from its words
     pick_one = lambda *ways: rng.choice(ways)
+    # some nights the paper is in a joking mood: then it adds a wisecrack here and there, and some lines are said the funny way.
+    # A joke is the paper's own aside, never something someone said and never a figure the record does not hold.
+    joke = random.Random(int(hashlib.sha1((seed + "/joke").encode()).hexdigest()[:8], 16))
+    funny = joke.random() < 0.6
+    aside = lambda *jokes: joke.choice(jokes) if funny else ""
+    wit = lambda plain, *jokes: joke.choice(jokes) if funny else plain
     local = lambda ts: _at(ts) + timedelta(hours=tz)
     hm = lambda ts: f"{local(ts):%H:%M}"
 
@@ -102,9 +108,11 @@ def paper(d: Dict[str, Any], parts: List[Dict[str, Any]], f: Dict[str, Any], see
         mins = max(1, round((pick["runs"][0]["seconds"] - min(r["seconds"] for r in pick["runs"])) / 60))
         head = pick_one([pick["label"].replace("快了", ""), f"快了{cnum(mins)}分鐘"], [place, f"快{cnum(mins)}分破紀錄"],
                         ["刷新紀錄", f"{place}快{cnum(mins)}分"], [f"{place}", "再創新猷"])
+        head = wit(head, head, ["上次那個紀錄", "已經不算數了"], [place, "越打越熟"])
     elif kind == "oneshot" and pick.get("label", "").startswith("滅了"):
         head = pick_one([f"滅{two(wipes or 1)}次", f"終斬{pick['big']}"], [pick["big"], f"{two(wipes or 1)}度滅團後伏誅"],
                         ["屢敗屢戰", f"拿下{pick['big']}"])
+        head = wit(head, head, [f"滅{two(wipes or 1)}次後", f"{pick['big']}終於累了"])
     elif kind == "oneshot":
         mins = round(d.get("duration", 0) / 60)
         ways = [[f"{cnum(mins)}分鐘", f"血洗{place}"] if mins < 100 else [place, "一夜血洗"],
@@ -112,6 +120,8 @@ def paper(d: Dict[str, Any], parts: List[Dict[str, Any]], f: Dict[str, Any], see
         if not deaths:
             ways += [[place, "零失誤"], [f"{me}毫髮無傷" if solo else "全員健在", f"拿下{place}"]]
         head = pick_one(*ways)
+        if not deaths:
+            head = wit(head, head, [place, "淪為觀光景點"], [f"{place}首領", "集體請假"])
     elif kind == "nemesis":
         count = next((m["count"] for m in d.get("top_monsters") or [] if m["name"] == pick["big"]), 0)
         ways = [[pick["big"], "肆虐" + place]]
@@ -125,6 +135,7 @@ def paper(d: Dict[str, Any], parts: List[Dict[str, Any]], f: Dict[str, Any], see
         if len(who_up) == 1:
             ways.append([who_up[0], f"升上{cnum(max(lv for _, lv in ups))}級"])
         head = pick_one(*ways)
+        head = wit(head, head, [place, "升級畢業典禮"])
     elif name and falls:
         head = pick_one([place, f"{two(len(falls))}首領倒下"], [f"夜探{place}", f"{two(len(falls))}首領伏誅"])
     else:
@@ -134,6 +145,8 @@ def paper(d: Dict[str, Any], parts: List[Dict[str, Any]], f: Dict[str, Any], see
         if len(zones) >= 3:
             ways += [[f"走過{two(len(zones))}區域", "一路漫遊"], [f"{zones[0]}出發", f"橫越{two(len(zones))}區域"]]
         head = pick_one(*ways)
+        if name and len(zones) >= 3:                # went into a dungeon, felled no one there, walked a lot
+            head = wit(head, head, ["說好的副本", "變成旅遊團"])
 
     # the line under it
     if name and falls:
@@ -160,6 +173,8 @@ def paper(d: Dict[str, Any], parts: List[Dict[str, Any]], f: Dict[str, Any], see
             after = (_at(falls[0]["at"]) - _at(began)).total_seconds()
             when = "不到兩分鐘" if after < 120 else f"僅 {round(after / 60)} 分鐘" if after < 600 else f" {round(after / 60)} 分鐘後"
             p1 += pick_one(f"進門{when}，{falls[0]['name']}即告倒下。", f"進門{when}，{falls[0]['name']}便應聲倒地。")
+            if after < 600:
+                p1 += aside("本報推測，對方連開場台詞都沒唸完。", "對方的出場時間，比廣告還短。", "")
         paras.append(p1)
         rest = falls[1:]
         p2 = ""
@@ -173,11 +188,13 @@ def paper(d: Dict[str, Any], parts: List[Dict[str, Any]], f: Dict[str, Any], see
         if falls and not wipes and not deaths:
             p2 += pick_one(f"{two(len(falls))}名首領全數一次拿下，" + ("自己一次也沒倒下。" if solo else "全隊無一人倒地。"), "沒有滅團，也沒有人倒下，乾淨俐落。")
         elif wipes:
-            p2 += f"途中滅團 {wipes} 次，最終拿下 {len(falls)} 名首領。"
+            p2 += f"途中滅團 {wipes} 次，最終拿下 {len(falls)} 名首領。" + aside("修裝備的錢，本報就不幫忙算了。", "過程曲折，結局圓滿。")
         elif dead:
-            p2 += "、".join(dead) + "曾經倒下，所幸無礙大局。"
+            p2 += "、".join(dead) + "曾經倒下，所幸無礙大局。" + aside("地板的觸感如何，本報改天再做專訪。", "")
         else:
             p2 += pick_one("平安歸來。", "一路沒有倒下。") if solo else pick_one("全隊平安歸來。", "一路無人倒下。")
+        if falls and not deaths:
+            p2 += aside("靈魂醫者今晚想必很閒。", "")
         paras.append(p2)
         tail = [f"{me}進帳 {num(stats['xp'])} 點經驗" if stats.get("xp") else "",
                 f"拾獲物合計值 {money(stats['loot_value'])}" if stats.get("loot_value") else "",
@@ -206,7 +223,8 @@ def paper(d: Dict[str, Any], parts: List[Dict[str, Any]], f: Dict[str, Any], see
                 stories.append({"score": 3, "tag": "獨家", "red": True,
                                 "title": [f"{m['name']}", "一刀未補　只顧補血" if none else "專心補血　無暇他顧"],
                                 "body": f"本報記者翻查紀錄發現，{m['name']}整場只打出 {num(dmg)} 點傷害" +
-                                        ("，補刀數掛零" if none else "") + f"，卻補了 {num(heal)} 點血，是自身傷害的 {round(heal / max(1, dmg))} 倍。"})
+                                        ("，補刀數掛零" if none else "") + f"，卻補了 {num(heal)} 點血，是自身傷害的 {round(heal / max(1, dmg))} 倍。" +
+                                        aside("其武器據信仍保持全新狀態。", "打怪這種事，就交給別人吧。", "")})
             else:
                 stories.append({"score": 1.6, "tag": "後勤", "title": [f"補師{m['name']}", f"補了{cnum(round(heal / 10000))}萬點血" if heal >= 10000 else "默默補血"],
                                 "body": f"{m['name']}整場治療 {num(heal)} 點，同時也打出 {num(dmg)} 點傷害，兩頭兼顧。"})
@@ -214,7 +232,7 @@ def paper(d: Dict[str, Any], parts: List[Dict[str, Any]], f: Dict[str, Any], see
             share = (m.get("taken") or 0) / taken
             stories.append({"score": 2.5, "tag": "前線", "title": [f"{m['name']}一人", f"扛下{cnum(round(share * 10))}成傷害"],
                             "body": f"全隊共承受 {num(taken)} 點傷害，坦克{m['name']}獨自吃下 {num(m['taken'])} 點，佔 {round(share * 100)}%。"
-                                    f"其餘{two(len(meter) - 1)}人加起來只有 {num(taken - m['taken'])} 點。"})
+                                    f"其餘{two(len(meter) - 1)}人加起來只有 {num(taken - m['taken'])} 點。" + aside("盾牌上的凹痕，就是最好的證明。", "隊友們請記得說聲謝謝。", "")})
     hitters = sorted(meter, key=lambda m: -(m.get("damage") or 0))
     if len(hitters) >= 2 and dmg_total:
         a, b = hitters[0], hitters[1]
@@ -222,13 +240,14 @@ def paper(d: Dict[str, Any], parts: List[Dict[str, Any]], f: Dict[str, Any], see
         stories.append({"score": 2.8 if close else 1.8, "tag": "戰力",
                         "title": ["火力之爭", f"{a['name']}險勝"] if close else ["火力第一", a["name"]],
                         "body": f"{a['name']}打出 {num(a['damage'])} 點傷害，佔全隊 {round(a['damage'] / dmg_total * 100)}%" +
-                                (f"，與{b['name']}只差 {num(a['damage'] - b['damage'])} 點。" if close else "，遙遙領先。")})
+                                (f"，與{b['name']}只差 {num(a['damage'] - b['damage'])} 點。" + aside("兩人私下是否偷看傷害統計，本報不得而知。", "")
+                                 if close else "，遙遙領先。" + aside("其餘隊員，請再加把勁。", ""))})
     if last_hits:
         top, n = max(last_hits.items(), key=lambda kv: kv[1])
         if n >= 10:
             stories.append({"score": 1.7, "tag": "排行", "title": ["補刀王", f"{top}{cnum(n) if n < 100 else n}刀"],
                             "body": f"全場 {sum(last_hits.values())} 次最後一擊，{top}一人拿下 {n} 次，"
-                                    + pick_one("搶怪手速無人能及。", "專挑殘血的下手。")})
+                                    + wit(pick_one("搶怪手速無人能及。", "專挑殘血的下手。"), "被搶走人頭的隊友心情如何，本報不敢採訪。", "專挑殘血的下手，堪稱撿尾刀藝術家。")})
     if stats.get("xp") and not name:
         stories.append({"score": 1.2, "tag": "財經", "title": [me, f"進帳{num(stats['xp'])}經驗"],
                         "body": f"{me}全程獲得 {num(stats['xp'])} 點經驗" +
@@ -236,7 +255,7 @@ def paper(d: Dict[str, Any], parts: List[Dict[str, Any]], f: Dict[str, Any], see
     if len(names) == 1:
         stories.append({"score": 1.5, "tag": "人物", "title": ["獨行俠", f"{me}單人上陣"],
                         "body": f"沒有隊友，{me}獨自走完這{long(d.get('duration') or 0)}" +
-                                (f"，擊殺 {kills} 名敵人" if kills > 1 else "") + "。" + pick_one("本報向其致敬。", "孤單，但不寂寞。")})
+                                (f"，擊殺 {kills} 名敵人" if kills > 1 else "") + "。" + wit(pick_one("本報向其致敬。", "孤單，但不寂寞。"), "隊伍頻道安靜得出奇。", "不用分裝備，也不用等人上廁所。")})
     zones = d.get("zones") or []
     if not falls and len(zones) >= 3:
         stories.append({"score": 1.4, "tag": "行腳", "title": ["一路走過", f"{two(len(zones))}個區域"],
@@ -244,19 +263,19 @@ def paper(d: Dict[str, Any], parts: List[Dict[str, Any]], f: Dict[str, Any], see
     if (d.get("duration") or 0) >= 3 * 3600:
         stories.append({"score": 1.9, "tag": "長征", "title": [f"連戰{long(d['duration'])}", "鐵人行程"],
                         "body": f"自{said(d['started_at'])}一路打到{said(d['ended_at'])}，全程{long(d['duration'])}。" +
-                                (f"期間共打了 {stats['fights']} 場仗。" if stats.get("fights") else "")})
+                                (f"期間共打了 {stats['fights']} 場仗。" if stats.get("fights") else "") + aside("椅子想必已經坐出人形。", "")})
     if deaths >= 3 and dead:
         n, k = max(dead.items(), key=lambda kv: kv[1])
         if k >= 0.6 * deaths and k >= 2:
             stories.append({"score": 2.2, "tag": "社會", "title": [n, f"{two(k)}度倒地"],
                             "body": (f"{n}本場倒下 {k} 次，" if solo else f"全隊陣亡 {deaths} 次，其中 {k} 次是{n}，") +
-                                    pick_one("地板似乎對其特別有吸引力。", "靈魂醫者已記住這張臉。")})
+                                    pick_one("地板似乎對其特別有吸引力。", "靈魂醫者已記住這張臉。", "跑屍體的路，大概比副本的路還熟。")})
     if stats.get("money_in") and stats.get("money_in", 0) >= 10000:
         out_ = stats.get("money_out") or 0
         net = stats["money_in"] - out_
         stories.append({"score": 1.3, "tag": "財經", "title": [f"{me}荷包", "進帳" + money(stats["money_in"]).replace(" ", "") if net >= 0 else "本期赤字"],
                         "body": f"{me}本場進帳 {money(stats['money_in'])}，花出 {money(out_)}，" +
-                                (f"淨賺 {money(net)}。" if net >= 0 else f"倒貼 {money(-net)}。" + pick_one("錢花在哪，本報不便追問。", "修裝備費想必不少。"))})
+                                (f"淨賺 {money(net)}。" + aside("可以考慮請隊友喝一杯了。", "") if net >= 0 else f"倒貼 {money(-net)}。" + pick_one("錢花在哪，本報不便追問。", "修裝備費想必不少。"))})
     # the wanted poster: what was felled most, or hit hardest
     hurt: Dict[str, int] = {}
     for t in (d.get("meter") or {}).get("threats") or []:
@@ -270,7 +289,7 @@ def paper(d: Dict[str, Any], parts: List[Dict[str, Any]], f: Dict[str, Any], see
             crimes.append(f"罪狀：重擊本報隊伍 {num(hurt[most['name']])} 點" + ("，今晚下手最重" if most["name"] == worst else ""))
         else:
             crimes.append(f"罪狀：成群出沒於{place}")
-        crimes.append(f"下場：{most['count']} 名同夥全數落網")
+        crimes.append(f"下場：{most['count']} 名同夥全數落網" + aside(f"，家屬請至{place}認領", ""))
         wanted = {"name": most["name"], "lines": crimes}
     elif worst:
         wanted = {"name": worst, "lines": [f"罪狀：重擊本報隊伍 {num(hurt[worst])} 點", "下場：在逃，本報持續追蹤"]}
@@ -290,23 +309,24 @@ def paper(d: Dict[str, Any], parts: List[Dict[str, Any]], f: Dict[str, Any], see
             odd.append({"score": 2, "tag": "怪談", "title": f"{said(extra[0])[2:]}　{again}踏進{place}大門",
                         "body": "紀錄顯示，" + ("一行人" if len(names) > 1 else me) + (f"在擊敗第{cnum(before)}名首領後，" if before else "進門後不久，") +
                                 (f"又走進了{place}一次。" if len(extra) == 1 else f"於{cnum(mins)}分鐘內{again}重新踏入{place}。") +
-                                pick_one("究竟是走錯門還是忘了東西，本報仍在追查。", "是迷路還是回頭撿東西，眾說紛紜。")})
+                                wit(pick_one("究竟是走錯門還是忘了東西，本報仍在追查。", "是迷路還是回頭撿東西，眾說紛紜。"),
+                                    "本報懷疑，一行人是在門口練習進場姿勢。", "大門表示壓力很大。不，大門不會說話，是本報替它說的。")})
     for m in d.get("members") or []:
         end = next((s[1] for s in m.get("spans") or [] if s[1]), None)
         if m.get("left") and end and d["started_at"] <= end <= d["ended_at"]:
             odd.append({"score": 1.8, "tag": "八卦", "title": f"{m['name']}　{hm(end)} 悄悄離隊",
-                        "body": f"{m['name']}於 {hm(end)} 離開隊伍，" + pick_one("去向不明，本報記者正在追蹤。", "臨走前沒有留下隻字片語。")})
+                        "body": f"{m['name']}於 {hm(end)} 離開隊伍，" + wit(pick_one("去向不明，本報記者正在追蹤。", "臨走前沒有留下隻字片語。"), "本報合理懷疑：晚餐好了。", "去向不明。本報猜是被家人叫去洗澡。")})
     if d.get("duration", 0) >= 1200 and stats.get("combat_seconds") is not None:
         share = stats["combat_seconds"] / d["duration"]
         if share < 0.2:
             odd.append({"score": 1.2, "tag": "八卦", "title": f"{cnum(round((1 - share) * 10))}成時間不在戰鬥",
                         "body": f"全程{span(d['duration'])}，真正在戰鬥的只有{span(stats['combat_seconds'])}（{round(share * 100)}%）。"
-                                "其餘時間在做什麼，本報不便多問。"})
+                                + wit("其餘時間在做什麼，本報不便多問。", "其餘時間大概在跑路、整理背包、等人。", "其餘時間在做什麼？本報猜是在聊天。")})
     late = local(d["ended_at"])
     if start.hour < 5 or (late.hour < 5 and late.date() > start.date()):
         odd.append({"score": 1.5, "tag": "夜貓", "title": f"{said(d['ended_at'])}　還沒睡",
                     "body": f"紀錄停在{said(d['ended_at'])}。" + ("一行人" if len(names) > 1 else me) +
-                            pick_one("明天的精神狀況，本報不予置評。", "本報提醒：肝也是要顧的。")})
+                            pick_one("明天的精神狀況，本報不予置評。", "本報提醒：肝也是要顧的。", "明早鬧鐘響的時候，請記得這篇報導。")})
     odd.sort(key=lambda s: -s["score"])
 
     # ------------------------------------------------ the small boxes: good news, the market, the dead
@@ -328,13 +348,14 @@ def paper(d: Dict[str, Any], parts: List[Dict[str, Any]], f: Dict[str, Any], see
     if bulk:
         market.append(f"大宗商品：「{bulk['name']}」入手 {bulk['count']} 份" + (f"，約值 {money(bulk['value'])}。" if bulk.get("value") else "。"))
     if stats.get("loot_value"):
-        market.append(("拾獲物" if solo else "全隊拾獲物") + f"合計值 {money(stats['loot_value'])}。")
+        market.append(("拾獲物" if solo else "全隊拾獲物") + f"合計值 {money(stats['loot_value'])}。" +
+                      (aside("拿去修裝備，大概還得再貼一點。", "") if stats["loot_value"] < 10000 else aside("可喜可賀。", "")))
     if dead:
         obit = {"empty": False, "lines": [f"沉痛哀悼　{fn(n)}" + (f"　倒下 {k} 次" if k > 1 else "") for n, k in dead.items()],
-                "note": pick_one("願其早日跑回屍體。", "靈魂醫者已在路上。")}
+                "note": wit(pick_one("願其早日跑回屍體。", "靈魂醫者已在路上。"), "靈魂醫者已經認得路了。", "生前最後一句話，紀錄沒有收錄。", "跑屍體也是一種有氧運動。")}
     else:
         obit = {"empty": True, "lines": [], "note": pick_one(f"{me}本期一次也沒倒下，本欄停刊一日。", f"{me}安然無恙，本欄無稿可登。", "單人出征、全身而退，本欄只好開天窗。")
-                if solo else pick_one("本期無人倒下，本欄停刊一日。", "全員健在，本欄無稿可登。")}
+                if solo else wit(pick_one("本期無人倒下，本欄停刊一日。", "全員健在，本欄無稿可登。"), "全員健在。訃聞版記者今晚提早下班。", "沒人倒下，本欄只好開天窗。")}
 
     # ------------------------------------------------ the strip of news flashes and the top of the page
     flash = []
@@ -358,17 +379,23 @@ def paper(d: Dict[str, Any], parts: List[Dict[str, Any]], f: Dict[str, Any], see
     if name and falls and wipes >= 3:
         editorial = {"title": f"滅團{two(wipes)}次，然後呢", "body": f"本報統計，今晚滅團 {wipes} 次。但最後，{falls[-1]['name']}還是倒了。"
                      "本報認為：滅團不可恥，放棄才可恥。"}
+    elif name and falls and not deaths and not wipes and funny:
+        editorial = {"title": "太順了，本報不太習慣", "body": "零陣亡、零滅團。本報原本準備好的「滅團特輯」只好撤稿，編輯部一片惋惜。"}
     elif name and falls and not deaths and not wipes:
         editorial = pick_one({"title": "零失誤不是運氣", "body": f"{two(len(falls))}名首領、零陣亡、零滅團。這種場面看多了，會讓人以為很簡單。"
                               "本報要說：不簡單。"},
                              {"title": "乾淨，是一種實力", "body": f"全程{long(d.get('duration') or 0)}，沒有人倒下。本報認為，這比任何戰利品都值得一提。"})
     elif deaths >= 3:
         editorial = {"title": "地板很涼，別躺太久", "body": f"今晚{me if solo else '全隊'}陣亡 {deaths} 次。本報呼籲各位冒險者：該跑就跑，該補就補，命只有一條（其實有很多條）。"}
+    elif len(names) == 1 and funny:
+        editorial = {"title": "一個人的冒險", "body": "不用分裝、不用等人、也不用聽誰抱怨。本報認為，這是一種自由。"}
     elif len(names) == 1:
         editorial = {"title": "一個人也要好好打", "body": "沒有隊友催，也沒有人等。本報認為，這樣的冒險同樣值得刊登。"}
     elif not name and stats.get("xp") and d.get("duration", 0) >= 1800:
         editorial = {"title": "練功之道", "body": f"每小時 {num(stats['xp'] / (d['duration'] / 3600))} 點經驗。快不快見仁見智，"
                      "但本報認為：有在動，就有在前進。"}
+    elif funny and not wipes:
+        editorial = {"title": "平凡也是一種幸福", "body": "沒有滅團、沒有奇蹟，就是好好打完一場。本報今晚沒什麼好挖的，只好照實刊登。"}
     else:
         editorial = {"title": "今晚值得一記", "body": f"{who}的這{long(d.get('duration') or 0)}，" +
                      pick_one("本報照實刊登，不加油添醋。", "沒有驚天動地，但都寫在紀錄裡了。")}
