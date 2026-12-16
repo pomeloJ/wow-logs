@@ -141,7 +141,8 @@ def installed(addons_dir: Path, entry: Dict[str, Any], state: Dict[str, Any]) ->
     text = _toc_text(first, entry["folders"][0], flavor) if first.is_dir() else None
     kept = (state.get(str(addons_dir)) or {}).get(entry["id"]) or {}
     return {"present": here, "partly": first.is_dir() and not here, "version": toc_version(text),
-            "tag": kept.get("tag") if here else None, "installed_at": kept.get("at") if here else None}
+            "tag": kept.get("tag") if here else None, "installed_at": kept.get("at") if here else None,
+            "pinned": bool(kept.get("pinned")) if here else False}
 
 
 def toc_version(text: Optional[str]) -> Optional[str]:
@@ -260,19 +261,74 @@ def _latest(entry: Dict[str, Any], flavor: Optional[str], c: httpx.Client,
         raise RuntimeError("GitHub 暫時不讓再問（每小時 60 次），等一下再試")
     if r.status_code != 200:
         raise RuntimeError(f"GitHub 回 HTTP {r.status_code}")
-    rel = r.json()
-    out = {"tag": rel.get("tag_name") or "", "page": rel.get("html_url"), "published": rel.get("published_at")}
+    out = _release_out(r.json(), entry, flavor)
+    if out is None:
+        raise RuntimeError("最新版沒有這個遊戲版本的檔案")
+    if not out["tag"]:
+        raise RuntimeError("GitHub 的回答裡沒有版本")
+    return out, r.headers.get("etag")
+
+
+def _release_out(rel: Dict[str, Any], entry: Dict[str, Any], flavor: Optional[str]) -> Optional[Dict[str, Any]]:
+    """A GitHub release as installed from: {"tag", "page", "published", "prerelease", "url", "size", "source"};
+    None when it has no file for this game."""
+    out = {"tag": rel.get("tag_name") or "", "page": rel.get("html_url"), "published": rel.get("published_at"),
+           "prerelease": bool(rel.get("prerelease"))}
     if entry.get("asset"):
         pattern = re.compile(entry["asset"].replace("{flavor}", re.escape(flavor or "")), re.I)
         asset = next((a for a in rel.get("assets") or [] if pattern.search(a.get("name") or "")), None)
         if not asset:
-            raise RuntimeError("最新版沒有這個遊戲版本的檔案")
+            return None
         out.update(url=asset["browser_download_url"], size=asset.get("size"), source=False)
     else:
         out.update(url=rel.get("zipball_url"), size=None, source=True)
-    if not out["tag"] or not out["url"]:
-        raise RuntimeError("GitHub 的回答裡沒有版本")
-    return out, r.headers.get("etag")
+    return out if out["url"] else None
+
+
+RELEASES_SHOWN = 30                                  # the newest releases offered to choose from (one ask of GitHub)
+
+
+def releases(entry: Dict[str, Any], flavor: Optional[str], client: Optional[httpx.Client] = None) -> Dict[str, Any]:
+    """The addon's recent releases, newest first, to choose a version from (going back to one, say):
+    {"releases": [... as _release_out, with "name"], "skipped": how many had no file for this game}.
+    Drafts are left out; pre-releases are in, marked. Raises RuntimeError when GitHub does not answer."""
+    c = _client(client)
+    r = c.get(f"{API}/repos/{entry['repo']}/releases", params={"per_page": RELEASES_SHOWN})
+    if r.status_code in (403, 429) and ("rate limit" in r.text.lower() or r.headers.get("x-ratelimit-remaining") == "0"):
+        raise RuntimeError("GitHub 暫時不讓再問（每小時 60 次），等一下再試")
+    if r.status_code != 200:
+        raise RuntimeError(f"GitHub 回 HTTP {r.status_code}")
+    got, skipped = [], 0
+    for rel in r.json() if isinstance(r.json(), list) else []:
+        if rel.get("draft"):
+            continue
+        out = _release_out(rel, entry, flavor)
+        if out is None or not out["tag"]:
+            skipped += 1
+            continue
+        got.append({**out, "name": release_name(out["tag"])})
+    return {"releases": got, "skipped": skipped}
+
+
+def entry_of(home: Path, addon_id: str) -> Optional[Dict[str, Any]]:
+    load_found(home)
+    return next((e for e in CATALOG if e["id"] == addon_id), None)
+
+
+def install_release(addons_dir: Path, home: Path, addon_id: str, release: Dict[str, Any], newest: Optional[str] = None,
+                    client: Optional[httpx.Client] = None) -> str:
+    """Put in one chosen release of an addon (from releases()), in place of what is there. One that is not the
+    newest (`newest`: its tag) is kept at that version: 更新全部 leaves it, until it is updated by its own button.
+    -> the addon's name. Raises as install() does."""
+    entry = entry_of(home, addon_id)
+    if entry is None:
+        raise RuntimeError("清單裡沒有這個插件")
+    install(addons_dir, entry, release, _client(client))
+    state = read_state(home)
+    state.setdefault(str(addons_dir), {})[addon_id] = {"tag": release["tag"], "at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                                                       **({"pinned": True} if release["tag"] != newest else {})}
+    write_state(home, state)
+    return entry["name"]
 
 
 class _Remote(io.RawIOBase):
@@ -454,11 +510,12 @@ def for_cloud(games: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 def update(addons_dirs: List[Path], home: Path, ids: Optional[List[str]] = None, client: Optional[httpx.Client] = None,
            progress: Optional[Callable[[str], None]] = None, install_missing: bool = False) -> Dict[str, Any]:
     """Bring addons up to date: those named in `ids` (installed or not), or every installed one that is behind.
-    -> {"done": [names], "failed": [(name, why)], "same": [names]}."""
+    An addon kept at a chosen version (install_release) is left alone unless named in `ids`; named, it is brought to the
+    newest and no longer kept. -> {"done": [names], "failed": [(name, why)], "same": [names], "pinned": [names]}."""
     load_found(home)
     c = _client(client)
     state = read_state(home)
-    done, failed, same = [], [], []
+    done, failed, same, pinned = [], [], [], []
     for d in addons_dirs:
         flavor = flavor_of(d)
         for e in CATALOG:
@@ -466,6 +523,9 @@ def update(addons_dirs: List[Path], home: Path, ids: Optional[List[str]] = None,
                 continue
             have = installed(d, e, state)
             if not have["present"] and not (install_missing or ids is not None):
+                continue
+            if have["pinned"] and ids is None:
+                pinned.append(e["name"])
                 continue
             try:
                 rel = latest(e, flavor, client, home)
@@ -481,7 +541,7 @@ def update(addons_dirs: List[Path], home: Path, ids: Optional[List[str]] = None,
             except (RuntimeError, httpx.HTTPError, OSError, zipfile.BadZipFile) as err:
                 log.warning("could not update %s: %s", e["name"], err)
                 failed.append((e["name"], str(err)))
-    return {"done": done, "failed": failed, "same": same}
+    return {"done": done, "failed": failed, "same": same, "pinned": pinned}
 
 
 # ------------------------------------------------------------------ taking addons out (跨電腦同步 · 自訂)

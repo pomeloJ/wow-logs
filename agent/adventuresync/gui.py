@@ -16,7 +16,7 @@ import webbrowser          # here, not when 更新 is pressed: a one-file progra
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from . import __version__, addons, extras, tray, update
+from . import __version__, addons, extras, tray, uibackup, update
 from .core import (DB_GLOBAL, Config, Queue, Uploader, epoch_of, find_saved_variables, load_config, read_stable, save_config, scan_screenshots,
                    scan, wow_roots)
 
@@ -190,6 +190,7 @@ class Worker(threading.Thread):
         self._next_plugins = 0.0                      # when to ask GitHub about the other addons next
         self._plugins_busy = False                    # an update of them under way (on a thread of its own)
         self._up: Optional[Uploader] = None           # the uploader of the settings now, for the plugins' threads
+        self.ui_auto = True                           # UI 設定備份 before an addon is changed (a box in its window)
         self.plugins_on = False                       # the 插件 tab (BETA) turned on in 設定: only then is GitHub asked
 
     def ask(self, what: str, cfg: Any = None) -> None:
@@ -273,6 +274,7 @@ class Worker(threading.Thread):
         def work() -> None:
             try:
                 addons.adopt(HOME, getattr(self, "_cloud_devices", []), ids)     # found on another computer of this player
+                self._ui_before(folders, "update")
                 res = addons.update(folders, HOME, ids, progress=lambda text: self._say(plugins_progress=text))
                 said = []
                 if res["done"]:
@@ -291,6 +293,80 @@ class Worker(threading.Thread):
                 self._plugins_look(ask=True)
         threading.Thread(target=work, name="plugins", daemon=True).start()
 
+    def _ui_before(self, folders: List[Path], reason: str) -> None:
+        """A backup of the game's settings before its addons are changed (none made when nothing changed since the
+        last); never stops the change."""
+        if not self.ui_auto:
+            return
+        for d in folders:
+            try:
+                self._say(plugins_progress="備份 UI 設定中…")
+                uibackup.backup(uibackup.wtf_of(d), HOME, reason, program=__version__)
+            except Exception as e:
+                log.warning("could not back up the UI settings: %s", e)
+        self._say(ui_backups=True)
+
+    def _ui_backup(self, want: Dict[str, Any]) -> None:
+        """立即備份 ({"folder": the AddOns folder, "note"}), or 還原 ({"folder", "restore": the backup's path})."""
+        def work() -> None:
+            wtf = uibackup.wtf_of(Path(want["folder"]))
+            try:
+                if want.get("restore"):
+                    res = uibackup.restore(HOME, want["restore"], wtf, program=__version__)
+                    self._say(message=f"已還原 {res['files']} 個設定檔。還原前的設定也備份了一份（還原前），要回去就還原它。", ok=True)
+                else:
+                    held = uibackup.backups(HOME, uibackup.game_key(wtf))
+                    got = uibackup.backup(wtf, HOME, "manual", want.get("note") or "", program=__version__)
+                    if not got:
+                        self._say(message="找不到遊戲的 WTF 資料夾（遊戲還沒開過？）", ok=False)
+                        return
+                    c = uibackup.compare(held[0] if held else None, got)
+                    n = sum(len(v) for v in c.values())
+                    self._say(message=f"已備份 UI 設定：{got['files']} 個檔案，{uibackup.size_text(got['size'])}；" +
+                              ("這是第一份備份。" if not held else f"跟上一份比有 {n} 處不同（內容和差異在備份視窗下方）。" if n
+                               else "跟上一份比沒有改變。"), ok=True, ui_new=got["path"])
+            except Exception as e:
+                self._say(message=("沒還原：" if want.get("restore") else "沒備份成：") + str(e), ok=False)
+            finally:
+                self._say(ui_backups=True, ui_done=True)            # after ui_new, so the window shows the new one
+        threading.Thread(target=work, name="ui-backup", daemon=True).start()
+
+    def _plugins_versions(self, want: Dict[str, Any]) -> None:
+        """版本: an addon's recent releases on GitHub, for the window that picks one (asked only when it opens)."""
+        def work() -> None:
+            try:
+                entry = addons.entry_of(HOME, want["id"])
+                if entry is None:
+                    raise RuntimeError("清單裡沒有這個插件")
+                got = addons.releases(entry, addons.flavor_of(Path(want["folder"])))
+                self._say(plugins_versions={**want, **got})
+            except Exception as e:
+                self._say(plugins_versions={**want, "error": str(e)})
+        threading.Thread(target=work, name="plugins-versions", daemon=True).start()
+
+    def _plugins_version(self, want: Dict[str, Any]) -> None:
+        """Put in the release chosen in 版本 (an older one is kept at that version); told as it goes and when done."""
+        if self._plugins_busy:
+            return
+        self._plugins_busy = True
+
+        def work() -> None:
+            rel = want["release"]
+            try:
+                self._ui_before([Path(want["folder"])], "version")
+                self._say(plugins_progress=f"{rel['name']} 下載中…")
+                name = addons.install_release(Path(want["folder"]), HOME, want["id"], rel, want.get("newest"))
+                kept = rel["tag"] != want.get("newest")
+                self._say(message=f"{name} 已換成 {rel['name']}" + ("，固定在這個版本（「更新全部」不會動它，要回最新版就按它的「更新到最新」）"
+                                                                 if kept else "") + "。遊戲開著的話，輸入 /reload。", ok=True)
+            except Exception as e:
+                self._say(message=f"沒換成 {rel['name']}：{e}", ok=False)
+            finally:
+                self._plugins_busy = False
+                self._say(plugins_progress=None)
+                self._plugins_look(ask=True)
+        threading.Thread(target=work, name="plugins-version", daemon=True).start()
+
     def _plugins_custom(self, todo: Dict[str, Any]) -> None:
         """自訂: the addons ticked to take out (moved aside, never deleted) and to put in, game by game
         ({"remove": {flavor: [names]}, "install": {flavor: [ids]}}); told as it goes and when done."""
@@ -302,6 +378,8 @@ class Worker(threading.Thread):
         def work() -> None:
             said, ok = [], True
             try:
+                self._ui_before([f for f in folders if addons.flavor_of(f) in set(todo.get("remove") or {}) | set(todo.get("install") or {})],
+                                "custom")
                 for flavor, names in (todo.get("remove") or {}).items():
                     for d in [f for f in folders if addons.flavor_of(f) == flavor]:
                         self._say(plugins_progress="移除中…")
@@ -385,6 +463,15 @@ class Worker(threading.Thread):
                 continue
             if what == "plugins_update":                        # cfg: the addons' ids, or None for every one behind
                 self._plugins_update(cfg)
+                continue
+            if what == "ui_backup":                             # cfg: {"folder", "note"} or {"folder", "restore"}
+                self._ui_backup(cfg)
+                continue
+            if what == "plugins_versions":                      # cfg: {"id", "folder"}: the releases to choose from
+                self._plugins_versions(cfg)
+                continue
+            if what == "plugins_version":                       # cfg: {"id", "folder", "release", "newest"}: put that one in
+                self._plugins_version(cfg)
                 continue
             if what in ("update", "addon"):
                 self._say(addons=update.installed_addons(game_folders(self._wow)))
@@ -794,7 +881,7 @@ def combat_text(c: Dict[str, Any]) -> Dict[str, Any]:
 def main(config: Optional[str] = None) -> int:
     import tkinter as tk
     import tkinter.font as tkfont
-    from tkinter import filedialog, messagebox, ttk
+    from tkinter import filedialog, messagebox, simpledialog, ttk
 
     path = Path(config).expanduser() if config else settings_path()
     # one program at a time: opened again, the one already running (maybe by the clock) shows its window instead
@@ -971,6 +1058,27 @@ def main(config: Optional[str] = None) -> int:
                     lightcolor="#f3f5fa", darkcolor="#f3f5fa")
     style.map("Stash.TButton", background=[("active", "#e8edfb"), ("disabled", "#f7f8fa")], bordercolor=[("active", ACCENT)],
               foreground=[("disabled", "#a3a9b5")])
+
+    style.configure("Tool.TButton", padding=(px(10), px(5)), background="#eef1fb", foreground=ACCENT_DARK,
+                    bordercolor="#d3dbf5", lightcolor="#eef1fb", darkcolor="#eef1fb", font=font(9, "bold"))
+    style.map("Tool.TButton", background=[("active", "#e1e7fa"), ("disabled", "#f3f5fa")], bordercolor=[("active", ACCENT)],
+              foreground=[("disabled", "#a3a9b5")])
+
+    def archive_icon(colour: str) -> Any:
+        """A small archive box (lid, body, slot), drawn: an emoji is not drawn the same on every Windows."""
+        n = px(16)
+        img = tk.PhotoImage(width=n, height=n)
+        k = n / 16
+
+        def box(x0: float, y0: float, x1: float, y1: float) -> None:
+            img.put(colour, to=(round(x0 * k), round(y0 * k), max(round(x1 * k), round(x0 * k) + 1),
+                                max(round(y1 * k), round(y0 * k) + 1)))
+        box(1, 2, 15, 5)                                 # the lid
+        box(2, 5, 3.4, 14)                               # the body's sides and foot
+        box(12.6, 5, 14, 14)
+        box(2, 12.6, 14, 14)
+        box(6, 7.4, 10, 8.8)                             # the slot
+        return img
 
     def card(parent: Any, title: Optional[str] = None, padding: int = 14) -> Any:
         """A white box with an optional heading; returns the frame to put things in."""
@@ -1875,8 +1983,10 @@ def main(config: Optional[str] = None) -> int:
     plugins_head.pack(fill="x", pady=(0, px(10)))
     plugins_titles = ttk.Frame(plugins_head)
     plugins_titles.pack(side="left", fill="x", expand=True)
-    plugins_summary = ttk.Label(plugins_titles, text="檢查中…", style="Muted.TLabel")
+    plugins_summary = tk.Label(plugins_titles, text="檢查中…", bg=BG, fg=INK, font=font(10, "bold"), anchor="w")
     plugins_summary.pack(anchor="w")
+    plugins_when = tk.Label(plugins_titles, text="", bg=BG, fg=MUTED, font=font(8), anchor="w")
+    plugins_when.pack(anchor="w")
     plugins_progress = ttk.Label(plugins_titles, text="", style="Muted.TLabel")
     plugins_progress.pack(anchor="w")
 
@@ -1897,6 +2007,235 @@ def main(config: Optional[str] = None) -> int:
     plugins_all.pack(side="right")
     plugins_check = ttk.Button(plugins_head, text="檢查更新", command=plugins_ask)
     plugins_check.pack(side="right", padx=(0, px(8)))
+    ui_auto_var = tk.BooleanVar(value=bool(remembered(path).get("ui_backup_auto", True)))
+    worker.ui_auto = bool(ui_auto_var.get())
+    ui_seen: Dict[str, Any] = {"win": None, "fill": None, "done": None}
+
+    def ui_backups_window() -> None:
+        """UI 設定備份: the game's settings kept as zips here; backed up now, or one chosen and put back."""
+        if ui_seen["win"] is not None and ui_seen["win"].winfo_exists():
+            ui_seen["win"].deiconify()
+            ui_seen["win"].lift()
+            return
+        folders = game_folders(fields["wow"].get().strip())
+        if not folders:
+            note("找不到遊戲資料夾：到「設定」填好遊戲資料夾。", False)
+            return
+        games = {uibackup.game_key(uibackup.wtf_of(d)): d for d in folders}
+        win = tk.Toplevel(root)
+        ui_seen["win"] = win
+        win.title("UI 設定備份")
+        win.configure(bg=CARD)
+        win.transient(root)
+        win.minsize(px(520), px(480))
+        body = tk.Frame(win, bg=CARD, padx=px(18), pady=px(14))
+        body.pack(fill="both", expand=True)
+        tk.Label(body, text="UI 設定備份", bg=CARD, fg=INK, font=font(13, "bold")).pack(anchor="w")
+        def fit(label: Any) -> Any:                     # wraps at the window's width, whatever it is
+            label.bind("<Configure>", lambda e: label.configure(wraplength=max(e.width - 4, px(200))))
+            return label
+        fit(tk.Label(body, text="備份遊戲WTF資料夾裡的設定：每個插件的設定、按鍵、巨集、編輯模式配置、視窗位置、每個角色開哪些插件。"
+                     "只存在這台電腦，不會上傳。", bg=CARD, fg=MUTED, font=font(9), justify="left", anchor="w")).pack(fill="x")
+        top_ = tk.Frame(body, bg=CARD)
+        top_.pack(fill="x", pady=(px(10), 0))
+        game_var = tk.StringVar(value=next(iter(games)))
+        if len(games) > 1:
+            tk.Label(top_, text="遊戲", bg=CARD, fg=INK, font=font(9)).pack(side="left")
+            pick_ = ttk.Combobox(top_, values=list(games), textvariable=game_var, state="readonly", width=16)
+            pick_.pack(side="left", padx=(px(6), px(12)))
+            pick_.bind("<<ComboboxSelected>>", lambda _: fill())
+        running_ = tk.Label(top_, text="", bg=CARD, font=font(9, "bold"))
+        running_.pack(side="left")
+        foot_ = tk.Frame(body, bg=CARD)
+        foot_.pack(side="bottom", fill="x", pady=(px(10), 0))
+        auto_ = tk.Frame(body, bg=CARD)
+        auto_.pack(side="bottom", fill="x", pady=(px(8), 0))
+
+        def auto_changed() -> None:
+            remember(path, ui_backup_auto=bool(ui_auto_var.get()))
+            worker.ui_auto = bool(ui_auto_var.get())
+        ttk.Checkbutton(auto_, text="更新插件、換版本、自訂之前，自動備份一份", variable=ui_auto_var, command=auto_changed).pack(anchor="w")
+        fit(tk.Label(auto_, text=f"自動的保留最近{uibackup.AUTO_KEPT}份（內容沒變就不重複備份）；手動的和改過名字的會一直留著，直到你刪掉。"
+                     "還原要先關掉遊戲；還原前會把現在的設定先備份一份。", bg=CARD, fg="#a0a6b2", font=font(8),
+                     justify="left", anchor="w")).pack(fill="x", padx=(px(25), 0))
+        # what the chosen backup holds, laid out: a heading per account / character, its addons as chips, the rest after
+        PANEL = "#f6f7fb"
+        detail_ = tk.Frame(body, bg=PANEL, padx=px(14), pady=px(10), highlightthickness=1, highlightbackground=LINE)
+        detail_.pack(side="bottom", fill="both", expand=True, pady=(px(8), 0))
+        info = tk.Text(detail_, bg=PANEL, relief="flat", bd=0, highlightthickness=0, wrap="word", height=6, font=font(9),
+                       cursor="arrow", padx=0, pady=0, takefocus=0)
+        info_bar = ttk.Scrollbar(detail_, orient="vertical", command=info.yview)
+        info.configure(yscrollcommand=info_bar.set)
+        info_bar.pack(side="right", fill="y")
+        info.pack(side="left", fill="both", expand=True)
+        indent = px(78)
+        info.tag_configure("title", font=font(10, "bold"), foreground=INK, spacing3=px(2))
+        info.tag_configure("who", font=font(9, "bold"), foreground=INK, spacing1=px(9), spacing3=px(3))
+        info.tag_configure("row", lmargin1=px(10), lmargin2=indent, tabs=(indent,), spacing1=px(2), spacing3=px(2))
+        info.tag_configure("key", foreground=MUTED)
+        info.tag_configure("plain", foreground=INK)
+        info.tag_configure("muted", foreground=MUTED)
+        info.tag_configure("chip", background="#e3e8f8", foreground=ACCENT_DARK, lmargincolor=PANEL)
+        info.tag_configure("section", spacing1=px(16))      # 這份備份的內容, set off from what changed above it
+        for tag, back, ink in (("changed", "#fff1d6", WARN), ("added", "#e6f4ea", OK), ("gone", "#fde2e1", BAD)):
+            info.tag_configure(tag, background=back, foreground=ink, font=font(9, "bold"))
+        info.tag_configure("same", foreground=OK, font=font(9, "bold"))
+
+        def put(*bits: Any) -> None:
+            """Text and its tags, in turn: put("a", ("x",), "b", ("y", "z"))."""
+            info.insert("end", *bits)
+
+        frame_ = tk.Frame(body, bg=CARD)
+        frame_.pack(fill="x", pady=(px(8), 0))
+        tree = ttk.Treeview(frame_, columns=("at", "kind", "note", "files", "size"), show="headings", style="Items.Treeview",
+                            selectmode="browse", height=4)
+        for col, words, width, stretch in (("at", "時間", 140, False), ("kind", "類型", 80, False), ("note", "名稱", 180, True),
+                                           ("files", "檔案", 50, False), ("size", "大小", 70, False)):
+            tree.heading(col, text=words, anchor="w")
+            tree.column(col, width=px(width), anchor="w", stretch=stretch)
+        bar_ = ttk.Scrollbar(frame_, orient="vertical", command=tree.yview)
+        tree.configure(yscrollcommand=bar_.set)
+        tree.pack(side="left", fill="both", expand=True)
+        bar_.pack(side="right", fill="y")
+        held: Dict[str, Any] = {"rows": [], "running": False}
+
+        def chosen() -> Optional[Dict[str, Any]]:
+            sel = tree.selection()
+            return held["rows"][int(sel[0])] if sel else None
+
+        def show(b: Optional[Dict[str, Any]]) -> None:
+            info.configure(state="normal")
+            info.delete("1.0", "end")
+            if b is None:
+                put("這份備份的內容", ("title",), "\n", (), "選一份備份，這裡會說它備了什麼、跟上一份比改了什麼。", ("muted",))
+                info.configure(state="disabled")
+                return
+            # what changed first (what one wants to know right after backing up), then all it holds
+            i = held["rows"].index(b)
+            older = held["rows"][i + 1] if i + 1 < len(held["rows"]) else None
+            if older is None:
+                put("跟上一份比", ("title",), "\n", (), "這是最舊的一份，沒有可以比的。", ("row", "muted"))
+            else:
+                when = time.strftime("%m-%d %H:%M", time.localtime(older["made_at"]))
+                put("跟上一份比", ("title",), f"　{when}", ("title", "muted"))
+                by = uibackup.compare_by(older, b)
+                if not any(by.values()):
+                    put("\n", (), "沒有改變", ("row", "same"))
+                for k, words in (("changed", "改了"), ("added", "新增"), ("gone", "少了")):
+                    for whose, whats in by[k].items():
+                        put("\n", (), f" {words} ", ("row", k), "\t", ("row",), whose + "：", ("row", "key"),
+                            "、".join(whats), ("row", "plain"))
+            put("\n", (), "這份備份的內容", ("title", "section"))
+            for d in uibackup.details(b):
+                put("\n", (), d["whose"], ("who",))
+                if d["addons"]:
+                    put("\n", (), f"插件 {len(d['addons'])}", ("row", "key"), "\t", ("row",))
+                    for n, name in enumerate(d["addons"]):
+                        put(("  " if n else ""), ("row",), " " + name + " ", ("row", "chip"))
+                if d["kinds"]:
+                    put("\n", (), "其他設定", ("row", "key"), "\t", ("row",), "  ·  ".join(d["kinds"]), ("row", "plain"))
+                if not d["addons"] and not d["kinds"]:
+                    put("\n", (), "沒有設定", ("row", "muted"))
+            info.configure(state="disabled")
+
+        def paint() -> None:
+            b = chosen()
+            show(b)
+            for btn, on in ((restore_, b is not None and not held["running"]), (rename_, b is not None), (delete_, b is not None)):
+                btn.configure(state="normal" if on else "disabled")
+            running_.configure(text="● 遊戲開著：可以備份（備份到上次存檔的設定），還原要先關遊戲" if held["running"] else "● 遊戲沒開，可以還原",
+                               fg=WARN if held["running"] else OK)
+
+        def fill(select: Optional[str] = None) -> None:
+            keep = {"path": select} if select else chosen()
+            held["running"] = uibackup.game_running()
+            held["rows"] = uibackup.backups(HOME, game_var.get())
+            tree.delete(*tree.get_children())
+            for i, b in enumerate(held["rows"]):
+                tree.insert("", "end", iid=str(i), values=(time.strftime("%Y-%m-%d %H:%M", time.localtime(b["made_at"])),
+                                                           b["words"], b["note"], b["files"], uibackup.size_text(b["size"])))
+                if keep and b["path"] == keep["path"]:
+                    tree.selection_set(str(i))
+            if not held["rows"]:
+                tree.insert("", "end", iid="none", values=("", "", "還沒有備份：按「立即備份」", "", ""))
+                held["rows"] = []
+            paint()
+        tree.bind("<<TreeviewSelect>>", lambda _: paint() if tree.selection() != ("none",) else tree.selection_remove("none"))
+
+        def now() -> None:
+            name = simpledialog.askstring("立即備份", "幫這份備份取個名字（可以不填）：", parent=win)
+            if name is None:
+                return
+            busy(True)
+            worker.ask("ui_backup", {"folder": str(games[game_var.get()]), "note": name.strip()})
+
+        def put_back() -> None:
+            b = chosen()
+            if b is None:
+                return
+            if uibackup.game_running():
+                held["running"] = True
+                paint()
+                messagebox.showwarning("UI 設定備份", "遊戲還開著：請先完全關掉遊戲再還原。", parent=win)
+                return
+            when = time.strftime("%Y-%m-%d %H:%M", time.localtime(b["made_at"]))
+            if not messagebox.askyesno("還原 UI 設定", f"把遊戲的設定換回 {when}（{b['words']}{'：' + b['note'] if b['note'] else ''}）那一份？\n\n"
+                                       f"會把這份備份裡的 {b['files']} 個檔案放回去；現在的設定會先備份一份（還原前）。", parent=win):
+                return
+            busy(True)
+            worker.ask("ui_backup", {"folder": str(games[game_var.get()]), "restore": b["path"]})
+
+        def rename() -> None:
+            b = chosen()
+            if b is None:
+                return
+            name = simpledialog.askstring("改名", "這份備份的名字（取了名字就會一直留著）：", initialvalue=b["note"], parent=win)
+            if name is not None and uibackup.rename(HOME, b["path"], name):
+                fill()
+
+        def drop() -> None:
+            b = chosen()
+            if b is None:
+                return
+            when = time.strftime("%Y-%m-%d %H:%M", time.localtime(b["made_at"]))
+            if messagebox.askyesno("刪除備份", f"刪除 {when} 那一份備份？刪了就找不回來。", parent=win):
+                uibackup.delete(HOME, b["path"])
+                fill()
+
+        def busy(on: bool) -> None:
+            now_.configure(state="disabled" if on else "normal", text="處理中…" if on else "立即備份")
+            if on:
+                for btn in (restore_, rename_, delete_):
+                    btn.configure(state="disabled")
+            else:
+                paint()
+
+        now_ = ttk.Button(foot_, text="立即備份", style="Accent.TButton", command=now)
+        now_.pack(side="right")
+        restore_ = ttk.Button(foot_, text="還原這份", command=put_back)
+        restore_.pack(side="right", padx=(0, px(8)))
+        rename_ = ttk.Button(foot_, text="改名…", command=rename)
+        rename_.pack(side="left")
+        delete_ = ttk.Button(foot_, text="刪除", command=drop)
+        delete_.pack(side="left", padx=(px(8), 0))
+        folder_ = tk.Label(foot_, text="開啟資料夾 ↗", bg=CARD, fg=ACCENT, cursor="hand2", font=font(9))
+        folder_.pack(side="left", padx=(px(12), 0))
+
+        def open_folder(_: Any = None) -> None:
+            where = HOME / uibackup.FOLDER / game_var.get()
+            where.mkdir(parents=True, exist_ok=True)
+            webbrowser.open(where.as_uri())
+        folder_.bind("<Button-1>", open_folder)
+        ui_seen["fill"], ui_seen["done"] = fill, lambda: busy(False)
+        win.geometry(f"{px(680)}x{px(680)}")
+        fill()
+
+    ui_icon = archive_icon(ACCENT_DARK)
+    tk.Frame(plugins_head, bg=LINE, width=1).pack(side="right", fill="y", padx=px(12), pady=px(4))
+    ui_button = ttk.Button(plugins_head, text="UI 設定備份", image=ui_icon, compound="left", style="Tool.TButton",
+                           command=ui_backups_window)
+    ui_button.image = ui_icon                             # kept: Tk forgets an image nothing in Python holds
+    ui_button.pack(side="right")
     # the list scrolls (a computer's addons and the cloud's plan run past the window's foot), as the 冒險 tab does
     plug_scroller = tk.Canvas(tab_plugins, bg=BG, highlightthickness=0, bd=0)
     plug_bar = ttk.Scrollbar(tab_plugins, orient="vertical", command=plug_scroller.yview)
@@ -1922,7 +2261,8 @@ def main(config: Optional[str] = None) -> int:
     plug_scroller.bind("<Enter>", lambda e: plug_scroller.bind_all("<MouseWheel>", plug_wheel))
     plug_scroller.bind("<Leave>", lambda e: plug_scroller.unbind_all("<MouseWheel>"))
     PILLS = {"ok": ("最新", "#e6f4ea", OK), "behind": ("有新版", "#fff1d6", WARN), "missing": ("未安裝", "#eef0f4", MUTED),
-             "problem": ("無法檢查", "#fde2e1", BAD), "unknown": ("—", "#eef0f4", MUTED)}
+             "problem": ("無法檢查", "#fde2e1", BAD), "unknown": ("—", "#eef0f4", MUTED),
+             "pinned": ("固定版本", "#e8edfb", ACCENT)}
     plugins_seen: Dict[str, Any] = {"games": None, "at": None, "busy": False, "cloud": None, "cloud_at": None,
                                     "cloud_error": None, "device": None, "default": "self", "asking": False,
                                     "pick": None, "custom": None}
@@ -1930,6 +2270,8 @@ def main(config: Optional[str] = None) -> int:
     def plugin_state(a: Dict[str, Any]) -> str:
         if not a["present"]:
             return "missing"
+        if a.get("pinned"):
+            return "pinned"
         if a["problem"]:
             return "problem"
         if a["latest"] is None:
@@ -1950,10 +2292,11 @@ def main(config: Optional[str] = None) -> int:
         late = sum(1 for g in games for a in g["addons"] if plugin_state(a) == "behind")
         at = plugins_seen["at"]
         cloud_at, cloud_error = plugins_seen["cloud_at"], plugins_seen["cloud_error"]
-        plugins_summary.configure(text=(f"{late} 個插件有新版" if late else "裝了的插件都是最新") +
-                                  (f" · {time.strftime('%H:%M', time.localtime(at))} 問過 GitHub" if at else "") +
-                                  (f" · 雲端：{cloud_error}" if cloud_error else
-                                   f" · {time.strftime('%H:%M', time.localtime(cloud_at))} 清單已同步到雲端" if cloud_at else ""))
+        plugins_summary.configure(text=f"{late} 個插件有新版" if late else "裝了的插件都是最新", fg=WARN if late else INK)
+        when_bits = ([f"{time.strftime('%H:%M', time.localtime(at))} 問過 GitHub"] if at else []) + \
+            ([f"雲端：{cloud_error}"] if cloud_error else
+             [f"{time.strftime('%H:%M', time.localtime(cloud_at))} 清單已同步到雲端"] if cloud_at else [])
+        plugins_when.configure(text="　·　".join(when_bits))
         others_pcs = plugins_elsewhere()
         plugins_all.configure(state="normal" if late and not busy else "disabled")
         draw_plan(busy)
@@ -1990,18 +2333,24 @@ def main(config: Optional[str] = None) -> int:
                 have = a["version"] or ("裝了，版本不明" if a["present"] else "沒有")
                 if a["partly"]:
                     have += "（不完整）"
+                if kind == "pinned" and a.get("tag"):
+                    have = addons.release_name(a["tag"])
                 ver = f"目前 {have}" + (f"　→　最新 {newest}" if newest and kind == "behind" else
                                         f"　·　最新 {newest}" if newest else "")
                 tk.Label(row_, text=ver, bg=CARD, fg=WARN if kind == "behind" else INK, font=font(9)).grid(
                     row=0, column=1, sticky="e", padx=px(12))
                 right_ = tk.Frame(row_, bg=CARD)
                 right_.grid(row=0, column=2, sticky="e")
-                if kind in ("behind", "missing") and a["latest"]:
-                    b_ = ttk.Button(right_, text="更新" if kind == "behind" else "安裝", width=6,
-                                    command=lambda i=a["id"]: plugins_update([i]))
+                if kind in ("behind", "missing") and a["latest"] or kind == "pinned" and a["latest"] and a["tag"] != a["latest"]["tag"]:
+                    b_ = ttk.Button(right_, text={"behind": "更新", "missing": "安裝"}.get(kind, "更新到最新"),
+                                    width=10 if kind == "pinned" else 6, command=lambda i=a["id"]: plugins_update([i]))
                     b_.pack(side="left")
                     if busy:
                         b_.configure(state="disabled")
+                v_ = ttk.Button(right_, text="版本…", width=6, command=lambda a_=a, g_=g: pick_version(a_, g_))
+                v_.pack(side="left", padx=(px(6), 0))
+                if busy:
+                    v_.configure(state="disabled")
                 if a.get("found"):
                     stop_ = tk.Label(right_, text="不再自動更新", bg=CARD, fg=MUTED, cursor="hand2", font=font(8))
                     stop_.pack(side="left", padx=(px(10), 0))
@@ -2354,7 +2703,107 @@ def main(config: Optional[str] = None) -> int:
         got = next((a for a in (theirs or {}).get("addons") or [] if a["id"] == addon_id), None)
         return plugin_shown(got) if got else None
 
+    def pick_version(a: Dict[str, Any], g: Dict[str, Any]) -> None:
+        """版本: the addon's recent releases on GitHub, one chosen and put in (an older one to go back to, say)."""
+        old = plugins_seen.get("versions")
+        if old and old["win"].winfo_exists():
+            old["win"].destroy()
+        win = tk.Toplevel(root)
+        win.title(f"{a['name']} 的版本")
+        win.configure(bg=CARD)
+        win.transient(root)
+        win.geometry(f"{px(540)}x{px(540)}")
+        win.minsize(px(420), px(380))
+        body = tk.Frame(win, bg=CARD, padx=px(18), pady=px(14))
+        body.pack(fill="both", expand=True)
+        tk.Label(body, text=f"{a['name']} 的版本", bg=CARD, fg=INK, font=font(13, "bold")).pack(anchor="w")
+        now_ = addons.release_name(a["tag"]) if a.get("tag") else a["version"]
+        tk.Label(body, text=f"目前：{now_ or '沒有裝'}" + ("（固定）" if a.get("pinned") else "") +
+                 f"　·　{g['flavor'] or g['game']}", bg=CARD, fg=MUTED, font=font(9)).pack(anchor="w", pady=(0, px(8)))
+        state_ = tk.Label(body, text="向 GitHub 讀取版本中…", bg=CARD, fg=MUTED, font=font(9))
+        state_.pack(anchor="w")
+        foot_ = tk.Frame(body, bg=CARD)                 # the foot first, at the bottom: the list gives way, never the buttons
+        foot_.pack(side="bottom", fill="x", pady=(px(10), 0))
+        tk.Label(body, text="選舊的版本會固定在那裡：「更新全部」不會動它，要回最新版就按那一列的「更新到最新」。",
+                 bg=CARD, fg="#a0a6b2", font=font(8), wraplength=px(480), justify="left").pack(side="bottom", anchor="w", pady=(px(8), 0))
+        frame_ = tk.Frame(body, bg=CARD)
+        frame_.pack(fill="both", expand=True, pady=(px(6), 0))
+        tree = ttk.Treeview(frame_, columns=("name", "date", "note"), show="headings", style="Items.Treeview", selectmode="browse")
+        for col, words, width in (("name", "版本", 170), ("date", "發布日期", 110), ("note", "", 160)):
+            tree.heading(col, text=words, anchor="w")
+            tree.column(col, width=px(width), anchor="w", stretch=col == "note")
+        bar_ = ttk.Scrollbar(frame_, orient="vertical", command=tree.yview)
+        tree.configure(yscrollcommand=bar_.set)
+        tree.pack(side="left", fill="both", expand=True)
+        bar_.pack(side="right", fill="y")
+        newest = (a.get("latest") or {}).get("tag")
+        held: Dict[str, Any] = {"rows": []}
+
+        def chosen() -> Optional[Dict[str, Any]]:
+            sel = tree.selection()
+            return held["rows"][int(sel[0])] if sel else None
+
+        def go() -> None:
+            rel = chosen()
+            if rel is None:
+                return
+            tops = [r["tag"] for r in held["rows"] if not r["prerelease"]]
+            top = newest or (tops[0] if tops else None)
+            if not messagebox.askyesno("換版本", f"把 {a['name']} 換成 {rel['name']}？" +
+                                       ("\n\n這不是最新版，會固定在這個版本。" if rel["tag"] != top else ""), parent=win):
+                return
+            plugins_progress.configure(text="準備中…")
+            worker.ask("plugins_version", {"id": a["id"], "folder": g["folder"], "release": rel, "newest": top})
+            win.destroy()
+
+        put_ = ttk.Button(foot_, text="安裝這個版本", style="Accent.TButton", command=go, state="disabled")
+        put_.pack(side="right")
+        ttk.Button(foot_, text="關閉", command=win.destroy).pack(side="right", padx=(0, px(8)))
+        link_ = tk.Label(foot_, text="在 GitHub 看所有版本 ↗", bg=CARD, fg=ACCENT, cursor="hand2", font=font(9))
+        link_.pack(side="left")
+        link_.bind("<Button-1>", lambda _: webbrowser.open(f"https://github.com/{a.get('repo') or ''}/releases"
+                                                              if a.get("repo") else a["page"]))
+
+        def picked(_: Any = None) -> None:
+            rel = chosen()
+            same = rel is not None and (rel["tag"] == a.get("tag") or not a.get("tag") and a["present"]
+                                        and rel["name"] == (a["version"] or ""))
+            put_.configure(state="normal" if rel is not None and not same and not plugins_seen["busy"] else "disabled",
+                           text="已經是這個版本" if same else "安裝這個版本")
+        tree.bind("<<TreeviewSelect>>", picked)
+        tree.bind("<Double-1>", lambda _: put_.instate(["!disabled"]) and go())
+
+        def came(got: Dict[str, Any]) -> None:
+            if got.get("error"):
+                state_.configure(text=f"讀不到版本：{got['error']}", fg=BAD)
+                return
+            held["rows"] = got["releases"]
+            for i, rel in enumerate(held["rows"]):
+                notes = [w for w, on in (("目前裝的", rel["tag"] == a.get("tag") or not a.get("tag") and rel["name"] == (a["version"] or "")),
+                                         ("最新", rel["tag"] == newest), ("預覽版", rel["prerelease"])) if on]
+                tree.insert("", "end", iid=str(i), values=(rel["name"], (rel.get("published") or "")[:10], "、".join(notes)))
+            state_.configure(text=f"最近 {len(held['rows'])} 個有 {g['flavor'] or '這個遊戲'} 檔案的版本" +
+                             (f"（另有 {got['skipped']} 個沒有，不列出）" if got.get("skipped") else "") if held["rows"] else
+                             "GitHub 上沒有這個遊戲版本可用的檔案")
+
+        plugins_seen["versions"] = {"win": win, "id": a["id"], "folder": g["folder"], "came": came}
+        worker.ask("plugins_versions", {"id": a["id"], "folder": g["folder"]})
+
     def plugins_came(r: Dict[str, Any]) -> None:
+        if "ui_new" in r:
+            ui_seen["new"] = r["ui_new"]
+        if "ui_backups" in r or "ui_done" in r:
+            if ui_seen["win"] is not None and ui_seen["win"].winfo_exists():
+                if r.get("ui_done"):
+                    ui_seen["done"]()
+                ui_seen["fill"](ui_seen.pop("new", None))
+            if set(r) <= {"ui_backups", "ui_done"}:
+                return
+        if "plugins_versions" in r:
+            want, got = plugins_seen.get("versions"), r["plugins_versions"]
+            if want and want["win"].winfo_exists() and (want["id"], want["folder"]) == (got["id"], got["folder"]):
+                want["came"](got)
+            return
         if "plugins_cloud" in r:
             plugins_seen.update(cloud=r["plugins_cloud"], cloud_at=r["plugins_cloud_at"], cloud_error=None,
                                 device=r["plugins_device"], default=r.get("plugins_default") or "self", asking=False)
@@ -2560,7 +3009,8 @@ def main(config: Optional[str] = None) -> int:
                     feed_came(r["feed"], r.get("feed_error"))
                 if "notices" in r:
                     notices_came(r["notices"])
-                if any(k in r for k in ("plugins", "plugins_error", "plugins_progress", "plugins_cloud", "plugins_cloud_error", "plugins_found")):
+                if any(k in r for k in ("plugins", "plugins_error", "plugins_progress", "plugins_cloud", "plugins_cloud_error", "plugins_found",
+                                            "plugins_versions", "ui_backups", "ui_done", "ui_new")):
                     plugins_came(r)
                 if "update" in r:
                     offer(r["update"])

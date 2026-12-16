@@ -135,7 +135,7 @@ def test_only_asked_ones_are_installed_when_missing(tmp_path):
     asked = []
     c = github({}, {}, asked)
     res = addons.update([d], tmp_path / "home", client=c)       # nothing installed, nothing named: nothing done
-    assert res == {"done": [], "failed": [], "same": []} and asked == []
+    assert res == {"done": [], "failed": [], "same": [], "pinned": []} and asked == []
 
 
 def test_folders_not_in_the_catalog_are_listed_as_others(tmp_path):
@@ -505,3 +505,67 @@ def test_a_found_addons_source_is_kept_by_the_server(make_client, monkeypatch):
     assert got["devices"][0]["games"][0]["addons"][0]["folders"] == ["Pathy"]
     cat = {c["id"]: c for c in got["catalog"]}
     assert cat[a["id"]]["found"] and cat[a["id"]]["latest"]["name"] == "2" and cat[a["id"]]["page"] == "https://github.com/someone/pathy"
+
+
+# ------------------------------------------------------------------ 版本: choosing a release, going back to one
+def questie_zip(version):
+    return zipped({"Questie/Questie-Forever.toc": f"## Interface: 16001\n## Version: {version}\n", "Questie/v.lua": version})
+
+
+def questie_github():
+    def rel(tag, file=True, **more):
+        name = f"Questie-{tag}.zip"
+        return {"tag_name": tag, "html_url": f"https://github.com/Questie/Questie/releases/tag/{tag}",
+                "published_at": "2026-12-01T00:00:00Z", "prerelease": False, "draft": False,
+                "assets": [{"name": name if file else "notes.txt", "browser_download_url": f"https://dl/{name}", "size": 9}], **more}
+    listed = [rel("v12.20.0-beta.1", prerelease=True), rel("v12.19.1"), rel("v12.19.0", file=False), rel("v12.18.0"),
+              rel("v12.21.0", draft=True)]
+    files = {f"https://dl/Questie-{v}.zip": questie_zip(v[1:]) for v in ("v12.20.0-beta.1", "v12.19.1", "v12.18.0")}
+
+    def answer(request):
+        url = str(request.url)
+        if url.startswith("https://api.github.com/repos/Questie/Questie/releases?"):
+            assert request.url.params["per_page"] == str(addons.RELEASES_SHOWN)
+            return httpx.Response(200, json=listed)
+        if url.endswith("/repos/Questie/Questie/releases/latest"):
+            return httpx.Response(200, json=listed[1])
+        if url in files:
+            return httpx.Response(200, content=b"" if request.method == "HEAD" else files[url])
+        return httpx.Response(404)
+    return httpx.Client(transport=httpx.MockTransport(answer))
+
+
+def test_the_releases_to_choose_from_have_this_games_file(tmp_path):
+    got = addons.releases(QUESTIE, "Forever", client=questie_github())
+    assert [r["name"] for r in got["releases"]] == ["12.20.0-beta.1", "12.19.1", "12.18.0"]    # no draft
+    assert got["skipped"] == 1                                                                 # 12.19.0 has no file
+    assert [r["prerelease"] for r in got["releases"]] == [True, False, False]
+    assert got["releases"][2]["url"] == "https://dl/Questie-v12.18.0.zip"
+
+
+def test_going_back_to_an_older_version_keeps_it_there_until_its_own_update(tmp_path):
+    d, home, c = game(tmp_path), tmp_path / "home", questie_github()
+    put(d, "Questie", "12.19.1")
+    older = next(r for r in addons.releases(QUESTIE, "Forever", client=c)["releases"] if r["name"] == "12.18.0")
+    assert addons.install_release(d, home, "questie", older, newest="v12.19.1", client=c) == "Questie"
+    assert (d / "Questie" / "v.lua").read_text() == "12.18.0"
+    [g] = addons.look([d], home, client=c)
+    row = next(a for a in g["addons"] if a["id"] == "questie")
+    assert row["pinned"] and row["tag"] == "v12.18.0" and row["behind"]
+    res = addons.update([d], home, client=c)                       # 更新全部 leaves it
+    assert res["pinned"] == ["Questie"] and res["done"] == []
+    assert (d / "Questie" / "v.lua").read_text() == "12.18.0"
+    assert addons.update([d], home, ids=["questie"], client=c)["done"] == ["Questie"]    # its own button: newest, not kept
+    assert (d / "Questie" / "v.lua").read_text() == "12.19.1"
+    assert not addons.installed(d, QUESTIE, addons.read_state(home))["pinned"]
+
+
+def test_choosing_the_newest_does_not_keep_it(tmp_path):
+    d, home, c = game(tmp_path), tmp_path / "home", questie_github()
+    put(d, "Questie", "12.18.0")
+    newest = next(r for r in addons.releases(QUESTIE, "Forever", client=c)["releases"] if r["name"] == "12.19.1")
+    addons.install_release(d, home, "questie", newest, newest="v12.19.1", client=c)
+    have = addons.installed(d, QUESTIE, addons.read_state(home))
+    assert have["tag"] == "v12.19.1" and not have["pinned"]
+    with pytest.raises(RuntimeError):
+        addons.install_release(d, home, "no-such", newest, client=c)
