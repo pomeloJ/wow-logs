@@ -48,16 +48,30 @@ def game_key(wtf: Path) -> str:
 
 
 def game_running() -> bool:
-    """Whether the game (Wow.exe, WowClassic.exe …) is running on this computer."""
-    if not sys.platform.startswith("win"):
-        return False
+    """Whether the game is running on this computer: Wow.exe, WowClassic.exe … on Windows; on macOS the program
+    inside World of Warcraft.app, World of Warcraft Classic.app … (or one called Wow…)."""
+    if sys.platform.startswith("win"):
+        try:
+            out = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True, timeout=10,
+                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+        except (OSError, subprocess.SubprocessError):
+            return False
+        names = {line.split('","')[0].strip('"').lower() for line in out.splitlines() if line}
+        return any(re.match(r"^wow[\w-]*\.exe$", n) for n in names)
     try:
-        out = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True, timeout=10,
-                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+        out = subprocess.run(["ps", "-axo", "comm="], capture_output=True, text=True, timeout=10).stdout
     except (OSError, subprocess.SubprocessError):
         return False
-    names = {line.split('","')[0].strip('"').lower() for line in out.splitlines() if line}
-    return any(re.match(r"^wow[\w-]*\.exe$", n) for n in names)
+    return running_in(out.splitlines())
+
+
+def running_in(commands: List[str]) -> bool:
+    """Whether one of these programs (as `ps -o comm` gives them: a path, or a name) is the game on macOS."""
+    for c in commands:
+        name = c.strip().rsplit("/", 1)[-1].lower()
+        if name.startswith("world of warcraft") or re.match(r"^wow(classic|b|t)?(-64)?$", name):
+            return True
+    return False
 
 
 def _files(wtf: Path) -> List[Path]:
@@ -342,7 +356,7 @@ def restore(home: Path, path: str, wtf: Path, running: Callable[[], bool] = game
         wanted = {}
         for i in names:
             parts = i.filename[4:].split("/")
-            if not parts or any(x in ("", ".", "..") or ":" in x for x in parts):
+            if not parts or any(x in ("", ".", "..") or ":" in x or "\\" in x for x in parts):   # a backslash is a folder on Windows
                 raise RuntimeError("備份裡有不對的路徑，沒有還原")
             wanted["/".join(parts)] = i
         if not wanted:

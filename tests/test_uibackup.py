@@ -130,3 +130,23 @@ def test_labels_for_the_games_files():
     assert uibackup.label("Account/A#1/bindings-cache.wtf") == ("帳號", "按鍵", False)
     assert uibackup.label("Account/A#1/94/亞克-斯迪/AddOns.txt") == ("亞克-斯迪", "開啟的插件", False)
     assert uibackup.label("Config.wtf") == ("系統", "畫面與聲音設定", False)
+
+
+def test_a_restore_refuses_a_backslash_in_a_path(tmp_path):
+    home, w = tmp_path / "home", tmp_path / "World of Warcraft" / "_forever_" / "WTF"
+    w.mkdir(parents=True)
+    (home / uibackup.FOLDER / "_forever_").mkdir(parents=True)
+    bad = home / uibackup.FOLDER / "_forever_" / "bad.zip"
+    with zipfile.ZipFile(bad, "w") as z:
+        z.writestr("WTF/Account/..\\..\\..\\evil.txt", "x")
+        z.writestr(uibackup.MANIFEST, json.dumps({"made_at": 1, "reason": "manual"}))
+    with pytest.raises(RuntimeError, match="不對的路徑"):
+        uibackup.restore(home, str(bad), w, running=lambda: False)
+    assert not list(tmp_path.rglob("evil.txt"))
+
+
+def test_the_game_is_told_running_on_macos_too():
+    assert uibackup.running_in(["/sbin/launchd", "/Applications/World of Warcraft/_classic_era_/World of Warcraft Classic.app/Contents/MacOS/World of Warcraft Classic"])
+    assert uibackup.running_in(["/Applications/World of Warcraft/_retail_/World of Warcraft.app/Contents/MacOS/World of Warcraft"])
+    assert uibackup.running_in(["Wow"]) and uibackup.running_in(["/x/Wow.app/Contents/MacOS/Wow"])
+    assert not uibackup.running_in(["/usr/bin/ssh", "/Applications/Battle.net.app/Contents/MacOS/Battle.net", "WowUp", "/a/AdventureSync"])
