@@ -881,7 +881,48 @@ def combat_text(c: Dict[str, Any]) -> Dict[str, Any]:
 def main(config: Optional[str] = None) -> int:
     import tkinter as tk
     import tkinter.font as tkfont
-    from tkinter import filedialog, messagebox, simpledialog, ttk
+    from tkinter import filedialog, messagebox, ttk
+
+    def ask_text(parent: Any, title: str, prompt: str, initial: str = "") -> Optional[str]:
+        """A line of text asked in a small window of our own (tkinter's simpledialog calls a macOS command Tk 9
+        no longer has). -> the text, or None when cancelled."""
+        top = tk.Toplevel(parent)
+        top.title(title)
+        top.transient(parent)
+        top.resizable(False, False)
+        top.configure(bg=CARD, padx=16, pady=14)
+        tk.Label(top, text=prompt, bg=CARD, fg=INK, font=font(9)).pack(anchor="w")
+        var = tk.StringVar(value=initial or "")
+        entry = ttk.Entry(top, textvariable=var, width=36)
+        entry.pack(fill="x", pady=(8, 12))
+        got: Dict[str, Optional[str]] = {"text": None}
+
+        def done(ok: bool) -> None:
+            got["text"] = var.get() if ok else None
+            top.destroy()
+        row = tk.Frame(top, bg=CARD)
+        row.pack(fill="x")
+        ttk.Button(row, text="確定", style="Accent.TButton", command=lambda: done(True)).pack(side="right")
+        ttk.Button(row, text="取消", command=lambda: done(False)).pack(side="right", padx=(0, 8))
+        top.bind("<Return>", lambda _: done(True))
+        top.bind("<Escape>", lambda _: done(False))
+        top.protocol("WM_DELETE_WINDOW", lambda: done(False))
+        top.update_idletasks()
+        try:
+            x = parent.winfo_rootx() + (parent.winfo_width() - top.winfo_width()) // 2
+            y = parent.winfo_rooty() + (parent.winfo_height() - top.winfo_height()) // 3
+            top.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+        except tk.TclError:
+            pass
+        entry.focus_set()
+        entry.select_range(0, "end")
+        try:
+            top.wait_visibility()
+            top.grab_set()
+        except tk.TclError:                                 # not shown yet: works without the grab too
+            pass
+        parent.wait_window(top)
+        return got["text"]
 
     path = Path(config).expanduser() if config else settings_path()
     # one program at a time: opened again, the one already running (maybe by the clock) shows its window instead
@@ -2163,7 +2204,7 @@ def main(config: Optional[str] = None) -> int:
         tree.bind("<<TreeviewSelect>>", lambda _: paint() if tree.selection() != ("none",) else tree.selection_remove("none"))
 
         def now() -> None:
-            name = simpledialog.askstring("立即備份", "幫這份備份取個名字（可以不填）：", parent=win)
+            name = ask_text(win, "立即備份", "幫這份備份取個名字（可以不填）：")
             if name is None:
                 return
             busy(True)
@@ -2189,7 +2230,7 @@ def main(config: Optional[str] = None) -> int:
             b = chosen()
             if b is None:
                 return
-            name = simpledialog.askstring("改名", "這份備份的名字（取了名字就會一直留著）：", initialvalue=b["note"], parent=win)
+            name = ask_text(win, "改名", "這份備份的名字（取了名字就會一直留著）：", b["note"])
             if name is not None and uibackup.rename(HOME, b["path"], name):
                 fill()
 
