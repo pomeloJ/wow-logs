@@ -225,6 +225,22 @@ def test_the_activity_summary_says_how_far_the_character_went(client):
     assert later["travel"] == {"swim": 15, "taxi": 400}
 
 
+def test_the_activity_summary_counts_back_from_the_last_record_like_the_map(client):
+    """span=1h / 3h / session: counted back from the character's last record; session stops at a break of over 30 minutes."""
+    def e(i, hh, mm, etype="MOB_KILLED"):
+        return {"event_id": f"s:{i}", "character_id": "char-1", "event_type": etype,
+                "timestamp": f"2026-11-21T{hh:02d}:{mm:02d}:00+08:00", "payload": {"monster_name": "狼"}}
+    client.post("/api/v1/events/batch", headers=AUTH, json=batch([
+        e(1, 8, 0), e(2, 8, 10),                      # an earlier play, then a break of over 30 minutes
+        e(3, 9, 0), e(4, 9, 25), e(5, 9, 50), e(6, 10, 15), e(7, 11, 40)]))
+    get = lambda span: client.get("/api/v1/stats/activity", headers=AUTH,
+                                  params={"character_id": "char-1", "span": span}).json()
+    one, three, play = get("1h"), get("3h"), get("session")
+    assert one["kills"] == 1 and one["span_end"] == "2026-11-21T03:40:00Z" and one["span_start"] == "2026-11-21T02:40:00Z"
+    assert three["kills"] == 5                        # 08:40 onwards: 09:00 to 11:40
+    assert play["kills"] == 1 and play["span_start"] == "2026-11-21T03:40:00Z"   # 10:15 → 11:40 is a break
+
+
 def test_setup_page_and_client_downloads(tmp_path):
     import io
     import zipfile

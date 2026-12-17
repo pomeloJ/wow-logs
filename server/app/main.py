@@ -995,10 +995,21 @@ def create_app(
 
     @app.get("/api/v1/stats/activity")
     def activity_api(character_id: Optional[str] = None, start_time: Optional[datetime] = None,
-                     end_time: Optional[datetime] = None, scope: Optional[str] = Depends(can_read)):
+                     end_time: Optional[datetime] = None, span: Optional[str] = None,
+                     scope: Optional[str] = Depends(can_read)):
         """Totals for a stretch of time: kills, experience, loot and its vendor value, money in and out, fights and
-        time in combat, the monsters killed most and the items looted most. Without times it covers everything."""
-        out = activity(scope if scope is not None else character_id, start_time, end_time)
+        time in combat, the monsters killed most and the items looted most. Without times it covers everything.
+        span counts back from the character's last record, as the map does: 1h, 3h, or session (back to the last
+        break of over 30 minutes); the stretch it came to is told as span_start / span_end."""
+        who = scope if scope is not None else character_id
+        told = {}
+        if span in ("1h", "3h", "session"):
+            start_time, end_time = span_bounds(who, span)
+            told = {"span_start": iso(start_time) if start_time else None, "span_end": iso(end_time) if end_time else None}
+            if start_time is None:              # nothing recorded: an empty stretch
+                start_time = end_time = datetime(1970, 1, 1, tzinfo=timezone.utc)
+        out = activity(who, start_time, end_time)
+        out.update(told)
         parts = getattr(scope, "sections", None)
         if parts is not None:   # a sharing token limited to some parts: nothing of a hidden one
             gone = sections_mod.hidden_events(parts)
@@ -1008,6 +1019,27 @@ def create_app(
             if not sections_mod.shows(parts, "location"):
                 out["travel"] = {}
         return out
+
+    def span_bounds(character_id: Optional[str], span: str) -> Tuple[Optional[datetime], Optional[datetime]]:
+        """The stretch a span names, counted back from the last record: an hour, three, or the last unbroken
+        play (records at most 30 minutes apart). (None, None) when there is nothing."""
+        where, args = ("WHERE character_id=? ", [character_id]) if character_id else ("", [])
+        parse = lambda t: datetime.strptime(t, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        with db() as conn:
+            rows = conn.execute("SELECT timestamp FROM events " + where + "ORDER BY timestamp DESC", args)
+            top = rows.fetchone()
+            if top is None:
+                return None, None
+            last = parse(top["timestamp"])
+            if span != "session":
+                return last - timedelta(hours=1 if span == "1h" else 3), last
+            start = last
+            for r in rows:
+                t = parse(r["timestamp"])
+                if (start - t).total_seconds() > 1800:
+                    break
+                start = t
+            return start, last
 
     def activity(character_id: Optional[str] = None, start_time: Optional[datetime] = None,
                  end_time: Optional[datetime] = None):

@@ -2739,8 +2739,13 @@ async function load(quiet) {
     chars.sort((a, b) => String(b.updated_at || "").localeCompare(String(a.updated_at || "")));
     if (!chars.some(c => c.id === state.charId)) state.charId = chars[0].id;
     const cid = encodeURIComponent(state.charId);
-    const since = state.range === "today" ? new Date(new Date().setHours(0, 0, 0, 0))
-      : state.range === "week" ? new Date(Date.now() - 7 * 86400000) : null;
+    // 冒險摘要's time range, the same choices as the map's: 1 / 3 hours and the last unbroken play are counted
+    // back from the last record by the server; today and a chosen stretch are sent as times
+    const atIso = (v, plus = 0) => encodeURIComponent(new Date(new Date(v).getTime() + plus).toISOString());
+    const rangeQ = state.range === "today" ? "&start_time=" + atIso(new Date().setHours(0, 0, 0, 0))
+      : ["session", "1h", "3h"].includes(state.range) ? "&span=" + state.range
+      : state.range === "custom" ? (state.cFrom ? "&start_time=" + atIso(state.cFrom) : "") + (state.cTo ? "&end_time=" + atIso(state.cTo, 59999) : "")
+      : "";
     // Older positions too, so a time range can reach back (five pages at most). Each page
     // names the next, so these follow one another, alongside everything else.
     const firstPage = !has("location") ? Promise.resolve({ items: [], next_cursor: null }) : get(`/locations?character_id=${cid}&limit=1000`);
@@ -2785,7 +2790,7 @@ async function load(quiet) {
       snapshot, kept ? null : optional(firstPage, { items: [] }),
       want("activity", () => get(`/events?character_id=${cid}&limit=100` + (state.filter === "activity" ? "&exclude_type=LOCATION_SAMPLE,PARTY_POSITIONS,GROUP_METER,GROUP_ENCOUNTER,THREAT,TERRAIN"
         : state.filter === "all" ? "" : "&event_type=" + encodeURIComponent(state.filter))), { items: [], next_cursor: null }),
-      want("activity", () => get(`/stats/activity?character_id=${cid}` + (since ? "&start_time=" + encodeURIComponent(since.toISOString()) : "")), NO_ACTIVITY),
+      want("activity", () => get(`/stats/activity?character_id=${cid}` + rangeQ), NO_ACTIVITY),
       world,
       // screenshots are only fetched while the album has a tab: hidden means not loaded either
       ownView() && has("screenshots") ? optional(get(`/screenshots?character_id=${cid}&limit=300`), { total: 0, items: [] }) : { total: 0, items: [] },
@@ -3332,10 +3337,23 @@ async function load(quiet) {
     };
 
     // ---- adventure summary for the chosen period
-    const rangeSel = el("select", { "aria-label": "期間" }, el("option", { value: "today", text: "今天" }),
-      el("option", { value: "week", text: "最近 7 天" }), el("option", { value: "all", text: "全部" }));
+    const rangeSel = el("select", { "aria-label": "期間" }, ...[["today", "今天"], ["session", "最近一次連續遊玩"], ["1h", "最後 1 小時"],
+      ["3h", "最後 3 小時"], ["all", "全部紀錄"], ["custom", "自訂起訖時間"]].map(([v, t]) => el("option", { value: v, text: t })));
     rangeSel.value = state.range;
-    rangeSel.addEventListener("change", () => { state.range = rangeSel.value; load(); });
+    const toInput = t => new Date(t - new Date(t).getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    const rFrom = el("input", { type: "datetime-local", "aria-label": "開始時間" }), rTo = el("input", { type: "datetime-local", "aria-label": "結束時間" });
+    const rangeCustom = el("div", { class: "mapctl timerange" }, el("span", { class: "small", text: "從" }), rFrom, el("span", { class: "small", text: "到" }), rTo);
+    rangeCustom.hidden = state.range !== "custom";
+    rFrom.value = state.cFrom || toInput(new Date().setHours(0, 0, 0, 0));
+    rTo.value = state.cTo || toInput(Date.now());
+    rangeSel.addEventListener("change", () => {
+      state.range = rangeSel.value;
+      if (state.range === "custom" && !state.cFrom) { state.cFrom = rFrom.value; state.cTo = rTo.value; }
+      load();
+    });
+    for (const inp of [rFrom, rTo]) inp.addEventListener("change", () => { state.cFrom = rFrom.value; state.cTo = rTo.value; load(); });
+    // the stretch a counted-back range came to, said beside it
+    const rangeSaid = act.span_start ? `${new Date(act.span_start).toLocaleDateString("zh-TW").slice(5)} ${hm(act.span_start)} – ${hm(act.span_end)}` : ["session", "1h", "3h"].includes(state.range) ? "沒有紀錄" : "";
     const net = act.money_in - act.money_out;
     const xpCanvas = el("canvas", { class: "xpchart", role: "img",
       "aria-label": `這段期間累積獲得 ${act.xp.toLocaleString()} 經驗` });
@@ -3348,7 +3366,8 @@ async function load(quiet) {
       estimate.append(el("span", { class: "small", text: "連續練功 5 分鐘以上才能估算升級時間。" }));
     }
     const summaryCard = el("section", { class: "card c-full" },
-      el("div", { class: "maphead" }, el("h2", { text: "冒險摘要" }), rangeSel),
+      el("div", { class: "maphead" }, el("h2", { text: "冒險摘要" }), rangeSaid ? el("span", { class: "small", text: rangeSaid }) : null, rangeSel),
+      rangeCustom,
       el("div", { class: "summary" },
         el("div", { class: "tiles" }, tile(act.kills.toLocaleString(), "擊殺"), tile(act.xp.toLocaleString(), "獲得經驗"),
           has("items") ? tile((net < 0 ? "−" : "+") + shortMoney(Math.abs(net)), "金錢淨額") : null,
