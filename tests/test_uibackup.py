@@ -150,3 +150,31 @@ def test_the_game_is_told_running_on_macos_too():
     assert uibackup.running_in(["/Applications/World of Warcraft/_retail_/World of Warcraft.app/Contents/MacOS/World of Warcraft"])
     assert uibackup.running_in(["Wow"]) and uibackup.running_in(["/x/Wow.app/Contents/MacOS/Wow"])
     assert not uibackup.running_in(["/usr/bin/ssh", "/Applications/Battle.net.app/Contents/MacOS/Battle.net", "WowUp", "/a/AdventureSync"])
+
+
+def test_only_addons_settings_can_be_put_back_while_the_game_runs(tmp_path):
+    w, home = wtf(tmp_path), tmp_path / "home"
+    (w / "Account/A#1/SavedVariables/ZPerl.lua").write_text("z1", encoding="utf-8")
+    (w / "Account/A#1/SavedVariables/ZPerl_RaidAdmin.lua").write_text("r1", encoding="utf-8")
+    (w / "Account/A#1/SavedVariables/Blizzard_CombatLog.lua").write_text("b1", encoding="utf-8")
+    (w / "Account/A#1/94/亞克/SavedVariables").mkdir(parents=True)
+    (w / "Account/A#1/94/亞克/SavedVariables/Questie.lua").write_text("c1", encoding="utf-8")
+    b = uibackup.backup(w, home)
+    assert uibackup.addons_in(b) == ["Questie", "ZPerl"]
+    for rel in ("Account/A#1/SavedVariables/Questie.lua", "Account/A#1/SavedVariables/ZPerl.lua",
+                "Account/A#1/SavedVariables/ZPerl_RaidAdmin.lua", "Account/A#1/SavedVariables/Blizzard_CombatLog.lua",
+                "Account/A#1/94/亞克/SavedVariables/Questie.lua", "Account/A#1/bindings-cache.wtf", "Config.wtf"):
+        (w / rel).write_text("now", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="角色選擇畫面"):                 # everything: the game must be closed
+        uibackup.restore(home, b["path"], w, running=lambda: True)
+    res = uibackup.restore(home, b["path"], w, running=lambda: True, only=["ZPerl"])   # one addon, with its parts
+    assert res["addons"] == ["ZPerl"] and res["files"] == 2
+    assert (w / "Account/A#1/SavedVariables/ZPerl_RaidAdmin.lua").read_text(encoding="utf-8") == "r1"
+    assert (w / "Account/A#1/SavedVariables/Questie.lua").read_text(encoding="utf-8") == "now"
+    res = uibackup.restore(home, b["path"], w, running=lambda: True, only="addons")    # every addon, account and characters
+    assert res["addons"] == ["Questie", "ZPerl"] and res["files"] == 4
+    assert (w / "Account/A#1/94/亞克/SavedVariables/Questie.lua").read_text(encoding="utf-8") == "c1"
+    for rel in ("Account/A#1/SavedVariables/Blizzard_CombatLog.lua", "Account/A#1/bindings-cache.wtf", "Config.wtf"):
+        assert (w / rel).read_text(encoding="utf-8") == "now"                # the game's own: left
+    with pytest.raises(RuntimeError, match="沒有選的插件"):
+        uibackup.restore(home, b["path"], w, running=lambda: True, only=["NoSuch"])
