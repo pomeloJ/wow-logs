@@ -345,7 +345,7 @@ class Worker(threading.Thread):
                 entry = addons.entry_of(HOME, want["id"])
                 if entry is None:
                     raise RuntimeError("清單裡沒有這個插件")
-                got = addons.releases(entry, addons.flavor_of(Path(want["folder"])))
+                got = addons.releases(entry, addons.flavor_of(Path(want["folder"])), home=HOME)
                 self._say(plugins_versions={**want, **got})
             except Exception as e:
                 self._say(plugins_versions={**want, "error": str(e)})
@@ -2937,6 +2937,8 @@ def main(config: Optional[str] = None) -> int:
             state_.configure(text=f"最近 {len(held['rows'])} 個有 {g['flavor'] or '這個遊戲'} 檔案的版本" +
                              (f"（另有 {got['skipped']} 個沒有，不列出）" if got.get("skipped") else "") if held["rows"] else
                              "GitHub 上沒有這個遊戲版本可用的檔案")
+            if got.get("old"):
+                state_.configure(text=state_.cget("text") + f"・GitHub 暫時不讓問，這是 {max(1, got['old'] // 60)} 分鐘前的清單")
 
         plugins_seen["versions"] = {"win": win, "id": a["id"], "folder": g["folder"], "came": came}
         worker.ask("plugins_versions", {"id": a["id"], "folder": g["folder"]})

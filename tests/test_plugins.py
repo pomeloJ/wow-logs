@@ -569,3 +569,33 @@ def test_choosing_the_newest_does_not_keep_it(tmp_path):
     assert have["tag"] == "v12.19.1" and not have["pinned"]
     with pytest.raises(RuntimeError):
         addons.install_release(d, home, "no-such", newest, client=c)
+
+
+def test_the_versions_list_is_kept_too_and_shown_old_while_github_refuses(tmp_path, monkeypatch):
+    """版本: opening it again (or after a restart) within ten minutes does not ask GitHub; later it asks whether
+    the list changed (a 304 is free), and while GitHub refuses, the last list is shown with how old it is."""
+    seen, replies = [], []
+    listed = [{"tag_name": "v12.19.1", "html_url": "x", "published_at": "2026-12-01T00:00:00Z", "prerelease": False,
+               "draft": False, "assets": [{"name": "Questie-v12.19.1.zip", "browser_download_url": "https://dl/q", "size": 9}]}]
+
+    def answer(request):
+        seen.append(request.headers.get("if-none-match"))
+        return replies.pop(0)
+    monkeypatch.setattr(addons, "_client", lambda c: httpx.Client(transport=httpx.MockTransport(answer)))
+    monkeypatch.setattr(addons, "_recent", {})
+    monkeypatch.setattr(addons, "_loaded", set())
+    home = tmp_path / "home"
+    replies.append(httpx.Response(200, json=listed, headers={"etag": '"r1"'}))
+    assert [r["name"] for r in addons.releases(QUESTIE, "Forever", home=home)["releases"]] == ["12.19.1"]
+    monkeypatch.setattr(addons, "_recent", {})
+    monkeypatch.setattr(addons, "_loaded", set())
+    assert addons.releases(QUESTIE, "Forever", home=home)["releases"] and seen == [None]
+    key = f"releases|{QUESTIE['repo']}|Forever"
+    addons._recent[key]["at"] -= addons.RECENT_FOR + 1
+    replies.append(httpx.Response(304))
+    got = addons.releases(QUESTIE, "Forever", home=home)
+    assert got["releases"] and seen[-1] == '"r1"' and "old" not in got
+    addons._recent[key]["at"] -= addons.RECENT_FOR + 1
+    replies.append(httpx.Response(403, text="API rate limit exceeded", headers={"x-ratelimit-remaining": "0"}))
+    got = addons.releases(QUESTIE, "Forever", home=home)
+    assert got["releases"] and got["old"] >= addons.RECENT_FOR

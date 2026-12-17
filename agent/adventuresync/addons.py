@@ -288,12 +288,41 @@ def _release_out(rel: Dict[str, Any], entry: Dict[str, Any], flavor: Optional[st
 RELEASES_SHOWN = 30                                  # the newest releases offered to choose from (one ask of GitHub)
 
 
-def releases(entry: Dict[str, Any], flavor: Optional[str], client: Optional[httpx.Client] = None) -> Dict[str, Any]:
+def releases(entry: Dict[str, Any], flavor: Optional[str], client: Optional[httpx.Client] = None,
+             home: Optional[Path] = None) -> Dict[str, Any]:
     """The addon's recent releases, newest first, to choose a version from (going back to one, say):
-    {"releases": [... as _release_out, with "name"], "skipped": how many had no file for this game}.
-    Drafts are left out; pre-releases are in, marked. Raises RuntimeError when GitHub does not answer."""
-    c = _client(client)
-    r = c.get(f"{API}/repos/{entry['repo']}/releases", params={"per_page": RELEASES_SHOWN})
+    {"releases": [... as _release_out, with "name"], "skipped": how many had no file for this game}, and "old":
+    the answer's age in seconds when GitHub refuses for now and an earlier answer is shown instead.
+    Drafts are left out; pre-releases are in, marked. Raises RuntimeError when GitHub does not answer.
+    Asked of the real GitHub (no client given), kept like latest(): used again for RECENT_FOR seconds and in `home`
+    across restarts; after that GitHub is asked whether it changed (unchanged does not count against its 60 an hour)."""
+    if client is not None:
+        return _releases(entry, flavor, client)[0]
+    _remembered(home)
+    key = f"releases|{entry['repo']}|{flavor or ''}"
+    held = _recent.get(key)
+    if held and 0 <= time.time() - held.get("at", 0) < RECENT_FOR:
+        return dict(held["out"])
+    try:
+        out, etag = _releases(entry, flavor, _client(None), held.get("etag") if held else None)
+    except RuntimeError as e:
+        if held and "60" in str(e):                  # refused for now: the last list it gave, with how old it is
+            return {**held["out"], "old": max(0, int(time.time() - held.get("at", 0)))}
+        raise
+    if out is None:                                  # not changed since
+        out, etag = held["out"], held.get("etag")
+    _recent[key] = {"at": time.time(), "etag": etag, "out": dict(out)}
+    _remember(home)
+    return dict(out)
+
+
+def _releases(entry: Dict[str, Any], flavor: Optional[str], c: httpx.Client,
+              etag: Optional[str] = None) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+    """(the answer, its ETag), or (None, the ETag) when `etag` is given and GitHub says nothing changed."""
+    r = c.get(f"{API}/repos/{entry['repo']}/releases", params={"per_page": RELEASES_SHOWN},
+              headers={"If-None-Match": etag} if etag else None)
+    if r.status_code == 304 and etag:
+        return None, etag
     if r.status_code in (403, 429) and ("rate limit" in r.text.lower() or r.headers.get("x-ratelimit-remaining") == "0"):
         raise RuntimeError("GitHub 暫時不讓再問（每小時 60 次），等一下再試")
     if r.status_code != 200:
@@ -307,7 +336,7 @@ def releases(entry: Dict[str, Any], flavor: Optional[str], client: Optional[http
             skipped += 1
             continue
         got.append({**out, "name": release_name(out["tag"])})
-    return {"releases": got, "skipped": skipped}
+    return {"releases": got, "skipped": skipped}, r.headers.get("etag")
 
 
 def entry_of(home: Path, addon_id: str) -> Optional[Dict[str, Any]]:
