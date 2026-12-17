@@ -343,14 +343,45 @@ def rename(home: Path, path: str, note: str) -> bool:
     return True
 
 
-def restore(home: Path, path: str, wtf: Path, running: Callable[[], bool] = game_running, program: str = "") -> Dict[str, Any]:
-    """Put a backup's files back in the game's WTF folder. Refused while the game runs. What is there now is backed up
-    first (還原前). -> {"files": how many put back, "before": that backup}."""
+def addon_file(rel: str) -> Optional[str]:
+    """The addon a file of WTF holds the settings of (its SavedVariables, for the account or a character), its parts
+    folded in (ZPerl_RaidAdmin -> ZPerl); None for the game's own files and its built-in parts (Blizzard_…)."""
+    whose, what, addon = label(rel)
+    if not addon or what.startswith("Blizzard_") or whose == "系統":
+        return None
+    return what
+
+
+def restore_scope(rel: str, only: Any) -> bool:
+    """Whether a file is put back: every one (only None), every addon's settings ("addons"), or those of the addons
+    named (a list; one named takes its parts too: ZPerl takes ZPerl_RaidAdmin)."""
+    if only is None:
+        return True
+    name = addon_file(rel)
+    if name is None:
+        return False
+    return only == "addons" or name in only or name.split("_")[0] in only
+
+
+def addons_in(b: Dict[str, Any]) -> List[str]:
+    """The addons a backup holds settings of, for choosing which to put back (parts folded into their addon)."""
+    names = {addon_file(rel) for rel in b["index"]} - {None}
+    return addon_names(sorted(names, key=str.lower))
+
+
+def restore(home: Path, path: str, wtf: Path, running: Callable[[], bool] = game_running, program: str = "",
+            only: Any = None) -> Dict[str, Any]:
+    """Put a backup's files back in the game's WTF folder: all of them (only None), or only addons' settings ("addons",
+    or a list of addons' names). All of them is refused while the game runs (it writes its own settings back when it
+    closes); addons' settings are not: the game reads them on entering the world and writes them on leaving it, so
+    put back at the character list they are read next time in (put back while in the world, the game writes over
+    them when one logs out). What is there now is backed up first (還原前).
+    -> {"files": how many put back, "before": that backup, "addons": the addons whose settings were put back}."""
     p, wtf = Path(path), Path(wtf)
     if not _inside(home, p) or not p.is_file():
         raise RuntimeError("找不到這份備份")
-    if running():
-        raise RuntimeError("遊戲還開著：請先完全關掉遊戲再還原（不然遊戲關閉時會把設定寫回去）")
+    if only is None and running():
+        raise RuntimeError("遊戲還開著：還原全部設定要先完全關掉遊戲（不然遊戲關閉時會把設定寫回去）；只還原插件設定的話，登出到角色選擇畫面就可以")
     with zipfile.ZipFile(p) as z:
         names = [i for i in z.infolist() if i.filename.startswith("WTF/") and not i.is_dir()]
         wanted = {}
@@ -358,9 +389,10 @@ def restore(home: Path, path: str, wtf: Path, running: Callable[[], bool] = game
             parts = i.filename[4:].split("/")
             if not parts or any(x in ("", ".", "..") or ":" in x or "\\" in x for x in parts):   # a backslash is a folder on Windows
                 raise RuntimeError("備份裡有不對的路徑，沒有還原")
-            wanted["/".join(parts)] = i
+            if restore_scope("/".join(parts), only):
+                wanted["/".join(parts)] = i
         if not wanted:
-            raise RuntimeError("這份備份是空的")
+            raise RuntimeError("這份備份是空的" if only is None else "這份備份裡沒有選的插件設定")
         before = backup(wtf, home, "restore", program=program) if wtf.is_dir() else None
         temp = wtf.parent / ".WTF.restore"
         if temp.exists():
@@ -376,7 +408,8 @@ def restore(home: Path, path: str, wtf: Path, running: Callable[[], bool] = game
                 src.replace(dest)
         finally:
             shutil.rmtree(temp, ignore_errors=True)
-    return {"files": len(wanted), "before": before}
+    put = sorted({addon_file(rel) for rel in wanted} - {None}, key=str.lower)
+    return {"files": len(wanted), "before": before, "addons": addon_names(put)}
 
 
 def size_text(n: int) -> str:

@@ -312,8 +312,15 @@ class Worker(threading.Thread):
             wtf = uibackup.wtf_of(Path(want["folder"]))
             try:
                 if want.get("restore"):
-                    res = uibackup.restore(HOME, want["restore"], wtf, program=__version__)
-                    self._say(message=f"已還原 {res['files']} 個設定檔。還原前的設定也備份了一份（還原前），要回去就還原它。", ok=True)
+                    only = want.get("only")
+                    res = uibackup.restore(HOME, want["restore"], wtf, program=__version__, only=only)
+                    if only is None:
+                        said = f"已還原全部設定（{res['files']} 個檔案）。"
+                    else:
+                        shown = "、".join(res["addons"][:5]) + ("…" if len(res["addons"]) > 5 else "")
+                        said = (f"已還原 {len(res['addons'])} 個插件的設定（{shown}）。在角色選擇畫面的話，進入遊戲就會用還原的設定；"
+                                "角色如果還在遊戲裡，登出時遊戲會把它蓋回去，那就登出後再還原一次。")
+                    self._say(message=said + "還原前的設定也備份了一份（還原前），要回去就還原它。", ok=True)
                 else:
                     held = uibackup.backups(HOME, uibackup.game_key(wtf))
                     got = uibackup.backup(wtf, HOME, "manual", want.get("note") or "", program=__version__)
@@ -1121,6 +1128,31 @@ def main(config: Optional[str] = None) -> int:
         box(6, 7.4, 10, 8.8)                             # the slot
         return img
 
+    def clock_icon(colour: str) -> Any:
+        """A small clock with an arrow going back round it (the versions there have been), drawn pixel by pixel:
+        a ring open at the top left, its arrowhead there, and the two hands."""
+        n = px(16)
+        img = tk.PhotoImage(width=n, height=n)
+        k = 16 / n
+        for y in range(n):
+            row = []
+            for x in range(n):
+                cx, cy = (x + 0.5) * k - 8, (y + 0.5) * k - 8        # this pixel, in a 16 x 16 box centred on 0
+                r = (cx * cx + cy * cy) ** 0.5
+                ring = 5.4 <= r <= 7 and not (cx < -1.2 and cy < -1.2)   # left open at the top left …
+                # the arrowhead at the ring's left end, pointing up (round the way back): tip, then the base's ends
+                (ax, ay), (bx, by), (qx, qy) = (-6.2, -5.0), (-8.6, -1.0), (-3.8, -1.0)
+                d1 = (cx - bx) * (ay - by) - (ax - bx) * (cy - by)
+                d2 = (cx - qx) * (by - qy) - (bx - qx) * (cy - qy)
+                d3 = (cx - ax) * (qy - ay) - (qx - ax) * (cy - ay)
+                head = not ((d1 < 0 or d2 < 0 or d3 < 0) and (d1 > 0 or d2 > 0 or d3 > 0))
+                hands = (-0.7 <= cx <= 0.7 and -4.2 <= cy <= 0.7) or (-0.7 <= cy <= 0.7 and -0.7 <= cx <= 3.2)
+                row.append(colour if ring or head or hands else "")
+            for x, c in enumerate(row):
+                if c:
+                    img.put(c, to=(x, y, x + 1, y + 1))
+        return img
+
     def card(parent: Any, title: Optional[str] = None, padding: int = 14) -> Any:
         """A white box with an optional heading; returns the frame to put things in."""
         outer = ttk.Frame(parent, style="Card.TFrame", padding=px(padding))
@@ -1326,11 +1358,26 @@ def main(config: Optional[str] = None) -> int:
     scroller.bind("<Configure>", lambda e: (scroller.itemconfigure(grid_window, width=e.width), fit()))
     grid.columnconfigure((0, 1), weight=1, uniform="cards")
 
-    def wheel(event: Any) -> None:
-        if grid.winfo_height() > scroller.winfo_height():
-            scroller.yview_scroll(int(-event.delta / (120 if sys.platform.startswith("win") else 1)), "units")
-    scroller.bind("<Enter>", lambda e: scroller.bind_all("<MouseWheel>", wheel))
-    scroller.bind("<Leave>", lambda e: scroller.unbind_all("<MouseWheel>"))
+    # The wheel turns the list the pointer is over, found when the wheel turns: bound while the pointer was "in" a list
+    # (its <Enter>), it missed a pointer that came straight onto a card in it, and turned nothing until clicked
+    wheel_areas: List[Any] = []                       # (canvas, its content): the lists that scroll
+
+    def wheel_any(event: Any) -> None:
+        try:
+            w = root.winfo_containing(event.x_root, event.y_root)
+        except (KeyError, tk.TclError):                  # a part Tk made itself (a combobox's list)
+            return
+        while w is not None:
+            if w.winfo_class() in ("Text", "Treeview", "Listbox", "TCombobox"):   # these turn by themselves
+                return
+            for canvas, content in wheel_areas:
+                if w is canvas:
+                    if content.winfo_height() > canvas.winfo_height():
+                        canvas.yview_scroll(int(-event.delta / (120 if sys.platform.startswith("win") else 1)), "units")
+                    return
+            w = w.master
+    root.bind_all("<MouseWheel>", wheel_any)
+    wheel_areas.append((scroller, grid))
 
     def where_from(cloud: Dict[str, Any]) -> str:
         device = cloud.get("device_id")
@@ -1593,11 +1640,7 @@ def main(config: Optional[str] = None) -> int:
     adv.bind("<Configure>", adv_fit)
     adv_scroller.bind("<Configure>", lambda e: (adv_scroller.itemconfigure(adv_window, width=e.width), adv_fit()))
 
-    def adv_wheel(event: Any) -> None:
-        if adv.winfo_height() > adv_scroller.winfo_height():
-            adv_scroller.yview_scroll(int(-event.delta / (120 if sys.platform.startswith("win") else 1)), "units")
-    adv_scroller.bind("<Enter>", lambda e: adv_scroller.bind_all("<MouseWheel>", adv_wheel))
-    adv_scroller.bind("<Leave>", lambda e: adv_scroller.unbind_all("<MouseWheel>"))
+    wheel_areas.append((adv_scroller, adv))
 
     # 通知: the newest, a friend's posts put together; not looked at yet tinted and counted on the tab; new ones by the clock
     notice_box = card(adv, padding=0)
@@ -2182,9 +2225,10 @@ def main(config: Optional[str] = None) -> int:
         def paint() -> None:
             b = chosen()
             show(b)
-            for btn, on in ((restore_, b is not None and not held["running"]), (rename_, b is not None), (delete_, b is not None)):
+            for btn, on in ((restore_, b is not None), (rename_, b is not None), (delete_, b is not None)):
                 btn.configure(state="normal" if on else "disabled")
-            running_.configure(text="● 遊戲開著：可以備份（備份到上次存檔的設定），還原要先關遊戲" if held["running"] else "● 遊戲沒開，可以還原",
+            running_.configure(text="● 遊戲開著：可以備份；插件設定在角色選擇畫面就能還原，全部設定要先關遊戲" if held["running"]
+                               else "● 遊戲沒開，什麼都可以還原",
                                fg=WARN if held["running"] else OK)
 
         def fill(select: Optional[str] = None) -> None:
@@ -2211,20 +2255,81 @@ def main(config: Optional[str] = None) -> int:
             worker.ask("ui_backup", {"folder": str(games[game_var.get()]), "note": name.strip()})
 
         def put_back() -> None:
+            """還原這份: what of it to put back, in a window of its own: the addons' settings (all, or those ticked),
+            which the game reads on entering the world (so at the character list is enough), or everything (the game
+            closed first)."""
             b = chosen()
             if b is None:
                 return
-            if uibackup.game_running():
-                held["running"] = True
-                paint()
-                messagebox.showwarning("UI 設定備份", "遊戲還開著：請先完全關掉遊戲再還原。", parent=win)
-                return
+            held["running"] = uibackup.game_running()
+            paint()
+            names = uibackup.addons_in(b)
             when = time.strftime("%Y-%m-%d %H:%M", time.localtime(b["made_at"]))
-            if not messagebox.askyesno("還原 UI 設定", f"把遊戲的設定換回 {when}（{b['words']}{'：' + b['note'] if b['note'] else ''}）那一份？\n\n"
-                                       f"會把這份備份裡的 {b['files']} 個檔案放回去；現在的設定會先備份一份（還原前）。", parent=win):
-                return
-            busy(True)
-            worker.ask("ui_backup", {"folder": str(games[game_var.get()]), "restore": b["path"]})
+            pick = tk.Toplevel(win)
+            pick.title("還原 UI 設定")
+            pick.configure(bg=CARD)
+            pick.transient(win)
+            pick.resizable(False, False)
+            box = tk.Frame(pick, bg=CARD, padx=px(20), pady=px(16))
+            box.pack(fill="both", expand=True)
+            tk.Label(box, text="要還原哪些設定？", bg=CARD, fg=INK, font=font(12, "bold")).pack(anchor="w")
+            tk.Label(box, text=f"從 {when}（{b['words']}{'：' + b['note'] if b['note'] else ''}）那一份", bg=CARD, fg=MUTED,
+                     font=font(9)).pack(anchor="w", pady=(0, px(10)))
+            scope = tk.StringVar(value="addons" if held["running"] or not names else "all")
+            if not names:
+                scope.set("all")
+            ticks = {n: tk.BooleanVar(value=False) for n in names}
+            style.configure("Pick.TRadiobutton", background=CARD, foreground=INK, font=font(10, "bold"))
+            style.map("Pick.TRadiobutton", background=[("active", CARD)], foreground=[("disabled", "#a3a9b5")])
+
+            def option(value: str, words: str, hint: str, hint_ink: str = MUTED, on: bool = True) -> Any:
+                r = ttk.Radiobutton(box, text=words, value=value, variable=scope, style="Pick.TRadiobutton", command=lambda: ready())
+                r.pack(anchor="w", pady=(px(6), 0))
+                if not on:
+                    r.state(["disabled"])
+                tk.Label(box, text=hint, bg=CARD, fg=hint_ink, font=font(8), justify="left",
+                         wraplength=px(400)).pack(anchor="w", padx=(px(24), 0))
+                return r
+            option("addons", f"只有插件設定（{len(names)} 個插件）", "遊戲開著也可以：先登出到角色選擇畫面，還原後再進入遊戲。" if names
+                   else "這份備份裡沒有插件設定。", on=bool(names))
+            option("some", "指定插件", "只還原勾選的插件，其他插件保持現在的樣子。也是在角色選擇畫面就可以。", on=bool(names))
+            grid = tk.Frame(box, bg=CARD)
+            grid.pack(anchor="w", padx=(px(24), 0), pady=(px(4), 0))
+            for i, n in enumerate(names):
+                ttk.Checkbutton(grid, text=n, variable=ticks[n], command=lambda: (scope.set("some"), ready())).grid(
+                    row=i // 3, column=i % 3, sticky="w", padx=(0, px(14)), pady=px(1))
+            option("all", "全部設定", "插件設定，加上按鍵、巨集、編輯模式配置、介面選項、畫面與聲音。" +
+                   ("\n遊戲開著，不能選：要先完全關掉遊戲。" if held["running"] else "\n要在遊戲關著的時候還原（現在沒開，可以）。"),
+                   hint_ink=WARN if held["running"] else MUTED, on=not held["running"])
+            tk.Label(box, text="現在的設定會先備份一份（還原前），還原後不滿意可以再換回來。", bg=CARD, fg="#a0a6b2",
+                     font=font(8)).pack(anchor="w", pady=(px(12), 0))
+            foot = tk.Frame(box, bg=CARD)
+            foot.pack(fill="x", pady=(px(12), 0))
+
+            def chosen_only() -> Any:
+                v = scope.get()
+                return None if v == "all" else "addons" if v == "addons" else [n for n, t in ticks.items() if t.get()]
+
+            def ready() -> None:
+                only = chosen_only()
+                go_.configure(state="disabled" if only == [] or only is None and held["running"] else "normal")
+
+            def go() -> None:
+                only = chosen_only()
+                if only is None and uibackup.game_running():
+                    messagebox.showwarning("還原 UI 設定", "遊戲還開著：還原全部設定要先完全關掉遊戲。", parent=pick)
+                    return
+                pick.destroy()
+                busy(True)
+                worker.ask("ui_backup", {"folder": str(games[game_var.get()]), "restore": b["path"], "only": only})
+
+            go_ = ttk.Button(foot, text="還原", style="Accent.TButton", command=go)
+            go_.pack(side="right")
+            ttk.Button(foot, text="取消", command=pick.destroy).pack(side="right", padx=(0, px(8)))
+            ready()
+            pick.update_idletasks()
+            pick.geometry(f"+{win.winfo_rootx() + px(60)}+{win.winfo_rooty() + px(80)}")
+            pick.grab_set()
 
         def rename() -> None:
             b = chosen()
@@ -2272,6 +2377,7 @@ def main(config: Optional[str] = None) -> int:
         fill()
 
     ui_icon = archive_icon(ACCENT_DARK)
+    versions_icon = clock_icon(ACCENT_DARK)           # 版本 on each addon's row: a tool, told apart from 更新 / 安裝
     tk.Frame(plugins_head, bg=LINE, width=1).pack(side="right", fill="y", padx=px(12), pady=px(4))
     ui_button = ttk.Button(plugins_head, text="UI 設定備份", image=ui_icon, compound="left", style="Tool.TButton",
                            command=ui_backups_window)
@@ -2296,11 +2402,7 @@ def main(config: Optional[str] = None) -> int:
     plugins_list.bind("<Configure>", plug_fit)
     plug_scroller.bind("<Configure>", lambda e: (plug_scroller.itemconfigure(plug_window, width=e.width), plug_fit()))
 
-    def plug_wheel(event: Any) -> None:
-        if plugins_list.winfo_height() > plug_scroller.winfo_height():
-            plug_scroller.yview_scroll(int(-event.delta / (120 if sys.platform.startswith("win") else 1)), "units")
-    plug_scroller.bind("<Enter>", lambda e: plug_scroller.bind_all("<MouseWheel>", plug_wheel))
-    plug_scroller.bind("<Leave>", lambda e: plug_scroller.unbind_all("<MouseWheel>"))
+    wheel_areas.append((plug_scroller, plugins_list))
     PILLS = {"ok": ("最新", "#e6f4ea", OK), "behind": ("有新版", "#fff1d6", WARN), "missing": ("未安裝", "#eef0f4", MUTED),
              "problem": ("無法檢查", "#fde2e1", BAD), "unknown": ("—", "#eef0f4", MUTED),
              "pinned": ("固定版本", "#e8edfb", ACCENT)}
@@ -2388,7 +2490,8 @@ def main(config: Optional[str] = None) -> int:
                     b_.pack(side="left")
                     if busy:
                         b_.configure(state="disabled")
-                v_ = ttk.Button(right_, text="版本…", width=6, command=lambda a_=a, g_=g: pick_version(a_, g_))
+                v_ = ttk.Button(right_, text="版本", image=versions_icon, compound="left", style="Tool.TButton", width=0,
+                                command=lambda a_=a, g_=g: pick_version(a_, g_))
                 v_.pack(side="left", padx=(px(6), 0))
                 if busy:
                     v_.configure(state="disabled")
@@ -2436,22 +2539,30 @@ def main(config: Optional[str] = None) -> int:
         tk.Label(plugins_list, text="更新時先下載到旁邊的暫存資料夾，確認是這個遊戲版本用的才換上；遊戲開著的話，換好後輸入 /reload。",
                  bg=BG, fg=MUTED, font=font(8), wraplength=px(700), justify="left").pack(anchor="w")
 
+    SKY, SKY_LINE = "#eef2fd", "#d3dcf5"                 # 跨電腦同步's own colours
+
     def draw_plan(busy: bool) -> None:
         """跨電腦同步: which list this computer is to have (the default, its own, another computer's, or all of them
         merged), chosen here or on the website, and asked of the server again with 重新整理; then what it lacks:
         the catalog's addons put in with one click (from GitHub), the others to put in by hand; what it has more stays."""
         me = next((pc for pc in plugins_seen["cloud"] or [] if pc["device_id"] == plugins_seen["device"]), None)
-        box = card(plugins_list, padding=0)
-        box.pack(fill="x", pady=(0, px(12)))
-        top_ = tk.Frame(box, bg=CARD, padx=px(16), pady=px(10))
+        outer = tk.Frame(plugins_list, bg=SKY, highlightthickness=1, highlightbackground=SKY_LINE)
+        outer.pack(fill="x", pady=(0, px(12)))
+        tk.Frame(outer, bg=ACCENT, width=px(4)).pack(side="left", fill="y")
+        box = tk.Frame(outer, bg=SKY)
+        box.pack(side="left", fill="both", expand=True)
+        top_ = tk.Frame(box, bg=SKY, padx=px(16), pady=px(10))
         top_.pack(fill="x")
         site = fields["url"].get().strip().rstrip("/") + "/?tab=plugins"
         mode_text = lambda f: "合併所有電腦" if f == "merge" else f"跟「{f}」一樣" if f and f != "self" else "用自己的清單"
         default = plugins_seen.get("default") or "self"
         follow, plan = (me.get("follow") or "self", me.get("plan")) if me else ("self", None)
         choice = (me.get("choice") or "default") if me else "default"
-        tk.Label(top_, text="跨電腦同步　·　" + mode_text(follow), bg=CARD, fg=INK, font=font(11, "bold")).pack(side="left")
-        link_ = tk.Label(top_, text="到網站管理 ↗", bg=CARD, fg=ACCENT, cursor="hand2", font=font(9))
+        tk.Label(top_, text="☁", bg=SKY, fg=ACCENT, font=font(13)).pack(side="left", padx=(0, px(6)))
+        tk.Label(top_, text="跨電腦同步", bg=SKY, fg=ACCENT_DARK, font=font(11, "bold")).pack(side="left")
+        tk.Label(top_, text=mode_text(follow), bg="#ffffff", fg=ACCENT_DARK, font=font(9, "bold"), padx=px(8),
+                 highlightthickness=1, highlightbackground=SKY_LINE).pack(side="left", padx=(px(10), 0))
+        link_ = tk.Label(top_, text="到網站管理 ↗", bg=SKY, fg=ACCENT, cursor="hand2", font=font(9))
         link_.pack(side="right")
         link_.bind("<Button-1>", lambda _: webbrowser.open(site))
         again_ = ttk.Button(top_, text="重新整理中…" if plugins_seen["asking"] else "重新整理", command=plugins_cloud_ask)
@@ -2461,15 +2572,15 @@ def main(config: Optional[str] = None) -> int:
         at = plugins_seen["cloud_at"]
         tk.Label(box, text=(f"雲端的清單：{time.strftime('%H:%M', time.localtime(at))} 取得" if at else "還沒取得雲端的清單") +
                  (f"　·　{plugins_seen['cloud_error']}" if plugins_seen["cloud_error"] else ""),
-                 bg=CARD, fg=BAD if plugins_seen["cloud_error"] else MUTED, font=font(8), padx=px(16)).pack(anchor="w")
+                 bg=SKY, fg=BAD if plugins_seen["cloud_error"] else MUTED, font=font(8), padx=px(16)).pack(anchor="w")
         if me is None:
-            tk.Label(box, text="雲端還沒有這台的紀錄：按上面的「檢查更新」，這台的插件清單就會送上去。", bg=CARD, fg=MUTED, font=font(9),
+            tk.Label(box, text="雲端還沒有這台的紀錄：按上面的「檢查更新」，這台的插件清單就會送上去。", bg=SKY, fg=MUTED, font=font(9),
                      wraplength=px(640), justify="left", padx=px(16)).pack(anchor="w", pady=(px(4), px(10)))
             return
         # the choice: a list to pick from and 套用 (nothing is saved by picking alone)
-        pick_row = tk.Frame(box, bg=CARD, padx=px(16), pady=px(8))
+        pick_row = tk.Frame(box, bg=SKY, padx=px(16), pady=px(8))
         pick_row.pack(fill="x")
-        tk.Label(pick_row, text="這台要用", bg=CARD, fg=INK, font=font(9)).pack(side="left")
+        tk.Label(pick_row, text="這台要用", bg=SKY, fg=INK, font=font(9)).pack(side="left")
         # 預設 and 用自己的清單 are two choices (the default may change later); 預設 named alone unless it is another's list
         values = ["default", "self"] + [pc["device_id"] for pc in plugins_elsewhere()] + ["merge"]
         names = [("預設" if default == "self" else f"預設（{mode_text(default)}）") if v == "default" else mode_text(v)
@@ -2484,12 +2595,12 @@ def main(config: Optional[str] = None) -> int:
                              chosen.set(names[values.index(choice)] if choice in values else names[0]), picked()))
         # fixed places, in order: a pick's preview, 自訂's panel, then what this computer has now to do (hidden while
         # a pick is previewed); each place stays packed (empty, it takes no room), so nothing is packed "before" a hidden one
-        preview_slot = tk.Frame(box, bg=CARD)
+        preview_slot = tk.Frame(box, bg=SKY)
         preview_slot.pack(fill="x")
-        custom_slot = tk.Frame(box, bg=CARD)
+        custom_slot = tk.Frame(box, bg=SKY)
         custom_slot.pack(fill="x")
-        preview = tk.Frame(preview_slot, bg="#f6f8fd", padx=px(12), pady=px(8), highlightthickness=1, highlightbackground="#c5d0f4")
-        shown = tk.Frame(box, bg=CARD)
+        preview = tk.Frame(preview_slot, bg="#ffffff", padx=px(12), pady=px(8), highlightthickness=1, highlightbackground="#c5d0f4")
+        shown = tk.Frame(box, bg=SKY)
 
         def picked(_: Any = None) -> None:
             """A pick previewed (nothing saved): what it would put in and what would stay, beside the current list."""
@@ -2506,7 +2617,7 @@ def main(config: Optional[str] = None) -> int:
                 shown.pack(fill="x")
                 if new:
                     tk.Label(preview, text="用的清單不變；套用後這台" + ("跟著預設，預設改了就跟著改。" if v == "default" else "不再跟著預設改。"),
-                             bg="#f6f8fd", fg=MUTED,
+                             bg="#ffffff", fg=MUTED,
                              font=font(9)).pack(anchor="w")
                     preview.pack(fill="x", padx=px(16), pady=(0, px(6)))
                 return
@@ -2517,15 +2628,15 @@ def main(config: Optional[str] = None) -> int:
                 c_ = {"inst": sum(len(g["install"]) for g in (plan_ or {}).get("games") or []),
                       "hand": sum(len(g["manual"]) for g in (plan_ or {}).get("games") or [])}
                 tk.Label(preview, text=f"預覽：改成「{chosen.get()}」" + (f"　·　自動 {c_['inst']}・手動 {c_['hand']}" if plan_ else "　·　不同步") +
-                         "（按套用才會存）", bg="#f6f8fd", fg=ACCENT, font=font(9)).pack(anchor="w")
+                         "（按套用才會存）", bg="#ffffff", fg=ACCENT, font=font(9)).pack(anchor="w")
                 preview.pack(fill="x", padx=px(16), pady=(0, px(6)))
                 return
-            tk.Label(preview, text=f"預覽：改成「{chosen.get()}」之後（按套用才會存）", bg="#f6f8fd", fg=ACCENT,
+            tk.Label(preview, text=f"預覽：改成「{chosen.get()}」之後（按套用才會存）", bg="#ffffff", fg=ACCENT,
                      font=font(9, "bold")).pack(anchor="w")
             if plan_ is None:
-                tk.Label(preview, text="照自己裝的，不跟別台同步；不會裝也不會刪任何插件。", bg="#f6f8fd", fg=MUTED, font=font(9)).pack(anchor="w")
+                tk.Label(preview, text="照自己裝的，不跟別台同步；不會裝也不會刪任何插件。", bg="#ffffff", fg=MUTED, font=font(9)).pack(anchor="w")
             else:
-                plan_rows(preview, plan_, "#f6f8fd")
+                plan_rows(preview, plan_, "#ffffff")
             preview.pack(fill="x", padx=px(16), pady=(0, px(8)))
         def chose(_: Any = None) -> None:
             plugins_seen["pick"] = values[names.index(chosen.get())]
@@ -2564,19 +2675,19 @@ def main(config: Optional[str] = None) -> int:
         if plugins_seen.get("custom"):
             draw_custom(custom_slot, me, busy)
         if not plan:
-            tk.Label(shown, text="照自己裝的，不跟別台同步。", bg=CARD, fg=MUTED, font=font(9), padx=px(16)).pack(anchor="w", pady=(0, px(10)))
+            tk.Label(shown, text="照自己裝的，不跟別台同步。", bg=SKY, fg=MUTED, font=font(9), padx=px(16)).pack(anchor="w", pady=(0, px(10)))
             return
-        holder = tk.Frame(shown, bg=CARD, padx=px(16))
+        holder = tk.Frame(shown, bg=SKY, padx=px(16))
         holder.pack(fill="x")
-        ids = plan_rows(holder, plan, CARD)
+        ids = plan_rows(holder, plan, SKY)
         if ids:
-            row_ = tk.Frame(shown, bg=CARD, padx=px(16), pady=px(6))
+            row_ = tk.Frame(shown, bg=SKY, padx=px(16), pady=px(6))
             row_.pack(fill="x")
             b_ = ttk.Button(row_, text="照雲端設定安裝", style="Accent.TButton", command=lambda: plugins_update(list(ids)))
             b_.pack(side="left")
             if busy:
                 b_.configure(state="disabled")
-        tk.Frame(shown, bg=CARD, height=px(6)).pack(fill="x")
+        tk.Frame(shown, bg=SKY, height=px(6)).pack(fill="x")
 
     def draw_custom(box: Any, me: Dict[str, Any], busy: bool) -> None:
         """自訂's panel: per game, what the list has and this computer not (ticked to put in; those without a GitHub
