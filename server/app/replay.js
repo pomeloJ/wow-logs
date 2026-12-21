@@ -1706,7 +1706,10 @@ export async function openReplay(d, ctx) {
       const s = world.progress(t), A = world.acts; let i = A.findIndex(a => s < a.s1); if (i < 0) i = A.length - 1;
       const lk = A[i].look, k = first ? 1 : Math.min(1, dt * 1.2);
       scene.fog.color.lerp(V3c.set(lk.fog), k); scene.background.copy(scene.fog.color); scene.fog.far = lerp(scene.fog.far, lk.far, k);
-      hemi.color.lerp(V3c.set(lk.hemi[0]), k); hemi.groundColor.lerp(V3c.set(lk.hemi[1]), k); hemi.intensity = lerp(hemi.intensity, lk.hemi[2], k);
+      hemi.color.lerp(V3c.set(lk.hemi[0]), k); hemi.groundColor.lerp(V3c.set(lk.hemi[1]), k); world.hemiK = lerp(world.hemiK ?? hemi.intensity, lk.hemi[2], k);
+      if (lk.flash && playing && Math.random() < dt * 0.12) world.bolt = 1;          // a storm: now and then the sky lights up, flickering
+      world.bolt = Math.max(0, (world.bolt || 0) - dt * 2.5);
+      hemi.intensity = world.hemiK + (world.bolt > 0 ? world.bolt * (0.6 + 0.4 * Math.sin(now / 28)) * 1.8 : 0);
       torch.color.lerp(V3c.set(lk.torch).lerp(new THREE.Color(0xffffff), 0.45), k);
       world.air = lk.air; world.act = i;
     }

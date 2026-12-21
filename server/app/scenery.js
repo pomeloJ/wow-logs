@@ -670,7 +670,7 @@ export function tunnel(segs, rooms, seed, theme, cuts = []) {
   group.userData.flames = flames;
 
   function part(theme, s0, s1, ai, r) {
-  const inR = s => s >= s0 && s < s1, tseed = seed + ai * 7919;
+  const inR = s => s >= s0 && s < s1, tseed = seed + ai * 7919, SKY = !!theme.sky;
   const floorB = builder(), ceilB = builder(), wallB = builder(), rockB = builder(), gutterB = builder(), stripeB = builder(), carpetB = builder(), trimB = builder(), GUT = theme.gutter ? 1.25 : 0;
   const posts = [], beams = [], torches = [], props = [], flags = [], columns = [], spikes = [], rails = [], railPosts = [], glowAt = [], puddles = [], cogs = [];
   let run = 0;
@@ -690,14 +690,15 @@ export function tunnel(segs, rooms, seed, theme, cuts = []) {
           B.quad([a0[0], 0.025, a0[1]], [a1[0], 0.025, a1[1]], [b1[0], 0.025, b1[1]], [b0[0], 0.025, b0[1]], [0, 0, 1, 0, 1, 1, 0, 1]);
         }
         if (open || inRoom((l0[0] + r1[0]) / 2, (l0[1] + r1[1]) / 2, 1)) continue;      // left out where it opens up
+        const wl = SKY ? 1.6 + r() * 2.8 : H, wr = SKY ? 1.6 + r() * 2.8 : H;   // under the sky: ruined walls, broken off at different heights
         if (GUT) for (const [e0, e1, o0, o1] of [[l0, l1, r0, r1], [r1, r0, l1, l0]]) {     // a gutter by each wall, its kerb towards the walk
           const k = GUT / W, i0 = [lerp(e0[0], o0[0], k), lerp(e0[1], o0[1], k)], i1 = [lerp(e1[0], o1[0], k), lerp(e1[1], o1[1], k)];
           gutterB.quad([e0[0], 0.03, e0[1]], [e1[0], 0.03, e1[1]], [i1[0], 0.03, i1[1]], [i0[0], 0.03, i0[1]], [0, 0, 1, 0, 1, 1, 0, 1]);
           wallB.quad([i0[0], 0, i0[1]], [i1[0], 0, i1[1]], [i1[0], 0.2, i1[1]], [i0[0], 0.2, i0[1]], [u0, 0, u1, 0, u1, 0.07, u0, 0.07]);
         }
-        ceilB.quad([l0[0], H, l0[1]], [r0[0], H, r0[1]], [r1[0], H, r1[1]], [l1[0], H, l1[1]], [0, u0, W / 3, u0, W / 3, u1, 0, u1]);
-        wallB.quad([l0[0], 0, l0[1]], [l1[0], 0, l1[1]], [l1[0], H, l1[1]], [l0[0], H, l0[1]], [u0, 0, u1, 0, u1, H / 3, u0, H / 3]);
-        wallB.quad([r1[0], 0, r1[1]], [r0[0], 0, r0[1]], [r0[0], H, r0[1]], [r1[0], H, r1[1]], [u1, 0, u0, 0, u0, H / 3, u1, H / 3]);
+        if (!SKY) ceilB.quad([l0[0], H, l0[1]], [r0[0], H, r0[1]], [r1[0], H, r1[1]], [l1[0], H, l1[1]], [0, u0, W / 3, u0, W / 3, u1, 0, u1]);
+        wallB.quad([l0[0], 0, l0[1]], [l1[0], 0, l1[1]], [l1[0], wl, l1[1]], [l0[0], wl, l0[1]], [u0, 0, u1, 0, u1, wl / 3, u0, wl / 3]);
+        wallB.quad([r1[0], 0, r1[1]], [r0[0], 0, r0[1]], [r0[0], wr, r0[1]], [r1[0], wr, r1[1]], [u1, 0, u0, 0, u0, wr / 3, u1, wr / 3]);
         if (theme.stripes) {                                       // a band of warning stripes at the foot of each wall, just off it
           const k = 0.03 / W, il0 = [lerp(l0[0], r0[0], k), lerp(l0[1], r0[1], k)], il1 = [lerp(l1[0], r1[0], k), lerp(l1[1], r1[1], k)], ir0 = [lerp(r0[0], l0[0], k), lerp(r0[1], l0[1], k)], ir1 = [lerp(r1[0], l1[0], k), lerp(r1[1], l1[1], k)];
           stripeB.quad([il0[0], 0.05, il0[1]], [il1[0], 0.05, il1[1]], [il1[0], 0.5, il1[1]], [il0[0], 0.5, il0[1]], [u0 * 2, 0, u1 * 2, 0, u1 * 2, 1, u0 * 2, 1]);
@@ -706,16 +707,16 @@ export function tunnel(segs, rooms, seed, theme, cuts = []) {
       }
     }
     if (sec && inR(run + l * (sec.f0 + sec.f1) / 2)) {            // the wider room around the middle
-      const g = segs[k], d = norm(g.b.x - g.a.x, g.b.z - g.a.z), nL = [-d[1], d[0]], out = sec.hw - W / 2, B = sec.kind === "hall" || theme.metal ? wallB : rockB, hh = sec.hh;
+      const g = segs[k], d = norm(g.b.x - g.a.x, g.b.z - g.a.z), nL = [-d[1], d[0]], out = sec.hw - W / 2, B = sec.kind === "hall" || theme.metal ? wallB : rockB, hh = SKY ? 4.6 : sec.hh;
       const l0 = at(L, sec.f0), l1 = at(L, sec.f1), r0 = at(R, sec.f0), r1 = at(R, sec.f1);
       const L0 = [l0[0] + nL[0] * out, l0[1] + nL[1] * out], L1 = [l1[0] + nL[0] * out, l1[1] + nL[1] * out], R0 = [r0[0] - nL[0] * out, r0[1] - nL[1] * out], R1 = [r1[0] - nL[0] * out, r1[1] - nL[1] * out];
       const len = l * (sec.f1 - sec.f0), deep = sec.kind === "bridge" ? -9 : 0;
       const wall = (a, b, y0, y1) => B.quad([a[0], y0, a[1]], [b[0], y0, b[1]], [b[0], y1, b[1]], [a[0], y1, a[1]], [0, y0 / 3, Math.hypot(b[0] - a[0], b[1] - a[1]) / 3, y0 / 3, Math.hypot(b[0] - a[0], b[1] - a[1]) / 3, y1 / 3, 0, y1 / 3]);
       wall(L0, L1, deep, hh); wall(R1, R0, deep, hh);                 // the long sides
       wall(l0, L0, deep, hh); wall(R0, r0, deep, hh); wall(L1, l1, deep, hh); wall(r1, R1, deep, hh);   // the shoulders beside each doorway
-      wall(r0, l0, H, hh); wall(l1, r1, H, hh);                       // above the doorways
+      if (!SKY) { wall(r0, l0, H, hh); wall(l1, r1, H, hh); }          // above the doorways
       if (deep) { wall(r0, l0, deep, 0); wall(l1, r1, deep, 0); }
-      if (sec.kind === "hall") ceilB.quad([L0[0], hh, L0[1]], [R0[0], hh, R0[1]], [R1[0], hh, R1[1]], [L1[0], hh, L1[1]], [0, 0, sec.hw * 2 / 3, 0, sec.hw * 2 / 3, len / 3, 0, len / 3]);
+      if (sec.kind === "hall" && !SKY) ceilB.quad([L0[0], hh, L0[1]], [R0[0], hh, R0[1]], [R1[0], hh, R1[1]], [L1[0], hh, L1[1]], [0, 0, sec.hw * 2 / 3, 0, sec.hw * 2 / 3, len / 3, 0, len / 3]);
       const mid = f => { const a = at(L, f), b = at(R, f); return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; }, ang = Math.atan2(d[0], d[1]);
       const m0 = mid(sec.f0), m1 = mid(sec.f1);
       if (sec.kind === "bridge") {                                 // a walkway across, the pit far below
@@ -757,7 +758,7 @@ export function tunnel(segs, rooms, seed, theme, cuts = []) {
   if (theme.carpet) group.add(new THREE.Mesh(carpetB.geo(), new THREE.MeshStandardMaterial({ color: theme.carpet, roughness: 1, side: THREE.DoubleSide })),
     new THREE.Mesh(trimB.geo(), new THREE.MeshStandardMaterial({ color: theme.trim, metalness: 0.5, roughness: 0.5, side: THREE.DoubleSide })));
   if (GUT) group.add(new THREE.Mesh(gutterB.geo(), new THREE.MeshStandardMaterial({ color: theme.gutter, emissive: theme.gutter, emissiveIntensity: 0.25, roughness: 0.08, metalness: 0.55, side: THREE.DoubleSide })));
-  const xs = pts.map(p => p.x), zs = pts.map(p => p.z), bx = [Math.min(...xs) - 20, Math.max(...xs) + 20], bz = [Math.min(...zs) - 20, Math.max(...zs) + 20];
+  const sea = SKY ? 90 : 20, xs = pts.map(p => p.x), zs = pts.map(p => p.z), bx = [Math.min(...xs) - sea, Math.max(...xs) + sea], bz = [Math.min(...zs) - sea, Math.max(...zs) + sea];
   const sheet = (y, m) => { const n = new THREE.Mesh(new THREE.PlaneGeometry(bx[1] - bx[0], bz[1] - bz[0]), m); n.rotation.x = -Math.PI / 2; n.position.set((bx[0] + bx[1]) / 2, y, (bz[0] + bz[1]) / 2); group.add(n); return n; };
   if (!ai && theme.water) sheet(0.17, new THREE.MeshStandardMaterial({ color: theme.water, transparent: true, opacity: 0.55, roughness: 0.06, metalness: 0.5, depthWrite: false }));
   if (!ai && theme.molten) sheet(0.04, new THREE.MeshBasicMaterial({ color: theme.molten, transparent: true, opacity: 0.16, blending: THREE.AdditiveBlending, depthWrite: false }));
@@ -815,6 +816,11 @@ export function tunnel(segs, rooms, seed, theme, cuts = []) {
     im(mergeGeos([new THREE.BoxGeometry(0.5, 0.42, crossW), brace.clone().rotateX(0.78).translate(0, -0.66, crossW / 2 - 0.66), brace.clone().rotateX(-0.78).translate(0, -0.66, -crossW / 2 + 0.66)]), steel, beams, ([x, z, a]) => [x, H - 0.21, z, a + Math.PI / 2]);
     const foot = new THREE.MeshStandardMaterial({ map: stripes, roughness: 0.7 });
     im(new THREE.BoxGeometry(0.66, 0.7, 0.66), foot, posts, ([x, z, a]) => [x, 0.35, z, a + Math.PI / 4]);
+  } else if (theme.supports === "ruin") {                       // columns by the walls, most broken off, a few still whole
+    const hOf = (x, z) => { const v = (hash(Math.round(x * 10) + ":" + Math.round(z * 10)) % 1000) / 1000; return v < 0.25 ? 0 : v < 0.8 ? 1.2 + v * 3 : 5.4; };
+    const cols = posts.filter(([x, z]) => hOf(x, z) > 0);
+    im(new THREE.CylinderGeometry(0.38, 0.46, 1, 9).translate(0, 0.5, 0), pillar, cols, ([x, z, a]) => [x, 0, z, a, 1, hOf(x, z), 1]);
+    im(new THREE.BoxGeometry(1.1, 0.4, 1.1), pillar, cols, ([x, z, a]) => [x, 0.2, z, a]);
   } else if (theme.supports === "rib") {
     im(new THREE.TorusGeometry(W / 2 - 0.25, 0.3, 6, 16, Math.PI), pillar, beams, ([x, z, a]) => [x, 0, z, a, 1, (H - 0.1) / (W / 2 - 0.25), 1.3]);
   }
@@ -846,6 +852,23 @@ export function tunnel(segs, rooms, seed, theme, cuts = []) {
   im(new THREE.ConeGeometry(0.55, 1.6, 6).translate(0, 0.8, 0), new THREE.MeshStandardMaterial({ map: flagTex(seed + 5), color: tint(theme.wall).multiplyScalar(0.7), roughness: 1, flatShading: true }), spikes, ([x, z, a, sc]) => [x, 0, z, a, sc, sc * 1.3, sc]);
   im(new THREE.BoxGeometry(0.1, 0.1, 1), wood, rails, ([x, z, a, l]) => [x, 1.0, z, a, 1, 1, l]);
   im(new THREE.BoxGeometry(0.16, 1.1, 0.16), wood, railPosts, ([x, z, a]) => [x, 0.55, z, a]);
+  if (SKY) {                                                       // out in the sea: the rest of the city, broken columns, stepped temples, a wreck
+    const far = [], steps = [], wrecks = [], q = rng(tseed + 53), clearOf = (x, z, d) => segs.every(g => segDist(x, z, [g.a.x, g.a.z], [g.b.x, g.b.z]) > d) && !inRoom(x, z, 6);
+    for (let s = 6; s < total; s += 9) {
+      if (!inR(s)) continue;
+      const p = along(s);
+      for (const side of [1, -1]) {
+        const out = 11 + q() * 26, x = p.x - p.dz * side * out + p.dx * (q() - 0.5) * 6, z = p.z + p.dx * side * out + p.dz * (q() - 0.5) * 6, v = q();
+        if (!clearOf(x, z, W / 2 + 3 + (v > 0.86 ? 7 : 0))) continue;
+        if (v > 0.86) steps.push([x, z, q() * 6, 0.8 + q() * 0.7]); else if (v > 0.83 && !wrecks.length) wrecks.push([x, z, q() * 6, 1]); else far.push([x, z, q() * 6, 2 + q() * q() * 11, 0.7 + q() * 0.8]);
+      }
+    }
+    im(new THREE.CylinderGeometry(0.6, 0.75, 1, 9).translate(0, 0.5, 0), pillar, far, ([x, z, a, h, w]) => [x, -0.6, z, a, w, h, w]);
+    im(mergeGeos([[7, 1.6, 0], [5.2, 1.4, 1.6], [3.6, 1.3, 3], [2.2, 1.6, 4.3]].map(([w, h, y]) => new THREE.BoxGeometry(w, h, w).translate(0, y + h / 2 - 0.4, 0))), pillar, steps, ([x, z, a, sc]) => [x, 0, z, a, sc, sc, sc]);
+    im(mergeGeos([new THREE.SphereGeometry(1, 14, 8, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2).scale(1.7, 1.4, 5).translate(0, 0.6, 0),
+      new THREE.CylinderGeometry(0.14, 0.18, 7, 6).rotateZ(0.5).translate(1.4, 3.2, 0.6), new THREE.CylinderGeometry(0.1, 0.12, 3.4, 6).rotateZ(Math.PI / 2 - 0.1).translate(1.6, 4.6, 0.6),
+      ...[-3, -1.5, 0, 1.5, 3].map(o => new THREE.TorusGeometry(1.6, 0.12, 4, 10, Math.PI * 0.7).rotateY(Math.PI / 2).rotateX(-0.2).translate(0, 0.6, o))]), wood, wrecks, ([x, z, a]) => [x, -0.2, z, a, 1, 1, 1]);
+  }
   if (panes.length) {                                              // windows of coloured glass, lit from outside
     const gl = theme.glass, glassTex = canvasTexture(64, 128, (c, w, h) => { const q = rng(tseed + 77); c.fillStyle = "#1a1410"; c.fillRect(0, 0, w, h);
       for (let y = 0; y < h; y += 12) for (let x = 0; x < w; x += 12) { c.fillStyle = "#" + gl[Math.floor(q() * gl.length)].toString(16).padStart(6, "0"); c.fillRect(x + 1, y + 1, 10, 10); }
@@ -885,6 +908,12 @@ export function tunnel(segs, rooms, seed, theme, cuts = []) {
       new THREE.TorusGeometry(1.85, 0.12, 4, 16).rotateX(Math.PI / 2).translate(0, 0.12, 0)]), { color: 0x8a6a48, roughness: 1, flatShading: true }],
     candle: () => [mergeGeos([new THREE.CylinderGeometry(0.28, 0.34, 0.1, 10).translate(0, 0.05, 0), new THREE.CylinderGeometry(0.04, 0.05, 1.6, 6).translate(0, 0.85, 0), new THREE.BoxGeometry(0.9, 0.05, 0.05).translate(0, 1.55, 0),
       ...[-0.42, 0, 0.42].map(x => new THREE.CylinderGeometry(0.06, 0.05, 0.14, 6).translate(x, 1.65, 0)), ...[-0.42, 0, 0.42].map(x => new THREE.CylinderGeometry(0.03, 0.03, 0.18, 5).translate(x, 1.81, 0))]), { color: 0xc8a040, metalness: 0.7, roughness: 0.35 }],
+    // the drowned city's things: a great stone troll head, a stone bowl of blue fire, kelp swaying up
+    head: () => [mergeGeos([new THREE.BoxGeometry(1.3, 1.6, 1.1).translate(0, 0.8, 0), new THREE.BoxGeometry(1.5, 0.3, 0.5).translate(0, 1.35, 0.45), new THREE.BoxGeometry(0.4, 0.55, 0.35).translate(0, 0.85, 0.7),
+      new THREE.BoxGeometry(1.0, 0.25, 0.3).translate(0, 0.32, 0.6), ...[-0.4, 0.4].map(x => new THREE.ConeGeometry(0.09, 0.55, 5).translate(x, 0.6, 0.72)), new THREE.ConeGeometry(0.3, 0.9, 4).rotateZ(1.2).translate(0.85, 1.4, 0), new THREE.ConeGeometry(0.3, 0.9, 4).rotateZ(-1.2).translate(-0.85, 1.4, 0)]),
+      { color: tint(theme.wall).multiplyScalar(0.75), roughness: 1, flatShading: true }],
+    bowl: () => [mergeGeos([new THREE.CylinderGeometry(0.62, 0.36, 0.42, 10).translate(0, 1.0, 0), new THREE.CylinderGeometry(0.22, 0.32, 0.8, 8).translate(0, 0.4, 0)]), { color: tint(theme.wall).multiplyScalar(0.7), roughness: 0.95 }],
+    kelp: () => [mergeGeos(Array.from({ length: 5 }, (_, k) => new THREE.CylinderGeometry(0.02, 0.07, 2.4 + (k % 3) * 0.8, 4, 4).translate(0, 1.2 + (k % 3) * 0.4, 0).rotateZ((k % 2 ? 1 : -1) * 0.12 * k).translate(Math.cos(k * 2.3) * 0.3, 0, Math.sin(k * 2.3) * 0.3))), { color: 0x3a7a4a, emissive: 0x0a3a2a, emissiveIntensity: 0.5, roughness: 0.8 }],
     totem: () => [mergeGeos([new THREE.CylinderGeometry(0.1, 0.13, 2.2, 6).translate(0, 1.1, 0), new THREE.SphereGeometry(0.26, 8, 6).scale(1, 0.85, 1.25).translate(0, 2.3, 0),
       new THREE.ConeGeometry(0.05, 0.42, 4).rotateX(-1.1).translate(0.15, 2.18, 0.32), new THREE.ConeGeometry(0.05, 0.42, 4).rotateX(-1.1).translate(-0.15, 2.18, 0.32)]), { color: 0xc8b48a, roughness: 0.85 }],
     // the gnomes' things: a console with a glowing screen, a vat of the green, a broken machine
@@ -945,6 +974,7 @@ export function tunnel(segs, rooms, seed, theme, cuts = []) {
     const [geo, m, glows, extra] = PROP[kind]();
     im(geo, new THREE.MeshStandardMaterial(m), list, ([x, z, , a, sc]) => [x, 0, z, a, sc, sc, sc]);
     if (extra) im(extra[0], new THREE.MeshStandardMaterial(extra[1]), list, ([x, z, , a, sc]) => [x, 0, z, a, sc, sc, sc]);
+    if (kind === "bowl") list.forEach(([x, z, , a, sc], i) => { flame(x, 1.45 * sc, z, theme.torch, 1.3 * sc); if (i % 2 === 0) lights.push({ p: new THREE.Vector3(x, 1.9, z), color: theme.torch, power: 12 }); });
     if (kind === "candle") list.forEach(([x, z, , a, sc], i) => { for (const o of [-0.42, 0, 0.42]) flame(x + Math.cos(a) * o * sc, 1.95 * sc, z - Math.sin(a) * o * sc, theme.torch, 0.35 * sc); if (i % 2 === 0) lights.push({ p: new THREE.Vector3(x, 2, z), color: theme.torch, power: 8 }); });
     if (glows) list.forEach(([x, z], i) => { if (i % 2 === 0) lights.push({ p: new THREE.Vector3(x, 1.0, z), color: theme.glow, power: 9 }); });
   }
@@ -981,12 +1011,12 @@ export function tunnel(segs, rooms, seed, theme, cuts = []) {
   // where a point is along the way: the stretch, how far from its middle line, and the wider room there if any
   const where = (x, z) => {
     let best = null;
-    segs.forEach((g, k) => { const dx = g.b.x - g.a.x, dz = g.b.z - g.a.z, f = clamp(((x - g.a.x) * dx + (z - g.a.z) * dz) / (g.l * g.l), 0, 1), d = Math.hypot(x - g.a.x - dx * f, z - g.a.z - dz * f); if (!best || d < best.d) best = { d, sec: secs[k] && f > secs[k].f0 && f < secs[k].f1 ? secs[k] : null }; });
+    segs.forEach((g, k) => { const dx = g.b.x - g.a.x, dz = g.b.z - g.a.z, f = clamp(((x - g.a.x) * dx + (z - g.a.z) * dz) / (g.l * g.l), 0, 1), d = Math.hypot(x - g.a.x - dx * f, z - g.a.z - dz * f); if (!best || d < best.d) best = { d, s: g.s + g.l * f, sec: secs[k] && f > secs[k].f0 && f < secs[k].f1 ? secs[k] : null }; });
     return best;
   };
   // for keeping the camera inside: a distance to compare with W / 2, and the height of the roof
   const inside = (x, z) => { if (rooms.some(c => Math.hypot(x - c.x, z - c.z) < 12)) return 0; const w = where(x, z); return w.sec ? w.d * (W / 2 - 0.8) / (w.sec.hw - 1.2) : w.d; };
-  const roofAt = (x, z) => { if (inRoom(x, z, -2)) return 60; const w = where(x, z); return w.sec ? w.sec.hh : H; };
+  const roofAt = (x, z) => { if (inRoom(x, z, -2)) return 60; const w = where(x, z), a = acts.find(q => w.s < q.s1) || acts[acts.length - 1]; return a.look.sky ? 40 : w.sec ? w.sec.hh : H; };
   const roomAt = (x, z) => rooms.find(c => Math.hypot(x - c.x, z - c.z) < 13.5) || null;
   return { group, lights, inside, roofAt, roomAt, W, H, inRoom, acts };
 

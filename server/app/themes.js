@@ -23,6 +23,7 @@ const AIR = {
   blood: { color: 0xb8402a, size: 0.1, opacity: 0.75, vy: -4, drift: 0.08 },
   steam: { color: 0xd8e8e0, size: 0.34, opacity: 0.28, vy: 0.9, drift: 0.5 },
   fallout: { color: 0xb8ff4a, size: 0.14, opacity: 0.7, vy: 0.3, drift: 0.35 },
+  mist: { color: 0xe8f4f4, size: 0.3, opacity: 0.12, vy: 0.08, drift: 0.7 },
 };
 
 // ---------------------------------------------------------------- dungeons
@@ -42,6 +43,11 @@ const DUNGEON = {
   monastery: { wall: 0xd8d2c8, floor: 0xb8b0a4, roof: 0x9a8e80, rock: false, fog: 0x0e0a08, far: 56, hemi: [0xfff0dc, 0x1c140e, 0.52], torch: 0xffc070, hall: 0xffd27a, rune: 0xffd24a,
     supports: "gothic", carpet: 0x8a1414, trim: 0xd8a83a, glass: [0xd0202a, 0xf0c030, 0x2a5ae0, 0xf4ecd8, 0x9a2ac8], banner: 0xa01818, emblem: 0xf0c84a,
     props: ["candle", "urn", "crate", "candle", "barrel"], air: AIR.motes, glow: 0xffd27a },
+  // a trolls' city risen out of the sea, half drowned: broken walls of sea-worn stone open to a misty sky, the sea
+  // over the paving and all round, coral, great stone troll heads, blue fire in stone bowls, ruins and a wreck out
+  // in the water; further in, halls still under the sea; at the last a storm (sky: no roof, the walls ruined and low)
+  drowned: { wall: 0x9ab0a0, floor: 0xb0ac94, roof: 0x7a8c84, rock: false, sky: true, fog: 0x9ab4bc, far: 64, hemi: [0xf0f8ff, 0x2a3a3a, 0.9], torch: 0x5ad8ff, hall: 0x4ad8ff, rune: 0x4ae0d8,
+    supports: "ruin", water: 0x2a7a8a, props: ["coral", "head", "bowl", "coral", "rubble"], air: AIR.mist, glow: 0x4ad8ff },
   jungle: { open: "jungle", fog: 0x2a4a2a, far: 60, hemi: [0xd8ffc0, 0x1a2a10, 0.6], torch: 0xffc060, hall: 0xc8ff5a, rune: 0xc8ff5a, air: AIR.leaves, glow: 0x8aff6a },
   mine: { wall: 0xb8b0a6, floor: 0xb8b8b8, roof: 0xb0a8a0, rock: false, fog: 0x0a0706, far: 48, hemi: [0xffd6a8, 0x1a120c, 0.32], torch: 0xffa040, hall: 0xff8a30, rune: 0xff9a3c,
     supports: "timber", props: ["barrel", "crate", "rubble"], rails: true, air: AIR.dust, glow: 0xffa040 },
@@ -72,7 +78,7 @@ const DUNGEON = {
     supports: "column", props: ["urn", "mushroom", "thorn", "bones"], water: 0x1a5a3a, air: AIR.spores, glow: 0x6affb0 },
 };
 const DUNGEON_BY_NAME = [
-  [/挖掘場/, "jungle"], [/達拉然|下水道|水道/, "sewer"], [/剃刀沼澤/, "bramble"], [/修道院/, "monastery"],
+  [/挖掘場/, "jungle"], [/沉沒之城/, "drowned"], [/達拉然|下水道|水道/, "sewer"], [/剃刀沼澤/, "bramble"], [/修道院/, "monastery"],
   [/礦|坑道/, "mine"], [/哀嚎|洞穴|巢穴|瑪拉頓/, "cave"], [/黑澗|黑暗深淵|深淵|水|海|毒蛇神殿/, "deep"], [/影牙|城堡|監獄|要塞|卡拉贊/, "castle"],
   [/修道院|教堂|大教堂|聖/, "cathedral"], [/通靈|斯坦索姆|納克薩|墓|陵|亡/, "crypt"], [/黑石|熔火|怒焰|火|熔/, "lava"], [/諾姆瑞根|諾莫瑞根/, "gnome"], [/機|工廠/, "tech"],
   [/剃刀|荊棘/, "thorn"], [/奧達曼|祖爾法拉克|厄運|遺跡|廢墟/, "ruins"], [/神廟|神殿|祖爾/, "temple"],
@@ -127,10 +133,19 @@ export function wingOf(look, bosses) {
   const w = (WINGS[look.key] || []).find(([re]) => bosses.some(n => re.test(n)));
   return w ? { ...look, ...w[2], key: look.key + ":" + w[1] } : look;
 }
+// a place whose parts are told in order, each its own (later parts not listed: as for any other)
+const ACTS = {
+  drowned: [
+    { wall: 0x6a9a9a, floor: 0x7a9a90, roof: 0x4a7a7a, sky: false, rock: true, fog: 0x06283a, far: 40, hemi: [0x8ad8ff, 0x04141c, 0.55], torch: 0x4ae8ff,     // the halls still under the sea
+      supports: "rib", props: ["kelp", "coral", "urn", "kelp", "head"], air: AIR.bubbles, glow: 0x3affe0 },
+    { wall: 0x8a9a98, floor: 0x9a9a88, roof: 0x5a6a6a, fog: 0x3a4652, far: 52, hemi: [0xb0c4e0, 0x101820, 0.62], torch: 0x7ab8ff, hall: 0x8ab8ff, glow: 0x8ab8ff,   // up again, into the storm
+      props: ["head", "rubble", "bowl", "coral"], air: AIR.rain, flash: true },
+  ],
+};
 // n looks for a run in n parts
 export function dungeonActs(look, n) {
   const out = [look];
-  for (let i = 1; i < n; i++) out.push(i === 1 && LATER[look.key] ? { ...look, ...LATER[look.key] } : shifted(look, i));
+  for (let i = 1; i < n; i++) out.push(ACTS[look.key] && ACTS[look.key][i - 1] ? { ...look, ...ACTS[look.key][i - 1] } : i === 1 && LATER[look.key] ? { ...look, ...LATER[look.key] } : shifted(look, i));
   return out;
 }
 
