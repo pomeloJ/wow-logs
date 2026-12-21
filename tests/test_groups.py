@@ -1520,3 +1520,29 @@ def test_a_character_is_shown_at_the_level_it_was_then():
     assert level_at(c, "x", "2026-12-20T00:00:00Z", 39) == 39          # nothing told: today's
     c.execute("DELETE FROM events WHERE event_type='SESSION_START'")
     assert level_at(c, "c", "2026-11-20T00:00:00Z", 39) == 30          # before a level-up to 31: one below
+
+
+def test_kills_the_combat_log_saw_fill_in_what_the_records_lack(client):
+    """A run whose kills never became records (the sync program makes them only once the addon has saved)
+    still shows what was killed: the group's killing blows in the combat log, each creature once; a kill the
+    recorder has (the same creature, or one of its kind within 5 seconds) is not counted twice."""
+    seed(client)
+    t = int((T0 + timedelta(minutes=3)).timestamp() * 1000)
+
+    def blow(pos, who, enemy, npc, guid, overkill, at):
+        r = [pos, at, "out", who, 0, "x", enemy, npc, 1, "近戰", 1, "swing", 50, None, overkill] + [None] * 12 + [guid]
+        r[18:22] = [0, 0, 0, None]
+        return r
+    rows = [blow(1, "小德", "迪菲亞盜賊", 1, "Creature-0-1-1-1-1-A", 5, t + 1000),       # the recorder's own (3 minutes in)
+            blow(2, "波波", "迪菲亞礦工", 2, "Creature-0-1-1-1-2-B", 12, t + 30_000),
+            blow(3, "波波", "迪菲亞礦工", 2, "Creature-0-1-1-1-2-B", 3, t + 31_000),     # the same one hit again: once
+            blow(4, "艾莉", "迪菲亞礦工", 2, "Creature-0-1-1-1-2-C", 7, t + 90_000),
+            blow(5, "艾莉", "迪菲亞礦工", 2, "Creature-0-1-1-1-2-D", -1, t + 95_000)]    # not a killing blow
+    assert client.post("/api/v1/combat/hits", headers=AUTH,
+                       json={"character_id": "c1", "source": "log.txt", "rows": rows}).json()["accepted"] == 5
+    item = client.get("/api/v1/groups?character_id=c1", headers=READ).json()["items"][0]
+    assert item["kills"] == 4                          # the 2 recorded, and 2 more from the log
+    d = client.get(f"/api/v1/shared/party/{item['token']}").json()
+    assert d["stats"]["kills"] == 4 and len(d["kill_times"]) == 4
+    assert [(m["name"], m["count"]) for m in d["monsters"]] == [("迪菲亞盜賊", 2), ("迪菲亞礦工", 2)]
+    assert {k["name"]: k["kills"] for k in d["kills_by"]} == {"波波": 2, "小德": 1, "艾莉": 1}

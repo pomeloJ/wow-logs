@@ -266,6 +266,38 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
                       datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")))
         return token
 
+    def log_kills(conn, cid: str, a: int, b: int, recorded: Optional[List[List[Any]]] = None) -> List[Dict[str, Any]]:
+        """Kills the combat log shows (a blow from the group that killed: overkill) that the recorder's own
+        records lack, between a and b (ms). The sync program makes kill records of them only once the addon
+        has saved, so a run may have none of its own; each recorded kill ([epoch seconds, monster id, its
+        guid]) takes the logged one of the same creature, else one of the same kind within 5 seconds."""
+        if recorded is None:
+            recorded = []
+            for r in conn.execute("SELECT timestamp, payload_json FROM events WHERE character_id=? AND event_type='MOB_KILLED' "
+                                  "AND timestamp>=? AND timestamp<=?", (cid, iso_s(a // 1000), iso_s(b // 1000))):
+                p = json.loads(r["payload_json"])
+                recorded.append([_ms(r["timestamp"]) / 1000, p.get("monster_id"), p.get("monster_guid")])
+        rows = conn.execute("SELECT guid, npc_id, enemy, who, MIN(ts) ts FROM combat_hits WHERE character_id=? AND ts>=? AND ts<=? "
+                            "AND way='out' AND overkill>0 AND guid LIKE 'Creature-%' GROUP BY guid ORDER BY ts",
+                            (cid, a, b)).fetchall()
+        if not rows:
+            return []
+        guids = {k[2] for k in recorded if k[2]}
+        left: Dict[Any, List[float]] = {}
+        for at, npc, guid in recorded:
+            if not guid:
+                left.setdefault(npc, []).append(at)
+        out = []
+        for r in rows:
+            if r["guid"] in guids:
+                continue
+            same = [t for t in left.get(r["npc_id"], []) if abs(t - r["ts"] / 1000) <= 5]
+            if same:
+                left[r["npc_id"]].remove(min(same, key=lambda t: abs(t - r["ts"] / 1000)))
+                continue
+            out.append({"ts": r["ts"], "id": r["npc_id"], "name": r["enemy"] or f"#{r['npc_id']}", "who": r["who"]})
+        return out
+
     def detail(conn, s: Dict[str, Any]) -> Dict[str, Any]:
         """Everything that happened between the session's start and end."""
         cid = s["character_id"]
@@ -294,6 +326,7 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
         overheal: Counter = Counter()
         hurt: Counter = Counter()                     # "enemy｜ability" -> damage done to the group
         kill_times: List[str] = []
+        recorded: List[List[Any]] = []                # the recorder's kills: [epoch seconds, monster id, guid]
         minutes: List[Any] = []                       # [time, {member: damage that minute}]
         encounters: List[Dict[str, Any]] = []
         member_route: Dict[int, Dict[str, List[List[Any]]]] = {}
@@ -324,6 +357,7 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
                 continue
             if kind == "MOB_KILLED":
                 kill_times.append(r["timestamp"])
+                recorded.append([_ms(r["timestamp"]) / 1000, p.get("monster_id"), p.get("monster_guid")])
                 who_killed = p.get("killed_by") or me
                 kills_by[who_killed] += 1
                 label = p.get("monster_name") or f"#{p.get('monster_id')}"
@@ -423,6 +457,24 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
                  "points": pts, "members": member_route.get(m, {}),
                  "has_image": os.path.isfile(os.path.join(maps_dir, f"{m}.jpg"))}
                 for m, pts in sorted(route.items(), key=lambda kv: -len(kv[1]))]
+        # what the combat log saw killed and the records lack (the sync program had not made kills of it)
+        more = log_kills(conn, cid, _ms(s["started_at"]), _ms(s["ended_at"]) + 999, recorded)
+        if more:
+            top = {(m.get("id"), m.get("name")): dict(m) for m in act["top_monsters"]}
+            for k in more:
+                kill_times.append(iso_s(k["ts"] // 1000))
+                kills_by[k["who"]] += 1
+                kills_of.setdefault(k["who"], Counter())[k["name"]] += 1
+                if isinstance(k["id"], int):
+                    monster_ids[k["name"]] = k["id"]
+                row = top.get((k["id"], k["name"])) or next((v for (i, n), v in top.items() if i == k["id"] and k["id"]), None)
+                if row is None:
+                    row = top.setdefault((k["id"], k["name"]), {"id": k["id"], "name": k["name"], "count": 0})
+                row["count"] += 1
+            kill_times.sort()
+            act = {**act, "kills": act["kills"] + len(more),
+                   "top_monsters": sorted(top.values(), key=lambda v: (-v["count"], str(v["name"])))[:15]}
+            counts["MOB_KILLED"] += len(more)
         # Level and rank of what was fought, from the world database when it is installed.
         monsters = []
         for mo in act["top_monsters"]:
@@ -540,9 +592,10 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
 
     def brief(conn, s: Dict[str, Any]) -> Dict[str, Any]:
         act = activity(s["character_id"], _dt(s["started_at"]), _dt(s["ended_at"]))
+        more = log_kills(conn, s["character_id"], _ms(s["started_at"]), _ms(s["ended_at"]) + 999)
         out = {**{k: s[k] for k in ("group_id", "started_at", "ended_at", "ongoing", "duration", "raid",
                                     "zone_name", "members")},
-               "kills": act["kills"], "xp": act["xp"], "items_looted": act["items_looted"],
+               "kills": act["kills"] + len(more), "xp": act["xp"], "items_looted": act["items_looted"],
                "token": token_for(conn, s),
                "full_names": shown_names(conn, s["character_id"], {m["name"] for m in s["members"]})}
         if s.get("solo"):
