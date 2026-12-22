@@ -164,7 +164,8 @@ limited token ever shows chat messages. `GET /api/v1/token` says what a token is
   `/characters/{id}/combat/auras`, for a session (`group_id`) or a stretch of time
 * threat (the game's own figures, per enemy and fight: threat per second, ranking, who held the enemy when):
   `/characters/{id}/threat` with `start_time` / `end_time`, e.g. a group's or a solo stretch's times
-* the game world (quests, monsters, items): everything under `/world`
+* the game world (quests, monsters, items): everything under `/world`. `/world/items/{id}` also says what an
+  item's tooltip says (`tooltip`, `effects`, `description`), as the game showed it to a character that carried it
 * maps and finding the way: `/world/map` (a map's picture, its size and how percent positions map to its
   pixels and to yards), `/world/route` (a suggested way from the character to a point, an NPC, an object
   or a quest, with distance and time) and `/world/route/image` (the same drawn on the map). Routes keep to

@@ -599,13 +599,31 @@ def register(app, world: World, db, can_read) -> None:
             {"id": r["item_id"], "name": _name(r), "name_en": r["name"], "level": r["level"],
              "required_level": r["required_level"]} for r in rows]}
 
+    def told(item_id: int) -> Dict[str, Any]:
+        from .items import seen_tooltip
+        with db() as conn:
+            return seen_tooltip(conn, item_id)
+
     @app.get("/api/v1/world/items/{item_id}", dependencies=dep)
     def item(item_id: int, limit: int = Query(20, ge=1, le=200)):
-        """One item: kind, level, who drops or sells it, which quests need it, what it is crafted from and into."""
+        """One item: kind, level, who drops or sells it, which quests need it, what it is crafted from and into.
+
+        And what its tooltip says, as the game showed it to some character that carried it (addon 0.4.14 on):
+        `tooltip`, its lines (`text`, `right`, `color` "rrggbb"; the name first) without what belongs to one copy
+        (durability, who made it, binding, an enchant put on it); `effects`, its green lines (擊中時可能：…,
+        裝備：…, 使用：…); `description`, the quoted words some items carry; `tooltip_seen_at`, when that was
+        received. All null when no character has carried the item since. An item the world database lacks but
+        a character has carried is still given, with its tooltip and the rest empty."""
+        tip = told(item_id)
         with world.conn() as c:
             r = c.execute("SELECT * FROM world_items WHERE item_id=?", (item_id,)).fetchone()
             if not r:
-                raise HTTPException(404, "item not found")
+                if not tip["tooltip"]:
+                    raise HTTPException(404, "item not found")
+                return {"kind": None, "needed_by": [], "crafted_by": [], "reagent_for": [], "reagent_for_total": 0,
+                        "id": item_id, "name": tip["tooltip"][0]["text"], "name_en": None, "level": None,
+                        "required_level": None, "dropped_by": [], "dropped_by_total": 0, "sold_by": [],
+                        "reward_of": [], "starts_quest": None, **tip}
             drops = c.execute("SELECT source_kind, source_entity, chance FROM world_drops WHERE item_id=? "
                               "ORDER BY chance DESC LIMIT ?", (item_id, limit)).fetchall()
             vendors = c.execute("SELECT npc_id FROM world_vendors WHERE item_id=? LIMIT ?",
@@ -643,6 +661,7 @@ def register(app, world: World, db, can_read) -> None:
                 "sold_by": [_source(c, "npc", v["npc_id"]) for v in vendors],
                 "reward_of": [_quest_brief(c, i) for i in json.loads(r["reward_of"] or "[]")],
                 "starts_quest": _quest_brief(c, r["start_quest"]) if r["start_quest"] else None,
+                **tip,
             }
 
     @app.get("/api/v1/world/spawns", dependencies=dep)

@@ -480,3 +480,25 @@ def test_shared_session_is_told_the_sky_over_its_map(world_client, tmp_path):
                          "72": [[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0.0, 0.0, 0.5], [1440, 1, 2, 3, 4, 5, 6, 7, 0xFFFFFF, 9, 180.0, -0.2, 0.75]]}
     assert world_client.get(f"/api/v1/shared/party/{tok}/sky/1429").status_code == 404   # not a map of the session
     assert importer_main(["lights", "--out", out]) == 2
+
+
+def test_world_item_says_what_its_tooltip_says_as_a_character_carried_it(world_client):
+    """/world/items/{id}: the tooltip some character's game showed (addon 0.4.14 on), without what belongs to one
+    copy (durability, maker, binding, an enchant); an item the world data lacks but someone carried is given too."""
+    get = lambda p: world_client.get("/api/v1/world/" + p, headers=READ)   # noqa: E731
+    assert get("items/769").json()["tooltip"] is None                      # nobody has carried it since 0.4.14
+    tip = [{"l": "大塊野豬肉", "c": "ffffff"}, {"l": "靈魂綁定", "c": "ffffff"},
+           {"l": "使用：在30秒內恢復552點生命力。", "c": "1eff00"}, {"l": "耐久度 20 / 20", "c": "ffffff"},
+           {"l": "<由小德製造>", "c": "1eff00"}, {"l": "\"新鮮的野豬肉。\"", "c": "ffd100"}]
+    odd = [{"l": "沉沒之城的鑰匙", "c": "ffffff"}, {"l": "使用：打開大門。", "c": "1eff00"}]
+    snap = {"captured_at": datetime.now(timezone.utc).isoformat(), "device_id": "mac",
+            "data": {"name": "小德", "level": 20, "equipment": [],
+                     "bags": {"items": [{"item_id": 769, "count": 2, "tip": tip}, {"item_id": 263000, "count": 1, "tip": odd}]}}}
+    assert world_client.put("/api/v1/characters/c1/snapshot", json=snap, headers=AUTH).status_code == 200
+    it = get("items/769").json()
+    assert [x["text"] for x in it["tooltip"]] == ["大塊野豬肉", "使用：在30秒內恢復552點生命力。", "\"新鮮的野豬肉。\""]
+    assert it["effects"] == ["使用：在30秒內恢復552點生命力。"]
+    assert it["description"] == "\"新鮮的野豬肉。\"" and it["tooltip_seen_at"] and it["sold_by"]
+    key = get("items/263000").json()                                        # not in the world data
+    assert key["name"] == "沉沒之城的鑰匙" and key["effects"] == ["使用：打開大門。"] and key["dropped_by"] == []
+    assert get("items/263001").status_code == 404

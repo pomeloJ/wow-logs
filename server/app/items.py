@@ -5,6 +5,7 @@ so they are the real values for this game version. Meant for tools (voice, MCP, 
 that need to answer "what am I wearing", "what is it worth" and "which one is better".
 """
 import json
+import re
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
@@ -86,6 +87,55 @@ def tooltip_of(e: Dict[str, Any]) -> Dict[str, Any]:
     enchant = e.get("enchant") if isinstance(e.get("enchant"), str) else None
     effects = [x["text"] for x in lines[1:] if green(x["color"]) and not (enchant and x["text"] in enchant.split("；"))]
     return {"tooltip": lines, "effects": effects}
+
+
+# Lines of a tooltip that belong to one copy of an item, not to the item: wear, who made it, its binding to
+# a character, an enchant put on it (green, matched against the piece's own enchant)
+OWN_LINE = re.compile(r"^(耐久度|Durability)\b|^<.*(製造|Made by).*>$|^(靈魂綁定|已綁定|Soulbound|帳號綁定)$|^(賣價|Sell Price)")
+
+
+def _flavour(text: str) -> bool:
+    return text[:1] in ('"', "“", "「")
+
+
+def seen_tooltip(conn, item_id: int) -> Dict[str, Any]:
+    """What an item's tooltip says, as some character's game last showed it (addon 0.4.14 on: gear worn, bags
+    and bank carry it): {"tooltip": lines as tooltip_of gives them, without what belongs to one copy (wear,
+    maker, binding, enchant), "effects": its green lines, "description": the quoted words some items carry,
+    "tooltip_seen_at"}; all None when no character has carried it since. A copy without an enchant is
+    preferred, then the newest."""
+    best = None
+    for row in conn.execute("SELECT payload_json, received_at FROM character_snapshots WHERE payload_json LIKE ? "
+                            "ORDER BY received_at DESC", ('%"tip"%',)):
+        try:
+            d = json.loads(row["payload_json"])
+        except ValueError:
+            continue
+        d = d.get("data", d) if isinstance(d, dict) else {}
+        if not isinstance(d, dict):
+            continue
+        pieces = [*(d.get("equipment") or [])]
+        for part in ("bags", "bank"):
+            if isinstance(d.get(part), dict):
+                pieces += d[part].get("items") or []
+        for e in pieces:
+            if not isinstance(e, dict) or e.get("item_id") != item_id or not isinstance(e.get("tip"), list):
+                continue
+            got = tooltip_of(e)
+            if not got["tooltip"]:
+                continue
+            bare = not e.get("enchant_id")
+            if best is None or (bare and not best[0]):
+                best = (bare, e, got, row["received_at"])
+        if best and best[0]:
+            break
+    if best is None:
+        return {"tooltip": None, "effects": None, "description": None, "tooltip_seen_at": None}
+    _, e, got, at = best
+    enchant = e.get("enchant").split("；") if isinstance(e.get("enchant"), str) else []
+    lines = [x for k, x in enumerate(got["tooltip"]) if k == 0 or not (OWN_LINE.search(x["text"]) or x["text"] in enchant)]
+    words = [x["text"] for x in lines[1:] if _flavour(x["text"])]
+    return {"tooltip": lines, "effects": [t for t in got["effects"] if not OWN_LINE.search(t)], "description": "\n".join(words) or None, "tooltip_seen_at": at}
 
 
 def equipment_sets(d: Dict[str, Any], names: Optional[Dict[int, str]] = None) -> Optional[List[Dict[str, Any]]]:

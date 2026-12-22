@@ -1816,9 +1816,14 @@ function npcDetail(n) {
 }
 
 // ctx: { inLog: Map(quest id -> quest in the log), skills: Map(profession name -> rank) }
+// An item's tooltip as /world/items gives it (lines of text, right-hand words, colour), drawn as in the game
+const gameTip = lines => el("div", { class: "gametip" }, ...lines.map(x => el("div", { class: "tl" },
+  el("span", { style: /^[0-9a-f]{6}$/i.test(x.color || "") ? "color:#" + x.color : "", text: x.text }), x.right ? el("span", { class: "tr", text: x.right }) : null)));
 function itemDetail(it, ctx) {
   const inLog = ctx && ctx.inLog || new Map(), skills = ctx && ctx.skills || new Map();
   const out = [];
+  // what the tooltip says, as some character's game showed it; not again where the row shows its own copy's
+  if (Array.isArray(it.tooltip) && it.tooltip.length && !(ctx && ctx.ownTip)) out.push(gameTip(it.tooltip));
   const head = [it.kind, it.level ? "物品等級 " + it.level : null, it.required_level ? "需要 " + it.required_level + " 級" : null].filter(Boolean);
   if (head.length) out.push(el("div", { text: head.join(" · ") }));
   if (it.needed_by.length) {
@@ -1841,7 +1846,7 @@ function itemDetail(it, ctx) {
   }
   if (it.reward_of.length) out.push(line("任務獎勵", it.reward_of.slice(0, 6).map(q => q.name || "#" + q.id).join("、")));
   if (it.starts_quest) out.push(line("開啟任務", it.starts_quest.name || "#" + it.starts_quest.id));
-  return out.length ? out : [el("div", { text: "世界資料庫沒有這件物品的來源。" })];
+  return out.length > (it.tooltip && !(ctx && ctx.ownTip) ? 1 : 0) ? out : [...out, el("div", { text: "世界資料庫沒有這件物品的來源。" })];
 }
 function searchCard() {
   const input = el("input", { class: "search", type: "search", placeholder: "搜尋任務、怪物、NPC、物品（中英文皆可）", "aria-label": "搜尋世界資料" });
@@ -2920,7 +2925,7 @@ async function load(quiet) {
         el("span", { style: /^[0-9a-f]{6}$/i.test(x.c || "") ? "color:#" + x.c : "", text: x.l }), x.r ? el("span", { class: "tr", text: x.r }) : null))) : null;
     };
     const itemRow = (i, cells) => W.ok && i.item_id
-      ? el("li", null, expandable("i" + i.item_id, cells, "/world/items/" + i.item_id, it => [...ownLines(i), ...itemDetail(it, itemCtx)])) : el("li", null, ...cells);
+      ? el("li", null, expandable("i" + i.item_id, cells, "/world/items/" + i.item_id, it => [...ownLines(i), ...itemDetail(it, { ...itemCtx, ownTip: tipLines(i).length > 0 })])) : el("li", null, ...cells);
     const bagItems = list(d.bags && d.bags.items).slice().sort((a, b) => (b.quality || 0) - (a.quality || 0) || b.count - a.count);
     const questCard = section("c-half", "任務日誌", quests.length ? quests.length + " 個" + (W.ok ? " · 點任務看交付地點" : "") : "", quests.map(q => {
       const head = [el("span", { class: "grow" },
