@@ -270,3 +270,17 @@ def test_the_equipment_manager_endpoint_before_addon_0_4_13(client):
     snapshot(client)
     r = client.get("/api/v1/characters/c1/equipment-sets", headers=READ).json()
     assert (r["equipped_set"], r["sets"], r["swaps"]) == (None, None, [])
+
+
+def test_an_items_tooltip_and_its_green_effects_other_than_the_enchant():
+    from app.items import build
+    tip = [{"l": "黑暗威脅", "c": "0070de"}, {"l": "單手", "r": "匕首", "c": "ffffff"},
+           {"l": "附魔：+8 敏捷", "c": "1eff00"},
+           {"l": "擊中時可能： 對敵人射出一支暗影箭，並造成77點暗影傷害。", "c": "1fff00"}]
+    d = {"equipment": [{"slot": 16, "item_id": 2140, "name": "黑暗威脅", "enchant_id": 15, "enchant": "附魔：+8 敏捷", "tip": tip}],
+         "bags": {"items": [{"item_id": 5, "count": 1}]}}
+    got = build(d)
+    dagger = got["equipment"][0]
+    assert dagger["tooltip"][1] == {"text": "單手", "right": "匕首", "color": "ffffff"}
+    assert dagger["effects"] == ["擊中時可能： 對敵人射出一支暗影箭，並造成77點暗影傷害。"]
+    assert got["bags"][0]["tooltip"] is None and got["bags"][0]["effects"] is None      # an older addon

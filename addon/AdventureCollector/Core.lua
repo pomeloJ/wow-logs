@@ -4,7 +4,7 @@ local ADDON_NAME, ns = ...
 ADDON_NAME = ADDON_NAME or "AdventureCollector"
 ns = ns or {}
 
-local VERSION = "0.4.13"
+local VERSION = "0.4.14"
 local DEFAULTS = {
     enabled = true,
     locationEnabled = true,
@@ -428,7 +428,11 @@ function ns.enchant.lines(set)
         local text = fs and plain(fs:GetText())
         if type(text) == "string" and text ~= "" then
             local r, g, b = fs:GetTextColor()
-            out[#out + 1] = { text = text, green = (plain(g) or 0) > 0.9 and (plain(r) or 1) < 0.3 and (plain(b) or 1) < 0.3 }
+            local rs = _G["AdventureCollectorScanTipTextRight" .. i]
+            local right = rs and rs:IsShown() and plain(rs:GetText()) or nil
+            out[#out + 1] = { text = text, green = (plain(g) or 0) > 0.9 and (plain(r) or 1) < 0.3 and (plain(b) or 1) < 0.3,
+                              right = type(right) == "string" and right ~= "" and right or nil,
+                              color = ns.tip.hex({ r = r, g = g, b = b }) }
         end
     end
     tip:Hide()
@@ -450,6 +454,50 @@ function ns.enchant.byTooltip(at, id)
     return #found > 0 and table.concat(found, "；") or nil
 end
 
+-- The words an item's tooltip shows (黑暗威脅 / 單手 匕首 / 31 - 58傷害 速度 1.50 / 擊中時可能：…), line by line
+-- with the right-hand words and the colour of each: { l = left, r = right or nil, c = "rrggbb" }. Read from
+-- the tooltip data by the item's link where the client has it, else from the hidden tooltip; kept for the
+-- session once the client has the item loaded, so each item is read once.
+ns.tip = { cache = {}, MAX = 30 }
+function ns.tip.hex(c)
+    if type(c) ~= "table" then return nil end
+    local r, g, b = plain(c.r), plain(c.g), plain(c.b)
+    if type(r) ~= "number" or type(g) ~= "number" or type(b) ~= "number" then return nil end
+    local function n(v) return math.max(0, math.min(255, math.floor(v * 255 + 0.5))) end
+    return string.format("%02x%02x%02x", n(r), n(g), n(b))
+end
+
+function ns.tip.read(link, id)
+    local key = type(link) == "string" and link:match("item:[%-%d:]+") or id
+    if not key then return nil end
+    if ns.tip.cache[key] then return ns.tip.cache[key] end
+    local out = {}
+    local function add(l, r, c)
+        if type(l) == "string" and l ~= "" and #out < ns.tip.MAX then
+            out[#out + 1] = { l = l:sub(1, 300), r = type(r) == "string" and r ~= "" and r:sub(1, 100) or nil, c = c }
+        end
+    end
+    local T = C_TooltipInfo
+    if type(T) == "table" and type(T.GetHyperlink) == "function" and type(link) == "string" then
+        local data = safe(T.GetHyperlink, link)
+        if type(data) == "table" and not isSecret(data) and type(data.lines) == "table" then
+            for _, line in ipairs(data.lines) do
+                if type(line) == "table" then add(plain(line.leftText), plain(line.rightText), ns.tip.hex(line.leftColor)) end
+            end
+        end
+    end
+    if #out == 0 then
+        local lines = safe(ns.enchant.lines, function(tip)
+            if type(link) == "string" then tip:SetHyperlink(link) else tip:SetItemByID(id) end
+        end)
+        for _, l in ipairs(type(lines) == "table" and lines or {}) do add(l.text, l.right, l.color) end
+    end
+    if #out == 0 then return nil end
+    local fn = type(C_Item) == "table" and C_Item.GetItemInfo or GetItemInfo
+    if plain((safe(fn, link or id))) then ns.tip.cache[key] = out end   -- not yet loaded: read again next time
+    return out
+end
+
 function scanners.equipment()
     local out = {}
     for slot = 1, 19 do
@@ -463,6 +511,7 @@ function scanners.equipment()
             e.durability, e.durability_max = plain(cur), plain(max)
             local ench = safe(ns.enchant.read, { slot = slot }, id, link)
             if type(ench) == "table" then e.enchant_id, e.enchant = ench.enchant_id, ench.enchant end
+            e.tip = safe(ns.tip.read, link, id)
             out[#out + 1] = e
         end
     end
@@ -523,6 +572,7 @@ local function scanContainers(first, final, list)
                         e = itemDetails(type(link) == "string" and link or id)
                         e.item_id, e.count, e.quality = id, 0, plain(info.quality)
                         e.name = plain(info.itemName) or itemName(link, id)
+                        e.tip = safe(ns.tip.read, link, id)
                         if enchant then
                             local ench = safe(ns.enchant.read, { bag = bag, slot = slot }, id, link)
                             e.enchant_id = enchant

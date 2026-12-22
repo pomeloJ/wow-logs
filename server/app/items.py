@@ -62,6 +62,32 @@ def enchant_of(e: Dict[str, Any]) -> Dict[str, Any]:
             "enchant": words if isinstance(words, str) and words else None}
 
 
+def tooltip_of(e: Dict[str, Any]) -> Dict[str, Any]:
+    """What the item's tooltip says (addon 0.4.14 on), line by line: {"text", "right" (the words on the right,
+    as 匕首 beside 單手), "color" ("rrggbb")}, the name first; and `effects`, its green lines (擊中時可能：…,
+    裝備：…, 使用：…) other than the enchant. Both None from an older addon or an item the client had not loaded."""
+    tip = e.get("tip")
+    if not isinstance(tip, list):
+        return {"tooltip": None, "effects": None}
+    lines = []
+    for x in tip:
+        if isinstance(x, dict) and isinstance(x.get("l"), str) and x["l"]:
+            lines.append({"text": x["l"], "right": x.get("r") if isinstance(x.get("r"), str) else None,
+                          "color": x.get("c") if isinstance(x.get("c"), str) else None})
+    if not lines:
+        return {"tooltip": None, "effects": None}
+
+    def green(c: Optional[str]) -> bool:
+        try:
+            r, g, b = int(c[0:2], 16), int(c[2:4], 16), int(c[4:6], 16)
+        except (TypeError, ValueError):
+            return False
+        return g > 0xd0 and r < 0x60 and b < 0x60
+    enchant = e.get("enchant") if isinstance(e.get("enchant"), str) else None
+    effects = [x["text"] for x in lines[1:] if green(x["color"]) and not (enchant and x["text"] in enchant.split("；"))]
+    return {"tooltip": lines, "effects": effects}
+
+
 def equipment_sets(d: Dict[str, Any], names: Optional[Dict[int, str]] = None) -> Optional[List[Dict[str, Any]]]:
     """The equipment manager's sets (addon 0.4.13 on), or None from an older addon."""
     sets = d.get("equipment_sets")
@@ -91,7 +117,7 @@ def build(d: Dict[str, Any], names: Optional[Dict[int, str]] = None) -> Dict[str
                 "quality": e.get("quality"), "item_level": e.get("item_level"), "req_level": e.get("req_level"),
                 "type": e.get("item_type"), "subtype": e.get("item_subtype"),
                 "stats": e.get("stats") if isinstance(e.get("stats"), dict) else None,
-                "sell_price": e.get("sell_price"), **enchant_of(e)}
+                "sell_price": e.get("sell_price"), **enchant_of(e), **tooltip_of(e)}
 
     equipment = []
     worn: Dict[int, Dict[str, Any]] = {}
@@ -193,7 +219,7 @@ def bank(d: Dict[str, Any], names: Optional[Dict[int, str]] = None) -> Optional[
                      "quality": it.get("quality"), "count": n, "item_level": it.get("item_level"),
                      "req_level": it.get("req_level"), "type": it.get("item_type"), "subtype": it.get("item_subtype"),
                      "stats": it.get("stats") if isinstance(it.get("stats"), dict) else None,
-                     "sell_price": price, "value": value, **enchant_of(it)})
+                     "sell_price": price, "value": value, **enchant_of(it), **tooltip_of(it)})
     seen = b.get("seen_at")
     return {"seen_at": datetime.fromtimestamp(seen, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             if isinstance(seen, (int, float)) else None,
@@ -320,6 +346,11 @@ def register(app, db, can_read, world=None) -> None:
         words could not be read. `stats` are what the game gives for the item and may leave the enchant
         out: its effect is in `enchant`. Swapping a piece for one in the bags leaves the old one's
         enchant on it. An enchanted piece in the bags is its own row, apart from bare ones of the same item.
+
+        Tooltips (addon 0.4.14 on): each piece worn, in the bags or the bank carries `tooltip`, the lines
+        its tooltip shows (`text`, `right`, `color` "rrggbb"; the name first), and `effects`, its green lines
+        other than the enchant ("擊中時可能： 對敵人射出一支暗影箭，並造成77點暗影傷害。", "裝備：…", "使用：…");
+        both null from an older addon or for an item the game had not loaded yet.
 
         `equipment_sets`: the equipment manager's sets (the character pane's 裝備管理員), null from an
         older addon: `set_id`, `name`, `equipped` (the set worn now), `pieces` (in the set), `worn`

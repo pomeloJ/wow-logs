@@ -217,6 +217,12 @@ details.grow[open] > summary { background: var(--accent-soft); border: 1px solid
   border-bottom-style: dashed; border-radius: 8px 8px 0 0; padding: 8px 10px 8px 9px; margin-top: 4px; }
 details.grow[open] > summary .wname { font-weight: 600; }
 .wname .ench { display: block; font-size: 12px; font-weight: 400; color: #2f9e44; }
+.wname .ench.eff { white-space: normal; }
+.gametip { background: #10131c; border: 1px solid #3a4256; border-radius: 6px; padding: 8px 10px; margin: 2px 0 8px;
+  max-width: 340px; font-size: 13px; line-height: 1.45; color: #fff; }
+.gametip .tl { display: flex; justify-content: space-between; gap: 12px; }
+.gametip .tl:first-child { font-size: 14px; font-weight: 600; }
+.gametip .tr { color: #fff; white-space: nowrap; }
 li.set.on .num { color: var(--ok); font-weight: 600; }
 /* 裝備套裝: the rows and opened panels of the 裝備 card beside it; inside, each piece with where it is now */
 .eqon { font-size: 11px; font-weight: 600; color: var(--ok); border: 1px solid var(--ok); border-radius: 99px; padding: 0 7px; margin-left: 6px; vertical-align: 1px; }
@@ -2891,6 +2897,8 @@ async function load(quiet) {
       const order = Object.keys(STAT_ZH);
       st.sort((a, b) => (order.indexOf(a[0]) + 1 || 99) - (order.indexOf(b[0]) + 1 || 99));
       const out = [];
+      const box = tipBox(i);
+      if (box) out.push(box);
       if (st.length) out.push(line("屬性", st.map(([k, v]) => `${STAT_ZH[k] || k} ${v}`).join("、")));
       const meta = [i.item_level ? "物品等級 " + i.item_level : null, i.item_subtype, i.req_level > 1 ? `需要 ${i.req_level} 級` : null,
         i.sell_price ? "賣店 " + money(i.sell_price) : null].filter(Boolean);
@@ -2900,6 +2908,17 @@ async function load(quiet) {
     // the enchant on a piece of gear, worn or kept (addon 0.4.13+), as a green line under its name
     const enchLine = i => i.enchant_id ? el("span", { class: "ench", title: "附魔" + (i.enchant ? "：" + i.enchant : "（編號 " + i.enchant_id + "）"),
       text: "✦ " + (i.enchant || "已附魔") }) : null;
+    // what the item's tooltip says (addon 0.4.14+): its green lines (擊中時可能：…, 裝備：…, 使用：…) under the name
+    // with the enchant, and the whole tooltip, coloured as in the game, when the row is opened
+    const tipLines = i => list(i.tip).filter(x => x && typeof x.l === "string" && x.l);
+    const isGreen = c => /^[0-9a-f]{6}$/i.test(c || "") && parseInt(c.slice(2, 4), 16) > 0xd0 && parseInt(c.slice(0, 2), 16) < 0x60 && parseInt(c.slice(4, 6), 16) < 0x60;
+    const effects = i => tipLines(i).slice(1).filter(x => isGreen(x.c) && !(i.enchant && i.enchant.split("；").includes(x.l))).map(x => x.l);
+    const itemNotes = i => el("span", null, enchLine(i), ...effects(i).map(t => el("span", { class: "ench eff", text: "◆ " + t })));
+    const tipBox = i => {
+      const lines = tipLines(i);
+      return lines.length ? el("div", { class: "gametip" }, ...lines.map(x => el("div", { class: "tl" },
+        el("span", { style: /^[0-9a-f]{6}$/i.test(x.c || "") ? "color:#" + x.c : "", text: x.l }), x.r ? el("span", { class: "tr", text: x.r }) : null))) : null;
+    };
     const itemRow = (i, cells) => W.ok && i.item_id
       ? el("li", null, expandable("i" + i.item_id, cells, "/world/items/" + i.item_id, it => [...ownLines(i), ...itemDetail(it, itemCtx)])) : el("li", null, ...cells);
     const bagItems = list(d.bags && d.bags.items).slice().sort((a, b) => (b.quality || 0) - (a.quality || 0) || b.count - a.count);
@@ -2921,7 +2940,7 @@ async function load(quiet) {
     const priced = bagItems.some(i => typeof i.sell_price === "number");
     const bagCard = section("c-half", "背包", d.bags ? `空位 ${d.bags.free} / ${d.bags.slots}${tip}` : "", bagItems.map(i => {
       const wanted = list(neededBy[i.item_id]).map(id => inLog.get(id)).filter(Boolean);
-      return itemRow(i, [el("span", { class: "grow wname q" + (i.quality ?? 1), text: i.name || itemNames[i.item_id] || "物品 #" + i.item_id }, enchLine(i)),
+      return itemRow(i, [el("span", { class: "grow wname q" + (i.quality ?? 1), text: i.name || itemNames[i.item_id] || "物品 #" + i.item_id }, itemNotes(i)),
         wanted.length ? el("span", { class: "tag", title: wanted.map(q => q.title).join("、"), text: "任務" }) : null,
         el("span", { class: "num", title: i.sell_price ? `單價 ${money(i.sell_price)}` : "", text: "×" + i.count + (worth(i) ? "　" + shortMoney(worth(i)) : "") })]);
     }), "這份快照沒有背包資料。");
@@ -2933,7 +2952,7 @@ async function load(quiet) {
     const bankItems = list(bank && bank.items).slice().sort((a, b) => (b.quality || 0) - (a.quality || 0) || worth(b) - worth(a) || b.count - a.count);
     const bankSeen = bank && bank.seen_at ? new Date(bank.seen_at * 1000).toISOString() : null;
     const bankCard = section("c-full", "銀行", bank ? `空位 ${bank.free} / ${bank.slots}　${bankItems.length} 種物品` : "", bankItems.map(i =>
-      itemRow(i, [el("span", { class: "grow wname q" + (i.quality ?? 1), text: i.name || itemNames[i.item_id] || "物品 #" + i.item_id }, enchLine(i)),
+      itemRow(i, [el("span", { class: "grow wname q" + (i.quality ?? 1), text: i.name || itemNames[i.item_id] || "物品 #" + i.item_id }, itemNotes(i)),
         el("span", { class: "num", title: i.sell_price ? `單價 ${money(i.sell_price)}` : "", text: "×" + i.count + (worth(i) ? "　" + shortMoney(worth(i)) : "") })])),
       bank ? "銀行是空的。" : "還沒有銀行資料。遊戲只在銀行視窗開著的時候才看得到裡面：到銀行開一次，再按「存檔」。");
     if (bank) bankCard.append(el("div", { class: "small", text: (bankSeen ? `這是 ${ago(bankSeen)}打開銀行時看到的內容` : "這是上次打開銀行時看到的內容")
@@ -2968,7 +2987,7 @@ async function load(quiet) {
     if (topPartners.length) tradeCard.append(el("div", { class: "small", text: "最常交易：" + topPartners.map(([n, c]) => `${n} ${c} 次`).join("、") }));
     const equipCard = section("c-half", "裝備", tip.slice(3), equip.map(i =>
       itemRow(i, [el("span", { class: "num", text: SLOT[i.slot] || i.slot }),
-        el("span", { class: "grow wname q" + (i.quality ?? 1), text: i.name || itemNames[i.item_id] || "物品 #" + i.item_id }, enchLine(i)),
+        el("span", { class: "grow wname q" + (i.quality ?? 1), text: i.name || itemNames[i.item_id] || "物品 #" + i.item_id }, itemNotes(i)),
         i.durability_max ? pbar(i.durability / i.durability_max, "sm" + (i.durability / i.durability_max < 0.25 ? " low" : " ok")) : null,
         el("span", { class: "num", text: i.durability_max ? `耐久 ${i.durability}/${i.durability_max}` : "" })])),
       "這份快照沒有裝備資料。");

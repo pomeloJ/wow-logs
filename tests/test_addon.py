@@ -1336,3 +1336,34 @@ end, GetInventoryItem = function() return { lines = {} } end }
     g.login()
     legs = [i for i in lua_list(g.db.characters[CHAR].data.bags["items"]) if i.item_id == 273647]
     assert sorted(((i.enchant_id or 0), i.enchant, i.count) for i in legs) == [(0, None, 1), (15, "附魔：+8 敏捷", 1)]
+
+
+def test_an_items_tooltip_words_are_kept_with_its_entry_and_read_once():
+    """擊中時可能：… and the rest of what an item's tooltip says, line by line with the right-hand words and colour,
+    on the worn piece and on what is in the bags; each item is read once, not at every scan."""
+    g = Game()
+    g.lua.execute(GEAR + """
+ASKED, WORN = 0, 0
+local function c(r, g, b) return { r = r, g = g, b = b } end
+C_TooltipInfo = { GetInventoryItem = function() WORN = WORN + 1 return { lines = {} } end, GetBagItem = function() return { lines = {} } end,
+  GetHyperlink = function(link)
+    ASKED = ASKED + 1
+    if not link:find("item:2140") then return { lines = { { leftText = "座狼皮護腿", leftColor = c(0.12, 1, 0) } } } end
+    return { lines = {
+        { leftText = "黑暗威脅", leftColor = c(0, 0.44, 0.87) },
+        { leftText = "單手", rightText = "匕首", leftColor = c(1, 1, 1) },
+        { leftText = "擊中時可能： 對敵人射出一支暗影箭，並造成77點暗影傷害。", leftColor = c(0.12, 1, 0) },
+    } }
+  end }
+C_Item.GetItemInfo = function(ref) return "x" end
+""")
+    g.login()
+    dagger = next(e for e in lua_list(g.db.characters[CHAR].data.equipment) if e.slot == 16)
+    lines = [(x.l, x.r, x.c) for x in lua_list(dagger.tip)]
+    assert lines == [("黑暗威脅", None, "0070de"), ("單手", "匕首", "ffffff"),
+                     ("擊中時可能： 對敵人射出一支暗影箭，並造成77點暗影傷害。", None, "1fff00")]
+    asked, worn = g.lua.eval("ASKED"), g.lua.eval("WORN")
+    g.fire("PLAYER_EQUIPMENT_CHANGED", 1, False)
+    g.tick(60)
+    assert g.lua.eval("WORN") > worn                        # the gear was looked at again
+    assert g.lua.eval("ASKED") == asked                     # but each tooltip read once
