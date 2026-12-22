@@ -107,6 +107,15 @@ def _name(row: sqlite3.Row) -> Optional[str]:
     return row["name_zh"] or row["name"]
 
 
+def random_suffix(name: Optional[str], seen: Optional[str]) -> bool:
+    """Whether the copy a character carried is another random suffix of the item ("強盜之獵戶小帽" beside the
+    database's "巨猿之獵戶小帽", "... of the Bandit" beside "... of the Monkey"): one id, stats that differ."""
+    if not name or not seen or name == seen:
+        return False
+    base = lambda n: n.rsplit("之", 1)[-1] if "之" in n else n.split(" of ", 1)[0]   # noqa: E731
+    return ("之" in seen or " of " in seen) and base(name) == base(seen)
+
+
 def _zone(c, area_id: Optional[int]) -> Optional[str]:
     if area_id is None:
         return None
@@ -612,7 +621,9 @@ def register(app, world: World, db, can_read) -> None:
         `tooltip`, its lines (`text`, `right`, `color` "rrggbb"; the name first) without what belongs to one copy
         (durability, who made it, binding, an enchant put on it); `effects`, its green lines (擊中時可能：…,
         裝備：…, 使用：…); `description`, the quoted words some items carry; `tooltip_seen_at`, when that was
-        received. All null when no character has carried the item since. An item the world database lacks but
+        received. All null when no character has carried the item since. `random_suffix` is true when the copy
+        carried is another random suffix of the item than the name here (強盜之… beside 巨猿之…): one id, other stats,
+        so the tooltip is that copy's. An item the world database lacks but
         a character has carried is still given, with its tooltip and the rest empty."""
         tip = told(item_id)
         with world.conn() as c:
@@ -623,7 +634,7 @@ def register(app, world: World, db, can_read) -> None:
                 return {"kind": None, "needed_by": [], "crafted_by": [], "reagent_for": [], "reagent_for_total": 0,
                         "id": item_id, "name": tip["tooltip"][0]["text"], "name_en": None, "level": None,
                         "required_level": None, "dropped_by": [], "dropped_by_total": 0, "sold_by": [],
-                        "reward_of": [], "starts_quest": None, **tip}
+                        "reward_of": [], "starts_quest": None, **tip, "random_suffix": False}
             drops = c.execute("SELECT source_kind, source_entity, chance FROM world_drops WHERE item_id=? "
                               "ORDER BY chance DESC LIMIT ?", (item_id, limit)).fetchall()
             vendors = c.execute("SELECT npc_id FROM world_vendors WHERE item_id=? LIMIT ?",
@@ -662,6 +673,7 @@ def register(app, world: World, db, can_read) -> None:
                 "reward_of": [_quest_brief(c, i) for i in json.loads(r["reward_of"] or "[]")],
                 "starts_quest": _quest_brief(c, r["start_quest"]) if r["start_quest"] else None,
                 **tip,
+                "random_suffix": random_suffix(_name(r), tip["tooltip"][0]["text"] if tip["tooltip"] else None),
             }
 
     @app.get("/api/v1/world/spawns", dependencies=dep)

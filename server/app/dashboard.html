@@ -223,6 +223,7 @@ details.grow[open] > summary .wname { font-weight: 600; }
 .gametip .tl { display: flex; justify-content: space-between; gap: 12px; }
 .gametip .tl:first-child { font-size: 14px; font-weight: 600; }
 .gametip .tr { color: #fff; white-space: nowrap; }
+.suffixnote { color: #f0b429; font-size: 13px; margin: 2px 0 4px; }
 li.set.on .num { color: var(--ok); font-weight: 600; }
 /* 裝備套裝: the rows and opened panels of the 裝備 card beside it; inside, each piece with where it is now */
 .eqon { font-size: 11px; font-weight: 600; color: var(--ok); border: 1px solid var(--ok); border-radius: 99px; padding: 0 7px; margin-left: 6px; vertical-align: 1px; }
@@ -1823,7 +1824,10 @@ function itemDetail(it, ctx) {
   const inLog = ctx && ctx.inLog || new Map(), skills = ctx && ctx.skills || new Map();
   const out = [];
   // what the tooltip says, as some character's game showed it; not again where the row shows its own copy's
-  if (Array.isArray(it.tooltip) && it.tooltip.length && !(ctx && ctx.ownTip)) out.push(gameTip(it.tooltip));
+  if (Array.isArray(it.tooltip) && it.tooltip.length && !(ctx && ctx.ownTip)) {
+    if (it.random_suffix) out.push(el("div", { class: "suffixnote", text: `隨機後綴：下面是角色帶過的「${it.tooltip[0].text}」。同一件物品還有其他後綴（例如「${it.name}」），屬性不一樣。` }));
+    out.push(gameTip(it.tooltip));
+  }
   const head = [it.kind, it.level ? "物品等級 " + it.level : null, it.required_level ? "需要 " + it.required_level + " 級" : null].filter(Boolean);
   if (head.length) out.push(el("div", { text: head.join(" · ") }));
   if (it.needed_by.length) {
@@ -1846,7 +1850,7 @@ function itemDetail(it, ctx) {
   }
   if (it.reward_of.length) out.push(line("任務獎勵", it.reward_of.slice(0, 6).map(q => q.name || "#" + q.id).join("、")));
   if (it.starts_quest) out.push(line("開啟任務", it.starts_quest.name || "#" + it.starts_quest.id));
-  return out.length > (it.tooltip && !(ctx && ctx.ownTip) ? 1 : 0) ? out : [...out, el("div", { text: "世界資料庫沒有這件物品的來源。" })];
+  return out.length > (it.tooltip && !(ctx && ctx.ownTip) ? (it.random_suffix ? 2 : 1) : 0) ? out : [...out, el("div", { text: "世界資料庫沒有這件物品的來源。" })];
 }
 function searchCard() {
   const input = el("input", { class: "search", type: "search", placeholder: "搜尋任務、怪物、NPC、物品（中英文皆可）", "aria-label": "搜尋世界資料" });

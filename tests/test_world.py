@@ -502,3 +502,7 @@ def test_world_item_says_what_its_tooltip_says_as_a_character_carried_it(world_c
     key = get("items/263000").json()                                        # not in the world data
     assert key["name"] == "沉沒之城的鑰匙" and key["effects"] == ["使用：打開大門。"] and key["dropped_by"] == []
     assert get("items/263001").status_code == 404
+    assert it["random_suffix"] is False and key["random_suffix"] is False
+    from app.world import random_suffix
+    assert random_suffix("巨猿之獵戶小帽", "強盜之獵戶小帽") and random_suffix("Ranger Hat of the Monkey", "Ranger Hat of the Bandit")
+    assert not random_suffix("獵戶小帽", "獵戶小帽") and not random_suffix("大塊野豬肉", "野豬肉") and not random_suffix("x", None)
