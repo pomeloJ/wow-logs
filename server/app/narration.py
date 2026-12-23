@@ -499,7 +499,7 @@ def retreats(rows, fell: List[tuple], exits: List[tuple], me: str, tz: float) ->
     """Being pushed back without a wipe: [(moment, text)], one for each time enemies piled on all at once (three or
     more within ten seconds, so that at most there were at least twice as many on the party as usual, five or more,
     and more than in nine of ten moments of fighting) and the party then fell back while still fighting (stood 60
-    yards or more away from where it began) or left the instance by half a minute after the fighting ended, unless two or more members fell then (that is a wipe, told by trouble()). Told: how many
+    yards or more away from where it began, back the way it came) or left the instance by half a minute after the fighting ended, unless two or more members fell then (that is a wipe, told by trouble()). Told: how many
     came and which, how many were still being fought, who struck first, the lowest health, how far back and how
     many fell on the way, the ones left standing, and the time outside before going back in. `exits` are
     (left, back or None) of the instance."""
@@ -560,13 +560,14 @@ def retreats(rows, fell: List[tuple], exits: List[tuple], me: str, tz: float) ->
         if len({n for t, n in down if b0 - 5000 <= t <= stop + 30000}) >= 2:
             done = stop
             continue                                                     # a wipe: trouble() tells it
-        base = near(b0 - 10000, b0 + 5000)
+        base, prev = near(b0 - 10000, b0 + 5000), near(b0 - 120000, b0 - 30000)     # where it began, and where they came from
+        apart = lambda u, v: ((u[0] - v[0]) ** 2 + (u[1] - v[1]) ** 2) ** 0.5              # noqa: E731
         far, back_at = 0.0, None
-        if base:
+        if base and prev and apart(base, prev) >= 40:
             for t in range(b0, stop + 1, 5000):
                 p = near(t, t + 5000)
-                if p:
-                    dist = ((p[0] - base[0]) ** 2 + (p[1] - base[1]) ** 2) ** 0.5
+                if p and apart(p, prev) <= apart(base, prev) - 0.6 * apart(p, base):       # back the way they came
+                    dist = apart(p, base)
                     if dist >= 25 and back_at is None and on(t):
                         back_at = t
                     far = max(far, dist)

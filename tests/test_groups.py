@@ -1197,6 +1197,7 @@ def test_being_pushed_back_without_a_wipe_is_told():
         row(k * 20, "out", "戰士", f"Creature-0-1-2-3-9-{k:010X}", "狼", x=k * 5.0)
         row(k * 20 + 4, "in", "戰士", f"Creature-0-1-2-3-9-{k:010X}", "狼", overkill=None)
         row(k * 20 + 6, "out", "戰士", f"Creature-0-1-2-3-9-{k:010X}", "狼", overkill=1)
+    row(950, "cast", "戰士", None, None, x=300.0)                     # walked on from here
     for k in range(2):                                                # two still being fought
         row(1000, "out", "戰士", f"Creature-0-1-2-3-7-{k:010X}", "哨兵", x=500.0)
         for s in range(1004, 1050, 4):
@@ -1221,6 +1222,8 @@ def test_being_pushed_back_without_a_wipe_is_told():
     assert narration.retreats(rows, [], [], "戰士", 8) != []           # fell back without leaving: still told
     still = [r for r in rows if r["way"] != "cast" or r["ts"] < at(1010)]
     assert narration.retreats(still, [], [], "戰士", 8) == []          # stood its ground: nothing to tell
+    onward = [dict(r, x=500.0 + (r["ts"] - at(1020)) / 125) if r["way"] == "cast" and r["ts"] >= at(1010) else r for r in rows]
+    assert narration.retreats(onward, [], [], "戰士", 8) == []         # pressing on, not back the way they came
 
 
 def test_the_background_a_session_lacks_is_found_on_the_wiki_and_written_as_drafts(tmp_path):
