@@ -5,15 +5,34 @@ import { lerp, glowTex, part } from "./scenery.js";
 import { PARTS } from "./parts.js";
 
 // ---------------------------------------------------------------- jointed figures
+// bodies of their own, told by name: the first rule that fits gives the kind and the shape
+const BODY = [
+  [/龍蝦人|螯蝦人/, "beast", "lobster"],
+  [/魚人|納迦|娜迦|海鱗/, "humanoid"],
+  [/狂魚|鯊|鰻|食人魚|魚$/, "beast", "fish"],
+  [/龍蝦|蝦|蟹|爬行者/, "beast", "crab"],
+  [/蟾蜍|青蛙|蛙/, "beast", "toad"],
+  [/吞食者|吞噬者|蠕蟲|沙蟲|巨蟲/, "beast", "worm"],
+  [/^[^人]*[蛇蟒][^人髮]*$/, "beast", "snake"],
+  [/水晶|晶體|晶石/, "blob", "crystal"],
+  [/靈魂|幽靈|鬼魂|怨靈|亡魂|魂魄/, "blob", "wisp"],
+];
+const bodyRule = name => BODY.find(([re]) => re.test(name || ""));
 const BEAST = ["狼", "豹", "熊", "豬", "蜘蛛", "蛛", "鷹", "鷲", "蛇", "鱷", "狐", "狗", "鼠", "蠍", "獅", "虎", "蟹", "鳥", "猩", "蝙蝠", "迅猛龍", "山貓", "陸行鳥", "蜥蜴", "龜", "鹿", "牛", "羊", "馬", "駝", "貓", "蝠", "蟲"];
-const BLOB = ["元素", "軟泥", "幽靈", "鬼魂", "泥漿", "精華", "怨靈"];
-export const archetype = name => !name ? "humanoid" : BEAST.some(k => name.includes(k)) && !/人|魚人/.test(name) ? "beast" : BLOB.some(k => name.includes(k)) ? "blob" : "humanoid";
+const BLOB = ["元素", "軟泥", "幽靈", "鬼魂", "泥漿", "精華", "怨靈", "之髓"];
+export const archetype = name => !name ? "humanoid" : bodyRule(name) ? bodyRule(name)[1] : BEAST.some(k => name.includes(k)) && !/人|魚人/.test(name) ? "beast" : BLOB.some(k => name.includes(k)) ? "blob" : "humanoid";
 // the body of a beast, from its name
-export const beastShape = name => !name ? "wolf" : /熊/.test(name) ? "bear" : /豹|貓|獅|虎|山貓/.test(name) ? "cat" : /鹿|羊|牛|馬|駝/.test(name) ? "stag"
+export const beastShape = name => !name ? "wolf" : bodyRule(name) && bodyRule(name)[1] === "beast" ? bodyRule(name)[2] : /熊/.test(name) ? "bear" : /豹|貓|獅|虎|山貓/.test(name) ? "cat" : /鹿|羊|牛|馬|駝/.test(name) ? "stag"
   : /蜘蛛|蛛|蠍|蟹/.test(name) ? "spider" : /龜|鱷|蜥蜴|蛇/.test(name) ? "seal" : "wolf";
+// what an ooze-kind enemy is: an ooze, a crystal or a spirit
+export const blobForm = name => (bodyRule(name) && bodyRule(name)[1] === "blob" && bodyRule(name)[2]) || "ooze";
 // how a person-shaped enemy looks, from its name
 export function foeLook(name, hs) {
   const n = name || "";
+  const caster = /法師|術士|祭司|巫|薩滿|先知|學徒|侍僧|教徒|秘法|召喚|女祭司/.test(n), guard = /衛兵|騎士|士兵|守衛|戰士|隊長|指揮官|哨兵|守護者|看守者|勇士/.test(n);
+  if (/納迦|娜迦|海鱗/.test(n)) return { naga: true, head: caster ? "none" : ["helm", "none"][hs % 2], gear: caster ? "cloth" : "mail", weapon: caster ? "staff" : ["sword", "axe"][hs % 2], orb: 0x6ad8ff, skin: [0x3f8a7a, 0x4a7a9a, 0x5a8a5a][hs % 3], shield: !caster && hs % 3 === 0 };
+  if (/不滅|不死|死靈|復活的|亡者|屍/.test(n)) return caster ? { head: "skull", gear: "cloth", robe: true, weapon: "staff", orb: 0x6aff9a, skin: 0xd8d0b8 }
+    : { head: "skull", gear: guard ? "plate" : "mail", weapon: ["sword", "axe", "mace"][hs % 3], shield: guard && hs % 2 === 0, skin: 0xd8d0b8 };
   if (/豺狼人|狗頭人|鼠人|狼人/.test(n)) return { head: "snout", gear: "leather", weapon: ["axe", "mace", "dagger"][hs % 3], scale: /狗頭人/.test(n) ? 0.75 : 1.08 };
   if (/魚人/.test(n)) return { head: "fish", gear: "none", weapon: "dagger", scale: 0.85, skin: 0x5a8a6a };
   if (/骷髏|亡靈|殭屍|食屍鬼|骸骨|天譴|死亡/.test(n)) return { head: "skull", gear: "mail", weapon: ["sword", "axe"][hs % 2], skin: 0xd8d0b8 };
@@ -88,8 +107,13 @@ export function humanoid(o) {
   const mk = (geo, m, x, y, z, parent = body) => { const n = new THREE.Mesh(geo, m); n.position.set(x, y, z); n.castShadow = true; parent.add(n); return n; };
   const pair = f => [-1, 1].map(f);
   if (o.moonkin) return moonkin(o, { g, root, body, armor, trim, skin, dark, eyeM, gold, mats, mk, pair });
-  // legs: hip → knee
-  const hips = pair(s => { const hip = new THREE.Group(); hip.position.set(0.11 * s, 0.95, 0); body.add(hip);
+  // legs: hip → knee (a naga has a serpent's tail instead: its legs are joints that move nothing)
+  let tail = null;
+  if (o.naga) {
+    tail = [[0, 0.82, 0, 0.2], [0, 0.58, -0.05, 0.2], [0, 0.35, -0.15, 0.19], [0, 0.18, -0.35, 0.17], [0, 0.11, -0.6, 0.15], [0, 0.09, -0.85, 0.13], [0, 0.08, -1.08, 0.11], [0, 0.07, -1.28, 0.09], [0, 0.06, -1.45, 0.07], [0, 0.06, -1.6, 0.05]]
+      .map(([x, y, z, r], i) => { const n = mk(new THREE.SphereGeometry(r, 10, 8), i % 2 ? skin : dark, x, y, z); n.scale.set(1, 0.85, 1.25); n.userData.z = z; return n; });
+  }
+  const hips = o.naga ? pair(() => ({ hip: new THREE.Group(), knee: new THREE.Group() })) : pair(s => { const hip = new THREE.Group(); hip.position.set(0.11 * s, 0.95, 0); body.add(hip);
     mk(g.thigh, o.robe ? dark : trim, 0, 0, 0, hip);
     const knee = new THREE.Group(); knee.position.y = -0.43; hip.add(knee); mk(g.knee, metal ? trim : dark, 0, 0, 0.02, knee);
     mk(g.shin, o.robe ? dark : trim, 0, 0, 0, knee); mk(g.cuff, leather, 0, 0, 0, knee); mk(g.boot, leather, 0, 0, 0, knee);
@@ -103,7 +127,7 @@ export function humanoid(o) {
   mk(g.belt, leather, 0, 0, 0, torso); mk(g.buckle, gold, 0, 0, 0.13, torso);
   if (gear === "plate") { const tb = mk(g.tabard, armor, 0, -0.02, 0.125, torso); tb.material = tb.material.clone(); tb.material.side = THREE.DoubleSide; tb.material.color.set(o.armor).multiplyScalar(0.85); mats.push(tb.material); }
   let robe = null;
-  if (o.robe) { robe = mk(g.robe, armor, 0, 0.02, 0, torso); robe.material = armor.clone(); robe.material.side = THREE.DoubleSide; mats.push(robe.material); }
+  if (o.robe && !o.naga) { robe = mk(g.robe, armor, 0, 0.02, 0, torso); robe.material = armor.clone(); robe.material.side = THREE.DoubleSide; mats.push(robe.material); }
   if (o.cape) { const cm = mat(o.cape); cm.side = THREE.DoubleSide; mats.push(cm); const cape = mk(g.cape, cm, 0, 0.53, -0.16, torso); cape.castShadow = false; root.userData.cape = cape; }
   // head
   const neck = new THREE.Group(); neck.position.y = 0.57; torso.add(neck);
@@ -129,7 +153,7 @@ export function humanoid(o) {
   if (o.shield) { const sh = new THREE.Group(); mk(g.shield, trim, 0, 0, 0, sh); mk(g.boss, gold, 0, 0, 0.04, sh); sh.position.set(-0.06, 0.02, 0.08); sh.rotation.y = -Math.PI / 2; arms[0].hand.add(sh); }
   const S = o.scale || 1; root.scale.setScalar(S);
   if (o.bulk) body.scale.set(o.bulk, 1, o.bulk);
-  const rig = { root, body, torso, chest, head, neck, legs: hips, arms, robe, mats, glow, base: mats.map(m => m.color.clone()), kind: "humanoid", height: 2.0 * S };
+  const rig = { root, body, torso, chest, head, neck, legs: hips, arms, robe, tail, mats, glow, base: mats.map(m => m.color.clone()), kind: "humanoid", height: 2.0 * S };
   rig.pose = st => humanoidPose(rig, st);
   return rig;
 }
@@ -259,6 +283,7 @@ function humanoidPose(rig, { walk = 0, phase = 0, act = null, f = 0, down = fals
   rig.chest.scale.y = 1 + Math.sin(t * 1.6) * 0.012;
   rig.head.rotation.y = Math.sin(t * 0.4) * 0.12 * (1 - walk);
   if (rig.robe) rig.robe.rotation.x = sw * 0.12;
+  if (rig.tail) rig.tail.forEach((n, i) => { n.position.x = Math.sin(t * (walk ? 7 : 1.8) + phase - i * 0.7) * (0.02 + walk * 0.07) * i; });
   rig.body.rotation.x = -Math.PI / 2 * 0.95 * dn * dir; rig.body.position.y = 0.22 * dn;       // dir -1: onto the face
   if (sit && !down) {                                              // sitting on the ground, knees up
     for (const leg of rig.legs) { leg.hip.rotation.x = lerp(leg.hip.rotation.x, -1.5, sit); leg.knee.rotation.x = lerp(leg.knee.rotation.x, 1.7, sit); }
@@ -278,6 +303,8 @@ const SHAPES = {
 };
 export function beast(o) {
   if (o.shape === "spider") return spider(o);
+  const own = { fish, crab, lobster: crab, toad, snake, worm }[o.shape];
+  if (own) return own(o);
   const P = SHAPES[o.shape] || SHAPES.wolf, root = new THREE.Group(), body = new THREE.Group(); root.add(body);
   const fur = new THREE.MeshStandardMaterial({ color: o.color, roughness: 0.85, flatShading: true, transparent: true });
   const dark = new THREE.MeshStandardMaterial({ color: new THREE.Color(o.color).multiplyScalar(0.5), roughness: 0.9, transparent: true });
@@ -361,6 +388,8 @@ function spider(o) {
 }
 
 export function blob(opts) {
+  if (opts.form === "crystal") return crystal(opts);
+  if (opts.form === "wisp") return wisp(opts);
   const root = new THREE.Group(), body = new THREE.Group(); root.add(body);
   const m = new THREE.MeshStandardMaterial({ color: opts.color, roughness: 0.25, metalness: 0.1, transparent: true, opacity: 0.88, emissive: new THREE.Color(opts.color).multiplyScalar(0.25), flatShading: true });
   const eyeM = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true });
@@ -374,6 +403,221 @@ export function blob(opts) {
     body.position.y = down ? -0.4 * fall : 0; body.scale.y = down ? 1 - 0.65 * fall : 1;
   };
   return rig;
+}
+
+// ---------------------------------------------------------------- creatures of their own shape
+// fish, crabs and lobsters, toads, snakes, great worms (beasts), and crystals and drowned spirits (oozes'
+// kind). Each gives mats [main, dark, ...] coloured by the replay from its colors, and pose() as the others.
+const smat = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.6, flatShading: true, transparent: true, ...o });
+function kit(o) {
+  const root = new THREE.Group(), body = new THREE.Group(); root.add(body);
+  const mk = (geo, m, x, y, z, parent = body) => { const n = new THREE.Mesh(geo, m); n.position.set(x, y, z); n.castShadow = true; parent.add(n); return n; };
+  return { root, body, mk, S: o.scale || 1 };
+}
+const eased = (down, fall) => down ? fall * fall * (3 - 2 * fall) : 0;
+function finish(root, S, rig) { root.scale.setScalar(S); rig.base = rig.mats.map(m => m.color.clone()); return rig; }
+
+// a fish swimming a little above the ground: a deep body, a forked tail, fins and a jaw of teeth
+function fish(o) {
+  const { root, body, mk, S } = kit(o), skin = smat(o.color, { roughness: 0.35, metalness: 0.2 }), fin = smat(new THREE.Color(o.color).multiplyScalar(0.55), { side: THREE.DoubleSide });
+  const eyeM = new THREE.MeshBasicMaterial({ color: 0xffe27a, transparent: true }), tooth = smat(0xf2ecd8);
+  body.position.y = 0.8;
+  mk(new THREE.SphereGeometry(0.4, 14, 10), skin, 0, 0, 0).scale.set(0.62, 0.95, 1.45);
+  mk(new THREE.SphereGeometry(0.4, 12, 8, 0, Math.PI * 2, Math.PI * 0.5, Math.PI * 0.5), fin, 0, -0.04, 0.05).scale.set(0.55, 0.6, 1.3);   // a pale belly
+  const jaw = new THREE.Group(); jaw.position.set(0, -0.12, 0.42); body.add(jaw);
+  mk(new THREE.SphereGeometry(0.2, 10, 6, 0, Math.PI * 2, Math.PI * 0.5, Math.PI * 0.5), skin, 0, 0.04, 0.05, jaw).scale.set(1, 0.7, 1.4);
+  for (let k = 0; k < 5; k++) { const a = (k / 4 - 0.5) * 2.2; const t = mk(new THREE.ConeGeometry(0.025, 0.09, 4), tooth, Math.sin(a) * 0.15, 0.05, 0.08 + Math.cos(a) * 0.17, jaw); }
+  for (let k = 0; k < 5; k++) { const a = (k / 4 - 0.5) * 2.2; const t = mk(new THREE.ConeGeometry(0.025, 0.09, 4), tooth, Math.sin(a) * 0.15, -0.05, 0.5 + Math.cos(a) * 0.1); t.rotation.x = Math.PI; }
+  for (const s of [-1, 1]) {
+    mk(new THREE.SphereGeometry(0.06, 8, 6), eyeM, 0.19 * s, 0.1, 0.36);
+    const pf = mk(new THREE.ConeGeometry(0.12, 0.3, 3), fin, 0.24 * s, -0.12, 0.12); pf.rotation.set(1.2, 0, 1.1 * s); pf.scale.z = 0.2;
+  }
+  const dorsal = mk(new THREE.ConeGeometry(0.2, 0.45, 3), fin, 0, 0.42, -0.05); dorsal.rotation.x = -0.6; dorsal.scale.z = 0.25;
+  const tail = new THREE.Group(); tail.position.set(0, 0, -0.55); body.add(tail);
+  for (const s of [-1, 1]) { const t = mk(new THREE.ConeGeometry(0.16, 0.5, 3), fin, 0, 0.17 * s, -0.2, tail); t.rotation.x = -Math.PI / 2 + 0.7 * s; t.scale.x = 0.25; }
+  const mats = [skin, fin, eyeM, tooth];
+  const rig = { root, body, mats, kind: "beast", height: 1.35 * S, colors: [0x3a6a8a, 0x5a7a4a, 0x8a4a4a, 0x6a6a8a, 0x2a5a6a] };
+  rig.pose = ({ walk = 0, phase = 0, act = null, f = 0, down = false, fall = 1, t = 0 }) => {
+    const dn = eased(down, fall), bite = act ? Math.sin(f * Math.PI) : 0;
+    tail.rotation.y = Math.sin(t * (walk ? 11 : 4) + phase) * (0.25 + walk * 0.35) * (1 - dn);
+    body.rotation.y = -tail.rotation.y * 0.15;
+    jaw.rotation.x = bite * 0.6 + Math.sin(t * 3) * 0.05;
+    body.position.set(0, 0.8 + Math.sin(t * 2 + phase) * 0.07 - 0.55 * dn, bite * 0.35);
+    body.rotation.z = Math.PI * dn;                                  // belly up
+  };
+  return finish(root, S, rig);
+}
+
+// a crab: a broad shell on six legs and two claws; long, with a jointed tail, a lobster
+function crab(o) {
+  const long = o.shape === "lobster", { root, body, mk, S } = kit(o);
+  const shell = smat(o.color, { roughness: 0.45 }), dark = smat(new THREE.Color(o.color).multiplyScalar(0.5)), eyeM = new THREE.MeshBasicMaterial({ color: 0x111111, transparent: true });
+  const lift = long ? 0.7 : 0.5;
+  mk(new THREE.SphereGeometry(0.5, 14, 8), shell, 0, lift, long ? 0.1 : 0).scale.set(long ? 0.7 : 1.05, 0.42, long ? 1.0 : 0.78);
+  if (long) for (let k = 0; k < 4; k++) mk(new THREE.SphereGeometry(0.3 - k * 0.05, 10, 6), shell, 0, lift - 0.04 - k * 0.07, -0.42 - k * 0.24).scale.set(1.1, 0.5, 0.9);
+  if (long) { const fan = mk(new THREE.ConeGeometry(0.22, 0.3, 5), dark, 0, lift - 0.3, -1.42); fan.rotation.x = -Math.PI / 2 - 0.4; fan.scale.y = 0.6; }
+  for (const s of [-1, 1]) { const st = mk(new THREE.CylinderGeometry(0.025, 0.03, 0.22, 5), dark, 0.13 * s, lift + 0.25, 0.32); mk(new THREE.SphereGeometry(0.05, 8, 6), eyeM, 0.13 * s, lift + 0.37, 0.32); }
+  const up = new THREE.CylinderGeometry(0.04, 0.05, 0.42, 6).translate(0, 0.21, 0), low = new THREE.CylinderGeometry(0.02, 0.04, 0.5, 6).translate(0, 0.25, 0);
+  const legs = [];
+  for (const s of [-1, 1]) for (let k = 0; k < 3; k++) {
+    const hip = new THREE.Group(); hip.position.set(0.32 * s, lift - 0.05, (long ? 0.15 : 0.12) - k * (long ? 0.2 : 0.17)); hip.rotation.y = (0.3 - k * 0.3) * s; body.add(hip);
+    const a = new THREE.Group(); a.rotation.z = -1.1 * s; hip.add(a); mk(up, dark, 0, 0, 0, a);
+    const b = new THREE.Group(); b.position.y = 0.42; b.rotation.z = 1.9 * s; a.add(b); mk(low, dark, 0, 0, 0, b);
+    legs.push({ a, s, k });
+  }
+  const claws = [-1, 1].map(s => {
+    const arm = new THREE.Group(); arm.position.set(0.36 * s, lift + 0.02, long ? 0.55 : 0.36); arm.rotation.y = 0.5 * s; body.add(arm);
+    const seg = mk(new THREE.CylinderGeometry(0.05, 0.065, 0.36, 6).rotateX(Math.PI / 2).translate(0, 0, 0.18), dark, 0, 0, 0, arm);
+    const hand = new THREE.Group(); hand.position.z = 0.36; arm.add(hand);
+    const big = long ? 1.5 : 1;
+    mk(new THREE.SphereGeometry(0.13 * big, 10, 8), shell, 0, 0, 0.08 * big, hand).scale.set(0.8, 0.7, 1.3);
+    mk(new THREE.ConeGeometry(0.06 * big, 0.26 * big, 6).rotateX(Math.PI / 2), shell, 0, 0.04, 0.3 * big, hand);
+    const pin = new THREE.Group(); pin.position.set(0, -0.03, 0.14 * big); hand.add(pin);
+    mk(new THREE.ConeGeometry(0.045 * big, 0.24 * big, 6).rotateX(Math.PI / 2).translate(0, 0, 0.12 * big), dark, 0, 0, 0, pin);
+    return { arm, pin, s };
+  });
+  const mats = [shell, dark, eyeM];
+  const rig = { root, body, mats, kind: "beast", height: (lift + 0.5) * S, colors: long ? [0x9a3a2a, 0x3a4a6a, 0x6a3a5a] : [0xb04a2a, 0x8a5a3a, 0x4a6a6a, 0x9a7a4a] };
+  rig.pose = ({ walk = 0, phase = 0, act = null, f = 0, down = false, fall = 1, t = 0 }) => {
+    const dn = eased(down, fall), k = act ? Math.sin(f * Math.PI) : 0;
+    for (const l of legs) l.a.rotation.x = Math.sin(phase * 2.2 + l.k * 2.1 + (l.s > 0 ? Math.PI : 0)) * 0.4 * walk, l.a.rotation.z = (-1.1 + dn * 0.9) * l.s;
+    for (const c of claws) { c.arm.rotation.x = -k * 0.9 + Math.sin(t * 1.5 + c.s) * 0.05; c.pin.rotation.x = 0.35 + Math.sin(t * (act ? 14 : 2) + c.s) * 0.3; }
+    body.rotation.z = Math.PI * 0.95 * dn; body.position.y = (lift + 0.3) * dn + Math.abs(Math.sin(phase * 2.2)) * 0.03 * walk;
+  };
+  return finish(root, S, rig);
+}
+
+// a toad: squat, wide-mouthed, eyes on top; it hops, and its tongue lashes out
+function toad(o) {
+  const { root, body, mk, S } = kit(o), skin = smat(o.color, { roughness: 0.8 }), dark = smat(new THREE.Color(o.color).multiplyScalar(0.5));
+  const eyeM = new THREE.MeshBasicMaterial({ color: 0xe8c23a, transparent: true }), tongueM = smat(0xd8606a);
+  mk(new THREE.SphereGeometry(0.45, 14, 10), skin, 0, 0.42, -0.05).scale.set(1.15, 0.8, 1.05);
+  for (let k = 0; k < 7; k++) mk(new THREE.SphereGeometry(0.05 + (k % 3) * 0.015, 6, 4), dark, Math.sin(k * 2.3) * 0.32, 0.66 + (k % 2) * 0.04, -0.25 + (k % 4) * 0.12);   // warts
+  const head = new THREE.Group(); head.position.set(0, 0.5, 0.32); body.add(head);
+  mk(new THREE.SphereGeometry(0.34, 14, 8), skin, 0, 0, 0, head).scale.set(1.25, 0.62, 0.9);
+  mk(new THREE.BoxGeometry(0.62, 0.02, 0.05), dark, 0, -0.06, 0.28, head);
+  for (const s of [-1, 1]) { mk(new THREE.SphereGeometry(0.1, 10, 8), skin, 0.2 * s, 0.17, 0.08, head); mk(new THREE.SphereGeometry(0.065, 8, 6), eyeM, 0.22 * s, 0.2, 0.14, head); }
+  const throat = mk(new THREE.SphereGeometry(0.22, 10, 8), smat(0xe8d8a8), 0, -0.14, 0.12, head); throat.scale.set(1.2, 0.6, 0.9);
+  const tongue = mk(new THREE.CylinderGeometry(0.035, 0.035, 1, 6).rotateX(Math.PI / 2).translate(0, 0, 0.5), tongueM, 0, -0.06, 0.25, head); tongue.scale.z = 0.01;
+  const legs = [];
+  for (const s of [-1, 1]) {
+    const fl = mk(new THREE.CylinderGeometry(0.06, 0.05, 0.36, 6), dark, 0.3 * s, 0.17, 0.32); fl.rotation.z = 0.25 * s;
+    const hl = mk(new THREE.SphereGeometry(0.22, 10, 8), skin, 0.42 * s, 0.22, -0.3); hl.scale.set(0.7, 0.75, 1.2); legs.push(hl);
+    mk(new THREE.BoxGeometry(0.16, 0.04, 0.3), dark, 0.45 * s, 0.03, -0.12);
+  }
+  const mats = [skin, dark, eyeM, tongueM, throat.material];
+  const rig = { root, body, mats, kind: "beast", height: 0.95 * S, colors: [0x5a6a3a, 0x6a5a3a, 0x3a5a3a, 0x7a6a4a] };
+  rig.pose = ({ walk = 0, phase = 0, act = null, f = 0, down = false, fall = 1, t = 0 }) => {
+    const dn = eased(down, fall), hop = Math.max(0, Math.sin(phase * 1.2)) * walk;
+    body.position.y = hop * 0.35 + 0.5 * dn; body.rotation.x = -hop * 0.25;
+    for (const l of legs) l.scale.z = 1.2 + hop * 0.6;
+    throat.scale.y = 0.6 + Math.max(0, Math.sin(t * 3)) * 0.25;
+    tongue.scale.z = act ? Math.max(0.01, Math.sin(f * Math.PI) * 1.6) : 0.01;
+    body.rotation.z = Math.PI * 0.95 * dn;
+  };
+  return finish(root, S, rig);
+}
+
+// a snake: the head reared up on the front of the body, the rest lying in loose curves behind
+function snake(o) {
+  const { root, body, mk, S } = kit(o), skin = smat(o.color, { roughness: 0.5 }), dark = smat(new THREE.Color(o.color).multiplyScalar(0.5));
+  const eyeM = new THREE.MeshBasicMaterial({ color: 0xffd23c, transparent: true }), fang = smat(0xf2ecd8);
+  const N = 14, base = [];
+  for (let i = 0; i < N; i++) {                                    // 0: under the head … N-1: the tip of the tail
+    const u = i / (N - 1), up = Math.max(0, 1 - i / 4);
+    base.push(new THREE.Vector3(Math.sin(u * 7) * 0.35 * u, 0.12 + up * up * 0.78, 0.3 - i * 0.13 + (i < 4 ? i * 0.04 : 0.16)));
+  }
+  const segs = base.map((p, i) => mk(new THREE.SphereGeometry(0.15 * (1 - i / N * 0.75), 10, 8), i % 2 ? dark : skin, p.x, p.y, p.z));
+  const head = new THREE.Group(); body.add(head);
+  mk(new THREE.SphereGeometry(0.16, 12, 8), skin, 0, 0, 0.06, head).scale.set(1.15, 0.7, 1.5);
+  for (const s of [-1, 1]) { mk(new THREE.SphereGeometry(0.035, 6, 4), eyeM, 0.1 * s, 0.06, 0.14, head); const fg = mk(new THREE.ConeGeometry(0.018, 0.09, 4), fang, 0.05 * s, -0.09, 0.24, head); fg.rotation.x = Math.PI; }
+  const hood = mk(new THREE.SphereGeometry(0.26, 12, 6), dark, 0, -0.12, -0.04, head); hood.scale.set(1.2, 1.0, 0.25);
+  const mats = [skin, dark, eyeM, fang];
+  const rig = { root, body, mats, kind: "beast", height: 1.15 * S, colors: [0x5a7a3a, 0x8a7a3a, 0x4a4a3a, 0x6a3a3a, 0x3a6a5a] };
+  const p = new THREE.Vector3();
+  rig.pose = ({ walk = 0, phase = 0, act = null, f = 0, down = false, fall = 1, t = 0 }) => {
+    const dn = eased(down, fall), strike = act ? Math.sin(f * Math.PI) : 0;
+    segs.forEach((m, i) => {
+      const b = base[i], w = Math.max(0, 1 - i / 4);
+      p.set(b.x + Math.sin(t * (walk ? 6 : 1.5) + phase - i * 0.7) * (0.04 + walk * 0.12) * Math.min(1, i / 3), lerp(b.y, 0.1, dn), b.z + strike * 0.5 * w);
+      m.position.copy(p);
+    });
+    const h0 = segs[0].position; head.position.set(h0.x, h0.y + 0.12 * (1 - dn), h0.z + 0.08);
+    head.rotation.x = -strike * 0.4 + dn * 0.3; head.rotation.y = Math.sin(t * 0.8) * 0.2 * (1 - walk);
+  };
+  rig.pose({});
+  return finish(root, S, rig);
+}
+
+// a great worm risen out of the ground: ringed, swaying, a round mouth of teeth at the top
+function worm(o) {
+  const { root, body, mk, S } = kit(o), skin = smat(o.color, { roughness: 0.75 }), dark = smat(new THREE.Color(o.color).multiplyScalar(0.45));
+  const tooth = smat(0xeee4c8), maw = new THREE.MeshBasicMaterial({ color: 0x2a0808, transparent: true });
+  mk(new THREE.SphereGeometry(0.6, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2), dark, 0, 0, 0, root).scale.set(1, 0.35, 1);   // the earth thrown up
+  const N = 7, segs = [];
+  let parent = body;
+  for (let i = 0; i < N; i++) {
+    const s = new THREE.Group(); s.position.y = i ? 0.26 : 0.1; parent.add(s); parent = s;
+    mk(new THREE.SphereGeometry(0.34 - i * 0.012, 12, 8), i % 2 ? skin : dark, 0, 0.13, 0, s).scale.set(1, 0.62, 1);
+    segs.push(s);
+  }
+  const head = new THREE.Group(); head.position.y = 0.3; parent.add(head);
+  mk(new THREE.CylinderGeometry(0.36, 0.3, 0.22, 14), skin, 0, 0, 0, head);
+  mk(new THREE.CircleGeometry(0.27, 14).rotateX(-Math.PI / 2), maw, 0, 0.115, 0, head);
+  for (let k = 0; k < 12; k++) { const a = k / 12 * Math.PI * 2; const t = mk(new THREE.ConeGeometry(0.035, 0.16, 4), tooth, Math.cos(a) * 0.28, 0.14, Math.sin(a) * 0.28, head); t.rotation.set(Math.sin(a) * 0.9, 0, -Math.cos(a) * 0.9); }
+  head.rotation.x = 0.9;                                           // the mouth looks forward
+  const mats = [skin, dark, tooth, maw];
+  const rig = { root, body, mats, kind: "beast", height: 2.3 * S, colors: [0x8a6a5a, 0x6a5a4a, 0x9a8a6a, 0x5a4a5a] };
+  rig.pose = ({ walk = 0, phase = 0, act = null, f = 0, down = false, fall = 1, t = 0 }) => {
+    const dn = eased(down, fall), k = act ? Math.sin(f * Math.PI) : 0;
+    segs.forEach((s, i) => { s.rotation.x = 0.1 + k * 0.12 + Math.sin(t * 1.6 + phase - i * 0.5) * 0.06; s.rotation.z = Math.sin(t * 1.1 + i * 0.6) * (0.06 + walk * 0.05); });
+    head.scale.setScalar(1 + k * 0.25);
+    body.position.y = -2.1 * dn;
+  };
+  return finish(root, S, rig);
+}
+
+// a crystal: shards about a glowing heart, floating and turning (coloured as an ooze: mats[0] glows)
+function crystal(o) {
+  const { root, body, mk, S } = kit(o);
+  const m = smat(o.color, { roughness: 0.15, metalness: 0.3, opacity: 0.9, emissive: new THREE.Color(o.color).multiplyScalar(0.25) });
+  const heart = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.85 });
+  const spin = new THREE.Group(); spin.position.y = 0.9; body.add(spin);
+  const big = mk(new THREE.OctahedronGeometry(0.34, 0), m, 0, 0, 0, spin); big.scale.y = 1.9;
+  const shards = [];
+  for (let k = 0; k < 5; k++) { const a = k / 5 * Math.PI * 2; const s = mk(new THREE.OctahedronGeometry(0.14, 0), m, Math.cos(a) * 0.5, Math.sin(k * 1.7) * 0.25, Math.sin(a) * 0.5, spin); s.scale.y = 1.8; s.rotation.z = Math.cos(a) * 0.4; shards.push(s); }
+  mk(new THREE.SphereGeometry(0.09, 8, 6), heart, 0, 0, 0, spin);
+  const mats = [m, heart];
+  const rig = { root, body, mats, kind: "blob", height: 1.7 * S, colors: [0xb070ff, 0x60c8ff, 0xff70c0, 0x70ffd0] };
+  rig.pose = ({ walk = 0, act = null, f = 0, down = false, fall = 1, t = 0 }) => {
+    const dn = eased(down, fall), k = act ? Math.sin(f * Math.PI) : 0;
+    spin.rotation.y = t * 0.8; spin.position.y = 0.9 + Math.sin(t * 1.7) * 0.1 - 0.75 * dn;
+    const r = 0.5 + k * 0.35 + dn * 0.4;
+    shards.forEach((s, i) => { const a = i / 5 * Math.PI * 2; s.position.set(Math.cos(a) * r, Math.sin(i * 1.7) * 0.25 - dn * 0.4, Math.sin(a) * r); });
+    spin.scale.setScalar(1 - dn * 0.3);
+  };
+  return finish(root, S, rig);
+}
+
+// a drowned spirit: a hooded shape with long arms, no legs, trailing away to nothing, see-through and glowing-eyed
+function wisp(o) {
+  const { root, body, mk, S } = kit(o);
+  const m = smat(o.color, { roughness: 0.4, opacity: 0.6, emissive: new THREE.Color(o.color).multiplyScalar(0.25), side: THREE.DoubleSide, depthWrite: false });
+  const eyeM = new THREE.MeshBasicMaterial({ color: 0xe8fbff, transparent: true });
+  const pts = [[0.0, 0], [0.12, 0.15], [0.2, 0.45], [0.3, 0.85], [0.32, 1.15], [0.27, 1.4], [0.24, 1.55], [0.2, 1.75], [0.06, 1.9], [0, 1.93]].map(([x, y]) => new THREE.Vector2(x, y));
+  const shape = mk(new THREE.LatheGeometry(pts, 14), m, 0, 0, 0); shape.castShadow = false;
+  const face = mk(new THREE.SphereGeometry(0.17, 10, 8), new THREE.MeshBasicMaterial({ color: 0x050a14, transparent: true, opacity: 0.85 }), 0, 1.6, 0.09); face.scale.set(1, 1.1, 0.7);
+  for (const s of [-1, 1]) mk(new THREE.SphereGeometry(0.035, 6, 4), eyeM, 0.06 * s, 1.63, 0.2);
+  const arms = [-1, 1].map(s => { const a = new THREE.Group(); a.position.set(0.28 * s, 1.35, 0); body.add(a); const c = mk(new THREE.ConeGeometry(0.08, 0.85, 6).rotateX(Math.PI).translate(0, -0.42, 0), m, 0, 0, 0, a); c.castShadow = false; return a; });
+  const mats = [m, eyeM, face.material];
+  const rig = { root, body, mats, kind: "blob", height: 1.95 * S, colors: [0x6ab8d8, 0x7ad8c0, 0x9aa8e8, 0x5a98a8] };
+  rig.pose = ({ walk = 0, act = null, f = 0, down = false, fall = 1, t = 0 }) => {
+    const dn = eased(down, fall), k = act ? Math.sin(f * Math.PI) : 0;
+    body.position.y = 0.25 + Math.sin(t * 1.8) * 0.1 - 0.25 * dn; body.rotation.x = walk * 0.25 + k * 0.2;
+    arms.forEach((a, i) => { a.rotation.x = -k * 1.6 - walk * 0.4 + Math.sin(t * 2 + i) * 0.1; a.rotation.z = (i ? -1 : 1) * (0.15 + Math.sin(t * 1.3 + i) * 0.05); });
+    body.scale.set(1 + dn * 0.4, 1 - dn * 0.75, 1 + dn * 0.4);
+  };
+  return finish(root, S, rig);
 }
 
 // A shape-shifted player: the form's own body, coloured for the class.

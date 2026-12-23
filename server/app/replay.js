@@ -1160,15 +1160,15 @@ export async function openReplay(d, ctx) {
   const pools = {};
   function takeMob(m) {
     const arch = m.pvp ? "humanoid" : m.as || F.archetype(m.name), kind = m.boss && arch !== "beast" ? "humanoid" : arch, hs = hash(m.name || "");
-    let look = m.pvp ? F.heroLook(Object.keys(WEAPON)[hs % 9]) : kind === "humanoid" ? F.foeLook(m.name, hs) : null; const shape = kind === "beast" ? F.beastShape(m.name) : null;
+    let look = m.pvp ? F.heroLook(Object.keys(WEAPON)[hs % 9]) : kind === "humanoid" ? F.foeLook(m.name, hs) : null; const shape = kind === "beast" ? F.beastShape(m.name) : null, form = kind === "blob" ? F.blobForm(m.name) : null;
     // a boss has a look of its own: body, colours and a glow after its name and the damage it dealt
     const style = m.boss ? TH.bossStyle(m.title || m.name, m.school, look) : null;
     if (style && look) look = style;
-    const key = kind === "humanoid" ? `h:${look.head}:${look.gear}:${look.weapon}:${look.robe ? 1 : 0}:${look.shield ? 1 : 0}:${look.spikes ? 1 : 0}:${look.offhand ? 1 : 0}:${look.bulk || 1}:${look.weapon === "staff" ? look.orb || 0 : 0}` : kind === "beast" ? "b:" + shape : "o";
+    const key = kind === "humanoid" ? `h:${look.head}:${look.gear}:${look.weapon}:${look.robe ? 1 : 0}:${look.shield ? 1 : 0}:${look.spikes ? 1 : 0}:${look.offhand ? 1 : 0}:${look.bulk || 1}:${look.weapon === "staff" ? look.orb || 0 : 0}:${look.naga ? 1 : 0}` : kind === "beast" ? "b:" + shape : "o:" + form;
     const list = pools[key] || (pools[key] = []);
     let o = list.pop();
     if (!o) {
-      const rig = kind === "beast" ? F.beast({ color: 0x6b5034, shape }) : kind === "blob" ? F.blob({ color: 0x3fb8a0 })
+      const rig = kind === "beast" ? F.beast({ color: 0x6b5034, shape }) : kind === "blob" ? F.blob({ color: 0x3fb8a0, form })
         : F.humanoid({ armor: 0x6a2a24, trim: 0x3a1a14, skin: 0xc79a74, hair: 0x1a1410, ...look, scale: 1 });
       const g = new THREE.Group();
       const shadow = new THREE.Mesh(G.disc, shadowMat); shadow.rotation.x = -Math.PI / 2; shadow.position.y = 0.03;
@@ -1197,8 +1197,8 @@ export async function openReplay(d, ctx) {
       mats[0].color.set(armor); mats[1].color.set(armor).multiplyScalar(0.55); mats[2].color.set(look.skin || (m.quiet && !m.hostile ? 0xc79a74 : FOE_SKIN[(hs >>> 3) % FOE_SKIN.length])); mats[3].color.set(HAIR[(hs >>> 5) % HAIR.length]);
       mats[4].color.set(boss ? style.aura : look.head === "skull" ? 0x6ad8ff : 0x1a1410);
       o.crown.visible = boss;
-    } else if (kind === "beast") { const c = new THREE.Color(shape === "spider" ? [0x2a2420, 0x3a3a2a, 0x4a2a1a][hs % 3] : BEAST_FUR[hs % BEAST_FUR.length]); mats[0].color.copy(c); mats[1].color.copy(c).multiplyScalar(0.5); }
-    else { const c = new THREE.Color(BLOB_COLOR[hs % BLOB_COLOR.length]); mats[0].color.copy(c); mats[0].emissive.copy(c).multiplyScalar(0.25); }
+    } else if (kind === "beast") { const pal = shape === "spider" ? [0x2a2420, 0x3a3a2a, 0x4a2a1a] : o.rig.colors || BEAST_FUR, c = new THREE.Color(pal[hs % pal.length]); mats[0].color.copy(c); mats[1].color.copy(c).multiplyScalar(0.5); }
+    else { const pal = o.rig.colors || BLOB_COLOR, c = new THREE.Color(pal[hs % pal.length]); mats[0].color.copy(c); mats[0].emissive.copy(c).multiplyScalar(0.25); }
     o.rig.base = mats.map(x => x.color.clone());
     o.H = o.h0 * sc;
     o.ring.scale.setScalar(boss ? 2.4 : kind === "beast" ? 1.4 : 1);
