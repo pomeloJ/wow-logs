@@ -37,6 +37,25 @@ export function canvasTexture(w, h, draw, repeat) {
   if (repeat) { t.wrapS = t.wrapT = THREE.RepeatWrapping; }
   return t;
 }
+// a normal map from a canvas texture: its lightness taken as height, so mortar sinks and stones stand out under a light
+const NORMALS = new WeakMap();
+export function normalOf(tex, strength = 3) {
+  const src = tex.image; if (!src || !src.getContext) return null;
+  if (NORMALS.has(src)) return NORMALS.get(src);
+  const w = src.width, h = src.height, d = src.getContext("2d").getImageData(0, 0, w, h).data;
+  const L = new Float32Array(w * h); for (let i = 0; i < w * h; i++) L[i] = (d[i * 4] * 0.3 + d[i * 4 + 1] * 0.59 + d[i * 4 + 2] * 0.11) / 255;
+  const at = (x, y) => L[((y + h) % h) * w + (x + w) % w];
+  const c = document.createElement("canvas"); c.width = w; c.height = h; const g = c.getContext("2d"), img = g.createImageData(w, h), o = img.data;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const nx = -(at(x + 1, y) - at(x - 1, y)) * strength, ny = (at(x, y + 1) - at(x, y - 1)) * strength, l = Math.hypot(nx, ny, 1), i = (y * w + x) * 4;
+    o[i] = (nx / l * 0.5 + 0.5) * 255; o[i + 1] = (ny / l * 0.5 + 0.5) * 255; o[i + 2] = (1 / l * 0.5 + 0.5) * 255; o[i + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; NORMALS.set(src, t);
+  return t;
+}
+// texture coordinates stretched to so many yards a repeat (a primitive's run 0..1 each way)
+const uvScale = (geo, su, sv) => { const uv = geo.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * su, uv.getY(i) * sv); return geo; };
 const detailTex = seed => canvasTexture(256, 256, (c, w) => {
   const r = rng(seed); c.fillStyle = "#c8c8c8"; c.fillRect(0, 0, w, w);
   for (let k = 0; k < 5000; k++) { const v = 150 + r() * 105 | 0; c.fillStyle = `rgba(${v},${v},${v},.35)`; c.fillRect(r() * w, r() * w, 1 + r() * 3, 1 + r() * 3); }
@@ -570,9 +589,11 @@ export function things(T, list, seed) {
 export function mergeGeos(list) {
   const geos = list.map(g => g.index ? g.toNonIndexed() : g);
   const total = geos.reduce((n, g) => n + g.attributes.position.count, 0);
+  const withUv = geos.every(g => g.attributes.uv), uvs = withUv ? new Float32Array(total * 2) : null;
   const pos = new Float32Array(total * 3), nor = new Float32Array(total * 3); let o = 0;
-  for (const g of geos) { pos.set(g.attributes.position.array, o * 3); nor.set(g.attributes.normal.array, o * 3); o += g.attributes.position.count; }
+  for (const g of geos) { pos.set(g.attributes.position.array, o * 3); nor.set(g.attributes.normal.array, o * 3); if (uvs) uvs.set(g.attributes.uv.array, o * 2); o += g.attributes.position.count; }
   const out = new THREE.BufferGeometry(); out.setAttribute("position", new THREE.BufferAttribute(pos, 3)); out.setAttribute("normal", new THREE.BufferAttribute(nor, 3));
+  if (uvs) out.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
   return out;
 }
 
@@ -671,9 +692,24 @@ export function tunnel(segs, rooms, seed, theme, cuts = []) {
 
   function part(theme, s0, s1, ai, r) {
   const inR = s => s >= s0 && s < s1, tseed = seed + ai * 7919, SKY = !!theme.sky;
-  const floorB = builder(), ceilB = builder(), wallB = builder(), rockB = builder(), gutterB = builder(), stripeB = builder(), carpetB = builder(), trimB = builder(), GUT = theme.gutter ? 1.25 : 0;
+  const floorB = builder(), ceilB = builder(), wallB = builder(), capB = builder(), rockB = builder(), gutterB = builder(), stripeB = builder(), carpetB = builder(), trimB = builder(), GUT = theme.gutter ? 1.25 : 0;
   const posts = [], beams = [], torches = [], props = [], flags = [], columns = [], spikes = [], rails = [], railPosts = [], glowAt = [], puddles = [], cogs = [];
   let run = 0;
+  // under the sky the walls are ruins: so thick, broken off along the top at heights that run on from one piece to
+  // the next (no steps, no paper-thin edges), each piece closed at its ends
+  const wn = noise(tseed + 17), TH = 0.75, ruinH = (side, s) => Math.max(0.5, 0.9 + wn(s * 0.09, side * 40) * 5.2 + (wn(s * 1.1, side * 40 + 9, 1) - 0.5) * 1.1);
+  // e0 → e1 along the wall's face, n: the way out of it (away from the walk), s0w → s1w: how far along, for its heights
+  const ruin = (e0, e1, n, s0w, s1w, side) => {
+    const m = Math.max(1, Math.round(Math.hypot(e1[0] - e0[0], e1[1] - e0[1]) / 0.75)), P = [], Q = [], Hs = [];
+    for (let j = 0; j <= m; j++) { const f = j / m, e = [lerp(e0[0], e1[0], f), lerp(e0[1], e1[1], f)]; P.push(e); Q.push([e[0] + n[0] * TH, e[1] + n[1] * TH]); Hs.push(ruinH(side, lerp(s0w, s1w, f))); }
+    for (let j = 0; j < m; j++) {
+      const a = P[j], b = P[j + 1], A = Q[j], B = Q[j + 1], ha = Hs[j], hb = Hs[j + 1], ua = lerp(s0w, s1w, j / m) / 3, ub = lerp(s0w, s1w, (j + 1) / m) / 3;
+      wallB.quad([a[0], 0, a[1]], [b[0], 0, b[1]], [b[0], hb, b[1]], [a[0], ha, a[1]], [ua, 0, ub, 0, ub, hb / 3, ua, ha / 3]);
+      wallB.quad([B[0], -0.6, B[1]], [A[0], -0.6, A[1]], [A[0], ha, A[1]], [B[0], hb, B[1]], [ub, -0.2, ua, -0.2, ua, ha / 3, ub, hb / 3]);
+      capB.quad([a[0], ha, a[1]], [b[0], hb, b[1]], [B[0], hb, B[1]], [A[0], ha, A[1]], [ua, 0, ub, 0, ub, TH / 3, ua, TH / 3]);
+    }
+    for (const [j, e, E] of [[0, P[0], Q[0]], [m, P[m], Q[m]]]) wallB.quad([e[0], 0, e[1]], [E[0], -0.6, E[1]], [E[0], Hs[j], E[1]], [e[0], Hs[j], e[1]], [0, 0, TH / 3, 0, TH / 3, Hs[j] / 3, 0, Hs[j] / 3]);
+  };
   for (let k = 0; k < pts.length - 1; k++) {
     const l = segs[k].l, sec = secs[k];
     const at = (E, f) => [lerp(E[k][0], E[k + 1][0], f), lerp(E[k][1], E[k + 1][1], f)];
@@ -690,15 +726,18 @@ export function tunnel(segs, rooms, seed, theme, cuts = []) {
           B.quad([a0[0], 0.025, a0[1]], [a1[0], 0.025, a1[1]], [b1[0], 0.025, b1[1]], [b0[0], 0.025, b0[1]], [0, 0, 1, 0, 1, 1, 0, 1]);
         }
         if (open || inRoom((l0[0] + r1[0]) / 2, (l0[1] + r1[1]) / 2, 1)) continue;      // left out where it opens up
-        const wl = SKY ? 1.6 + r() * 2.8 : H, wr = SKY ? 1.6 + r() * 2.8 : H;   // under the sky: ruined walls, broken off at different heights
+        const wl = H, wr = H;
         if (GUT) for (const [e0, e1, o0, o1] of [[l0, l1, r0, r1], [r1, r0, l1, l0]]) {     // a gutter by each wall, its kerb towards the walk
           const k = GUT / W, i0 = [lerp(e0[0], o0[0], k), lerp(e0[1], o0[1], k)], i1 = [lerp(e1[0], o1[0], k), lerp(e1[1], o1[1], k)];
           gutterB.quad([e0[0], 0.03, e0[1]], [e1[0], 0.03, e1[1]], [i1[0], 0.03, i1[1]], [i0[0], 0.03, i0[1]], [0, 0, 1, 0, 1, 1, 0, 1]);
           wallB.quad([i0[0], 0, i0[1]], [i1[0], 0, i1[1]], [i1[0], 0.2, i1[1]], [i0[0], 0.2, i0[1]], [u0, 0, u1, 0, u1, 0.07, u0, 0.07]);
         }
         if (!SKY) ceilB.quad([l0[0], H, l0[1]], [r0[0], H, r0[1]], [r1[0], H, r1[1]], [l1[0], H, l1[1]], [0, u0, W / 3, u0, W / 3, u1, 0, u1]);
-        wallB.quad([l0[0], 0, l0[1]], [l1[0], 0, l1[1]], [l1[0], wl, l1[1]], [l0[0], wl, l0[1]], [u0, 0, u1, 0, u1, wl / 3, u0, wl / 3]);
-        wallB.quad([r1[0], 0, r1[1]], [r0[0], 0, r0[1]], [r0[0], wr, r0[1]], [r1[0], wr, r1[1]], [u1, 0, u0, 0, u0, wr / 3, u1, wr / 3]);
+        if (SKY) { const n = norm(l0[0] - r0[0], l0[1] - r0[1]); ruin(l0, l1, n, run + l * f0, run + l * f1, 1); ruin(r1, r0, [-n[0], -n[1]], run + l * f1, run + l * f0, -1); }
+        else {
+          wallB.quad([l0[0], 0, l0[1]], [l1[0], 0, l1[1]], [l1[0], wl, l1[1]], [l0[0], wl, l0[1]], [u0, 0, u1, 0, u1, wl / 3, u0, wl / 3]);
+          wallB.quad([r1[0], 0, r1[1]], [r0[0], 0, r0[1]], [r0[0], wr, r0[1]], [r1[0], wr, r1[1]], [u1, 0, u0, 0, u0, wr / 3, u1, wr / 3]);
+        }
         if (theme.stripes) {                                       // a band of warning stripes at the foot of each wall, just off it
           const k = 0.03 / W, il0 = [lerp(l0[0], r0[0], k), lerp(l0[1], r0[1], k)], il1 = [lerp(l1[0], r1[0], k), lerp(l1[1], r1[1], k)], ir0 = [lerp(r0[0], l0[0], k), lerp(r0[1], l0[1], k)], ir1 = [lerp(r1[0], l1[0], k), lerp(r1[1], l1[1], k)];
           stripeB.quad([il0[0], 0.05, il0[1]], [il1[0], 0.05, il1[1]], [il1[0], 0.5, il1[1]], [il0[0], 0.5, il0[1]], [u0 * 2, 0, u1 * 2, 0, u1 * 2, 1, u0 * 2, 1]);
@@ -711,9 +750,12 @@ export function tunnel(segs, rooms, seed, theme, cuts = []) {
       const l0 = at(L, sec.f0), l1 = at(L, sec.f1), r0 = at(R, sec.f0), r1 = at(R, sec.f1);
       const L0 = [l0[0] + nL[0] * out, l0[1] + nL[1] * out], L1 = [l1[0] + nL[0] * out, l1[1] + nL[1] * out], R0 = [r0[0] - nL[0] * out, r0[1] - nL[1] * out], R1 = [r1[0] - nL[0] * out, r1[1] - nL[1] * out];
       const len = l * (sec.f1 - sec.f0), deep = sec.kind === "bridge" ? -9 : 0;
-      const wall = (a, b, y0, y1) => B.quad([a[0], y0, a[1]], [b[0], y0, b[1]], [b[0], y1, b[1]], [a[0], y1, a[1]], [0, y0 / 3, Math.hypot(b[0] - a[0], b[1] - a[1]) / 3, y0 / 3, Math.hypot(b[0] - a[0], b[1] - a[1]) / 3, y1 / 3, 0, y1 / 3]);
-      wall(L0, L1, deep, hh); wall(R1, R0, deep, hh);                 // the long sides
-      wall(l0, L0, deep, hh); wall(R0, r0, deep, hh); wall(L1, l1, deep, hh); wall(r1, R1, deep, hh);   // the shoulders beside each doorway
+      const flat = (a, b, y0, y1) => B.quad([a[0], y0, a[1]], [b[0], y0, b[1]], [b[0], y1, b[1]], [a[0], y1, a[1]], [0, y0 / 3, Math.hypot(b[0] - a[0], b[1] - a[1]) / 3, y0 / 3, Math.hypot(b[0] - a[0], b[1] - a[1]) / 3, y1 / 3, 0, y1 / 3]);
+      // under the sky (and not over a pit) the walls are ruins, thick and broken, like the tunnel's
+      const so = 1000 + k * 97, wall = (a, b, y0, y1, n) => SKY && !deep && n ? ruin(a, b, n, so + a[0] * 0.37 + a[1] * 0.61, so + b[0] * 0.37 + b[1] * 0.61, 2) : flat(a, b, y0, y1);
+      const nR = [-nL[0], -nL[1]], back = [-d[0], -d[1]];
+      wall(L0, L1, deep, hh, nL); wall(R1, R0, deep, hh, nR);                 // the long sides
+      wall(l0, L0, deep, hh, back); wall(R0, r0, deep, hh, back); wall(L1, l1, deep, hh, d); wall(r1, R1, deep, hh, d);   // the shoulders beside each doorway
       if (!SKY) { wall(r0, l0, H, hh); wall(l1, r1, H, hh); }          // above the doorways
       if (deep) { wall(r0, l0, deep, 0); wall(l1, r1, deep, 0); }
       if (sec.kind === "hall" && !SKY) ceilB.quad([L0[0], hh, L0[1]], [R0[0], hh, R0[1]], [R1[0], hh, R1[1]], [L1[0], hh, L1[1]], [0, 0, sec.hw * 2 / 3, 0, sec.hw * 2 / 3, len / 3, 0, len / 3]);
@@ -736,10 +778,10 @@ export function tunnel(segs, rooms, seed, theme, cuts = []) {
           for (let q = 2.5; q < len - 1; q += 5) for (const s of [1, -1]) columns.push([m0[0] + d[0] * q + nL[0] * 6 * s, m0[1] + d[1] * q + nL[1] * 6 * s, ang, hh]);
           for (let q = 5; q < len - 2; q += 10) { const c = [m0[0] + d[0] * q, m0[1] + d[1] * q]; glowAt.push([c[0], hh - 2.2, c[1], 2.6, 20]); if (theme.banner) for (const s of [1, -1]) flags.push([c[0] + nL[0] * (sec.hw - 0.15) * s, c[1] + nL[1] * (sec.hw - 0.15) * s, ang + Math.PI / 2, 2]); }
         } else {
-          if (!theme.metal) for (let q = 0; q < len * 1.6; q++) { const along0 = r() * len, side = (3.4 + r() * (sec.hw - 4.2)) * (r() < 0.5 ? 1 : -1); spikes.push([m0[0] + d[0] * along0 + nL[0] * side, m0[1] + d[1] * along0 + nL[1] * side, r() * 6, 0.6 + r() * r() * 2.6]); }
+          if (!theme.metal && !SKY) for (let q = 0; q < len * 1.6; q++) { const along0 = r() * len, side = (3.4 + r() * (sec.hw - 4.2)) * (r() < 0.5 ? 1 : -1); spikes.push([m0[0] + d[0] * along0 + nL[0] * side, m0[1] + d[1] * along0 + nL[1] * side, r() * 6, 0.6 + r() * r() * 2.6]); }
           if (theme.camp) for (let q = 4; q < len - 2; q += 7) { const side = (6.6 + r() * 1.4) * (q % 14 < 7 ? 1 : -1), c = [m0[0] + d[0] * q + nL[0] * side, m0[1] + d[1] * q + nL[1] * side]; props.push([c[0], c[1], "hut", r() * 6, 0.9 + r() * 0.3]);   // the quilboar's huts, a fire before each
             const f = [m0[0] + d[0] * q + nL[0] * side * 0.62, m0[1] + d[1] * q + nL[1] * side * 0.62]; glowAt.push([f[0], 0.6, f[1], 1.8, 14]); }
-          else for (let q = 3; q < len; q += 6) { const side = (4.5 + r() * 4) * (r() < 0.5 ? 1 : -1); const c = [m0[0] + d[0] * q + nL[0] * side, m0[1] + d[1] * q + nL[1] * side]; props.push([c[0], c[1], theme.metal ? "vat" : "crystal", r() * 6, theme.metal ? 1.3 + r() * 0.5 : 1.6 + r() * 1.4]); glowAt.push([c[0], 1.6, c[1], 2.4, 12]); }
+          else for (let q = 3; q < len; q += 6) { const side = (4.5 + r() * 4) * (r() < 0.5 ? 1 : -1); const c = [m0[0] + d[0] * q + nL[0] * side, m0[1] + d[1] * q + nL[1] * side]; if (SKY) { props.push([c[0], c[1], theme.props[q % theme.props.length], r() * 6, 1 + r() * 0.6]); continue; } props.push([c[0], c[1], theme.metal ? "vat" : "crystal", r() * 6, theme.metal ? 1.3 + r() * 0.5 : 1.6 + r() * 1.4]); glowAt.push([c[0], 1.6, c[1], 2.4, 12]); }
         }
       }
     }
@@ -748,10 +790,12 @@ export function tunnel(segs, rooms, seed, theme, cuts = []) {
   const tint = hex => new THREE.Color(hex).multiplyScalar(2);       // over the dark stone textures
   const MT = theme.metal;
   const stone = MT ? grateTex(tseed) : flagTex(tseed), brick = MT ? plateTex(tseed, 66) : theme.rock ? flagTex(tseed + 5) : brickTex(tseed, 62), ceil = MT ? plateTex(tseed + 3, 46) : theme.rock ? flagTex(tseed + 9) : brickTex(tseed + 3, 38);
-  const floor = new THREE.Mesh(floorB.geo(), new THREE.MeshStandardMaterial({ map: stone, color: tint(theme.floor), roughness: MT ? 0.6 : 0.95, metalness: MT ? 0.45 : 0 })); floor.receiveShadow = true;
-  const walls = new THREE.Mesh(wallB.geo(), new THREE.MeshStandardMaterial({ map: brick, color: tint(theme.wall), roughness: MT ? 0.55 : 0.95, metalness: MT ? 0.4 : 0, side: THREE.DoubleSide })); walls.receiveShadow = true;
-  const rocks = new THREE.Mesh(rockB.geo(), new THREE.MeshStandardMaterial({ map: flagTex(tseed + 5), color: tint(theme.wall).multiplyScalar(0.8), roughness: 1, side: THREE.DoubleSide }));
-  const roof = new THREE.Mesh(ceilB.geo(), new THREE.MeshStandardMaterial({ map: ceil, color: tint(theme.roof), roughness: 1, side: THREE.DoubleSide }));
+  const relief = (t, k = 1) => ({ normalMap: normalOf(t), normalScale: new THREE.Vector2(k, k) });
+  const floor = new THREE.Mesh(floorB.geo(), new THREE.MeshStandardMaterial({ map: stone, color: tint(theme.floor), roughness: MT ? 0.6 : 0.95, metalness: MT ? 0.45 : 0, ...relief(stone) })); floor.receiveShadow = true;
+  const walls = new THREE.Mesh(wallB.geo(), new THREE.MeshStandardMaterial({ map: brick, color: tint(theme.wall), roughness: MT ? 0.55 : 0.95, metalness: MT ? 0.4 : 0, side: THREE.DoubleSide, ...relief(brick) })); walls.receiveShadow = true; walls.castShadow = SKY;
+  if (SKY) { const capT = flagTex(tseed + 13), caps = new THREE.Mesh(capB.geo(), new THREE.MeshStandardMaterial({ map: capT, color: tint(theme.wall).multiplyScalar(0.85), roughness: 1, side: THREE.DoubleSide, ...relief(capT) })); caps.receiveShadow = caps.castShadow = true; group.add(caps); }
+  const rockT = flagTex(tseed + 5), rocks = new THREE.Mesh(rockB.geo(), new THREE.MeshStandardMaterial({ map: rockT, color: tint(theme.wall).multiplyScalar(0.8), roughness: 1, side: THREE.DoubleSide, ...relief(rockT) }));
+  const roof = new THREE.Mesh(ceilB.geo(), new THREE.MeshStandardMaterial({ map: ceil, color: tint(theme.roof), roughness: 1, side: THREE.DoubleSide, ...relief(ceil) }));
   group.add(floor, walls, rocks, roof);
   const stripes = stripeTex();
   if (theme.stripes) group.add(new THREE.Mesh(stripeB.geo(), new THREE.MeshStandardMaterial({ map: stripes, roughness: 0.7, side: THREE.DoubleSide })));
@@ -769,7 +813,7 @@ export function tunnel(segs, rooms, seed, theme, cuts = []) {
     for (let i = 0; i < thorns; i++) { const u = (i + 0.5) / thorns, p = cv.getPointAt(u), tg = cv.getTangentAt(u), out = new THREE.Vector3(Math.cos(i * 2.4), Math.sin(i * 2.4) * 0.8, Math.sin(i * 1.7)).cross(tg).normalize();
       list.push(new THREE.ConeGeometry(rad * 0.4, rad * 2.4, 4).translate(0, rad * 1.9, 0).applyQuaternion(new THREE.Quaternion().setFromUnitVectors(up, out)).translate(p.x, p.y, p.z)); }
     return mergeGeos(list); };
-  const wood = new THREE.MeshStandardMaterial({ map: woodTex(seed), roughness: 0.9 }), pillar = new THREE.MeshStandardMaterial({ map: brick, color: tint(theme.wall).multiplyScalar(1.15), roughness: 0.9 });
+  const wood = new THREE.MeshStandardMaterial({ map: woodTex(seed), roughness: 0.9 }), pillar = new THREE.MeshStandardMaterial({ map: brick, color: tint(theme.wall).multiplyScalar(1.15), roughness: 0.9, ...relief(brick) });
   const outflows = [], roots = [], panes = [], shelves = [];
   // on the inside of a bend a thing against one wall stands in the way of the next stretch: left out there
   const byWall = (x, z) => segs.every(g => segDist(x, z, [g.a.x, g.a.z], [g.b.x, g.b.z]) > W / 2 - 1.4);
@@ -863,8 +907,8 @@ export function tunnel(segs, rooms, seed, theme, cuts = []) {
         if (v > 0.86) steps.push([x, z, q() * 6, 0.8 + q() * 0.7]); else if (v > 0.83 && !wrecks.length) wrecks.push([x, z, q() * 6, 1]); else far.push([x, z, q() * 6, 2 + q() * q() * 11, 0.7 + q() * 0.8]);
       }
     }
-    im(new THREE.CylinderGeometry(0.6, 0.75, 1, 9).translate(0, 0.5, 0), pillar, far, ([x, z, a, h, w]) => [x, -0.6, z, a, w, h, w]);
-    im(mergeGeos([[7, 1.6, 0], [5.2, 1.4, 1.6], [3.6, 1.3, 3], [2.2, 1.6, 4.3]].map(([w, h, y]) => new THREE.BoxGeometry(w, h, w).translate(0, y + h / 2 - 0.4, 0))), pillar, steps, ([x, z, a, sc]) => [x, 0, z, a, sc, sc, sc]);
+    im(uvScale(new THREE.CylinderGeometry(0.6, 0.75, 1, 12), 1.4, 1.2).translate(0, 0.5, 0), pillar, far, ([x, z, a, h, w]) => [x, -0.6, z, a, w, h, w]);
+    im(mergeGeos([[7, 1.6, 0], [5.2, 1.4, 1.6], [3.6, 1.3, 3], [2.2, 1.6, 4.3]].map(([w, h, y]) => uvScale(new THREE.BoxGeometry(w, h, w), w / 3, h / 3).translate(0, y + h / 2 - 0.4, 0))), pillar, steps, ([x, z, a, sc]) => [x, 0, z, a, sc, sc, sc]);
     im(mergeGeos([new THREE.SphereGeometry(1, 14, 8, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2).scale(1.7, 1.4, 5).translate(0, 0.6, 0),
       new THREE.CylinderGeometry(0.14, 0.18, 7, 6).rotateZ(0.5).translate(1.4, 3.2, 0.6), new THREE.CylinderGeometry(0.1, 0.12, 3.4, 6).rotateZ(Math.PI / 2 - 0.1).translate(1.6, 4.6, 0.6),
       ...[-3, -1.5, 0, 1.5, 3].map(o => new THREE.TorusGeometry(1.6, 0.12, 4, 10, Math.PI * 0.7).rotateY(Math.PI / 2).rotateX(-0.2).translate(0, 0.6, o))]), wood, wrecks, ([x, z, a]) => [x, -0.2, z, a, 1, 1, 1]);
@@ -895,7 +939,7 @@ export function tunnel(segs, rooms, seed, theme, cuts = []) {
   const PROP = {
     barrel: () => [new THREE.CylinderGeometry(0.42, 0.42, 1.0, 10).translate(0, 0.5, 0), { color: 0x6a4527, roughness: 0.8 }],
     crate: () => [new THREE.BoxGeometry(0.9, 0.9, 0.9).translate(0, 0.45, 0), { color: 0x7a5a36, roughness: 0.9 }],
-    rubble: () => [mergeGeos([new THREE.DodecahedronGeometry(0.5, 0).translate(0, 0.25, 0), new THREE.DodecahedronGeometry(0.3, 0).translate(0.55, 0.15, 0.2), new THREE.DodecahedronGeometry(0.22, 0).translate(-0.4, 0.1, -0.3)]), { color: tint(theme.wall).multiplyScalar(0.6), roughness: 1, flatShading: true }],
+    rubble: () => [mergeGeos([new THREE.DodecahedronGeometry(0.5, 0).translate(0, 0.25, 0), new THREE.DodecahedronGeometry(0.3, 0).translate(0.55, 0.15, 0.2), new THREE.DodecahedronGeometry(0.22, 0).translate(-0.4, 0.1, -0.3)]), { color: tint(theme.wall).multiplyScalar(0.38), roughness: 1, flatShading: true }],
     mushroom: () => [mergeGeos([new THREE.CylinderGeometry(0.07, 0.11, 0.8, 6).translate(0, 0.4, 0), new THREE.SphereGeometry(0.42, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.6, 1).translate(0, 0.75, 0),
       new THREE.CylinderGeometry(0.04, 0.06, 0.4, 5).translate(0.4, 0.2, 0.15), new THREE.SphereGeometry(0.2, 8, 5, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.6, 1).translate(0.4, 0.38, 0.15)]), lit(0.75), true],
     crystal: () => [mergeGeos([oct(0.3, 2.6, 0, 0), oct(0.2, 2.2, 0.32, 0.1, -0.5), oct(0.16, 2, -0.25, -0.15, 0.45)]), lit(0.9), true],
@@ -909,10 +953,15 @@ export function tunnel(segs, rooms, seed, theme, cuts = []) {
     candle: () => [mergeGeos([new THREE.CylinderGeometry(0.28, 0.34, 0.1, 10).translate(0, 0.05, 0), new THREE.CylinderGeometry(0.04, 0.05, 1.6, 6).translate(0, 0.85, 0), new THREE.BoxGeometry(0.9, 0.05, 0.05).translate(0, 1.55, 0),
       ...[-0.42, 0, 0.42].map(x => new THREE.CylinderGeometry(0.06, 0.05, 0.14, 6).translate(x, 1.65, 0)), ...[-0.42, 0, 0.42].map(x => new THREE.CylinderGeometry(0.03, 0.03, 0.18, 5).translate(x, 1.81, 0))]), { color: 0xc8a040, metalness: 0.7, roughness: 0.35 }],
     // the drowned city's things: a great stone troll head, a stone bowl of blue fire, kelp swaying up
-    head: () => [mergeGeos([new THREE.BoxGeometry(1.3, 1.6, 1.1).translate(0, 0.8, 0), new THREE.BoxGeometry(1.5, 0.3, 0.5).translate(0, 1.35, 0.45), new THREE.BoxGeometry(0.4, 0.55, 0.35).translate(0, 0.85, 0.7),
-      new THREE.BoxGeometry(1.0, 0.25, 0.3).translate(0, 0.32, 0.6), ...[-0.4, 0.4].map(x => new THREE.ConeGeometry(0.09, 0.55, 5).translate(x, 0.6, 0.72)), new THREE.ConeGeometry(0.3, 0.9, 4).rotateZ(1.2).translate(0.85, 1.4, 0), new THREE.ConeGeometry(0.3, 0.9, 4).rotateZ(-1.2).translate(-0.85, 1.4, 0)]),
-      { color: tint(theme.wall).multiplyScalar(0.75), roughness: 1, flatShading: true }],
-    bowl: () => [mergeGeos([new THREE.CylinderGeometry(0.62, 0.36, 0.42, 10).translate(0, 1.0, 0), new THREE.CylinderGeometry(0.22, 0.32, 0.8, 8).translate(0, 0.4, 0)]), { color: tint(theme.wall).multiplyScalar(0.7), roughness: 0.95 }],
+    head: () => [mergeGeos([new THREE.BoxGeometry(1.7, 0.3, 1.5).translate(0, 0.15, 0), new THREE.BoxGeometry(1.3, 1.5, 1.1).translate(0, 1.05, 0),
+      new THREE.BoxGeometry(1.5, 0.3, 0.5).translate(0, 1.5, 0.42), new THREE.BoxGeometry(0.38, 0.62, 0.42).rotateX(-0.18).translate(0, 1.08, 0.72), new THREE.SphereGeometry(0.2, 6, 4).scale(1.3, 0.8, 1).translate(0, 0.82, 0.86),
+      ...[-0.43, 0.43].map(x => new THREE.BoxGeometry(0.42, 0.3, 0.3).translate(x, 0.92, 0.58)), new THREE.BoxGeometry(1.05, 0.34, 0.36).translate(0, 0.52, 0.6),
+      ...[-0.4, 0.4].map(x => new THREE.ConeGeometry(0.08, 0.62, 6).rotateZ(x > 0 ? -0.15 : 0.15).translate(x, 0.86, 0.8)),
+      ...[-1, 1].map(s => new THREE.ConeGeometry(0.24, 1.1, 4).rotateZ(-s * 1.25).rotateY(s * 0.35).translate(s * 0.88, 1.42, -0.1)),
+      new THREE.BoxGeometry(1.15, 0.22, 0.95).translate(0, 1.91, 0), new THREE.BoxGeometry(0.8, 0.22, 0.7).translate(0, 2.13, 0), new THREE.ConeGeometry(0.4, 0.5, 4).rotateY(Math.PI / 4).translate(0, 2.49, 0)]),
+      { color: tint(theme.wall).multiplyScalar(0.3), roughness: 1, flatShading: true }, false,
+      [mergeGeos([-0.3, 0.3].map(x => new THREE.BoxGeometry(0.28, 0.1, 0.06).translate(x, 1.28, 0.58))), { color: theme.glow, emissive: theme.glow, emissiveIntensity: 1.3, roughness: 0.5 }]],
+    bowl: () => [mergeGeos([new THREE.CylinderGeometry(0.62, 0.36, 0.42, 10).translate(0, 1.0, 0), new THREE.CylinderGeometry(0.22, 0.32, 0.8, 8).translate(0, 0.4, 0)]), { color: tint(theme.wall).multiplyScalar(0.42), roughness: 0.95 }],
     kelp: () => [mergeGeos(Array.from({ length: 5 }, (_, k) => new THREE.CylinderGeometry(0.02, 0.07, 2.4 + (k % 3) * 0.8, 4, 4).translate(0, 1.2 + (k % 3) * 0.4, 0).rotateZ((k % 2 ? 1 : -1) * 0.12 * k).translate(Math.cos(k * 2.3) * 0.3, 0, Math.sin(k * 2.3) * 0.3))), { color: 0x3a7a4a, emissive: 0x0a3a2a, emissiveIntensity: 0.5, roughness: 0.8 }],
     totem: () => [mergeGeos([new THREE.CylinderGeometry(0.1, 0.13, 2.2, 6).translate(0, 1.1, 0), new THREE.SphereGeometry(0.26, 8, 6).scale(1, 0.85, 1.25).translate(0, 2.3, 0),
       new THREE.ConeGeometry(0.05, 0.42, 4).rotateX(-1.1).translate(0.15, 2.18, 0.32), new THREE.ConeGeometry(0.05, 0.42, 4).rotateX(-1.1).translate(-0.15, 2.18, 0.32)]), { color: 0xc8b48a, roughness: 0.85 }],
@@ -934,6 +983,25 @@ export function tunnel(segs, rooms, seed, theme, cuts = []) {
     const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.12 * size, 0.2 * size, 1.1 * size, 6), bracket); leg.position.set(x, 0.55 * size, z); group.add(leg);
     flame(x, 2.1 * size, z, color, 2.2 * size); lights.push({ p: new THREE.Vector3(x, 2.2 * size, z), color, power: 30 });
   };
+  // a column: a plinth, a moulded base, the shaft and a capital; broken: the shaft ends in a jagged break
+  const drumGeo = uvScale(new THREE.CylinderGeometry(0.85, 0.85, 1.5, 18), 1.8, 0.5);
+  const columnGeo = (h, broken, v) => {
+    const parts = [uvScale(new THREE.BoxGeometry(2.5, 0.6, 2.5), 0.8, 0.2).translate(0, 0.3, 0), uvScale(new THREE.CylinderGeometry(1.12, 1.25, 0.35, 20), 2.5, 0.12).translate(0, 0.78, 0),
+      uvScale(new THREE.TorusGeometry(1.02, 0.12, 6, 20), 2, 0.1).rotateX(Math.PI / 2).translate(0, 1.0, 0)];
+    const top = broken ? h : h - 1.15, sh = top - 1.0;
+    parts.push(uvScale(new THREE.CylinderGeometry(0.85, 0.95, sh, 20, Math.max(1, Math.round(sh / 1.5))), 1.9, sh / 3).translate(0, 1.0 + sh / 2, 0));
+    if (broken) {                                                  // the break: the top ring pushed up and down, unevenly
+      const cap = new THREE.CylinderGeometry(0.85, 0.85, 0.6, 20, 1), q = rng((v * 1e6) | 0), pos = cap.attributes.position;
+      const jag = Array.from({ length: 21 }, () => (q() - 0.6) * 0.9); jag[20] = jag[0];
+      for (let i = 0; i < pos.count; i++) if (pos.getY(i) > 0.2) { const a = Math.atan2(pos.getX(i), pos.getZ(i)), k = Math.round(((a + Math.PI) / (Math.PI * 2)) * 20) % 21, rr = Math.hypot(pos.getX(i), pos.getZ(i));
+        pos.setY(i, 0.3 + jag[k] - (rr < 0.01 ? 0.25 : 0)); if (rr > 0.01) { pos.setX(i, pos.getX(i) * (0.88 + q() * 0.1)); pos.setZ(i, pos.getZ(i) * (0.88 + q() * 0.1)); } }
+      cap.computeVertexNormals(); parts.push(uvScale(cap, 1.9, 0.2).translate(0, top + 0.3, 0));
+    } else {
+      parts.push(uvScale(new THREE.TorusGeometry(0.88, 0.1, 6, 20), 2, 0.1).rotateX(Math.PI / 2).translate(0, top - 0.05, 0),
+        uvScale(new THREE.CylinderGeometry(1.25, 0.88, 0.6, 20), 2.5, 0.2).translate(0, top + 0.3, 0), uvScale(new THREE.BoxGeometry(2.7, 0.55, 2.7), 0.9, 0.18).translate(0, top + 0.875, 0));
+    }
+    return mergeGeos(parts);
+  };
   // boss halls: a ring of pillars, a throne room, or a grotto with a glowing pool
   const trunk = theme.vines ? vineGeo(Array.from({ length: 7 }, (_, k) => [Math.sin(k * 1.3) * 0.35, k / 6 * 11.5 - 0.3, Math.cos(k * 1.1) * 0.35]), 0.85, 22) : null;   // a giant thorny vine standing up
   rooms.forEach((c, i) => {
@@ -948,7 +1016,19 @@ export function tunnel(segs, rooms, seed, theme, cuts = []) {
     const onWay = (x, z) => segs.some(g => segDist(x, z, [g.a.x, g.a.z], [g.b.x, g.b.z]) < W / 2 + 1.5);
     const ringOf = (n, rad, each) => { for (let k = 0; k < n; k++) { const a = k / n * Math.PI * 2 + 0.26, x = c.x + Math.cos(a) * rad, z = c.z + Math.sin(a) * rad;
       if (Math.cos(a) * -dx + Math.sin(a) * -dz > 0 || onWay(x, z)) continue; each(x, z, a, k); } };
-    const pil = (x, z, h = 11) => { const p = new THREE.Mesh(theme.vines ? trunk : new THREE.CylinderGeometry(0.8, 1, h, 8), theme.vines ? vineMat : pillar); if (theme.vines) { p.scale.y = h / 11; p.rotation.y = x * 1.7; p.position.set(x, 0, z); p.castShadow = true; group.add(p); return; } p.position.set(x, h / 2, z); p.castShadow = true; group.add(p); };
+    const pil = (x, z, h = 11) => {
+      if (theme.vines) { const p = new THREE.Mesh(trunk, vineMat); p.scale.y = h / 11; p.rotation.y = x * 1.7; p.position.set(x, 0, z); p.castShadow = true; group.add(p); return; }
+      const v = (hash(Math.round(x * 10) + ":" + Math.round(z * 10)) % 1000) / 1000, broken = SKY && v < 0.65, hh = broken ? 2.6 + v * 7 : h;
+      const p = new THREE.Mesh(columnGeo(hh, broken, v), pillar); p.position.set(x, 0, z); p.rotation.y = v * 6; p.castShadow = p.receiveShadow = true; group.add(p);
+      if (broken) for (let k = 0; k < 1 + (v * 10 | 0) % 2; k++) {   // what fell off lies at its foot
+        const a = v * 40 + k * 2.1, d = new THREE.Mesh(drumGeo, pillar); d.position.set(x + Math.cos(a) * (2 + k * 1.3), 0.75, z + Math.sin(a) * (2 + k * 1.3)); d.rotation.set(0, a + 1, Math.PI / 2 + (k - 0.5) * 0.2); d.castShadow = d.receiveShadow = true; group.add(d);
+      }
+    };
+    // a raised kerb round the hall's floor, broken where the way comes in and goes out
+    const kerb = [];
+    for (let k = 0; k < 40; k++) { const a0 = k / 40 * Math.PI * 2, am = a0 + Math.PI / 40; if (onWay(c.x + Math.sin(am) * 14, c.z + Math.cos(am) * 14)) continue;
+      kerb.push(uvScale(new THREE.LatheGeometry([[13.3, -0.3], [13.3, 0.32], [13.5, 0.42], [14.4, 0.42], [14.6, 0.3], [14.6, -0.4]].map(([r0, y]) => new THREE.Vector2(r0, y)), 2, a0, Math.PI / 20 - 0.02), 14.6 * Math.PI / 20 / 3, 0.5)); }
+    if (kerb.length) { const kb = new THREE.Mesh(mergeGeos(kerb), pillar); kb.position.set(c.x, theme.water ? 0.02 : 0, c.z); kb.receiveShadow = kb.castShadow = true; group.add(kb); }
     if (kind === 0) { ringOf(12, 14.5, (x, z) => pil(x, z)); ringOf(4, 9, (x, z) => brazier(x, z, theme.hall)); }
     else if (kind === 1) {                                         // a throne behind the boss, great fires beside it
       ringOf(6, 14.5, (x, z) => pil(x, z, 13));

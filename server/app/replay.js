@@ -1019,7 +1019,7 @@ export async function openReplay(d, ctx) {
         const n = sc.dur >= 480 ? 3 : sc.dur >= 240 ? 2 : 1, cuts = [];
         for (let k = 1; k < n; k++) cuts.push(w.progress(M.realOf(sc, sc.off + sc.dur * k / n)));
         const tn = S.tunnel(w.segs, w.rooms, seed, TH.dungeonActs(look, n), cuts);
-        group.add(tn.group); w.tunnel = tn; w.acts = tn.acts.length > 1 ? tn.acts : null; w.act = 0; w.lights = tn.lights; w.flames = tn.group.userData.flames; w.air = look.air;
+        group.add(tn.group); w.tunnel = tn; w.look = look; w.acts = tn.acts.length > 1 ? tn.acts : null; w.act = 0; w.lights = tn.lights; w.flames = tn.group.userData.flames; w.air = look.air;
         scene.fog = new THREE.Fog(look.fog, 10, look.far); scene.background = new THREE.Color(look.fog);
         hemi.color.set(look.hemi[0]); hemi.groundColor.set(look.hemi[1]); hemi.intensity = look.hemi[2]; sun.intensity = 0; sun.castShadow = false;
         torch.intensity = 26; torch.distance = 18; torch.color.set(look.torch).lerp(new THREE.Color(0xffffff), 0.45);
@@ -1712,6 +1712,14 @@ export async function openReplay(d, ctx) {
       hemi.intensity = world.hemiK + (world.bolt > 0 ? world.bolt * (0.6 + 0.4 * Math.sin(now / 28)) * 1.8 : 0);
       torch.color.lerp(V3c.set(lk.torch).lerp(new THREE.Color(0xffffff), 0.45), k);
       world.air = lk.air; world.act = i;
+    }
+    // a part open to the sky has daylight from above, casting shadows (misty: soft; in a storm: dim)
+    if (world.tunnel) {
+      const lk = world.acts ? world.acts[world.act].look : world.look, want = lk && lk.sky ? (lk.flash ? 0.5 : 1.0) : 0;
+      world.skyK = first ? want : lerp(world.skyK || 0, want, Math.min(1, dt * 1.2));
+      sun.intensity = world.skyK * 1.15; sun.color.set(0xfff2e0);
+      if (sun.castShadow !== world.skyK > 0.05) sun.castShadow = world.skyK > 0.05;
+      if (world.skyK > 0.01) { sun.position.copy(cam.target).add(V3.set(26, 52, 14)); sun.target.position.copy(cam.target); }
     }
     // what drifts in the air here: dust, bubbles, snow, embers…
     const air = world.air;
