@@ -909,6 +909,8 @@ def test_asides_fill_the_silence_and_the_game_itself_is_background_to_every_sess
     ev = lan.put(A + "/lore/notes", json={**same, "kind": "event"}).json()
     assert (ev["status"], ev["kind"], ev["on"]) == ("confirmed", "event", None)              # only its kind changed: still as checked
     assert f"- [{note['id']}]〔魔獸世界：永恆｜活動〕等級上限" in lan.get(f"{A}/sessions/{tok}/brief", params={"style": "cast"}).text
+    assert lan.put(A + "/lore/notes", json={**same, "on": "1999-01"}).json()["on"] == "1999-01"
+    assert "〔魔獸世界：永恆｜活動〕等級上限" not in lan.get(f"{A}/sessions/{tok}/brief", params={"style": "cast"}).text   # long past: left out
     assert lan.put(A + "/lore/notes", json={**same, "on": "1999-01-01"}).json()["kind"] == "event"
     assert "等級上限" not in lan.get(f"{A}/sessions/{tok}/brief", params={"style": "cast"}).text.split("## 背景")[-1]   # long past: left out
     back = lan.put(A + "/lore/notes", json={**same, "kind": "basic", "on": ""}).json()

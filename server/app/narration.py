@@ -276,7 +276,8 @@ def background(conn, d: Dict[str, Any], world, s: Optional[Dict[str, Any]] = Non
             gap = (on - day).days if on and day else None
             if gap is not None and not -30 <= gap <= 120:
                 continue
-            when = ("" if gap is None else f"｜{n['on']}，" + (f"這一場之後 {gap} 天" if gap > 0 else "就是這一場那天" if gap == 0 else f"這一場之前 {-gap} 天已經開始"))
+            when = ("" if gap is None or len(n["on"]) < 10 else                    # a month only: for the order, not to be told as a day
+                    f"｜{n['on']}，" + (f"這一場之後 {gap} 天" if gap > 0 else "就是這一場那天" if gap == 0 else f"這一場之前 {-gap} 天已經開始"))
             events.append((abs(gap) if gap is not None else 999, f"- [{n['id']}]〔{'、'.join(mine)}｜活動{when}〕{n['title']}：{n['text']}{draft}"))
         elif n["id"] not in told:
             lines.append(f"- [{n['id']}]〔{'、'.join(mine)}〕{n['title']}：{n['text']}{draft}")
