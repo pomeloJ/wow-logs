@@ -905,6 +905,14 @@ def test_asides_fill_the_silence_and_the_game_itself_is_background_to_every_sess
     assert lan.post(f"{A}/lore/notes/{note['id']}/confirm").json()["status"] == "confirmed"
     brief = lan.get(f"{A}/sessions/{tok}/brief", params={"style": "cast"}).text
     assert "等級上限：《永恆》的等級上限固定在六十級。\n" in brief and "來源原文（" not in brief          # confirmed: said as fact, the page no longer needed
+    same = {"id": note["id"], "title": "等級上限", "text": "《永恆》的等級上限固定在六十級。", "about": ["魔獸世界：永恆"], "sources": [f"page:{page['id']}"]}
+    ev = lan.put(A + "/lore/notes", json={**same, "kind": "event"}).json()
+    assert (ev["status"], ev["kind"], ev["on"]) == ("confirmed", "event", None)              # only its kind changed: still as checked
+    assert f"- [{note['id']}]〔魔獸世界：永恆｜活動〕等級上限" in lan.get(f"{A}/sessions/{tok}/brief", params={"style": "cast"}).text
+    assert lan.put(A + "/lore/notes", json={**same, "on": "1999-01-01"}).json()["kind"] == "event"
+    assert "等級上限" not in lan.get(f"{A}/sessions/{tok}/brief", params={"style": "cast"}).text.split("## 背景")[-1]   # long past: left out
+    back = lan.put(A + "/lore/notes", json={**same, "kind": "basic", "on": ""}).json()
+    assert (back["status"], back["kind"], back["on"]) == ("confirmed", "basic", None)
     assert [n["status"] for n in lan.get(A + "/lore").json()["notes"]] == ["confirmed"] and len(lan.get(A + "/lore").json()["pages"]) == 1
     assert lan.delete(f"{A}/lore/notes/{note['id']}").json() == {"removed": True} and lan.delete(f"{A}/lore/pages/{page['id']}").json() == {"removed": True}
     assert "## 背景" not in lan.get(f"{A}/sessions/{tok}/brief", params={"style": "cast"}).text or "等級上限" not in lan.get(f"{A}/sessions/{tok}/brief", params={"style": "cast"}).text
@@ -1224,6 +1232,31 @@ def test_being_pushed_back_without_a_wipe_is_told():
     assert narration.retreats(still, [], [], "戰士", 8) == []          # stood its ground: nothing to tell
     onward = [dict(r, x=500.0 + (r["ts"] - at(1020)) / 125) if r["way"] == "cast" and r["ts"] >= at(1010) else r for r in rows]
     assert narration.retreats(onward, [], [], "戰士", 8) == []         # pressing on, not back the way they came
+
+
+def test_the_games_basic_notes_told_in_the_last_videos_are_not_told_again():
+    import json
+    import sqlite3
+    from app import narration
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.executescript(narration.SCHEMA)
+    notes = [{"id": "cap60xx", "title": "等級上限", "text": "等級上限固定在 60 級，不會再往上加。"},
+             {"id": "dualspec", "title": "便利設計", "text": "雙天賦：40 級就能向職業訓練師買，50 金。材料包是從正式服搬來的。"},
+             {"id": "camping", "title": "紮營和 Legacy", "text": "紮營是新系統，升起營火待一會，路過的冒險者可以替你上增益。"},
+             {"id": "servers", "title": "伺服器", "text": "每種規則只有一個大伺服器，角色可以有名字和姓氏。"}]
+
+    def video(group, when, *lines):
+        conn.execute("INSERT INTO group_narrations VALUES ('c', ?, 'cast', ?, NULL, NULL, ?)",
+                     (group, json.dumps([dict(t="2026-12-01T00:00:00Z", text=x[0], aside=True, **x[1]) for x in lines], ensure_ascii=False), when))
+    video("g1", "2026-12-01", ("每種規則只有一個大伺服器，角色還能取姓氏。", {}))                         # the oldest: told long ago
+    video("g2", "2026-12-02", ("這段路很長。", {"bg": "cap60xx"}))                                     # marked
+    video("g3~1-2", "2026-12-03", ("《永恆》四十級就能買雙天賦，五十金。", {}))                          # not marked: read
+    video("g4", "2026-12-04", ("大家走到營地。", {}))
+    video("g9~5-6", "2026-12-05", ("營火升起來，路過的冒險者幫忙上增益。", {}))                          # this session's own: not counted
+    assert narration.told_lately(conn, "g9", notes) == {"cap60xx": "等級上限", "dualspec": "便利設計"}
+    assert narration.told_lately(conn, "g8", notes) == {"camping": "紮營和 Legacy", "dualspec": "便利設計"}
+    assert narration.told_lately(conn, "g9", notes, last=4)["servers"] == "伺服器"
 
 
 def test_the_background_a_session_lacks_is_found_on_the_wiki_and_written_as_drafts(tmp_path):

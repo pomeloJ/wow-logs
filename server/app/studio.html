@@ -365,13 +365,17 @@ async function loadLore() {
     const title = el("input", { value: n.title || "", placeholder: "標題" }), about = el("input", { value: (n.about || []).join("、"), placeholder: "關於（逗號分開）：" + d.game + "、黑澗深淵、獵人…" });
     const text = el("textarea", { rows: 4, placeholder: "用自己的話寫，幾句就好" }); text.value = n.text || "";
     const src = el("input", { value: (n.sources || []).join("、"), placeholder: "根據什麼（page:編號，或幾個字）" }), msg = el("span", { class: "msg", style: "margin:0" });
+    const kind = el("select", {}, el("option", { value: "basic", text: "基本知識（不會變的；最近 3 部影片講過就先不講）" }), el("option", { value: "event", text: "活動（有日期的更新；優先講）" }));
+    kind.value = n.kind || "basic";
+    const on = el("input", { value: n.on || "", placeholder: "活動的日期：2026-12-09，或只寫月份 2027-03", style: "max-width:260px" });
     const act = async (path, method, body) => { try { await api(path, { method, body: body && JSON.stringify(body) }); await loadLore(); } catch (e) { say(msg, e.message, "err"); } };
     return el("div", { class: "style" }, el("div", { class: "form" },
-      el("label", { text: "標題" }), el("div", { class: "rowx" }, title, n.id ? el("span", { class: "badge" + (n.status === "confirmed" ? " ok" : ""), text: n.status === "confirmed" ? "已確認" : "草稿" }) : null),
-      el("label", { text: "關於" }), about, el("label", { text: "內容" }), text,
+      el("label", { text: "標題" }), el("div", { class: "rowx" }, title, n.id ? el("span", { class: "badge" + (n.status === "confirmed" ? " ok" : ""), text: n.status === "confirmed" ? "已確認" : "草稿" }) : null,
+        n.kind === "event" ? el("span", { class: "badge", text: "活動" + (n.on ? " " + n.on : "") }) : null),
+      el("label", { text: "關於" }), about, el("label", { text: "種類" }), el("div", { class: "rowx" }, kind, on), el("label", { text: "內容" }), text,
       el("label", { text: "根據" }), el("div", {}, src, el("p", { class: "note", text: (n.sources || []).map(s => pages[s] ? `${s} = ${pages[s].site_name}「${pages[s].title}」` : null).filter(Boolean).join("；") })),
       el("label", {}), el("div", { class: "rowx" },
-        el("button", { class: "main", text: n.id ? "儲存（會變回草稿）" : "存成草稿", onclick: () => act("/lore/notes", "PUT", { id: n.id || undefined, title: title.value, text: text.value, about: names(about.value), sources: names(src.value), by: n.written_by || "後台" }) }),
+        el("button", { class: "main", text: n.id ? "儲存（改了內容會變回草稿）" : "存成草稿", onclick: () => act("/lore/notes", "PUT", { id: n.id || undefined, title: title.value, text: text.value, about: names(about.value), sources: names(src.value), by: n.written_by || "後台", kind: kind.value, on: on.value.trim() }) }),
         n.id ? el("button", { text: n.status === "confirmed" ? "改回草稿" : "✓ 我對過了，確認", onclick: () => act(`/lore/notes/${n.id}/confirm?confirmed=${n.status !== "confirmed"}`, "POST") }) : null,
         n.id ? el("button", { class: "danger", text: "刪除", onclick: () => { if (confirm(`刪掉筆記「${n.title}」？`)) act("/lore/notes/" + n.id, "DELETE"); } }) : null, msg)));
   };

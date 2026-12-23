@@ -67,6 +67,11 @@ class NoteIn(BaseModel):
     sources: List[str] = Field(default_factory=list, max_length=20,
                                description="what it rests on: 'page:<id>' for a kept page, else a few words (e.g. 'AI 自己的知識')")
     by: Optional[str] = Field(None, max_length=80, description="who wrote it (an AI's name, a person)")
+    kind: Optional[str] = Field(None, pattern="^(basic|event)$",
+                                description="basic: what stays true (the level cap); event: something on the calendar (raids opening next month). "
+                                            "Left out: as it was, else basic")
+    on: Optional[str] = Field(None, pattern=r"^(\d{4}-\d{2}(-\d{2})?)?$",
+                              description="an event's day (2026-12-09) or month (2027-03); empty takes it away. Left out: as it was")
 
 
 def _now() -> str:
@@ -110,7 +115,15 @@ def _page(r, full: bool = False) -> Dict[str, Any]:
 def _note(r) -> Dict[str, Any]:
     return {"id": r["id"], "title": r["title"], "text": r["text"], "about": json.loads(r["about"]), "sources": json.loads(r["sources"]),
             "status": r["status"], "version": r["version"], "written_by": r["written_by"], "confirmed_at": r["confirmed_at"],
-            "created_at": r["created_at"], "updated_at": r["updated_at"]}
+            "created_at": r["created_at"], "updated_at": r["updated_at"], "kind": r["kind"] or "basic", "on": r["on_date"]}
+
+
+def ensure(conn) -> None:
+    """Columns added to lore_notes after it was first made: kind (basic, event) and an event's day."""
+    have = [r[1] for r in conn.execute("PRAGMA table_info(lore_notes)")]
+    for col in ("kind", "on_date"):
+        if col not in have:
+            conn.execute(f"ALTER TABLE lore_notes ADD COLUMN {col} TEXT")
 
 
 def about(conn, names: List[str]) -> Dict[str, List[Dict[str, Any]]]:
@@ -134,6 +147,7 @@ def register(app, db, can_read, can_write, owner_only, fetch: Optional[Callable]
             for r in conn.execute("SELECT n.id, n.written_by, t.label FROM lore_notes n JOIN upload_tokens t ON t.token=n.written_by").fetchall():
                 conn.execute("UPDATE lore_notes SET owner=?, written_by=? WHERE id=?", (r["written_by"], r["label"] or "玩家", r["id"]))
             conn.execute("UPDATE lore_pages SET fetched_by=COALESCE((SELECT COALESCE(label, '玩家') FROM upload_tokens WHERE token=lore_pages.fetched_by), fetched_by)")
+        ensure(conn)
     dep = [Depends(can_read)]
 
     def label(writer: Optional[str]) -> Optional[str]:
@@ -224,7 +238,7 @@ def register(app, db, can_read, can_write, owner_only, fetch: Optional[Callable]
     @app.put("/api/v1/lore/notes")
     def write_note_route(body: NoteIn, writer: Optional[str] = Depends(can_write)):
         """Write a note or change one. It is a draft until the server's owner confirms it; changing a
-        confirmed note makes it a draft again. A player's token may change only the drafts it wrote; the
+        confirmed note makes it a draft again (changing only its kind or day does not). A player's token may change only the drafts it wrote; the
         server's own token may change any. The note as it was is kept (GET /lore/notes/{id}/history)."""
         return write_note(body, label(writer), writer)
 
@@ -246,15 +260,21 @@ def register(app, db, can_read, can_write, owner_only, fetch: Optional[Callable]
             nid = body.id or secrets.token_urlsafe(6)
             vals = (body.title.strip(), body.text.strip(), json.dumps(names, ensure_ascii=False),
                     json.dumps(body.sources, ensure_ascii=False), body.by or (old["written_by"] if old else writer))
+            kind = body.kind or (old["kind"] if old else None) or "basic"
+            on = (body.on or None) if body.on is not None else (old["on_date"] if old else None)
+            if old and vals[:4] == (old["title"], old["text"], old["about"], old["sources"]):
+                # only what kind of note it is, or an event's day: what it says is as checked, so it stays as it was
+                conn.execute("UPDATE lore_notes SET kind=?, on_date=?, updated_at=? WHERE id=?", (kind, on, now, nid))
+                return _note(conn.execute("SELECT * FROM lore_notes WHERE id=?", (nid,)).fetchone())
             if old:
                 conn.execute("INSERT OR REPLACE INTO lore_note_versions VALUES (?,?,?,?,?,?,?,?,?)",
                              (old["id"], old["version"], old["title"], old["text"], old["about"], old["sources"], old["status"],
                               old["written_by"], now))
                 conn.execute("UPDATE lore_notes SET title=?, text=?, about=?, sources=?, written_by=?, status='draft', confirmed_at=NULL, "
-                             "version=version+1, updated_at=? WHERE id=?", (*vals, now, nid))
+                             "version=version+1, updated_at=?, kind=?, on_date=? WHERE id=?", (*vals, now, kind, on, nid))
             else:
-                conn.execute("INSERT INTO lore_notes (id, title, text, about, sources, written_by, status, version, created_at, updated_at, owner) "
-                             "VALUES (?,?,?,?,?,?,'draft',1,?,?,?)", (nid, *vals, now, now, token))
+                conn.execute("INSERT INTO lore_notes (id, title, text, about, sources, written_by, status, version, created_at, updated_at, owner, "
+                             "kind, on_date) VALUES (?,?,?,?,?,?,'draft',1,?,?,?,?,?)", (nid, *vals, now, now, token, kind, on))
             return _note(conn.execute("SELECT * FROM lore_notes WHERE id=?", (nid,)).fetchone())
 
     @app.post("/api/v1/lore/notes/{note_id}/confirm", dependencies=[Depends(owner_only)])

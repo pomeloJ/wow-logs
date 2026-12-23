@@ -136,8 +136,12 @@ RULES = """## 怎麼寫
   只取和現在這個版本相符的部分，用自己的話講，不要照翻，也不要講這個版本還沒發生的事。
 - 這個遊戲是《魔獸世界：永恆》，一個新的版本。講它和經典版、正式服的差別時，只講「背景」裡寫明的；
   背景沒寫的不要憑印象講，印象裡的多半是別的版本。
+- 聊這個版本時，先聊「背景」裡標「活動」的（剛開放或快要來的更新），照它離這一場的天數講成剛開放或即將登場；
+  基本知識（不會變的規則、系統、便利設計這類）只是補充，一場挑一兩條就好。「背景」最後列了最近幾場旁白講過的基本知識，
+  那些這次都不要講，也不要換句話講。
+- 閒聊句用到「背景」裡開頭有方括號編號的那一條時，加上 `"bg": "那個編號"`（只抄編號，不含方括號）。
 - 交回的格式（JSON）：{"overview": "…", "lines": [{"t": "2026-11-28T15:48:18Z", "by": "2026-11-28T15:48:38Z", "text": "…"},
-  {"t": "2026-11-28T15:51:00Z", "aside": true, "text": "…"}]}
+  {"t": "2026-11-28T15:51:00Z", "aside": true, "bg": "AN8uuO3q", "text": "…"}]}
 """
 
 
@@ -147,6 +151,7 @@ class Line(BaseModel):
     say: Optional[str] = Field(None, max_length=MAX_TEXT + 200, description="the line as a voice should say it, with delivery tags")
     text: str = Field(min_length=1, max_length=MAX_TEXT)
     aside: Optional[bool] = Field(None, description="about no moment in particular: the replay puts it where there is silence around `t`")
+    bg: Optional[str] = Field(None, description="the background note (lore.py) the line tells, by its id")
 
 
 class Lines(BaseModel):
@@ -171,9 +176,69 @@ def _n(v: Any) -> str:
     return f"{round(v or 0):,}"
 
 
-def background(conn, d: Dict[str, Any], world) -> List[str]:
+NOTE_ID = re.compile(r"[A-Za-z0-9_-]{4,16}")
+LATELY = 3                                      # what the game's basic notes told in these many other videos is not told again
+CJK = re.compile(r"[\u4e00-\u9fff]+")
+
+
+def _grams(text: str) -> set:
+    """Three characters running in a row (Chinese), and words of four or more letters: what a line and a note share."""
+    return {m[i:i + 3] for m in CJK.findall(text) for i in range(len(m) - 2)} | {w.lower() for w in re.findall(r"[A-Za-z]{4,}", text)}
+
+
+def told_lately(conn, whole: str, notes: List[Dict[str, Any]], last: int = LATELY) -> Dict[str, str]:
+    """Which of these notes the last `last` narrations of other sessions told: {note id: title}. A line marked with
+    the note (`bg`) told it; a line not marked told the note it shares three or more pieces with that no other
+    of these notes has (two, where the line says 永恆 or 這版): how videos made before lines were marked are read."""
+    if not notes:
+        return {}
+    rows, seen = [], []
+    for r in conn.execute("SELECT group_id, lines_json FROM group_narrations ORDER BY updated_at DESC"):
+        if r["group_id"].split("~")[0] == whole:
+            continue
+        if r["group_id"] not in seen:
+            if len(seen) == last:
+                continue
+            seen.append(r["group_id"])
+        rows.append(r)
+    grams = {n["id"]: _grams(n["title"] + n["text"]) for n in notes}
+    many = Counter(g for v in grams.values() for g in v)
+    own = {k: {g for g in v if many[g] == 1} for k, v in grams.items()}
+    title = {n["id"]: n["title"] for n in notes}
+    out: Dict[str, str] = {}
+    for r in rows:
+        try:
+            lines = json.loads(r["lines_json"])
+        except ValueError:
+            continue
+        for x in lines if isinstance(lines, list) else []:
+            if not isinstance(x, dict):
+                continue
+            if x.get("bg") in title:
+                out[x["bg"]] = title[x["bg"]]
+                continue
+            text = str(x.get("text") or "")
+            got = _grams(text)
+            for k, mine in own.items():
+                n = len(got & mine)
+                if n >= 3 or (n >= 2 and ("永恆" in text or "這版" in text)):
+                    out[k] = title[k]
+    return out
+
+
+def _day(on: Optional[str]):
+    try:
+        return datetime.strptime(on, "%Y-%m-%d").date() if on and len(on) == 10 else datetime.strptime(on, "%Y-%m").date() if on else None
+    except ValueError:
+        return None
+
+
+def background(conn, d: Dict[str, Any], world, s: Optional[Dict[str, Any]] = None) -> List[str]:
     """What is known about the places, bosses and quests of a session beyond its own numbers: the quests' own
-    text (world database), and the shared notes and source pages kept about them (lore.py)."""
+    text (world database), and the shared notes and source pages kept about them (lore.py), each note with its id
+    in brackets (a line that tells it says so: `bg`). The game's events come first, nearest the session's day first;
+    one more than 30 days before it or 120 after is left out. The game's basic notes that the last videos of
+    other sessions told (told_lately, `s` the session) are left out, and named."""
     quests = []
     for e in d.get("timeline") or []:
         if e["type"] in ("QUEST_ACCEPTED", "QUEST_COMPLETED") and e.get("quest_name") and e["quest_name"] not in quests:
@@ -196,12 +261,26 @@ def background(conn, d: Dict[str, Any], world) -> List[str]:
                     out.append(f"- 任務「{q}」（{r['level']} 級，遊戲裡的任務文字）：{told[:400]}")
     got = lore.about(conn, names)
     covered, vetted = set(), set()
+    day = _at(d["started_at"]).date() if d.get("started_at") else None
+    plain = [n for n in got["notes"] if n.get("kind") != "event" and GAME in n["about"]]
+    told = told_lately(conn, (s.get("whole_group_id") or s["group_id"]).split("~")[0], plain) if s else {}
+    events, lines = [], []
     for n in got["notes"]:
         mine = [x for x in n["about"] if x in names]
         covered.update(mine)
         if n["status"] == "confirmed":
             vetted.update(mine)
-        out.append(f"- 〔{'、'.join(mine)}〕{n['title']}：{n['text']}" + ("" if n["status"] == "confirmed" else "（草稿，還沒確認）"))
+        draft = "" if n["status"] == "confirmed" else "（草稿，還沒確認）"
+        if n.get("kind") == "event":
+            on = _day(n.get("on"))
+            gap = (on - day).days if on and day else None
+            if gap is not None and not -30 <= gap <= 120:
+                continue
+            when = ("" if gap is None else f"｜{n['on']}，" + (f"這一場之後 {gap} 天" if gap > 0 else "就是這一場那天" if gap == 0 else f"這一場之前 {-gap} 天已經開始"))
+            events.append((abs(gap) if gap is not None else 999, f"- [{n['id']}]〔{'、'.join(mine)}｜活動{when}〕{n['title']}：{n['text']}{draft}"))
+        elif n["id"] not in told:
+            lines.append(f"- [{n['id']}]〔{'、'.join(mine)}〕{n['title']}：{n['text']}{draft}")
+    out += [x for _, x in sorted(events, key=lambda e: e[0])] + lines
     for p in got["pages"]:
         mine = [x for x in p["about"] if x in names]
         covered.update(mine)
@@ -212,6 +291,8 @@ def background(conn, d: Dict[str, Any], world) -> List[str]:
     missing = [n for n in [*(d.get("instances") or []), *(e.get("name") for e in d.get("encounters") or [])]      # not every zone passed through
                if n and n not in covered]
     missing = list(dict.fromkeys(missing))
+    if told:
+        out.append(f"- 最近 {LATELY} 場其他旁白已經講過、這次不要再講的《永恆》基本知識：{'、'.join(told.values())}")
     if missing:
         out.append(f"- 還沒有背景資料的：{'、'.join(missing)}。（可以先用 POST /api/v1/lore/pages/fetch 把維基頁面存進來，"
                    "再用 PUT /api/v1/lore/notes 寫成筆記；沒有就不要講它們的來歷）")
@@ -318,6 +399,8 @@ def checked(s: Dict[str, Any], given: List[Any]) -> List[Dict[str, Any]]:
         say = " ".join(str(line.get("say") or "").split())
         if line.get("aside"):
             item["aside"] = True
+        if isinstance(line.get("bg"), str) and NOTE_ID.fullmatch(line["bg"]):
+            item["bg"] = line["bg"]
         if say and say != text:
             if len(say) > MAX_TEXT + 200:
                 raise HTTPException(422, f"line {n}: `say` is too long")
@@ -946,7 +1029,7 @@ def facts(conn, s: Dict[str, Any], d: Dict[str, Any], me: str, tz: float, world=
         gear = sorted((i for i in items if i.get("kind") == "gear"), key=lambda i: -(i.get("value") or 0))[:3]
         if gear:
             out.append(f"- {name} 拿到：" + "、".join(i["name"] for i in gear))
-    return {"head": head, "events": events, "numbers": out, "background": background(conn, d, world), "fights": fights, "note": note,
+    return {"head": head, "events": events, "numbers": out, "background": background(conn, d, world, s), "fights": fights, "note": note,
             "start": start, "end": end, "asides": max(4, round((d.get("duration") or 0) / 180)), "tz": tz}
 
 

@@ -52,7 +52,7 @@ PLAN = """## 這一步要做的事：排出每一段要講什麼（還不要寫�
 回傳：
 {"sections": [{"n": 1,
    "events": [{"t": "時刻（UTC）", "by": "只有首領戰要：首領倒下的時刻", "what": "這一句要講的事"}],
-   "asides": [{"topic": "話題的名字（幾個字）", "say": "這一句要講的重點"}]}]}
+   "asides": [{"topic": "話題的名字（幾個字）", "say": "這一句要講的重點", "bg": "用到「背景」哪一條，就抄那一條開頭方括號裡的編號（沒用到就不寫）"}]}]}
 - 每一段都要回，`n` 照上面「分段」的編號。
 - 事件句（events）：這一段裡值得講的時刻，`t` 抄時間軸上的時間。一場首領戰兩句：開打一句（`t` 放開打、`by` 放首領倒下，
   `what` 只寫開打時看得到的：誰開怪、誰頂前面、這一戰看什麼，不寫結果），倒下一句（`t` 放首領倒下，`what` 寫結果：
@@ -61,6 +61,7 @@ PLAN = """## 這一步要做的事：排出每一段要講什麼（還不要寫�
 - 閒聊句（asides）：每一段照「分段」裡寫的句數給（可以多一兩句）。話題從「背景」和「整場的數字」拿：
   這個地方和首領的來歷、任務在追什麼、這個版本的知識和它跟其他版本不一樣的地方、隊伍的職業和搭配、
   傷害排名、誰控場和打斷最多、寵物、戰利品、和前一場首領戰的比較。
+- 聊這個版本時先排「背景」裡標「活動」的（剛開放或快要來的更新）；基本知識一場排一兩條就好，「背景」最後列出最近講過的，不要排。
 - 整場同一個話題只講一次，`topic` 不可以重複。一個話題要講兩三句時，分成不同的 `topic`（例如「阿庫麥爾的來歷：上」「阿庫麥爾的來歷：下」），放在同一段裡連著講。
 - 話題要跟那一段接得上：首領的來歷放在打他的那一段或前一段，數字的回顧放在打完之後，趕路時聊這個版本和隊伍。
 - 同一件事也只講一次：同一件戰利品、同一個數字、同一條版本知識，不要換個話題名字再排一次。
@@ -71,10 +72,10 @@ PLAN = """## 這一步要做的事：排出每一段要講什麼（還不要寫�
 
 WRITE = """## 這一步要做的事：只寫這一段
 照「這一段要寫的句子」一項一項寫成台詞，回傳：
-{"lines": [{"t": "…Z", "by": "…Z", "text": "…"}, {"t": "…Z", "aside": true, "text": "…"}]}
+{"lines": [{"t": "…Z", "by": "…Z", "text": "…"}, {"t": "…Z", "aside": true, "bg": "…", "text": "…"}]}
 - 事件句：計畫裡的每一項寫一句，`t` 和 `by` 照計畫抄。寫了「最多幾個字」的，不可以超過：那是它在影片裡講得完的長度。
   一項裡用「；」隔開好幾件事的，是影片裡擠在同一刻的事：併成一句講，字數不夠就只講最要緊的一兩件。
-- 閒聊句：計畫裡的每個話題寫一句，加 `"aside": true`，`t` 取這一段裡它該出現的時刻（跟它有關的事件之後、下一件事之前）。
+- 閒聊句：計畫裡的每個話題寫一句，加 `"aside": true`；話題後面寫了背景編號的，加上 `"bg": "那個編號"`。`t` 取這一段裡它該出現的時刻（跟它有關的事件之後、下一件事之前）。
 - 「怎麼寫」裡談整場安排的地方（第一句和最後一句、每隔幾分鐘配一句、`overview`）已經排進計畫了：這一步只照計畫寫這一段。
 - 接著前一段講：不要重複前面講過的事和話題，也不要搶後面幾段的話題。
 - 計畫裡的事如果在資料裡找不到根據，那一項就不要寫；「錄的人的補充」也算根據，照它的說法寫，不要寫得比它含糊。
@@ -184,7 +185,8 @@ def planned(got: Dict[str, Any], know: Dict[str, Any], f: Dict[str, Any]) -> Lis
             topic = _text(a.get("topic"), 40) if isinstance(a, dict) else ""
             if topic and topic not in seen:
                 seen.add(topic)
-                asides.append({"topic": topic, "say": _text(a.get("say"), 200)})
+                asides.append({"topic": topic, "say": _text(a.get("say"), 200)}
+                              | ({"bg": a["bg"]} if isinstance(a.get("bg"), str) and narration.NOTE_ID.fullmatch(a["bg"]) else {}))
         out.append({"n": sec["n"], "events": sorted(events, key=lambda e: e["t"]), "asides": asides[:sec["asides"] + 2]})
     return roomed(out, know, f) if f.get("film") else out
 
@@ -232,6 +234,8 @@ def line_of(x: Any, lo: datetime, hi: datetime, f: Dict[str, Any]) -> Optional[D
     line: Dict[str, Any] = {"t": _z(t), "text": text}
     if x.get("aside"):
         line["aside"] = True
+        if isinstance(x.get("bg"), str) and narration.NOTE_ID.fullmatch(x["bg"]):
+            line["bg"] = x["bg"]
     else:
         by = _when(x.get("by"))
         if by is not None and by > t and (not f.get("film") or fought(t, f)):      # on the film a `by` keeps the silence after its line empty: a fight's only
@@ -331,7 +335,7 @@ def section_brief(f: Dict[str, Any], style, how: str, like: Optional[str], know:
     out += [f"- {say(e['t'])}" + (f"，最晚講完 {say(e['by'])}" if e.get("by") else "") + (f"，最多 {e['chars']} 個字" if e.get("chars") else "")
             + f"：{e['what']}" for e in todo["events"]] or ["- （沒有）"]
     out += ["閒聊句" + ("（每句 30 到 48 個字，只寫下面列的這幾句）" if f.get("film") else "") + "："]
-    out += [f"- 話題「{a['topic']}」：{a['say']}" for a in todo["asides"]] or ["- （沒有）"]
+    out += [f"- 話題「{a['topic']}」：{a['say']}" + (f"（背景編號 {a['bg']}）" if a.get("bg") else "") for a in todo["asides"]] or ["- （沒有）"]
     if before:
         out += ["", "## 前一段最後講的（接著講，不要重複）"] + [f"- {x['text']}" for x in before[-6:]]
     told = [a["topic"] for p in plan[:n - 1] for a in p["asides"]]
