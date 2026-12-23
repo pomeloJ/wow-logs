@@ -236,12 +236,26 @@ const BOSS_BODY = [
   { head: "skull", gear: "cloth", robe: true, weapon: "staff", bulk: 0.95, scale: 2.5 },       // a wraith
   { head: "helm", gear: "mail", weapon: "axe", offhand: true, spikes: true, bulk: 1.2, scale: 2.1 },   // a warlord
 ];
+// a boss whose name says it is no person: a body of its own
+export const bossForm = name => { const n = name || "";
+  return /元素|之心|熔岩|岩石|石頭|風暴之|潮汐|洪流|烈焰|寒冰之|魔像|傀儡/.test(n) && !/人|術士|法師|祭司/.test(n) ? "elemental"
+    : /龍|德拉克|飛龍/.test(n) && !/龍蝦|龍人|龍鷹/.test(n) ? "dragon" : null; };
+// people a boss's name (or where it stands) says it is, each its own look
+const BOSS_KIN = [
+  [/船長|海盜|艦長|水手長/, hs => ({ head: "tricorn", gear: "leather", weapon: "sword", offhand: hs % 2 === 0, bulk: 1.2, scale: 2.2 })],
+  [/惡魔|魔王|恐懼|地獄|魅魔|末日|深淵領主/, () => ({ head: "horns", gear: "plate", weapon: "sword", wings: true, spikes: true, bulk: 1.3, scale: 2.4 })],
+  [/祖爾|贊|阿塔|巨魔|哈卡|加茲/, hs => hs % 3 === 0 ? { head: "troll", gear: "cloth", robe: true, weapon: "staff", bulk: 1.05, scale: 2.4, skin: [0x4a8a7a, 0x5a7a9a, 0x6a8a5a][hs % 3] }
+    : { head: "troll", gear: "leather", weapon: ["axe", "mace"][hs % 2], offhand: hs % 2 === 1, bulk: 1.3, scale: 2.5, skin: [0x4a8a7a, 0x5a7a9a, 0x6a8a5a][hs % 3] }],
+];
+// places where the bosses are trolls even when the name does not say so
+const TROLL_PLACES = new Set(["drowned"]);
 // school: the kind of damage the boss dealt most, when the combat log has it; look: what its name already says
-export function bossStyle(name, school, look) {
+export function bossStyle(name, school, look, place) {
   const hs = hashOf(name || "boss");
   const magic = [4, 16, 8, 32, 64, 2].find(b => school & b);
   const [armor, aura] = magic ? BOSS_COLOR[magic] : BOSS_PLAIN[hs % BOSS_PLAIN.length];
   const named = look && ["snout", "fish", "skull", "bandana"].includes(look.head);
-  const body = named ? { ...look, bulk: 1.25, scale: 2.2 * (look.scale || 1) } : look && look.robe ? { ...BOSS_BODY[hs % 2 ? 1 : 4], orb: aura } : BOSS_BODY[(hs >>> 4) % BOSS_BODY.length];
-  return { ...body, orb: aura, armor, aura, orbs: 3 + (hs >>> 9) % 3 };
+  const kin = BOSS_KIN.find(([re]) => re.test(name || "")) || (TROLL_PLACES.has(place) && !named ? BOSS_KIN[2] : null);
+  const body = kin ? kin[1](hs) : named ? { ...look, bulk: 1.25, scale: 2.2 * (look.scale || 1) } : look && look.robe ? { ...BOSS_BODY[hs % 2 ? 1 : 4], orb: aura } : BOSS_BODY[(hs >>> 4) % BOSS_BODY.length];
+  return { ...body, orb: aura, armor, aura, cape: armor, orbs: 3 + (hs >>> 9) % 3 };
 }

@@ -1,7 +1,7 @@
 // Jointed figures for the replay: people (dressed by class or by name), beasts, spiders, oozes and
 // the forms a shape-shifter takes. Every figure has pose({walk, phase, act, f, down, fall, t}).
 import * as THREE from "./three.module.min.js";
-import { lerp, glowTex, part } from "./scenery.js";
+import { lerp, glowTex, part, rng } from "./scenery.js";
 import { PARTS } from "./parts.js";
 
 // ---------------------------------------------------------------- jointed figures
@@ -150,6 +150,11 @@ export function humanoid(o) {
   const w = weapon(o.weapon, { steel, wood, gold, mats, orb: o.orb }, mk, g);
   if (w) { if (o.weapon === "bow") arms[0].hand.add(w); else arms[1].hand.add(w); glow = w.userData.glow || null; }
   if (o.offhand) { const w2 = weapon(o.weapon, { steel, wood, gold, mats }, mk, g); arms[0].hand.add(w2); }
+  if (o.wings) {                                                   // a demon's bat wings from the shoulder blades
+    const wm = mat(o.trim, "leather"); wm.side = THREE.DoubleSide; mats.push(wm);
+    const sh = new THREE.Shape(); sh.moveTo(0, 0); sh.lineTo(0.5, 0.55); sh.lineTo(1.25, 0.75); sh.lineTo(1.1, 0.2); sh.lineTo(1.2, -0.35); sh.lineTo(0.8, -0.1); sh.lineTo(0.6, -0.6); sh.lineTo(0.3, -0.2); sh.lineTo(0, -0.3); sh.lineTo(0, 0);
+    root.userData.wings = [-1, 1].map(s => { const w = new THREE.Group(); w.position.set(0.1 * s, 0.42, -0.14); torso.add(w); const m0 = mk(new THREE.ShapeGeometry(sh), wm, 0, 0, 0, w); m0.scale.x = s; w.rotation.y = 0.5 * s; return { w, s }; });
+  }
   if (o.shield) { const sh = new THREE.Group(); mk(g.shield, trim, 0, 0, 0, sh); mk(g.boss, gold, 0, 0, 0.04, sh); sh.position.set(-0.06, 0.02, 0.08); sh.rotation.y = -Math.PI / 2; arms[0].hand.add(sh); }
   const S = o.scale || 1; root.scale.setScalar(S);
   if (o.bulk) body.scale.set(o.bulk, 1, o.bulk);
@@ -232,7 +237,25 @@ function headgear(kind, head, m, mk, g) {
     mk(g.eye, m.eyeM, -0.065, 0.02, 0.17, head).scale.setScalar(0.6); mk(g.eye, m.eyeM, 0.065, 0.02, 0.17, head).scale.setScalar(0.6);
     return;
   }
+  if (kind === "troll") {                                         // long-faced, a great nose, tusks up out of the jaw, long ears, a tall crest of hair
+    mk(g.head, m.skin, 0, 0, 0.02, head).scale.set(0.95, 1.12, 1.18);
+    mk(g.head, m.skin, 0, -0.1, 0.07, head).scale.set(0.8, 0.55, 1.05);
+    mk(g.eye, m.eyeM, -0.07, 0.04, 0.19, head); mk(g.eye, m.eyeM, 0.07, 0.04, 0.19, head);
+    mk(g.brow, m.dark, -0.07, 0.085, 0.2, head).scale.set(1.3, 1.6, 1); mk(g.brow, m.dark, 0.07, 0.085, 0.2, head).scale.set(1.3, 1.6, 1);
+    mk(g.nose, m.skin, 0, -0.01, 0.235, head).scale.set(1.4, 1.8, 1.8);
+    const tusk = mat(0xf0e8d0); m.mats.push(tusk);
+    for (const s of [-1, 1]) { const t = mk(new THREE.ConeGeometry(0.022, 0.16, 6), tusk, 0.075 * s, -0.1, 0.22, head); t.rotation.set(-0.3, 0, -0.25 * s);
+      const e = mk(g.ear, m.skin, 0.2 * s, 0.04, -0.02, head); e.scale.set(1.2, 3.2, 1); e.rotation.z = -1.25 * s; }
+    for (let k = 0; k < 5; k++) { const c = mk(new THREE.ConeGeometry(0.04, 0.22 - Math.abs(k - 2) * 0.03, 5), m.dark, 0, 0.2 + Math.cos((k - 2) * 0.45) * 0.02, 0.1 - k * 0.075, head); c.rotation.x = -0.3 - k * 0.22; }
+    return;
+  }
   face(m.skin);
+  if (kind === "tricorn") {                                        // a captain's hat, its brim turned up on three sides
+    mk(g.hair, m.dark, 0, 0.0, -0.02, head);
+    mk(new THREE.CylinderGeometry(0.16, 0.2, 0.14, 12), m.armor, 0, 0.19, -0.01, head);
+    for (let k = 0; k < 3; k++) { const a = k / 3 * Math.PI * 2, side = mk(new THREE.BoxGeometry(0.34, 0.12, 0.03), m.armor, Math.sin(a) * 0.2, 0.17, Math.cos(a) * 0.2 - 0.01, head); side.rotation.y = a; side.rotateX(-0.45); }
+    mk(g.feather, m.gold, -0.14, 0.27, -0.1, head).rotation.z = 0.9;
+  }
   if (kind === "none" || kind === "bandana" || kind === "antlers" || kind === "cap") mk(g.hair, m.dark, 0, 0.02, -0.01, head);
   if (kind === "helm") { mk(g.helm, m.trim, 0, 0.02, 0, head); mk(g.guard, m.trim, 0, 0.0, 0.2, head); }
   else if (kind === "greathelm") { mk(g.great, m.trim, 0, 0.03, 0, head); const sl = new THREE.MeshBasicMaterial({ color: 0x0a0806, transparent: true }); m.mats.push(sl); mk(g.slit, sl, 0, 0.04, 0.205, head); mk(g.plume, m.armor, 0, 0.32, -0.02, head); }
@@ -289,6 +312,7 @@ function humanoidPose(rig, { walk = 0, phase = 0, act = null, f = 0, down = fals
     for (const leg of rig.legs) { leg.hip.rotation.x = lerp(leg.hip.rotation.x, -1.5, sit); leg.knee.rotation.x = lerp(leg.knee.rotation.x, 1.7, sit); }
     rig.body.position.y = -0.5 * sit; rig.torso.rotation.x = 0.12 * sit;
   }
+  if (rig.root.userData.wings) for (const { w, s } of rig.root.userData.wings) w.rotation.y = (0.5 + Math.sin(t * (act ? 8 : 1.5)) * (act ? 0.45 : 0.15)) * s;
   if (rig.root.userData.cape) rig.root.userData.cape.rotation.x = 0.12 + walk * 0.4 + Math.sin(t * 3) * 0.04;
 }
 
@@ -616,6 +640,80 @@ function wisp(o) {
     body.position.y = 0.25 + Math.sin(t * 1.8) * 0.1 - 0.25 * dn; body.rotation.x = walk * 0.25 + k * 0.2;
     arms.forEach((a, i) => { a.rotation.x = -k * 1.6 - walk * 0.4 + Math.sin(t * 2 + i) * 0.1; a.rotation.z = (i ? -1 : 1) * (0.15 + Math.sin(t * 1.3 + i) * 0.05); });
     body.scale.set(1 + dn * 0.4, 1 - dn * 0.75, 1 + dn * 0.4);
+  };
+  return finish(root, S, rig);
+}
+
+// ---------------------------------------------------------------- bodies only bosses have
+// an elemental lord: a glowing heart in a body of floating stones, arms of stones apart, a whirl of them for legs.
+// mats [stone, dark stone, glow]: the replay colours them by the boss's colour and its glow
+export function elementalLord(o) {
+  const { root, body, mk, S } = kit(o), rock = smat(o.color, { roughness: 0.85 }), dark = smat(new THREE.Color(o.color).multiplyScalar(0.5), { roughness: 0.9 });
+  const glow = new THREE.MeshBasicMaterial({ color: o.glow || 0xff8a3c, transparent: true });
+  const q = rng(7), stone = (r0, m, x, y, z, parent) => { const n = mk(new THREE.DodecahedronGeometry(r0, 0), m, x, y, z, parent); n.rotation.set(q() * 3, q() * 3, q() * 3); return n; };
+  const torso = new THREE.Group(); torso.position.y = 1.55; body.add(torso);
+  mk(new THREE.IcosahedronGeometry(0.22, 1), glow, 0, 0.05, 0.12, torso);
+  for (const [x, y, z, r0] of [[0, 0.32, -0.05, 0.36], [-0.3, 0.05, -0.08, 0.3], [0.3, 0.05, -0.08, 0.3], [0, -0.3, -0.02, 0.3], [-0.2, 0.35, 0.12, 0.2], [0.2, 0.35, 0.12, 0.2], [0, -0.05, -0.3, 0.32]]) stone(r0, y > 0.2 ? rock : dark, x, y, z, torso);
+  const head = new THREE.Group(); head.position.set(0, 0.78, 0.05); torso.add(head);
+  stone(0.22, rock, 0, 0, 0, head);
+  for (const s of [-1, 1]) mk(new THREE.BoxGeometry(0.07, 0.04, 0.04), glow, 0.08 * s, 0.02, 0.2, head);
+  for (const s of [-1, 1]) { const c = mk(new THREE.ConeGeometry(0.09, 0.4, 4), dark, 0.2 * s, 0.17, -0.05, head); c.rotation.z = -0.6 * s; }
+  const arms = [-1, 1].map(s => {
+    const sh = new THREE.Group(); sh.position.set(0.62 * s, 0.38, 0); torso.add(sh);
+    stone(0.26, rock, 0, 0, 0, sh);
+    const parts = [stone(0.17, dark, 0.05 * s, -0.42, 0.02, sh), stone(0.16, dark, 0.08 * s, -0.78, 0.06, sh), stone(0.3, rock, 0.1 * s, -1.18, 0.1, sh)];
+    return { sh, parts, s };
+  });
+  const whirl = new THREE.Group(); whirl.position.y = 0.95; body.add(whirl);
+  const bits = Array.from({ length: 10 }, (_, k) => { const a = k / 10 * Math.PI * 2, rr = 0.15 + (k % 3) * 0.12, y = -0.15 - k * 0.07; return stone(0.07 + (k % 3) * 0.04, k % 2 ? rock : dark, Math.cos(a) * rr, y, Math.sin(a) * rr, whirl); });
+  const mats = [rock, dark, glow];
+  const rig = { root, body, mats, kind: "beast", height: 2.6 * S };
+  rig.pose = ({ walk = 0, act = null, f = 0, down = false, fall = 1, t = 0 }) => {
+    const dn = eased(down, fall), k = act ? Math.sin(f * Math.PI) : 0;
+    torso.position.y = 1.55 + Math.sin(t * 1.4) * 0.07 - 1.2 * dn; torso.rotation.x = walk * 0.15 + k * 0.25;
+    whirl.rotation.y = t * 2.5; whirl.scale.setScalar(1 - dn * 0.6);
+    arms.forEach(({ sh, parts, s }, i) => { sh.rotation.x = -k * (i ? 1.9 : 0.6) + Math.sin(t * 1.2 + i * 2) * 0.12 - walk * Math.sin(t * 5 + i * Math.PI) * 0.3; sh.rotation.z = (0.15 + dn * 0.9) * s;
+      parts.forEach((p, j) => { p.position.y = [-0.42, -0.78, -1.18][j] + Math.sin(t * 2 + j + i) * 0.04 - dn * 0.2 * j; }); });
+    head.rotation.y = Math.sin(t * 0.5) * 0.25;
+  };
+  return finish(root, S, rig);
+}
+
+// a dragon: four legs, a long neck and tail, horns, wings that beat; it breathes when it casts
+export function dragon(o) {
+  const { root, body, mk, S } = kit(o), hide = smat(o.color, { roughness: 0.55 }), dark = smat(new THREE.Color(o.color).multiplyScalar(0.5), { side: THREE.DoubleSide });
+  const eyeM = new THREE.MeshBasicMaterial({ color: o.glow || 0xffd23c, transparent: true }), horn = smat(0xe0d4b8, { roughness: 0.5 });
+  mk(new THREE.SphereGeometry(0.5, 16, 12), hide, 0, 1.05, 0).scale.set(1.15, 1.0, 1.9);
+  mk(new THREE.SphereGeometry(0.42, 12, 8), dark, 0, 0.88, 0.05).scale.set(1.05, 0.7, 1.75);   // the belly
+  for (let k = 0; k < 6; k++) { const sp = mk(new THREE.ConeGeometry(0.07, 0.24, 4), horn, 0, 1.5 - k * 0.02, 0.6 - k * 0.26); sp.rotation.x = -0.4; }   // spines down the back
+  const neck = []; let parent = body;
+  for (let i = 0; i < 4; i++) { const g = new THREE.Group(); g.position.set(0, i ? 0.26 : 1.3, i ? 0.08 : 0.85); parent.add(g); parent = g; mk(new THREE.SphereGeometry(0.24 - i * 0.02, 10, 8), hide, 0, 0, 0, g); neck.push(g); }
+  const head = new THREE.Group(); head.position.set(0, 0.2, 0.15); parent.add(head);
+  mk(new THREE.BoxGeometry(0.36, 0.28, 0.5), hide, 0, 0.02, 0.15, head);
+  mk(new THREE.BoxGeometry(0.28, 0.16, 0.36), hide, 0, 0.02, 0.5, head);
+  const jaw = new THREE.Group(); jaw.position.set(0, -0.1, 0.1); head.add(jaw); mk(new THREE.BoxGeometry(0.26, 0.08, 0.6), dark, 0, 0, 0.28, jaw);
+  for (const s of [-1, 1]) { mk(new THREE.SphereGeometry(0.045, 8, 6), eyeM, 0.15 * s, 0.1, 0.32, head); const h = mk(new THREE.ConeGeometry(0.05, 0.45, 6), horn, 0.12 * s, 0.22, -0.08, head); h.rotation.set(-1.0, 0, -0.3 * s); }
+  const legs = [[-1, 1], [1, 1], [-1, -1], [1, -1]].map(([sx, sz]) => { const l = new THREE.Group(); l.position.set(0.42 * sx, 0.95, 0.55 * sz); body.add(l);
+    mk(new THREE.CapsuleGeometry(0.13, 0.45, 3, 8).translate(0, -0.3, 0), hide, 0, 0, 0, l); mk(new THREE.BoxGeometry(0.22, 0.1, 0.3), dark, 0, -0.85, 0.06, l); mk(new THREE.CapsuleGeometry(0.09, 0.35, 3, 6).translate(0, -0.6, 0), dark, 0, 0, 0, l); return l; });
+  const wingShape = new THREE.Shape(); wingShape.moveTo(0, 0); wingShape.lineTo(2.0, 0.5); wingShape.lineTo(1.7, -0.15); wingShape.lineTo(1.25, -0.25); wingShape.lineTo(0.9, -0.5); wingShape.lineTo(0.5, -0.6); wingShape.lineTo(0, -0.5); wingShape.lineTo(0, 0);
+  const wings = [-1, 1].map(s => { const w = new THREE.Group(); w.position.set(0.3 * s, 1.45, 0.35); body.add(w);
+    const m = mk(new THREE.ShapeGeometry(wingShape), dark, 0, 0, 0, w); m.rotation.x = -Math.PI / 2; m.scale.x = s;
+    const bone = mk(new THREE.CylinderGeometry(0.03, 0.05, 2.05, 5).rotateZ(Math.PI / 2).translate(1.0, 0, 0), horn, 0, 0.01, 0, w); bone.rotation.y = 0.245 * s; bone.scale.x = s;
+    return { w, s }; });
+  const tail = []; parent = body;
+  for (let i = 0; i < 7; i++) { const g = new THREE.Group(); g.position.set(0, i ? -0.02 : 1.0, i ? -0.3 : -0.9); parent.add(g); parent = g; mk(new THREE.SphereGeometry(0.2 - i * 0.025, 8, 6), hide, 0, 0, 0, g).scale.z = 1.6; tail.push(g); }
+  const tip = mk(new THREE.ConeGeometry(0.12, 0.35, 4), horn, 0, 0, -0.2, parent); tip.rotation.x = -Math.PI / 2;
+  const mats = [hide, dark, eyeM, horn];
+  const rig = { root, body, mats, kind: "beast", height: 2.0 * S };
+  rig.pose = ({ walk = 0, phase = 0, act = null, f = 0, down = false, fall = 1, dir = 1, t = 0 }) => {
+    const dn = eased(down, fall), k = act ? Math.sin(f * Math.PI) : 0, sw = Math.sin(phase * 1.1) * 0.5 * walk;
+    legs[0].rotation.x = sw; legs[3].rotation.x = sw; legs[1].rotation.x = -sw; legs[2].rotation.x = -sw;
+    const beat = Math.sin(t * (act ? 9 : 1.6)) * (act ? 0.6 : 0.18);
+    wings.forEach(({ w, s }) => { w.rotation.z = (0.75 + beat) * s * (1 - dn) - dn * 0.3 * s; w.rotation.y = -0.2 * s; });
+    neck.forEach((g, i) => { g.rotation.x = 0.1 + (act ? k * 0.12 : 0) + Math.sin(t * 1.2 - i * 0.4) * 0.04; g.rotation.y = Math.sin(t * 0.6) * 0.08; });
+    head.rotation.x = -0.05 + k * 0.25; jaw.rotation.x = k * 0.7 + Math.max(0, Math.sin(t * 0.9)) * 0.06;
+    tail.forEach((g, i) => { g.rotation.y = Math.sin(t * 2 - i * 0.6) * 0.12; g.rotation.x = i ? -0.05 : 0.3; });
+    body.rotation.z = Math.PI / 2 * 0.95 * dn * dir; body.position.y = -0.3 * dn;
   };
   return finish(root, S, rig);
 }
