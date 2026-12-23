@@ -1183,6 +1183,46 @@ def test_a_wipe_is_told_with_how_it_came_about():
     assert narration.trouble(rows, fell[:1], "牧師", "戰士", 8, fight) == []          # one fell: not a wipe
 
 
+def test_being_pushed_back_without_a_wipe_is_told():
+    from datetime import datetime, timezone
+    from app import narration
+    T0 = 1_800_000_000_000
+    rows, at = [], lambda s: T0 + int(s * 1000)
+    when = lambda s: datetime.fromtimestamp(at(s) / 1000, timezone.utc)                         # noqa: E731
+
+    def row(s, way, who, guid, enemy, amount=50, overkill=None, x=None, y=0.0, hp=None):
+        rows.append({"ts": at(s), "way": way, "who": who, "pet": 0, "guid": guid, "enemy": enemy, "amount": amount, "overkill": overkill,
+                     "spell": None, "p_guid": "Player-1-1" if x is not None else None, "x": x, "y": y, "t_hp": hp, "t_maxhp": 1000 if hp else None})
+    for k in range(40):                                               # the usual: one or two at a time, walking on
+        row(k * 20, "out", "戰士", f"Creature-0-1-2-3-9-{k:010X}", "狼", x=k * 5.0)
+        row(k * 20 + 4, "in", "戰士", f"Creature-0-1-2-3-9-{k:010X}", "狼", overkill=None)
+        row(k * 20 + 6, "out", "戰士", f"Creature-0-1-2-3-9-{k:010X}", "狼", overkill=1)
+    for k in range(2):                                                # two still being fought
+        row(1000, "out", "戰士", f"Creature-0-1-2-3-7-{k:010X}", "哨兵", x=500.0)
+        for s in range(1004, 1050, 4):
+            row(s, "in", "戰士", f"Creature-0-1-2-3-7-{k:010X}", "哨兵")
+    for k in range(6):                                                # then six rush in
+        g = f"Creature-0-1-2-3-8-{k:010X}"
+        row(1010 + k, "in", "獵人", g, "鱷魚", hp=900 - k * 150)
+        for s in range(1012, 1050, 2):
+            row(s, "in", "獵人", g, "鱷魚")
+            row(s + 1, "out", "戰士", g, "鱷魚", overkill=1 if k < 2 and s == 1048 else None)
+    for s in range(1010, 1060, 5):                                    # falling back while fighting
+        row(s, "cast", "戰士", None, None, x=500.0 - max(0, s - 1020) * 8)
+    row(1049, "out", "戰士", "Creature-0-1-2-3-7-0000000000", "哨兵", overkill=1)
+    exits = [(when(1070), when(1085))]
+    (t, text), = narration.retreats(rows, [], exits, "戰士", 8)
+    assert t == when(1010) and "進來 6 隻（鱷魚 6 隻）" in text and "前面的 2 隻（哨兵 2 隻）還沒打完" in text
+    assert "這 6 隻都是自己衝上來先打人的" in text and "獵人的血最低剩 15%" in text
+    assert "起往回撤" in text and "邊退邊打倒 3 隻" in text and "5 隻（鱷魚 4 隻、哨兵）到最後沒倒" in text
+    assert "離開副本，15 秒後又進來" in text and "不要講成滅團或有人倒下" in text
+    fell = [(when(1030), "獵人"), (when(1040), "戰士")]
+    assert narration.retreats(rows, fell, exits, "戰士", 8) == []      # two fell: a wipe, told by trouble()
+    assert narration.retreats(rows, [], [], "戰士", 8) != []           # fell back without leaving: still told
+    still = [r for r in rows if r["way"] != "cast" or r["ts"] < at(1010)]
+    assert narration.retreats(still, [], [], "戰士", 8) == []          # stood its ground: nothing to tell
+
+
 def test_the_background_a_session_lacks_is_found_on_the_wiki_and_written_as_drafts(tmp_path):
     import json
     import time

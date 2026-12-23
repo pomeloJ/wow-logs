@@ -126,6 +126,9 @@ RULES = """## 怎麼寫
   翻車那一句要貼著第一個人倒下：`t` 用第一個人倒下的時間（最多晚一兩秒），畫面一倒、音樂一變就有人講，不要讓人乾等；
   講的是誰先倒、接著誰倒。它前面那句（例如首領倒下）如果離第一個人倒下很近，就寫短一點，在那之前講完。
   原因放在最後一個人倒下之後的空檔。
+- 時間軸上有「被怪逼退的經過」的地方（沒有滅團，可是怪一下疊上來太多，隊伍往回撤或先出副本），照翻車的講法講看起來的原因
+  （一次疊上來幾隻、前面的還沒打完、誰的血掉到多低、退了多遠、出去多久又進來），用「看起來」「應該是」的口氣，不要怪罪誰；
+  講成撤退、重整，不要講成滅團或有人倒下（除非時間軸寫了誰倒下）。
 - 沒有人倒下的戰鬥，不要用聽起來像有人倒下的詞（掛彩、陣亡、躺了）；有人挨打就直說挨了打、掉了多少血。
 - 有人倒下時，先對一下「隊伍」和時間軸，確認還有誰站著；不要把話講成只剩一個人（例如「某某撐到最後」），
   除非真的只剩他。
@@ -485,6 +488,130 @@ def trouble(rows, fell: List[tuple], healer: Optional[str], me: str, tz: float, 
     return out
 
 
+def _val(r, k):
+    try:
+        return r[k]
+    except (KeyError, IndexError):
+        return None
+
+
+def retreats(rows, fell: List[tuple], exits: List[tuple], me: str, tz: float) -> List[tuple]:
+    """Being pushed back without a wipe: [(moment, text)], one for each time enemies piled on all at once (three or
+    more within ten seconds, so that at most there were at least twice as many on the party as usual, five or more,
+    and more than in nine of ten moments of fighting) and the party then fell back while still fighting (stood 60
+    yards or more away from where it began) or left the instance by half a minute after the fighting ended, unless two or more members fell then (that is a wipe, told by trouble()). Told: how many
+    came and which, how many were still being fought, who struck first, the lowest health, how far back and how
+    many fell on the way, the ones left standing, and the time outside before going back in. `exits` are
+    (left, back or None) of the instance."""
+    import bisect
+    import statistics
+    who = lambda r: r["who"] or me                                                              # noqa: E731
+    first: Dict[str, Any] = {}
+    last: Dict[str, int] = {}
+    died: Dict[str, int] = {}
+    spots: List[tuple] = []                       # where party members stood: (ts, x, y)
+    for r in rows:
+        g, pg = r["guid"] or "", _val(r, "p_guid") or ""
+        if pg.startswith("Player-") and _val(r, "x") is not None:
+            spots.append((r["ts"], r["x"], r["y"]))
+        if r["way"] not in ("in", "out") or not g.startswith("Creature-"):
+            continue
+        first.setdefault(g, r)
+        last[g] = r["ts"]
+        if r["way"] == "out" and r["overkill"] is not None and r["overkill"] >= 0:
+            died.setdefault(g, r["ts"])
+    if len(first) < 3:
+        return []
+    came = sorted((r["ts"], k) for k, r in first.items())
+    starts = [t for t, _ in came]
+    ends = sorted(t + 3000 for t in last.values())
+    on = lambda t: bisect.bisect_right(starts, t) - bisect.bisect_left(ends, t)                  # noqa: E731
+    busy = sorted(n for n in (on(t) for t in range(starts[0], ends[-1], 1000)) if n)
+    usual, many = busy[len(busy) // 2], busy[int(len(busy) * 0.9)]
+    at = lambda ms: stamp(datetime.fromtimestamp(ms / 1000, timezone.utc), tz)                  # noqa: E731
+    kind = lambda ks: "、".join(f"{n}{'' if c == 1 else f' {c} 隻'}" for n, c in Counter(first[k]["enemy"] or "敵人" for k in ks).most_common())   # noqa: E731
+    down = sorted((int(t.timestamp() * 1000), n) for t, n in fell)
+    gone = sorted((int(x.timestamp() * 1000), int(y.timestamp() * 1000) if y else None) for x, y in exits)
+    spots.sort()
+    keys = [t for t, _, _ in spots]
+
+    def near(t0, t1):
+        i, j = bisect.bisect_left(keys, t0), bisect.bisect_right(keys, t1)
+        if i >= j:
+            return None
+        return statistics.median(s[1] for s in spots[i:j]), statistics.median(s[2] for s in spots[i:j])
+    out, done = [], -1
+    for i, (b0, _k) in enumerate(came):
+        if b0 <= done:
+            continue
+        pack = [k for t, k in came[i:] if t <= b0 + 10000]
+        if len(pack) < 3:
+            continue
+        peak = max(on(t) for t in range(b0, b0 + 30001, 1000))
+        if peak < max(5, 2 * usual) or peak <= many:                    # no more than the session's big pulls
+            continue
+        n = lambda j: sum(1 for t, _ in came[j:] if t <= came[j][0] + 10000)                     # noqa: E731
+        i = max((j for j in range(i, len(came)) if came[j][0] <= b0 + 30000), key=n)            # the biggest ten seconds
+        b0 = came[i][0]
+        pack = [k for t, k in came[i:] if t <= b0 + 10000]
+        quiet = next((t for t in range(b0 + 5000, b0 + 120001, 1000) if not any(on(t + s) for s in range(0, 5001, 1000))), b0 + 120000)
+        left = next(((x, y) for x, y in gone if b0 <= x <= quiet + 30000), None)
+        stop = left[0] if left else quiet                                # the fighting over, or out of the instance
+        if len({n for t, n in down if b0 - 5000 <= t <= stop + 30000}) >= 2:
+            done = stop
+            continue                                                     # a wipe: trouble() tells it
+        base = near(b0 - 10000, b0 + 5000)
+        far, back_at = 0.0, None
+        if base:
+            for t in range(b0, stop + 1, 5000):
+                p = near(t, t + 5000)
+                if p:
+                    dist = ((p[0] - base[0]) ** 2 + (p[1] - base[1]) ** 2) ** 0.5
+                    if dist >= 25 and back_at is None and on(t):
+                        back_at = t
+                    far = max(far, dist)
+        if far < 60 and not left:
+            continue
+        done = stop
+        before = [k for k, r in first.items() if r["ts"] < b0 and last[k] + 3000 >= b0 and died.get(k, b0 + 1) > b0]
+        text = [f"被怪逼退的經過（從戰鬥紀錄推的，沒有滅團）：{at(b0)} 起 10 秒內進來 {len(pack)} 隻（{kind(pack)}）"
+                + (f"，那時前面的 {len(before)} 隻（{kind(before)}）還沒打完" if before else "")
+                + f"；最多時同時 {peak} 隻在打隊伍，這一場平常同時 {usual} 隻"]
+        rushed = [k for k in pack if first[k]["way"] == "in"]
+        struck = Counter(who(first[k]) for k in pack if first[k]["way"] == "out")
+        if rushed and not struck:
+            text.append(f"這 {len(pack)} 隻都是自己衝上來先打人的")
+        elif struck:
+            text.append(f"其中 {len(pack) - len(rushed)} 隻是{'、'.join(struck)}先打到的" + (f"，{len(rushed)} 隻自己衝上來" if rushed else ""))
+        low = None
+        for r in rows:
+            hp, mx = _val(r, "t_hp"), _val(r, "t_maxhp")
+            if r["way"] == "in" and not r["pet"] and hp is not None and mx and b0 <= r["ts"] <= stop:
+                if low is None or hp / mx < low[0]:
+                    low = (hp / mx, who(r), r["ts"])
+        if low and low[0] < 0.5:
+            text.append(f"{low[1]}的血最低剩 {round(low[0] * 100)}%（{at(low[2])}）")
+        fought = pack + before
+        fallen = [k for k in fought if died.get(k, stop + 1) <= stop]
+        alive = [k for k in fought if k not in fallen]
+        if far >= 60 and back_at is not None:
+            text.append(f"{at(back_at)} 起往回撤，離原地最遠大約 {round(far)} 碼" + (f"，邊退邊打倒 {len(fallen)} 隻" if fallen else ""))
+        elif fallen:
+            text.append(f"這段打倒了 {len(fallen)} 隻")
+        if alive:
+            text.append(f"{len(alive)} 隻（{kind(alive)}）到最後沒倒，{at(max(last[k] for k in alive))} 之後就沒再打到隊伍")
+        lone = [n for t, n in down if b0 - 5000 <= t <= stop]
+        if lone:
+            text.append(f"其間{lone[0]}倒下")
+        if left:
+            text.append(f"{at(left[0])} 離開副本" + (f"，{round((left[1] - left[0]) / 1000)} 秒後又進來" if left[1] and left[1] - left[0] < 600000 else "")
+                        + "：應該是先出去脫離戰鬥、讓怪回原位")
+        text.append("可以講成看起來的原因（一次疊上來太多、先撤再重整），口氣用「看起來」「應該是」，不要怪罪誰；"
+                    "講成撤退，不要講成滅團" + ("" if lone else "或有人倒下"))
+        out.append((datetime.fromtimestamp(b0 / 1000, timezone.utc), "。".join(text)))
+    return out
+
+
 CONTROLS = ("冰凍陷阱", "糾纏根鬚", "休眠", "變形術", "悶棍", "致盲", "恐嚇野獸", "驅逐亡靈", "束縛不死生物", "制裁之錘",
             "心靈尖嘯", "恐懼術", "誘惑", "放逐術", "精神控制", "冰霜新星", "鑿擊", "擾亂射擊", "震盪射擊", "翼龍釘刺", "冰霜陷阱")
 
@@ -759,10 +886,19 @@ def facts(conn, s: Dict[str, Any], d: Dict[str, Any], me: str, tz: float, world=
         else:
             why = "紀錄裡沒有他倒下前受傷的資料：只說他倒下，不要講原因"
         add(t, f"{name} 倒下。{why}")
+    fought = hits("way IN ('in','out','heal','cast')")
     if len({n for _, n in fell}) >= 2:              # a wipe: how it came about
         heal = (d.get("healing") or [{}])[0].get("name")
-        for t, text in trouble(hits("way IN ('in','out','heal','cast')"), fell, heal, me, tz, fights):
+        for t, text in trouble(fought, fell, heal, me, tz, fights):
             add(t, text)
+    exits, went_in = [], None                       # leaving the instance, and when they went back in
+    for e in d.get("timeline") or []:
+        if e["type"] == "INSTANCE_LEFT":
+            exits.append([_at(e["timestamp"]), None])
+        elif e["type"] == "INSTANCE_ENTERED" and exits and exits[-1][1] is None:
+            exits[-1][1] = _at(e["timestamp"])
+    for t, text in retreats(fought, fell, [tuple(x) for x in exits], me, tz):    # pushed back without a wipe
+        add(t, text)
     for r in hits("way='cast' AND pet=0 AND spell IN ('復活','復活術','救贖','先祖之魂','起死回生')"):
         add(ms(r["ts"]), f"{who(r)} 施放{r['spell']}" + (f"，救起 {str(r['enemy']).split('-')[0]}" if r["enemy"] and r["enemy"] not in ("未知", "Unknown") else ""))
 
