@@ -72,6 +72,7 @@ CREATE TABLE IF NOT EXISTS lore_submissions (
     notion_id TEXT PRIMARY KEY, note_id TEXT, data TEXT NOT NULL, taken_at TEXT NOT NULL);
 """
 
+TAKEN = "已收進背景知識，是一則草稿。之後要修正，請到「世界知識 → 背景知識」用查核欄位。"
 FOOT = "這裡是伺服器自動同步過來的副本，當作瀏覽介面和備份。伺服器才是正本：在這裡改的內容，下一次同步會被蓋掉；要修改請到伺服器後台。"
 
 # key, title, icon, what its page says when it is made
@@ -902,20 +903,24 @@ class Sync:
                     if any(v.get(k) != x for k, x in mine.items() if LORE_PROPS[k] != {"date": {}}):
                         conn.execute("UPDATE notion_sync SET props_hash='' WHERE kind='lore' AND local_id=?", (n["id"],))
 
-    def read_submissions(self, rows: List[dict], report: dict) -> None:
-        """Submissions ticked 送出 and not taken in yet: each a draft note, or turned back with why."""
+    def read_submissions(self, report: dict) -> None:
+        """Submissions ticked 送出 and not taken in yet: each a draft note, or turned back with why. Taken from the copy
+        kept of every row (notion_rows), not only from the rows the last look found edited: a round that stopped after
+        reading them (the look had moved on) leaves them waiting, and the next one takes them."""
         from fastapi import HTTPException
         from . import lore
         write = self.kept.get("write")
         if not write:
             return
-        for r in rows:
-            nid, v = bare(r["id"]), row_values(r)
+        with self.db() as conn:
+            done = {r[0]: r[1] for r in conn.execute("SELECT notion_id, note_id FROM lore_submissions WHERE note_id IS NOT NULL")}
+            kept = conn.execute("SELECT notion_id, data FROM notion_rows WHERE db='submissions' ORDER BY edited_at, notion_id").fetchall()
+        for nid, data in kept:
+            v = json.loads(data)
             if not v.get("送出") or (v.get("處理狀態") or "待處理") != "待處理":
                 continue
-            with self.db() as conn:
-                done = conn.execute("SELECT note_id FROM lore_submissions WHERE notion_id=? AND note_id IS NOT NULL", (nid,)).fetchone()
-            if done:
+            if nid in done:                          # taken in by a round that stopped before it said so: said now
+                self.told(nid, v, {"處理狀態": "已收成草稿", "伺服器筆記ID": done[nid], "處理說明": TAKEN})
                 continue
             title, text = " ".join((v.get("標題") or "").split()), (v.get("內容") or "").strip()
             about = [a for a in (v.get("關於") or []) if a] or ([title] if title else [])
@@ -941,14 +946,18 @@ class Sync:
                 conn.execute("INSERT OR REPLACE INTO lore_submissions VALUES (?,?,?,?)",
                              (nid, note["id"] if note else None, json.dumps(v, ensure_ascii=False), stamp))
             if note:
-                self.api("PATCH", f"/pages/{nid}", {"properties": props(SUB_PROPS, {
-                    "處理狀態": "已收成草稿", "伺服器筆記ID": note["id"],
-                    "處理說明": "已收進背景知識，是一則草稿。之後要修正，請到「世界知識 → 背景知識」用查核欄位。"})})
                 report["submissions"] += 1
+                self.told(nid, v, {"處理狀態": "已收成草稿", "伺服器筆記ID": note["id"], "處理說明": TAKEN})
             else:
-                self.api("PATCH", f"/pages/{nid}", {"properties": props(SUB_PROPS, {
-                    "處理狀態": "退回", "處理說明": f"沒有收下：{why}。改好之後把處理狀態改回「待處理」。"})})
                 report["turned_back"] += 1
+                self.told(nid, v, {"處理狀態": "退回", "處理說明": f"沒有收下：{why}。改好之後把處理狀態改回「待處理」。"})
+
+    def told(self, nid: str, v: dict, said: dict) -> None:
+        """A submission's row says what became of it; the copy says it too, so a row turned back is not taken up again."""
+        self.api("PATCH", f"/pages/{nid}", {"properties": props(SUB_PROPS, said)})
+        with self.db() as conn:
+            conn.execute("UPDATE notion_rows SET data=? WHERE db='submissions' AND notion_id=?",
+                         (json.dumps({**v, **said}, ensure_ascii=False), nid))
 
     # ------------------------------------------------------------------ lore notes
     def pages(self) -> Dict[int, dict]:
@@ -1404,7 +1413,8 @@ class Sync:
         self.read_entities(ids, report)
         self.repair_notes(report)
         self.sync_entities(ids, report)
-        self.read_submissions(self.read("submissions", ids["submissions"]), report)
+        self.read("submissions", ids["submissions"])
+        self.read_submissions(report)
         self.read_checks(self.read("lore", ids["lore"]), report)
         self.sync_lore(ids["lore"], report)
         self.status_page(ids["status"], report)

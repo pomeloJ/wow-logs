@@ -291,6 +291,29 @@ def test_a_submission_becomes_a_draft_or_is_turned_back(tmp_path):
     assert kept == 3
 
 
+def test_a_submission_read_by_a_round_that_stopped_is_taken_by_the_next(tmp_path):
+    """The look at 知識投稿 moves on once it has read the rows: a round that stopped after it must not leave them behind."""
+    from app.notion import NotionError
+    fake = FakeNotion()
+    client, notion = make(tmp_path, fake)
+    notion["once"]()
+    row = fake.add("知識投稿", 標題="焚木村", 內容="入夜就變狼人。", 關於=["銀松森林"], 來源說明="Warcraft Wiki", 投稿者="阿黑欸", 送出=True)
+    rid, call = next(k for k, b in fake.blocks.items() if b is row), FakeNotion.__call__
+
+    def stops(self, method, path, body=None):
+        if method == "PATCH" and path == f"/pages/{rid}":
+            raise NotionError(502, "bad_gateway", "down")
+        return call(self, method, path, body)
+    FakeNotion.__call__ = stops
+    try:
+        assert notion["once"]() is None                  # the round stopped
+    finally:
+        FakeNotion.__call__ = call
+    got = notion["once"]()
+    assert prop(row, "處理狀態") == "已收成草稿" and got["submissions"] == 0   # taken by the stopped round, said now
+    assert notion["once"]()["submissions"] == 0
+
+
 def test_filing_is_read_back_kept_with_who_and_never_written_over(tmp_path):
     import sqlite3
     fake = FakeNotion()
