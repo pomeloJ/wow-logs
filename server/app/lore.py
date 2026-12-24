@@ -48,7 +48,13 @@ CREATE TABLE IF NOT EXISTS lore_notes (
 CREATE TABLE IF NOT EXISTS lore_note_versions (
     note_id TEXT NOT NULL, version INTEGER NOT NULL, title TEXT NOT NULL, text TEXT NOT NULL, about TEXT NOT NULL,
     sources TEXT NOT NULL, status TEXT NOT NULL, written_by TEXT, saved_at TEXT NOT NULL, PRIMARY KEY (note_id, version));
+CREATE TABLE IF NOT EXISTS lore_checks (
+    id INTEGER PRIMARY KEY, note_id TEXT NOT NULL, note_version INTEGER NOT NULL, result TEXT NOT NULL, note TEXT,
+    suggestion TEXT, basis TEXT, checker TEXT, checked_at TEXT NOT NULL, via TEXT);
+CREATE INDEX IF NOT EXISTS ix_lore_checks_note ON lore_checks(note_id, id);
 """
+# what a check found (a fact-checker's answer, kept in lore_checks): right, to be changed, doubtful, could not be checked
+RESULTS = {"正確": "right", "需要修改": "fix", "有疑問": "doubt", "無法查證": "unknown"}
 
 
 class FetchIn(BaseModel):
@@ -115,13 +121,19 @@ def _page(r, full: bool = False) -> Dict[str, Any]:
 def _note(r) -> Dict[str, Any]:
     return {"id": r["id"], "title": r["title"], "text": r["text"], "about": json.loads(r["about"]), "sources": json.loads(r["sources"]),
             "status": r["status"], "version": r["version"], "written_by": r["written_by"], "confirmed_at": r["confirmed_at"],
-            "created_at": r["created_at"], "updated_at": r["updated_at"], "kind": r["kind"] or "basic", "on": r["on_date"]}
+            "created_at": r["created_at"], "updated_at": r["updated_at"], "kind": r["kind"] or "basic", "on": r["on_date"],
+            "confirmed_by": json.loads(r["confirmed_by"] or "[]"), "check": r["check_flag"], "check_note": r["check_note"]}
 
 
 def ensure(conn) -> None:
-    """Columns added to lore_notes after it was first made: kind (basic, event) and an event's day."""
+    """Columns added to lore_notes after it was first made: kind (basic, event), an event's day; who confirmed it
+    (a JSON list of names: 站長, a fact-checker); what the last check found that holds it back (fix, doubt) and what it said."""
     have = [r[1] for r in conn.execute("PRAGMA table_info(lore_notes)")]
-    for col in ("kind", "on_date"):
+    if "confirmed_by" not in have and "status" in have:
+        conn.execute("ALTER TABLE lore_notes ADD COLUMN confirmed_by TEXT")
+        conn.execute("""UPDATE lore_notes SET confirmed_by='["站長"]' WHERE status='confirmed'""")
+        have.append("confirmed_by")
+    for col in ("kind", "on_date", "confirmed_by", "check_flag", "check_note"):
         if col not in have:
             conn.execute(f"ALTER TABLE lore_notes ADD COLUMN {col} TEXT")
 
@@ -271,7 +283,7 @@ def register(app, db, can_read, can_write, owner_only, fetch: Optional[Callable]
                              (old["id"], old["version"], old["title"], old["text"], old["about"], old["sources"], old["status"],
                               old["written_by"], now))
                 conn.execute("UPDATE lore_notes SET title=?, text=?, about=?, sources=?, written_by=?, status='draft', confirmed_at=NULL, "
-                             "version=version+1, updated_at=?, kind=?, on_date=? WHERE id=?", (*vals, now, kind, on, nid))
+                             "confirmed_by=NULL, check_flag=NULL, check_note=NULL, version=version+1, updated_at=?, kind=?, on_date=? WHERE id=?", (*vals, now, kind, on, nid))
             else:
                 conn.execute("INSERT INTO lore_notes (id, title, text, about, sources, written_by, status, version, created_at, updated_at, owner, "
                              "kind, on_date) VALUES (?,?,?,?,?,?,'draft',1,?,?,?,?,?)", (nid, *vals, now, now, token, kind, on))
@@ -281,8 +293,11 @@ def register(app, db, can_read, can_write, owner_only, fetch: Optional[Callable]
     def confirm(note_id: str, confirmed: bool = True):
         """The server's owner has checked the note against its sources (or takes that back)."""
         with db() as conn:
-            n = conn.execute("UPDATE lore_notes SET status=?, confirmed_at=? WHERE id=?",
-                             ("confirmed" if confirmed else "draft", _now() if confirmed else None, note_id)).rowcount
+            r = conn.execute("SELECT confirmed_by FROM lore_notes WHERE id=?", (note_id,)).fetchone()
+            who = [x for x in json.loads((r["confirmed_by"] if r else None) or "[]") if x != "站長"]
+            n = conn.execute("UPDATE lore_notes SET status=?, confirmed_at=?, confirmed_by=? WHERE id=?",
+                             ("confirmed" if confirmed else "draft", _now() if confirmed else None,
+                              json.dumps(["站長", *who] if confirmed else [], ensure_ascii=False) if confirmed else None, note_id)).rowcount
             if not n:
                 raise HTTPException(404, "no such note")
             return _note(conn.execute("SELECT * FROM lore_notes WHERE id=?", (note_id,)).fetchone())
@@ -301,7 +316,8 @@ def register(app, db, can_read, can_write, owner_only, fetch: Optional[Callable]
             if not now:
                 raise HTTPException(404, "no such note")
             old = conn.execute("SELECT * FROM lore_note_versions WHERE note_id=? ORDER BY version DESC", (note_id,)).fetchall()
-        return {"note": _note(now), "versions": [{"version": r["version"], "title": r["title"], "text": r["text"],
+            checks = [dict(c) for c in conn.execute("SELECT * FROM lore_checks WHERE note_id=? ORDER BY id DESC", (note_id,))]
+        return {"note": _note(now), "checks": checks, "versions": [{"version": r["version"], "title": r["title"], "text": r["text"],
                                                    "about": json.loads(r["about"]), "sources": json.loads(r["sources"]),
                                                    "status": r["status"], "written_by": r["written_by"], "replaced_at": r["saved_at"]}
                                                   for r in old]}
@@ -319,10 +335,45 @@ def register(app, db, can_read, can_write, owner_only, fetch: Optional[Callable]
                          (now["id"], now["version"], now["title"], now["text"], now["about"], now["sources"], now["status"],
                           now["written_by"], stamp))
             conn.execute("UPDATE lore_notes SET title=?, text=?, about=?, sources=?, written_by=?, status=?, confirmed_at=?, "
-                         "version=version+1, updated_at=? WHERE id=?",
+                         "confirmed_by=?, check_flag=NULL, check_note=NULL, version=version+1, updated_at=? WHERE id=?",
                          (was["title"], was["text"], was["about"], was["sources"], was["written_by"], was["status"],
-                          stamp if was["status"] == "confirmed" else None, stamp, note_id))
+                          stamp if was["status"] == "confirmed" else None,
+                          '["站長"]' if was["status"] == "confirmed" else None, stamp, note_id))
             return _note(conn.execute("SELECT * FROM lore_notes WHERE id=?", (note_id,)).fetchone())
+
+    @app.get("/api/v1/lore/notes/{note_id}/checks", dependencies=dep)
+    def checks(note_id: str):
+        """What fact-checkers found about the note, newest first: the version they checked, what they found
+        (正確, 需要修改, 有疑問, 無法查證), what they said, what they would write instead, what it rests on, who."""
+        with db() as conn:
+            if not conn.execute("SELECT 1 FROM lore_notes WHERE id=?", (note_id,)).fetchone():
+                raise HTTPException(404, "no such note")
+            return {"items": [dict(c) for c in conn.execute("SELECT * FROM lore_checks WHERE note_id=? ORDER BY id DESC", (note_id,))]}
 
     return {"pages": pages, "page": page, "fetch": fetch_page, "drop_page": drop_page, "notes": notes, "write": write_note,
             "confirm": confirm, "drop_note": drop_note}
+
+
+def check(conn, note_id: str, result: str, note: str = "", suggestion: str = "", basis: str = "", checker: str = "",
+          via: str = "") -> Optional[Dict[str, Any]]:
+    """A fact-checker's answer about a note as it is now: kept in lore_checks, and acted on.
+    正確 confirms it, its checker named among who confirmed it; 需要修改 and 有疑問 hold it back from what is
+    told (its text is not changed: the owner decides); 無法查證 is only kept. None: no such note, or not an answer."""
+    n = conn.execute("SELECT * FROM lore_notes WHERE id=?", (note_id,)).fetchone()
+    if not n or result not in RESULTS:
+        return None
+    checker = " ".join((checker or "查核者").split())[:80]
+    stamp = _now()
+    conn.execute("INSERT INTO lore_checks (note_id, note_version, result, note, suggestion, basis, checker, checked_at, via) "
+                 "VALUES (?,?,?,?,?,?,?,?,?)", (note_id, n["version"], result, note[:4000], suggestion[:4000], basis[:2000], checker, stamp, via))
+    said = f"第 {n['version']} 版：{result}（{checker}，{stamp[:10]}）" + (f"：{note[:200]}" if note else "")
+    flag = {"fix": "fix", "doubt": "doubt"}.get(RESULTS[result], n["check_flag"] if RESULTS[result] == "unknown" else None)
+    who = json.loads(n["confirmed_by"] or "[]")
+    if RESULTS[result] == "right":
+        if checker not in who:
+            who.append(checker)
+        conn.execute("UPDATE lore_notes SET status='confirmed', confirmed_at=COALESCE(confirmed_at, ?), confirmed_by=?, "
+                     "check_flag=NULL, check_note=? WHERE id=?", (stamp, json.dumps(who, ensure_ascii=False), said, note_id))
+    else:
+        conn.execute("UPDATE lore_notes SET check_flag=?, check_note=? WHERE id=?", (flag, said, note_id))
+    return _note(conn.execute("SELECT * FROM lore_notes WHERE id=?", (note_id,)).fetchone())

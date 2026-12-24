@@ -266,6 +266,8 @@ def background(conn, d: Dict[str, Any], world, s: Optional[Dict[str, Any]] = Non
     told = told_lately(conn, (s.get("whole_group_id") or s["group_id"]).split("~")[0], plain) if s else {}
     events, lines = [], []
     for n in got["notes"]:
+        if n.get("check"):                           # a fact-checker found it wrong or doubtful: not told until it is put right
+            continue
         mine = [x for x in n["about"] if x in names]
         covered.update(mine)
         if n["status"] == "confirmed":

@@ -42,6 +42,7 @@ ALWAYS = {
     f"{P}/replay/sounds", f"{P}/replay/sounds/{{name}}",                      # the replay's sounds: the same for everyone
     f"{P}/lore/pages", f"{P}/lore/pages/{{page_id}}", f"{P}/lore/notes",      # about the game, not about a player
     f"{P}/lore/notes/{{note_id}}/history",                                  # the server's own token only
+    f"{P}/lore/notes/{{note_id}}/checks",                                   # what fact-checkers found
 }
 ROUTES = {
     f"{P}/locations": "location", f"{P}/world/route": "location", f"{P}/world/route/image": "location",

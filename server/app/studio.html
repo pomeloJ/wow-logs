@@ -371,8 +371,11 @@ async function loadLore() {
     const act = async (path, method, body) => { try { await api(path, { method, body: body && JSON.stringify(body) }); await loadLore(); } catch (e) { say(msg, e.message, "err"); } };
     return el("div", { class: "style" }, el("div", { class: "form" },
       el("label", { text: "標題" }), el("div", { class: "rowx" }, title, n.id ? el("span", { class: "badge" + (n.status === "confirmed" ? " ok" : ""), text: n.status === "confirmed" ? "已確認" : "草稿" }) : null,
+        n.status === "confirmed" && (n.confirmed_by || []).length ? el("span", { class: "note", style: "margin:0", text: "確認：" + n.confirmed_by.join("、") }) : null,
+        n.check ? el("span", { class: "badge", style: "background:#7a3b2e", text: n.check === "fix" ? "查核：需要修改（旁白先不用）" : "查核：有疑問（旁白先不用）" }) : null,
         n.kind === "event" ? el("span", { class: "badge", text: "活動" + (n.on ? " " + n.on : "") }) : null),
       el("label", { text: "關於" }), about, el("label", { text: "種類" }), el("div", { class: "rowx" }, kind, on), el("label", { text: "內容" }), text,
+      ...(n.check_note ? [el("label", { text: "查核" }), el("p", { class: "note", text: n.check_note })] : []),
       el("label", { text: "根據" }), el("div", {}, src, el("p", { class: "note", text: (n.sources || []).map(s => pages[s] ? `${s} = ${pages[s].site_name}「${pages[s].title}」` : null).filter(Boolean).join("；") })),
       el("label", {}), el("div", { class: "rowx" },
         el("button", { class: "main", text: n.id ? "儲存（改了內容會變回草稿）" : "存成草稿", onclick: () => act("/lore/notes", "PUT", { id: n.id || undefined, title: title.value, text: text.value, about: names(about.value), sources: names(src.value), by: n.written_by || "後台", kind: kind.value, on: on.value.trim() }) }),
