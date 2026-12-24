@@ -65,6 +65,12 @@ TOPICS = ("區域", "副本", "首領", "人物", "勢力", "種族", "職業", 
 KNOWN = ("常識", "在地", "專業", "祕密")            # who would know it: everyone, those living near, a trade or faction, a few
 FOREVER = ("經典舊有", "永恆新增", "永恆改動", "不確定")
 SURE = ("確定", "大約", "推測", "不確定")             # how sure its year is
+# the ages of the world, as the collaborator's timeline settled them (years from the Dark Portal, year 0). 永恆 stands at
+# the old game's first year (about year 25), a timeline of its own from there: what came after in the old story has not happened in it.
+ERAS = ("遠古傳說", "黑暗之門前", "第一次與第二次戰爭", "戰間與新部落", "第三次大戰", "大戰之後", "永恆第一年", "原歷史未來", "不確定")
+ERA_YEARS = {"黑暗之門前": (-9999, -1), "第一次與第二次戰爭": (0, 6), "戰間與新部落": (7, 19), "第三次大戰": (20, 21),
+             "大戰之後": (22, 24), "永恆第一年": (25, 25), "原歷史未來": (26, None)}
+ERA_SAID = {"永恆第一年（25年）": "永恆第一年", "永恆第一年(25年)": "永恆第一年"}   # written so before the ages were fixed
 # column: what it is. year_*: years counted from the Dark Portal's opening (year 0; before it, below 0).
 # source_names: names of rows in Notion's 資料來源 (None: not said yet, so guessed from the sources' addresses; []: none);
 # source_url: the one address that shows it best (None: the first address among its sources; "": none)
@@ -108,11 +114,11 @@ def meta_value(field: str, v: Any) -> Any:
             raise ValueError(f"not a year: {v}")
         return v
     v = " ".join(str(v).split())
-    allowed = {"topic": TOPICS, "known_by": KNOWN, "forever": FOREVER, "year_sure": SURE}.get(field)
+    if field == "era":
+        v = ERA_SAID.get(v, v)
+    allowed = {"topic": TOPICS, "era": ERAS, "known_by": KNOWN, "forever": FOREVER, "year_sure": SURE}.get(field)
     if allowed is not None and v not in allowed:
         raise ValueError(f"{v} is not one of {'、'.join(allowed)}")
-    if field == "era" and len(v) > 40:
-        raise ValueError("era: at most 40 characters")
     return v
 
 
@@ -170,7 +176,7 @@ class NoteIn(BaseModel):
                               description="an event's day (2026-12-09) or month (2027-03); empty takes it away. Left out: as it was")
     # what it is filed under (see META); each left out: as it was; empty (or null) takes it away
     topic: Optional[Literal[("",) + TOPICS]] = Field(None, description="what kind of thing it is about: " + "、".join(TOPICS))
-    era: Optional[str] = Field(None, max_length=40, description="the age of the world it belongs to (for now in words)")
+    era: Optional[Literal[("",) + ERAS + tuple(ERA_SAID)]] = Field(None, description="the age of the world it belongs to: " + "、".join(ERAS))
     known_by: Optional[Literal[("",) + KNOWN]] = Field(None, description="who would know it: 常識 everyone, 在地 those living near, "
                                                                           "專業 a trade or faction, 祕密 a few")
     forever: Optional[Literal[("",) + FOREVER]] = Field(None, description="whether 永恆 has it as the old game did, added it or changed it")
@@ -246,6 +252,9 @@ def ensure(conn) -> None:
     for col in ("kind", "on_date", "confirmed_by", "check_flag", "check_note", *META):
         if col not in have:
             conn.execute(f"ALTER TABLE lore_notes ADD COLUMN {col} {'INTEGER' if col.startswith('year_') else 'TEXT'}")
+    # an age written in words before the ages were fixed: as the list has it (kept in the log), or none where it is not one of them
+    for r in conn.execute(f"SELECT id, era FROM lore_notes WHERE era IS NOT NULL AND era NOT IN ({','.join('?' * len(ERAS))})", ERAS).fetchall():
+        set_meta(conn, r["id"], {"era": ERA_SAID.get(" ".join(r["era"].split()))}, "伺服器", "eras")
 
 
 def about(conn, names: List[str]) -> Dict[str, List[Dict[str, Any]]]:

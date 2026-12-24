@@ -114,7 +114,7 @@ LORE_PROPS = {
 # {"relation": "sources"}: a link to rows of that database, made when the database is.
 SHARED_PROPS = {
     "類型": _sel(*_lore.TOPICS),
-    "時代": {"rich_text": {}},
+    "時代": _sel(*_lore.ERAS, colors=["brown", "gray", "red", "orange", "purple", "blue", "green", "pink", "default"]),
     "誰會知道": _sel(*_lore.KNOWN, colors=["green", "blue", "purple", "red"]),
     "永恆": _sel(*_lore.FOREVER, colors=["gray", "green", "orange", "default"]),
     "年份": {"number": {}},
@@ -186,7 +186,7 @@ SUB_PROPS = {
     "類型": SHARED_PROPS["類型"],
     "種類": _sel("基本", "活動", colors=["blue", "purple"]),
     "日期": {"rich_text": {}},
-    "時代": {"rich_text": {}},
+    "時代": SHARED_PROPS["時代"],
     "誰會知道": SHARED_PROPS["誰會知道"],
     "永恆": SHARED_PROPS["永恆"],
     "年份": {"number": {}},
@@ -269,6 +269,14 @@ TASKS_LATER = [
      "範圍": "世界知識 → 地區"},
 ]
 
+def _years(span) -> str:
+    """An age's years as the guide says them: （0 到 6 年）, （25 年）, （26 年以後）; "" for none."""
+    if not span:
+        return ""
+    a, b = span
+    return f"（{a} 年以後）" if b is None else f"（{a} 年）" if a == b else f"（{a} 到 {b} 年）"
+
+
 GUIDE = [
     ("p", "這一頁寫給一起整理魔獸永恆知識的協作者（另一個 AI 或人）。你不會碰到伺服器，只在 Notion 裡填資料；伺服器每 30 分鐘來讀一次，把你填的東西接進去。"),
     ("h", "你可以做的事"),
@@ -297,7 +305,10 @@ GUIDE = [
           "篩選「未分類」就是還沒補的；「分類者」是最後補分類的人。伺服器會留下每一次改分類的紀錄：改了哪一欄、從什麼改成什麼、誰改的、什麼時候。"
           "改分類時請在「查核者」寫上你的名字，伺服器用這個名字記是誰改的。"),
     ("b", "年份：以黑暗之門開啟那年當 0 年，之前是負數。持續一段時間的事，結束那年寫在「結束年份」。「年份確定性」選確定、大約、推測或不確定。"),
-    ("b", "時代：目前先用文字寫。等「永恆的時間線定位」那張工作單有結論，會改成固定的選項。"),
+    ("b", "時代：從固定的選項選一個（依「永恆的時間線定位」的結論）。年份以黑暗之門開啟那年當 0 年："
+          + "、".join(e + _years(_lore.ERA_YEARS.get(e)) for e in _lore.ERAS)
+          + "。永恆停在原版的第一年（約 25 年），從這裡開始是自己的時間線；「原歷史未來」是原本的歷史裡之後才發生、永恆裡還沒發生的事，居民不會知道。"
+          "選項不夠用請開工作單說，不要自己加選項：不在清單裡的值伺服器不會收。"),
     ("b", "資料來源：連到「資料來源」裡的一筆或多筆。「來源網址」放最能證明這則內容的那一頁（深層連結），不要放網站首頁。"
           "伺服器會先依網址猜一個資料來源，猜錯了直接改。"),
     ("b", "相關地區、相關陣營、相關種族、相關職業、相關專業技能：連到五張表裡這則知識講到的列。伺服器會先依「關於」的名字猜，猜錯了直接改。"),
@@ -319,7 +330,7 @@ GUIDE = [
     ("b", "資料來源、來源網址、來源說明、授權：一定要有來源。資料來源可以連多筆；來源網址放最能證明這則內容的那一頁。沒有來源的投稿會被退回。"),
     ("b", "寫好之後勾「送出」。伺服器收下後，「處理狀態」會變成「已收成草稿」，並填上伺服器筆記ID；之後這則會出現在背景知識，請改用查核欄位修正它。被退回的會在「處理說明」寫原因，改好之後把處理狀態改回「待處理」就會再收一次。"),
     ("h", "規則"),
-    ("b", "永恆是獨立的時間線：燃燒的遠征之後的劇情不要寫進來；不確定屬於哪個時代就在「時代」寫不確定。"),
+    ("b", "永恆是獨立的時間線：燃燒的遠征之後的劇情不要寫進來；不確定屬於哪個時代就在「時代」選不確定。"),
     ("b", "Wowhead 只能一筆一筆人工查，不要整批抓。其他網站也是：看授權和使用條款，不要整站爬。"),
     ("b", "不確定的事寫成不確定，不要猜。猜的內容比沒有內容更糟。"),
     ("b", "你開的工作單請把狀態設成「待核准」，站長同意之後才會開始做。"),
@@ -525,6 +536,11 @@ def plain(p: dict) -> Any:
     if kind == "relation":
         return [bare(o.get("id", "")) for o in (v or [])]
     return v
+
+
+def _kind(p: dict) -> Optional[str]:
+    """A column's kind as Notion gives its schema (rich_text, select, …)."""
+    return p.get("type") or next((k for k in p if k not in ("id", "name", "type", "description")), None)
 
 
 def _norm(col: str, v: Any) -> Any:
@@ -754,6 +770,10 @@ class Sync:
                 continue                             # just made with every column it has
             have = self.api("GET", f"/databases/{dbid}").get("properties", {})
             missing = {k: v for k, v in columns.items() if k not in have and "title" not in v}
+            # a column of another kind than it should be (時代 was words before its choices were fixed): made that kind,
+            # and its values sent again, as Notion may not keep them through the change
+            turned = [k for k, v in columns.items() if k in have and "title" not in v and _kind(have[k]) != next(iter(v))]
+            missing.update({k: columns[k] for k in turned})
             for k, v in columns.items():         # a choice new here is added to a select column (the ones it had kept)
                 if k in have and "select" in v and "select" in have[k]:
                     old = (have[k]["select"] or {}).get("options") or []
@@ -762,7 +782,17 @@ class Sync:
                         missing[k] = {"select": {"options": old + new}}
             if missing:                          # a column taken away (or new here) is put in
                 self.api("PATCH", f"/databases/{dbid}", {"properties": missing})
+            if turned and key == "lore":
+                self.resend(turned)
         return ids
+
+    def resend(self, cols: List[str]) -> None:
+        """The shared columns named sent again on every row of 背景知識, as if never sent: what was read back from them is
+        on the notes already, so each row gets the note's value."""
+        with self.db() as conn:
+            for r in conn.execute("SELECT local_id, shared FROM notion_sync WHERE kind='lore'").fetchall():
+                sent = {c: x for c, x in json.loads(r["shared"] or "{}").items() if c not in cols}
+                conn.execute("UPDATE notion_sync SET shared=? WHERE kind='lore' AND local_id=?", (json.dumps(sent, ensure_ascii=False), r["local_id"]))
 
     def drop(self, key: str) -> None:
         with self.db() as conn:

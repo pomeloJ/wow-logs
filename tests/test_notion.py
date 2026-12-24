@@ -310,12 +310,12 @@ def test_filing_is_read_back_kept_with_who_and_never_written_over(tmp_path):
 
     # the collaborator files it in Notion: kept on the note with who did it; what the note says stays as checked
     deep = "https://warcraft.wiki.gg/wiki/Onyxia#History"
-    fake.edit(row, 類型="首領", 時代="第二次大戰之後", 誰會知道="在地", 永恆="經典舊有", 年份=-5, 結束年份=5, 年份確定性="大約",
+    fake.edit(row, 類型="首領", 時代="大戰之後", 誰會知道="在地", 永恆="經典舊有", 年份=-5, 結束年份=5, 年份確定性="大約",
               資料來源=[src["Warcraft Wiki"], src["NorgannonDB（永恆版）"]], 來源網址=deep, 查核者="ChatGPT")
     report = notion["once"]()
     assert report["filings"] == 9 and report["checks"] == 0, report
     n = client.get(f"/api/v1/lore/notes/{note['id']}/history", headers=AUTH).json()
-    assert (n["note"]["topic"], n["note"]["era"], n["note"]["known_by"], n["note"]["forever"]) == ("首領", "第二次大戰之後", "在地", "經典舊有")
+    assert (n["note"]["topic"], n["note"]["era"], n["note"]["known_by"], n["note"]["forever"]) == ("首領", "大戰之後", "在地", "經典舊有")
     assert (n["note"]["year_from"], n["note"]["year_to"], n["note"]["year_sure"]) == (-5, 5, "大約")
     assert n["note"]["source_names"] == ["Warcraft Wiki", "NorgannonDB（永恆版）"] and n["note"]["source_url"] == deep
     assert n["note"]["status"] == "confirmed" and n["note"]["version"] == 1 and n["note"]["filed"] == "已分類"
@@ -340,7 +340,7 @@ def test_filing_is_read_back_kept_with_who_and_never_written_over(tmp_path):
     client.put("/api/v1/lore/notes", json={"id": note["id"], "title": "奧妮克希亞", "text": "黑龍公主，死亡之翼的女兒。",
                                            "about": ["奧妮克希亞"], "known_by": "常識"}, headers=AUTH)
     notion["once"]()
-    assert prop(row, "誰會知道") == "常識" and prop(row, "時代") == "第二次大戰之後"
+    assert prop(row, "誰會知道") == "常識" and prop(row, "時代") == "大戰之後"
 
     # what it may not be is put back; an end before the start is refused
     fake.edit(row, 年份=99999)
@@ -384,7 +384,7 @@ def test_a_submission_is_filed_as_it_said(tmp_path):
     client, notion = make(tmp_path, fake)
     notion["once"]()
     src = dict(zip([prop(r, "名稱") for r in fake.rows("資料來源")], fake.db("資料來源")["rows"]))
-    sub = fake.add("知識投稿", 標題="第二次大戰", 內容="獸人和人類的第二次戰爭。", 關於=["第二次大戰"], 類型="歷史事件", 時代="第二次大戰",
+    sub = fake.add("知識投稿", 標題="第二次大戰", 內容="獸人和人類的第二次戰爭。", 關於=["第二次大戰"], 類型="歷史事件", 時代="第一次與第二次戰爭",
                    誰會知道="常識", 永恆="經典舊有", 年份=6, 結束年份=10, 年份確定性="確定", 資料來源=[src["Warcraft Wiki"]],
                    來源網址="https://warcraft.wiki.gg/wiki/Second_War", 來源說明="Warcraft Wiki", 投稿者="ChatGPT", 送出=True)
     assert notion["once"]()["submissions"] == 1
@@ -411,6 +411,41 @@ def test_notes_taken_in_before_are_filed_from_their_submission(tmp_path):
     got = client.get(f"/api/v1/lore/notes/{n['id']}/history", headers=AUTH).json()
     assert (got["note"]["topic"], got["note"]["known_by"], got["note"]["forever"], got["note"]["filed"]) == ("首領", "在地", "永恆新增", "部分分類")
     assert got["filings"][0]["via"] == "submission" and got["filings"][0]["by"] == "ChatGPT"
+
+
+def test_the_ages_are_fixed_choices(tmp_path):
+    import sqlite3
+    from app import lore
+    fake = FakeNotion()
+    client, notion = make(tmp_path, fake)
+    n = client.put("/api/v1/lore/notes", json={"title": "x", "text": "y", "about": ["z"], "era": "永恆第一年（25年）"}, headers=AUTH).json()
+    assert n["era"] == "永恆第一年"                                  # as it was written before the ages were fixed
+    assert client.put("/api/v1/lore/notes", json={"title": "x", "text": "y", "about": ["z"], "era": "很久以前"},
+                      headers=AUTH).status_code == 422
+    notion["once"]()
+    row = by_title(fake)["x"]
+    assert prop(row, "時代") == "永恆第一年" and "select" in fake.db("背景知識")["schema"]["時代"]
+
+    # a column still in words (as 時代 was), its value lost when Notion turns it: made a choice, and sent again
+    fake.db("背景知識")["schema"]["時代"] = {"rich_text": {}}
+    row["props"]["時代"] = {"rich_text": []}
+    notion["once"]()
+    assert "select" in fake.db("背景知識")["schema"]["時代"] and prop(row, "時代") == "永恆第一年"
+    assert [o["name"] for o in fake.db("知識投稿")["schema"]["時代"]["select"]["options"]] == list(lore.ERAS)
+
+    # a choice it does not have, filled in Notion: put back
+    fake.edit(row, 時代="很久以前")
+    notion["once"]()
+    assert prop(row, "時代") == "永恆第一年"
+
+    # an age kept in words before: as the list has it, the change kept
+    conn = sqlite3.connect(str(tmp_path / "n.db"))
+    conn.row_factory = sqlite3.Row
+    with conn:
+        conn.execute("UPDATE lore_notes SET era='永恆第一年（25年）' WHERE id=?", (n["id"],))
+        lore.ensure(conn)
+    got = client.get(f"/api/v1/lore/notes/{n['id']}/history", headers=AUTH).json()
+    assert got["note"]["era"] == "永恆第一年" and got["filings"][0]["via"] == "eras"
 
 
 def test_sync_is_off_without_settings(client):
