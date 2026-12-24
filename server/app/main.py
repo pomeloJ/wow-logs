@@ -1246,7 +1246,9 @@ def create_app(
     from . import lore
     kept = lore.register(app, db, can_read, can_write, owner_only, lore_fetch)       # 背景知識, shared by the whole server
     from . import notion                 # a one-way copy to the owner's Notion (a place to read it, a backup)
-    app.state.notion = notion.register(app, db, owner_only, notion_client, notion_page, kept)
+    from . import entities                # 地區, 陣營, 種族, 職業, 專業技能: the world's frame, built on the game data
+    ents = entities.register(app, db, can_read, world)
+    app.state.notion = notion.register(app, db, owner_only, notion_client, notion_page, kept, ents)
     told = groups.register(app, db, can_read, activity, maps_dir, world, shots, can_write, claim)
     from . import cover                  # 封面戰報: a party link's preview picture
     told["page_head"].update(cover.register(app, db, told, maps_dir, shots,

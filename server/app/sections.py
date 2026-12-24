@@ -43,6 +43,7 @@ ALWAYS = {
     f"{P}/lore/pages", f"{P}/lore/pages/{{page_id}}", f"{P}/lore/notes",      # about the game, not about a player
     f"{P}/lore/notes/{{note_id}}/history",                                  # the server's own token only
     f"{P}/lore/notes/{{note_id}}/checks",                                   # what fact-checkers found
+    f"{P}/entities", f"{P}/entities/{{entity_id}}",                          # the world's frame: about the game, not a player
 }
 ROUTES = {
     f"{P}/locations": "location", f"{P}/world/route": "location", f"{P}/world/route/image": "location",

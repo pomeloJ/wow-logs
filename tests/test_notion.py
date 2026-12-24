@@ -177,7 +177,7 @@ def test_sync_builds_the_parts_and_sends_only_what_changed(tmp_path):
     again = notion["once"]()
     assert (again["created"], again["updated"], again["removed"], again["checks"]) == (0, 0, 0, 0)
     assert all(m == "GET" or p.endswith("/query") for m, p in fake.log)
-    assert len(fake.blocks[ROOT]["kids"]) == 5 and len(fake.rows()) == 2 and len(fake.rows("工作單")) == 4
+    assert len(fake.blocks[ROOT]["kids"]) == 5 and len(fake.rows()) == 2 and len(fake.rows("工作單")) == 7
 
     # a change on the server: that row's columns only, its text left as it was
     client.put("/api/v1/lore/notes", json={**{k: b[k] for k in ("id", "title", "text", "about")}, "kind": "basic"}, headers=AUTH)
@@ -448,3 +448,103 @@ def test_page_id_from_a_link():
     assert page_id("https://www.notion.so/me/44058956d3fe80858879dd4a52c1cb24?pvs=4") == ROOT
     assert page_id("44058956-d3fe-8085-8879-dd4a52c1cb24") == ROOT
     assert page_id("") is None
+
+
+def world_db(path):
+    import sqlite3
+    conn = sqlite3.connect(str(path))
+    conn.executescript("""
+        CREATE TABLE world_maps (area_id INTEGER PRIMARY KEY, ui_map_id INTEGER, parent_area_id INTEGER, name TEXT, name_zh TEXT, source_id INTEGER);
+        CREATE TABLE world_recipes (spell_id INTEGER PRIMARY KEY, name TEXT, skill_id INTEGER, skill TEXT, skill_zh TEXT, item_id INTEGER,
+            makes INTEGER, learn INTEGER, levels TEXT, reagents TEXT, source TEXT, source_id INTEGER);
+        CREATE TABLE world_npcs (npc_id INTEGER PRIMARY KEY, name TEXT, name_zh TEXT);
+        CREATE TABLE world_quests (quest_id INTEGER PRIMARY KEY, name TEXT, name_zh TEXT);
+        INSERT INTO world_maps VALUES (10089, 947, NULL, 'Azeroth', NULL, 1), (10074, 1415, NULL, 'Eastern Kingdoms', NULL, 1),
+            (12, 1429, NULL, 'Elwynn Forest', '艾爾文森林', 1), (40, 1436, NULL, 'Westfall', '西部荒野', 1),
+            (1581, 291, NULL, 'The Deadmines', '死亡礦坑', 1), (1519, 1453, NULL, 'Stormwind City', '暴風城', 1),
+            (2717, 232, NULL, 'Molten Core', '熔火之心', 1), (17044, 1429, NULL, NULL, NULL, 1), (87, 1429, 12, 'Goldshire', '閃金鎮', 1);
+        INSERT INTO world_recipes (spell_id, skill_id, skill, skill_zh) VALUES (1, 185, 'Cooking', '烹飪');
+        INSERT INTO world_npcs VALUES (4829, 'Aku''mai', '阿庫麥爾'), (1, 'Guard', '暴風城衛兵'), (2, 'Guard', '暴風城衛兵'),
+            (3, 'Guard', '暴風城衛兵'), (4, 'Guard', '暴風城衛兵');
+        INSERT INTO world_quests VALUES (10, 'x', '死亡礦坑');
+    """)
+    conn.commit()
+    conn.close()
+    return str(path)
+
+
+def test_the_five_tables_are_built_from_the_game_data_and_filled_by_a_collaborator(tmp_path):
+    from app.main import create_app
+    fake = FakeNotion()
+    app = create_app(str(tmp_path / "n.db"), TOKEN, READ_TOKEN, world_db=world_db(tmp_path / "world.db"),
+                     notion_client=fake, notion_page=ROOT)
+    client, notion = TestClient(app), app.state.notion
+    note = client.put("/api/v1/lore/notes", json={"title": "死亡礦坑的首領", "text": "深處有……", "about": ["死亡礦坑", "阿庫麥爾", "暴風城衛兵"]},
+                      headers=AUTH).json()
+    report = notion["once"]()
+    assert report and not report["errors"], notion["state"]["last_error"] or report["errors"]
+    world = next(k for k in fake.blocks[ROOT]["kids"] if fake.blocks[k]["title"] == "世界知識")
+    assert [fake.blocks[k]["title"] for k in fake.blocks[world]["kids"] if fake.blocks[k]["type"] == "child_database"] == \
+        ["地區", "陣營", "種族", "職業", "專業技能", "背景知識"]
+    region, race, klass = by_title(fake, "地區"), by_title(fake, "種族"), by_title(fake, "職業")
+    nid = {t: next(k for k in fake.db(db)["rows"] if fake.blocks[k] is row) for db in ("地區", "陣營", "種族", "職業")
+           for t, row in by_title(fake, db).items()}
+    assert set(region) == {"艾澤拉斯", "東部王國", "艾爾文森林", "西部荒野", "死亡礦坑", "暴風城", "熔火之心"}    # a town is not a row
+    assert prop(region["艾爾文森林"], "層級") == "區域" and prop(region["艾爾文森林"], "上層") == [nid["東部王國"]]
+    assert prop(region["東部王國"], "上層") == [nid["艾澤拉斯"]] and prop(region["暴風城"], "層級") == "主城"
+    assert prop(region["死亡礦坑"], "層級") == "副本" and prop(region["熔火之心"], "層級") == "團隊副本" and prop(region["死亡礦坑"], "上層") == []
+    assert prop(region["艾爾文森林"], "遊戲ID") == 12 and prop(region["艾爾文森林"], "出處") == "遊戲資料"
+    assert prop(race["人類"], "陣營") == [nid["聯盟"]] and prop(race["人類"], "出生地") == [nid["艾爾文森林"]]
+    assert nid["聖騎士"] in prop(race["人類"], "可選職業") and prop(klass["聖騎士"], "陣營限制") == [nid["聯盟"]]
+    assert sorted(prop(klass["聖騎士"], "可選種族")) == sorted([nid["人類"], nid["矮人"]])
+    assert prop(by_title(fake, "專業技能")["烹飪"], "類別") == "次要"
+    row = by_title(fake)["死亡礦坑的首領"]                   # what the note is about, guessed from its names
+    assert prop(row, "相關地區") == [nid["死亡礦坑"]] and prop(row, "遊戲ID") == "quest:10、npc:4829"   # four guards: too many to tell
+
+    # nothing changed: nothing written
+    fake.log.clear()
+    notion["once"]()
+    assert all(m == "GET" or p.endswith("/query") for m, p in fake.log)
+
+    # a collaborator fills a row in: kept, with who; a server column changed is put back
+    fake.edit(region["死亡礦坑"], 上層=[nid["西部荒野"]], 描述="西部荒野底下的礦坑。", 永恆="經典舊有", 填寫者="ChatGPT", 名稱="亂改")
+    got = notion["once"]()
+    assert got["entity_changes"] == 3
+    e = client.get("/api/v1/entities/region:1581", headers=AUTH).json()
+    assert e["parent"] == ["region:40"] and e["about"] == "西部荒野底下的礦坑。" and e["forever"] == "經典舊有"
+    assert {c["field"]: c["by"] for c in e["log"]}["parent"] == "ChatGPT" and e["name"] == "死亡礦坑"
+    assert prop(region["死亡礦坑"], "名稱") == "死亡礦坑" and prop(region["死亡礦坑"], "上層") == [nid["西部荒野"]]
+
+    # a row added in Notion: taken in as the collaborator's, its name theirs to change; links to it read
+    sunk = fake.add("地區", 名稱="沉沒之城", 層級="副本", 上層=[nid["西部荒野"]], 永恆="永恆新增", 填寫者="ChatGPT")
+    got = notion["once"]()
+    assert got["entities_added"] == 1
+    mine = [x for x in client.get("/api/v1/entities?kind=region", headers=AUTH).json()["items"] if x["origin"] == "notion"]
+    assert len(mine) == 1 and mine[0]["name"] == "沉沒之城" and mine[0]["parent"] == ["region:40"] and mine[0]["level"] == "副本"
+    assert prop(sunk, "出處") == "協作者新增" and prop(sunk, "伺服器ID") == mine[0]["id"]
+    fake.edit(sunk, 名稱="沉沒之城（永恆）", 填寫者="ChatGPT")
+    notion["once"]()
+    assert client.get(f"/api/v1/entities/{mine[0]['id']}", headers=AUTH).json()["name"] == "沉沒之城（永恆）"
+    assert prop(sunk, "名稱") == "沉沒之城（永恆）"
+
+    # a race's classes changed: the class's races follow
+    fake.edit(race["矮人"], 可選職業=[k for k in prop(race["矮人"], "可選職業") if k != nid["聖騎士"]], 填寫者="ChatGPT")
+    notion["once"]()
+    assert prop(klass["聖騎士"], "可選種族") == [nid["人類"]]
+
+    # a note linked to rows by a collaborator, and to one they added
+    fake.edit(row, 相關職業=[nid["戰士"]], 相關地區=[nid["死亡礦坑"], fake.db("地區")["rows"][-1]], 遊戲ID="npc:4829", 查核者="ChatGPT")
+    notion["once"]()
+    n = client.get(f"/api/v1/lore/notes/{note['id']}/history", headers=AUTH).json()["note"]
+    assert n["rel_class"] == ["class:1"] and n["rel_region"] == ["region:1581", mine[0]["id"]] and n["game_ids"] == ["npc:4829"]
+
+    # a submission linked to the tables: the note has the links
+    sub = fake.add("知識投稿", 標題="閃金鎮", 內容="艾爾文森林的小鎮。", 關於=["閃金鎮"], 相關地區=[nid["艾爾文森林"]], 相關陣營=[nid["聯盟"]],
+                   來源說明="遊戲裡", 投稿者="ChatGPT", 送出=True)
+    notion["once"]()
+    n = client.get(f"/api/v1/lore/notes/{prop(sub, '伺服器筆記ID')}/history", headers=AUTH).json()["note"]
+    assert n["rel_region"] == ["region:12"] and n["rel_faction"] == ["faction:469"]
+
+    # the tables to read from the server
+    got = client.get("/api/v1/entities?kind=race&q=Human", headers={"Authorization": f"Bearer {READ_TOKEN}"}).json()
+    assert [r["name"] for r in got["items"]] == ["人類"] and got["items"][0]["start"] == ["region:12"]

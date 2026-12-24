@@ -49,6 +49,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from fastapi import Depends
 
+from . import entities as _ent
 from . import lore as _lore
 
 VERSION = "2022-06-28"
@@ -121,9 +122,16 @@ SHARED_PROPS = {
     "年份確定性": _sel(*_lore.SURE, colors=["green", "blue", "orange", "gray"]),
     "資料來源": {"relation": "sources"},
     "來源網址": {"url": {}},
+    "相關地區": {"relation": "region"},
+    "相關陣營": {"relation": "faction"},
+    "相關種族": {"relation": "race"},
+    "相關職業": {"relation": "class"},
+    "相關專業技能": {"relation": "profession"},
+    "遊戲ID": {"rich_text": {}},
 }
 SHARED = {"類型": "topic", "時代": "era", "誰會知道": "known_by", "永恆": "forever", "年份": "year_from", "結束年份": "year_to",
-          "年份確定性": "year_sure", "資料來源": "source_names", "來源網址": "source_url"}
+          "年份確定性": "year_sure", "資料來源": "source_names", "來源網址": "source_url", "相關地區": "rel_region",
+          "相關陣營": "rel_faction", "相關種族": "rel_race", "相關職業": "rel_class", "相關專業技能": "rel_profession", "遊戲ID": "game_ids"}
 # the checker's columns: read by the server, never written by it but to set them back once the text changed
 CHECK_PROPS = {
     "查核結果": {"select": {"options": [{"name": "未查核", "color": "default"}, {"name": "正確", "color": "green"},
@@ -137,7 +145,8 @@ CHECK_PROPS = {
 CHECK_EMPTY = {"查核結果": "未查核", "查核說明": "", "建議改法": "", "查核依據": "", "查核者": ""}
 LORE_ABOUT = ("伺服器上的背景知識，一則一列。草稿是還沒確認的內容，旁白會把它當成傳聞來講；已確認是對照過來源的。"
               "種類「基本」是不會變的事，「活動」是有日期的事。欄位分三種：「查核」開頭的五欄是查核者填的；"
-              "類型、時代、誰會知道、永恆、年份、結束年份、年份確定性、資料來源、來源網址是協作者可以填的，伺服器會讀回去存，不會蓋掉；"
+              "類型、時代、誰會知道、永恆、年份、結束年份、年份確定性、資料來源、來源網址、相關地區、相關陣營、相關種族、相關職業、"
+              "相關專業技能、遊戲ID是協作者可以填的，伺服器會讀回去存，不會蓋掉；"
               "其他欄是伺服器的，在這裡改會被下一次同步改回來。")
 
 
@@ -184,6 +193,12 @@ SUB_PROPS = {
     "結束年份": {"number": {}},
     "年份確定性": SHARED_PROPS["年份確定性"],
     "資料來源": {"relation": "sources"},
+    "相關地區": {"relation": "region"},
+    "相關陣營": {"relation": "faction"},
+    "相關種族": {"relation": "race"},
+    "相關職業": {"relation": "class"},
+    "相關專業技能": {"relation": "profession"},
+    "遊戲ID": {"rich_text": {}},
     "來源網址": {"url": {}},
     "來源說明": {"rich_text": {}},
     "授權": {"rich_text": {}},
@@ -239,6 +254,21 @@ TASKS = [
      "範圍": "背景知識資料庫，狀態＝草稿"},
 ]
 
+# work orders added once to a 工作單 made before them
+TASKS_LATER = [
+    {"標題": "核對種族和職業在永恆有沒有改", "狀態": "待處理", "類型": "查核", "派給": "協作者", "發起者": "Claude", "優先": "高",
+     "說明": "「種族」的陣營、出生地、可選職業，和「職業」的陣營限制，伺服器先填了經典版的資料。請查永恆有沒有改：有改的直接改欄位，"
+             "在「填寫者」寫上名字，在「資料來源」連上依據；沒改的在「永恆」選「經典舊有」。",
+     "範圍": "世界知識 → 種族、職業"},
+    {"標題": "補地區的描述", "狀態": "待處理", "類型": "找資料", "派給": "協作者", "發起者": "Claude", "優先": "中",
+     "說明": "「地區」裡的區域、主城、副本：補描述、等級範圍、陣營控制、氣候地形、別名、永恆。副本和戰場的「上層」請連到它所在的區域。",
+     "範圍": "世界知識 → 地區"},
+    {"標題": "把永恆自己的副本加進地區", "狀態": "待處理", "類型": "找資料", "派給": "協作者", "發起者": "Claude", "優先": "中",
+     "說明": "沉沒之城、挖掘場：濕地、達拉然城這些副本不在遊戲資料裡。請在「地區」新增一列：名稱寫遊戲裡的繁中名稱，層級選副本，"
+             "上層連到所在區域，永恆選永恆新增，附資料來源。",
+     "範圍": "世界知識 → 地區"},
+]
+
 GUIDE = [
     ("p", "這一頁寫給一起整理魔獸永恆知識的協作者（另一個 AI 或人）。你不會碰到伺服器，只在 Notion 裡填資料；伺服器每 30 分鐘來讀一次，把你填的東西接進去。"),
     ("h", "你可以做的事"),
@@ -247,9 +277,18 @@ GUIDE = [
     ("b", "投稿新知識：在「知識投稿」新增一列，寫好之後勾「送出」。"),
     ("b", "驗證資料來源：在「資料來源」確認網站、授權和取得方式。"),
     ("b", "接工作單、開工作單：「工作單」裡派給「協作者」的是你的工作；你想到要做的事也可以開一張。"),
+    ("h", "世界的骨架：地區、陣營、種族、職業、專業技能"),
+    ("p", "在「世界知識」底下有五張表。伺服器先用遊戲資料建好每一列：地區有大陸、區域、主城、副本、戰場和它們的上層；種族有陣營、出生地、"
+          "可選職業；職業有陣營限制。種族和職業先填的是經典版的資料，永恆有沒有改還要查。"),
+    ("b", "伺服器的（改了會被改回來）：名稱、英文名、遊戲ID、出處、伺服器ID，和職業的「可選種族」（跟著種族的「可選職業」，要改請改種族那邊）。"),
+    ("b", "協作者可以填：其他欄位，例如描述、別名、永恆、資料來源、來源網址、層級、上層、陣營控制、等級範圍、氣候地形、家鄉、出生地、可選職業、陣營限制。"
+          "伺服器先填的也可以改，改了之後伺服器不會再蓋掉。請在「填寫者」寫上你的名字，伺服器用這個名字記是誰改的。"),
+    ("b", "遊戲資料沒有的（例如永恆自己的副本、其他勢力），直接在表裡新增一列。「出處」會變成「協作者新增」，這一列的名稱和英文名也是你的。"),
+    ("b", "農夫、旅店老闆、衛兵這類居民的「身分／營生」不是專業技能，之後會在虛擬居民那邊另外做，先不要放進專業技能。"),
     ("h", "背景知識的欄位：誰可以改"),
     ("b", "查核者填：查核結果、查核說明、建議改法、查核依據、查核者。"),
-    ("b", "協作者可以填：類型、時代、誰會知道、永恆、年份、結束年份、年份確定性、資料來源、來源網址。伺服器每一輪讀回去存，"
+    ("b", "協作者可以填：類型、時代、誰會知道、永恆、年份、結束年份、年份確定性、資料來源、來源網址、相關地區、相關陣營、相關種族、"
+          "相關職業、相關專業技能、遊戲ID。伺服器每一輪讀回去存，"
           "不會被同步蓋掉；只有站長在後台改了同一欄，才會換成站長的版本。"),
     ("b", "伺服器的（改了會被改回來）：標題、內容、狀態、種類、日期、關於、來源、寫的人、確認者、查核紀錄、版本、各種時間、伺服器ID、分類狀態、分類者。"
           "內容有錯請用查核欄位說，不要直接改。"),
@@ -261,6 +300,9 @@ GUIDE = [
     ("b", "時代：目前先用文字寫。等「永恆的時間線定位」那張工作單有結論，會改成固定的選項。"),
     ("b", "資料來源：連到「資料來源」裡的一筆或多筆。「來源網址」放最能證明這則內容的那一頁（深層連結），不要放網站首頁。"
           "伺服器會先依網址猜一個資料來源，猜錯了直接改。"),
+    ("b", "相關地區、相關陣營、相關種族、相關職業、相關專業技能：連到五張表裡這則知識講到的列。伺服器會先依「關於」的名字猜，猜錯了直接改。"),
+    ("b", "遊戲ID：五張表以外的東西（首領和其他 NPC、任務、物品、物件），寫成 npc:4829、quest:10、item:723、object:31，用頓號分開。"
+          "伺服器會先依名字到遊戲資料裡找，同名太多的不會填。"),
     ("h", "查核背景知識"),
     ("p", "只填這五欄：查核結果、查核說明、建議改法、查核依據、查核者。"),
     ("b", "正確：內容和來源對得上。伺服器會把這則改成「已確認」，並在「確認者」記下你的名字。"),
@@ -272,7 +314,7 @@ GUIDE = [
     ("h", "投稿新知識"),
     ("b", "標題、內容：用繁體中文、白話寫，幾句話就好，不要整段翻譯原文。"),
     ("b", "關於：遊戲裡顯示的繁中名稱（首領、副本、區域、人物），可以填好幾個。伺服器靠這些名字把知識對到玩家的紀錄。"),
-    ("b", "類型、時代、誰會知道、永恆、年份：分類用，和背景知識的同名欄位一樣。「誰會知道」是給虛擬居民用的：常識是大家都知道，在地是住在附近的人才知道，專業是特定職業或陣營才知道，祕密是只有少數人知道。"),
+    ("b", "類型、時代、誰會知道、永恆、年份、相關地區（等五欄）、遊戲ID：分類用，和背景知識的同名欄位一樣。「誰會知道」是給虛擬居民用的：常識是大家都知道，在地是住在附近的人才知道，專業是特定職業或陣營才知道，祕密是只有少數人知道。"),
     ("b", "種類、日期：遊戲裡有日期的活動才選「活動」，日期寫 2026-12-09 或只寫月份 2027-03。"),
     ("b", "資料來源、來源網址、來源說明、授權：一定要有來源。資料來源可以連多筆；來源網址放最能證明這則內容的那一頁。沒有來源的投稿會被退回。"),
     ("b", "寫好之後勾「送出」。伺服器收下後，「處理狀態」會變成「已收成草稿」，並填上伺服器筆記ID；之後這則會出現在背景知識，請改用查核欄位修正它。被退回的會在「處理說明」寫原因，改好之後把處理狀態改回「待處理」就會再收一次。"),
@@ -285,11 +327,42 @@ GUIDE = [
     ("p", "待核准 → 待處理 → 進行中 → 待驗收 → 完成（或退回）。做完請把結果寫在「結果」，狀態改成「待驗收」。"),
 ]
 
-DBS = [  # key, the part it is under, title, icon, description, columns, rows it starts with; one a relation leads to comes first
+ORIGIN = {"game": "遊戲資料", "seed": "固定清單", "notion": "協作者新增"}
+
+
+def entity_specs(kind: str, origin: str = "game") -> Dict[str, Tuple[str, str, Any]]:
+    """The columns of a table of the five that either side may fill: column -> (field, type, the kind a link leads to).
+    A row a collaborator added is theirs whole: its name and English name too."""
+    out = {col: (f, typ, extra if typ == "link" else "sources" if typ == "sources" else extra)
+           for f, (col, typ, extra) in _ent.FIELDS[kind].items()}
+    if origin == "notion":
+        out = {"名稱": ("name", "text", None), "英文名": ("name_en", "text", None), **out}
+    return out
+
+
+def entity_columns(kind: str) -> Dict[str, dict]:
+    cols = {"名稱": {"title": {}}, "英文名": {"rich_text": {}}, "遊戲ID": {"number": {}},
+            "出處": _sel(*ORIGIN.values(), colors=["blue", "gray", "purple"]), "伺服器ID": {"rich_text": {}}}
+    if kind == "class":
+        cols["可選種族"] = {"relation": "race"}            # as the races say: the server's
+    for col, (f, typ, extra) in entity_specs(kind).items():
+        cols[col] = ({"rich_text": {}} if typ == "text" else _sel(*extra) if typ == "select" else
+                     {"relation": extra} if typ in ("link", "sources") else {"url": {}})
+    cols["填寫者"] = {"rich_text": {}}                    # who filled the row in: read to say who, never written
+    cols["最後更新"] = {"last_edited_time": {}}
+    return cols
+
+
+ENTITY_DBS = [(k, "world", title, icon, about + " 名稱、英文名、遊戲ID、出處、伺服器ID" + ("、可選種族" if k == "class" else "")
+               + "是伺服器的（協作者新增的列，名稱和英文名是協作者的）；其他欄協作者可以填，伺服器讀回去存，不會蓋掉。改的時候在「填寫者」寫上名字。",
+               entity_columns(k), None) for k, title, icon, about in _ent.KINDS]
+
+DBS = [  # key, the part it is under, title, icon, description, columns, rows it starts with
     ("tasks", "collab", "工作單", "📋", "誰要做什麼。派給「協作者」的是協作者的工作；協作者開的單先設成「待核准」。", TASK_PROPS, TASKS),
     ("sources", "collab", "資料來源", "🔗", "知識可以從哪裡來、用什麼條件。「待驗證」的還沒有人查證過。", SOURCE_PROPS, SOURCES),
     ("submissions", "collab", "知識投稿", "✍️", "協作者找到的知識。寫好勾「送出」，伺服器會收成背景知識的草稿。"
      "處理狀態、伺服器筆記ID、處理說明是伺服器填的，其他欄是協作者的。", SUB_PROPS, None),
+    *ENTITY_DBS,
     ("lore", "world", "背景知識", "📜", LORE_ABOUT, {**LORE_PROPS, **SHARED_PROPS, **CHECK_PROPS}, None),
 ]
 
@@ -457,7 +530,11 @@ def plain(p: dict) -> Any:
 def _norm(col: str, v: Any) -> Any:
     """A shared column's plain value in one form, to tell whether it changed: text "" when empty, a number or None,
     a relation's IDs in order, an address or None."""
-    kind = next(iter(SHARED_PROPS[col]))
+    return _norm_spec(SHARED_PROPS[col], v)
+
+
+def _norm_spec(spec: dict, v: Any) -> Any:
+    kind = next(iter(spec))
     if kind == "relation":
         return sorted(bare(x) for x in (v or []))
     if kind == "number":
@@ -465,6 +542,47 @@ def _norm(col: str, v: Any) -> Any:
     if kind == "url":
         return v or None
     return v or ""
+
+
+def _norm_ent(typ: str, v: Any) -> Any:
+    """A column of the five tables, in one form (as _norm)."""
+    if typ in ("link", "sources"):
+        return sorted(bare(x) for x in (v or []))
+    if typ == "url":
+        return v or None
+    return v or ""
+
+
+def _blank(typ: str) -> Any:
+    return [] if typ in ("link", "sources") else None if typ == "url" else ""
+
+
+def _to_col(spec: dict, field: str, v: Any, ctx: Dict[str, Any]) -> Any:
+    """A note's value (lists as lists) as its shared column holds it, in _norm's form: links as the rows' IDs in Notion."""
+    if "relation" in spec:
+        out = ctx["out"].get(spec["relation"], {})
+        return sorted(out[x] for x in (v or []) if x in out)
+    if field == "game_ids":
+        return "、".join(v or [])
+    return _norm_spec(spec, v)
+
+
+def _from_col(spec: dict, field: str, now: Any, ctx: Dict[str, Any]) -> Any:
+    """A shared column's value (in _norm's form) as the note keeps it: links as the server's names or IDs."""
+    if "relation" in spec:
+        back = ctx["back"].get(spec["relation"], {})
+        return [back[i] for i in now if i in back]
+    if field == "game_ids":
+        return [f"{a}:{b}" for a, b in _ent.GAME_ID.findall(now or "")]
+    if field == "source_url":
+        return "" if now is None else now
+    return now
+
+
+def _same(a: Any, b: Any) -> bool:
+    if isinstance(a, list) or isinstance(b, list):
+        return sorted(bare(x) for x in (a or [])) == sorted(bare(x) for x in (b or []))
+    return (a if a not in ("", None) else None) == (b if b not in ("", None) else None)
 
 
 def _domain(url: str) -> str:
@@ -477,8 +595,9 @@ def row_values(row: dict) -> Dict[str, Any]:
 
 
 class Sync:
-    def __init__(self, db: Callable, api: Callable, root: str, kept: Optional[Dict[str, Callable]] = None):
-        self.db, self.api, self.root, self.kept = db, api, bare(root), kept or {}
+    def __init__(self, db: Callable, api: Callable, root: str, kept: Optional[Dict[str, Callable]] = None,
+                 ents: Optional[Dict[str, Any]] = None):
+        self.db, self.api, self.root, self.kept, self.ents = db, api, bare(root), kept or {}, ents or {}
         with db() as conn:
             conn.executescript(SCHEMA)
             have = [r[1] for r in conn.execute("PRAGMA table_info(notion_sync)")]
@@ -489,18 +608,18 @@ class Sync:
             self.refile(conn)
 
     @staticmethod
-    def filing_of(v: Dict[str, Any], names: Dict[str, str]) -> Dict[str, Any]:
+    def filing_of(v: Dict[str, Any], ctx: Dict[str, Any]) -> Dict[str, Any]:
         """What a submission (its columns as plain values) says a note is filed under, what is not right left out.
-        names: 資料來源 rows by ID."""
+        ctx: the rows of the linked databases (Sync.maps)."""
         out = {}
         for col, field in SHARED.items():
             if col not in v:
                 continue
             x = v[col]
-            if field == "source_names":
-                x = [names[i] for i in (x or []) if i in names]
+            if field in _lore.LISTS:
+                x = _from_col(SHARED_PROPS[col], field, _norm(col, x), ctx)
                 if not x:
-                    continue                         # none named: guessed from its address
+                    continue                         # none named: guessed from its names and addresses
             if field == "source_url" and not x:
                 continue
             try:
@@ -516,7 +635,7 @@ class Sync:
         for r in conn.execute("SELECT s.note_id, s.data FROM lore_submissions s JOIN lore_notes n ON n.id=s.note_id "
                               "WHERE n.topic IS NULL AND n.known_by IS NULL AND n.forever IS NULL AND n.era IS NULL").fetchall():
             v = json.loads(r["data"])
-            got = {f: x for f, x in self.filing_of(v, {}).items() if f not in ("source_names", "source_url")}
+            got = {f: x for f, x in self.filing_of(v, {"out": {}, "back": {}}).items() if f not in _lore.LISTS and f != "source_url"}
             if got:
                 try:
                     _lore.set_meta(conn, r["note_id"], got, (v.get("投稿者") or "協作者").strip()[:80], "submission")
@@ -606,37 +725,51 @@ class Sync:
         if made or self.get("guide_hash") != _hash(GUIDE):
             self.replace_body(ids["guide"], _blocks(GUIDE))
             self.put("guide_hash", _hash(GUIDE))
+        made = set()
         for key, parent, title, icon, about, columns, seed in DBS:
-            columns = {k: ({"relation": {"database_id": ids[v["relation"]], "type": "single_property", "single_property": {}}}
-                           if isinstance(v.get("relation"), str) else v) for k, v in columns.items()}
             dbid = self.find(under[parent], f"db:{key}", title, "child_database")
-            if not dbid:
+            if not dbid:                             # its links are put in below, once every database is there
                 dbid = bare(self.api("POST", "/databases", {
                     "parent": {"type": "page_id", "page_id": ids[parent]}, "icon": {"type": "emoji", "emoji": icon},
-                    "title": _text(title), "description": _text(about), "properties": columns})["id"])
-                if key == "lore":
-                    self.drop("lore")                # a new database: every row goes in again
+                    "title": _text(title), "description": _text(about),
+                    "properties": {k: v for k, v in columns.items() if "relation" not in v}})["id"])
+                self.drop(key)                       # a new database: every row goes in again
                 self.put(f"read:{key}", "")
-                for values in seed or []:
+                for values in (seed or []) + (TASKS_LATER if key == "tasks" else []):
                     self.api("POST", "/pages", {"parent": {"database_id": dbid}, "properties": props(columns, values)})
-            else:
-                have = self.api("GET", f"/databases/{dbid}").get("properties", {})
-                missing = {k: v for k, v in columns.items() if k not in have and "title" not in v}
-                for k, v in columns.items():         # a choice new here is added to a select column (the ones it had kept)
-                    if k in have and "select" in v and "select" in have[k]:
-                        old = (have[k]["select"] or {}).get("options") or []
-                        new = [o for o in v["select"]["options"] if o["name"] not in {x.get("name") for x in old}]
-                        if new:
-                            missing[k] = {"select": {"options": old + new}}
-                if missing:                          # a column taken away (or new here) is put in
-                    self.api("PATCH", f"/databases/{dbid}", {"properties": missing})
+                if key == "tasks":
+                    self.put("seeded:tasks", "2")
+                made.add(key)
             self.put(f"db:{key}", dbid)
             ids[key] = dbid
+        for key, parent, title, icon, about, columns, seed in DBS:
+            dbid = ids[key]
+            columns = {k: ({"relation": {"database_id": ids[v["relation"]], "type": "single_property", "single_property": {}}}
+                           if isinstance(v.get("relation"), str) else v) for k, v in columns.items()}
+            if key == "tasks" and self.get("seeded:tasks") != "2":
+                for values in TASKS_LATER:           # work orders newer than the 工作單
+                    self.api("POST", "/pages", {"parent": {"database_id": dbid}, "properties": props(columns, values)})
+                self.put("seeded:tasks", "2")
+            if key in made and not any("relation" in v for v in columns.values()):
+                continue                             # just made with every column it has
+            have = self.api("GET", f"/databases/{dbid}").get("properties", {})
+            missing = {k: v for k, v in columns.items() if k not in have and "title" not in v}
+            for k, v in columns.items():         # a choice new here is added to a select column (the ones it had kept)
+                if k in have and "select" in v and "select" in have[k]:
+                    old = (have[k]["select"] or {}).get("options") or []
+                    new = [o for o in v["select"]["options"] if o["name"] not in {x.get("name") for x in old}]
+                    if new:
+                        missing[k] = {"select": {"options": old + new}}
+            if missing:                          # a column taken away (or new here) is put in
+                self.api("PATCH", f"/databases/{dbid}", {"properties": missing})
         return ids
 
-    def drop(self, kind: str) -> None:
+    def drop(self, key: str) -> None:
         with self.db() as conn:
-            conn.execute("DELETE FROM notion_sync WHERE kind=?", (kind,))
+            if key in _ent.NAMES:
+                conn.execute("DELETE FROM notion_sync WHERE kind='entity' AND local_id LIKE ?", (key + ":%",))
+            else:
+                conn.execute("DELETE FROM notion_sync WHERE kind=?", (key,))
 
     def me(self) -> str:
         """Who this integration is in Notion: rows it edited last were not changed by anyone else."""
@@ -648,7 +781,7 @@ class Sync:
 
     # ------------------------------------------------------------------ reading back
     def read(self, key: str, dbid: str) -> List[dict]:
-        """Rows edited since the last look (a backup kept of each, but of 背景知識); the look moves on."""
+        """Rows edited since the last look (a backup kept of each of Notion's own databases); the look moves on."""
         since = self.get(f"read:{key}") or None
         rows = self.query(dbid, since)
         stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -656,7 +789,7 @@ class Sync:
             for r in rows:
                 if key == "sources":
                     self.renamed(conn, bare(r["id"]), row_values(r).get("名稱") or "")
-                if key != "lore":
+                if key in ("tasks", "sources", "submissions"):
                     conn.execute("INSERT OR REPLACE INTO notion_rows VALUES (?,?,?,?,?)",
                                  (key, bare(r["id"]), json.dumps(row_values(r), ensure_ascii=False), r.get("last_edited_time"), stamp))
         last = max([r.get("last_edited_time") or "" for r in rows] + [since or ""])
@@ -716,15 +849,14 @@ class Sync:
                     # someone else edited the row: what they changed in the shared columns is kept on the note;
                     # if they changed the server's columns, those go back as they were
                     sent = json.loads(was["shared"]) if was.get("shared") else {}
-                    names = {i: name for i, name, _ in self.sources()}
+                    ctx = self.context()
                     who = got["查核者"] or "協作者"
                     back = False
                     for col, field in SHARED.items():
                         now = _norm(col, v.get(col))
                         if col not in v or now == sent.get(col, _norm(col, None)):
                             continue
-                        x = [names[i] for i in now if i in names] if field == "source_names" else \
-                            ("" if now is None else now) if field == "source_url" else now
+                        x = _from_col(SHARED_PROPS[col], field, now, ctx)
                         try:
                             if _lore.set_meta(conn, n["id"], {field: x}, who, "notion"):
                                 report["filings"] += 1
@@ -736,7 +868,7 @@ class Sync:
                     if back:
                         conn.execute("UPDATE notion_sync SET shared='{}' WHERE kind='lore' AND local_id=?", (n["id"],))
                     n = conn.execute("SELECT * FROM lore_notes WHERE id=?", (n["id"],)).fetchone()
-                    mine = self.lore_values(dict(n), self.context())
+                    mine = self.lore_values(dict(n), ctx)
                     if any(v.get(k) != x for k, x in mine.items() if LORE_PROPS[k] != {"date": {}}):
                         conn.execute("UPDATE notion_sync SET props_hash='' WHERE kind='lore' AND local_id=?", (n["id"],))
 
@@ -764,7 +896,7 @@ class Sync:
             note = None
             if not why:
                 on = (v.get("日期") or "").strip()
-                meta = self.filing_of(v, {i: name for i, name, _ in self.sources()})
+                meta = self.filing_of(v, self.context())
                 try:
                     note = write(lore.NoteIn(title=title, text=text, about=about[:20], sources=[source[:500]],
                                              by=(v.get("投稿者") or "").strip()[:80] or "協作者",
@@ -794,11 +926,26 @@ class Sync:
             return {r["id"]: dict(r) for r in conn.execute("SELECT id, site, title, url FROM lore_pages")}
 
     def context(self) -> Dict[str, Any]:
-        """What the rows are made from beside the notes: the kept pages, who last filed each note, the sources' rows."""
+        """What the rows are made from beside the notes: the kept pages, who last filed each note, the sources' rows,
+        the five tables' rows, and the rows of every linked database by their ID here (out) and in Notion (back)."""
         with self.db() as conn:
             filers = {r["note_id"]: r["by"] for r in conn.execute(
                 "SELECT note_id, by FROM lore_meta_log WHERE field IN (%s) ORDER BY id" % ",".join("?" * len(_lore.FILED)), _lore.FILED)}
-        return {"pages": self.pages(), "filers": filers, "sources": self.sources()}
+        with self.db() as conn:
+            linked = conn.execute("SELECT local_id, notion_id FROM notion_sync WHERE kind='entity'").fetchall()
+            rows = _ent.all_rows(conn) if conn.execute("SELECT 1 FROM sqlite_master WHERE name='entities'").fetchone() else []
+        sources = self.sources()
+        out: Dict[str, Dict[str, str]] = {"sources": {}, **{k: {} for k in _ent.NAMES}}
+        back: Dict[str, Dict[str, str]] = {"sources": {}, **{k: {} for k in _ent.NAMES}}
+        for i, name, _ in sources:
+            out["sources"].setdefault(name, i)
+            back["sources"][i] = name
+        for r in linked:
+            k = _ent.kind_of(r["local_id"])
+            if k in out:
+                out[k][r["local_id"]] = r["notion_id"]
+                back[k][r["notion_id"]] = r["local_id"]
+        return {"pages": self.pages(), "filers": filers, "sources": sources, "out": out, "back": back, "entities": rows}
 
     @staticmethod
     def addresses(n: dict, pages: Dict[int, dict]) -> List[str]:
@@ -814,18 +961,32 @@ class Sync:
     @classmethod
     def shared_values(cls, n: dict, ctx: Dict[str, Any]) -> Dict[str, Any]:
         """The shared columns as the note has them, each in _norm's form."""
-        ids = {}
-        for i, name, _ in ctx["sources"]:
-            ids.setdefault(name, i)
         out = {}
         for col, field in SHARED.items():
             v = n.get(field)
-            if field == "source_names":
-                v = [ids[x] for x in json.loads(v or "[]") if x in ids]
+            if field in _lore.LISTS:
+                v = json.loads(v) if v else []
             elif field == "source_url":
                 v = (cls.addresses(n, ctx["pages"]) or [None])[0] if v is None else v
-            out[col] = _norm(col, v)
+            out[col] = _to_col(SHARED_PROPS[col], field, v, ctx)
         return out
+
+    def guess_refs(self, notes: List[dict], ctx: Dict[str, Any]) -> None:
+        """A note that names none of the five tables' rows yet: those its names (about) are; one that names no game ID yet:
+        the NPCs and quests the game data names so."""
+        for n in notes:
+            about = json.loads(n["about"] or "[]")
+            got = {}
+            if all(n.get(f) is None for f in _lore.RELS):
+                got.update({f"rel_{k}": ids for k, ids in _ent.match(ctx["entities"], about).items()})
+            if n.get("game_ids") is None:
+                ids = _ent.game_ids(self.ents.get("world"), about)
+                if ids:
+                    got["game_ids"] = ids
+            if got:
+                with self.db() as conn:
+                    _lore.set_meta(conn, n["id"], got, "伺服器（依名稱比對）", "notion")
+                    n.update(dict(conn.execute("SELECT * FROM lore_notes WHERE id=?", (n["id"],)).fetchone()))
 
     def guess_sources(self, notes: List[dict], ctx: Dict[str, Any]) -> None:
         """A note that names no source of 資料來源 yet: those whose address is on the same site as its sources'."""
@@ -888,6 +1049,7 @@ class Sync:
             kept = {r["local_id"]: dict(r) for r in conn.execute("SELECT * FROM notion_sync WHERE kind='lore'")}
         ctx = self.context()
         self.guess_sources(notes, ctx)
+        self.guess_refs(notes, ctx)
         ctx = self.context()
         pages = ctx["pages"]
         now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -967,14 +1129,150 @@ class Sync:
                           "held_back": sum(bool(n.get("check_flag")) for n in notes),
                           "filed": {k: sum(_lore.filed(n) == k for n in notes) for k in ("已分類", "部分分類", "未分類")}}
 
+    # ------------------------------------------------------------------ the five tables
+    @staticmethod
+    def entity_values(e: dict, ctx: Dict[str, Any], races: Dict[str, List[str]]) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+        """A row's columns: the server's own, and those either side may fill (in _norm_ent's form)."""
+        mine = {"名稱": e["name"], "英文名": e["name_en"] or "", "遊戲ID": e["game_id"], "出處": ORIGIN.get(e["origin"], ""),
+                "伺服器ID": e["id"]}
+        if e["kind"] == "class":
+            out = ctx["out"]["race"]
+            mine["可選種族"] = sorted(out[r] for r in races.get(e["id"], []) if r in out)
+        if e["origin"] == "notion":
+            del mine["名稱"], mine["英文名"]
+        shared = {}
+        for col, (field, typ, target) in entity_specs(e["kind"], e["origin"]).items():
+            v = e.get(field)
+            if typ in ("link", "sources"):
+                out = ctx["out"].get(target, {})
+                v = [out[x] for x in (v or []) if x in out]
+            shared[col] = _norm_ent(typ, v)
+        return mine, shared
+
+    def read_entities(self, ids: Dict[str, str], report: dict) -> None:
+        """What was done in the five tables in Notion: a row added there is taken in (a collaborator's, name and all);
+        what someone changed in the columns either side may fill is kept on the row, with who (填寫者); a server column
+        changed is sent again."""
+        bot = self.me()
+        fresh = {k: self.read(k, ids[k]) for k in _ent.NAMES}
+        with self.db() as conn:
+            kept = {r["notion_id"]: dict(r) for r in conn.execute("SELECT * FROM notion_sync WHERE kind='entity'")}
+        now_ = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        others = lambda r: bare(((r.get("last_edited_by") or {}).get("id")) or "") != bot   # noqa: E731
+        for kind, rows in fresh.items():         # first every row added there, so links between them can be read
+            for r in rows:
+                nid = bare(r["id"])
+                if nid in kept or not others(r):
+                    continue
+                v = row_values(r)
+                eid = f"{kind}:n{nid[:12]}"
+                try:
+                    with self.db() as conn:
+                        if _ent.add(conn, kind, eid, v.get("名稱") or "", v.get("英文名"), None, "notion", {},
+                                    (v.get("填寫者") or "協作者").strip()[:80]):
+                            report["entities_added"] += 1
+                        conn.execute("INSERT OR REPLACE INTO notion_sync (kind, local_id, notion_id, props_hash, body_hash, synced_at, shared) "
+                                     "VALUES ('entity',?,?,'','',?,'{}')", (eid, nid, now_))
+                except ValueError:                   # no name yet: taken in once it has one
+                    continue
+                kept[nid] = {"local_id": eid, "notion_id": nid, "shared": "{}", "props_hash": ""}
+        ctx = self.context()
+        races = _ent.races_of(ctx["entities"])
+        for kind, rows in fresh.items():
+            for r in rows:
+                nid = bare(r["id"])
+                was = kept.get(nid)
+                if not was or not others(r):
+                    continue
+                v = row_values(r)
+                with self.db() as conn:
+                    e = conn.execute("SELECT * FROM entities WHERE id=?", (was["local_id"],)).fetchone()
+                    if not e:
+                        continue
+                    e = _ent.row(e)
+                    sent = json.loads(was.get("shared") or "{}")
+                    who = (v.get("填寫者") or "協作者").strip()[:80] or "協作者"
+                    back = False
+                    for col, (field, typ, target) in entity_specs(kind, e["origin"]).items():
+                        if col not in v:
+                            continue
+                        now = _norm_ent(typ, v[col])
+                        if now == sent.get(col, _blank(typ)):
+                            continue
+                        x = [ctx["back"].get(target, {})[i] for i in now if i in ctx["back"].get(target, {})] \
+                            if typ in ("link", "sources") else now
+                        try:
+                            if _ent.change(conn, e["id"], {field: x}, who, "notion"):
+                                report["entity_changes"] += 1
+                            sent[col] = now
+                        except ValueError:            # not a value it may have: put back as the row has it
+                            back = True
+                    conn.execute("UPDATE notion_sync SET shared=? WHERE kind='entity' AND local_id=?",
+                                 ("{}" if back else json.dumps(sent, ensure_ascii=False), e["id"]))
+                    mine, _ = self.entity_values(e, ctx, races)
+                    if any(not _same(v.get(k), x) for k, x in mine.items()):
+                        conn.execute("UPDATE notion_sync SET props_hash='' WHERE kind='entity' AND local_id=?", (e["id"],))
+
+    def sync_entities(self, ids: Dict[str, str], report: dict) -> None:
+        """Every row of the five tables to Notion: made where it is not there yet, else only what moved. Twice, so a link
+        to a row made in the first round is sent in the second."""
+        stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        for _ in range(2):
+            ctx = self.context()
+            races = _ent.races_of(ctx["entities"])
+            with self.db() as conn:
+                kept = {r["local_id"]: dict(r) for r in conn.execute("SELECT * FROM notion_sync WHERE kind='entity'")}
+
+            def save(eid, nid, ph, shared):
+                with self.db() as conn:
+                    conn.execute("INSERT OR REPLACE INTO notion_sync (kind, local_id, notion_id, props_hash, body_hash, synced_at, shared) "
+                                 "VALUES ('entity',?,?,?,'',?,?)", (eid, bare(nid), ph, stamp, json.dumps(shared, ensure_ascii=False)))
+                ctx["out"][_ent.kind_of(eid)][eid] = bare(nid)
+                ctx["back"][_ent.kind_of(eid)][bare(nid)] = eid
+
+            for e in ctx["entities"]:
+                columns = entity_columns(e["kind"])
+                mine, shared = self.entity_values(e, ctx, races)
+                ph = _hash(mine)
+                was = kept.get(e["id"])
+                try:
+                    if was:
+                        sent = json.loads(was.get("shared") or "{}")
+                        specs = entity_specs(e["kind"], e["origin"])
+                        moved = {c: x for c, x in shared.items() if sent.get(c, _blank(specs[c][1])) != x}
+                        if was["props_hash"] == ph and not moved:
+                            continue
+                        try:
+                            self.api("PATCH", f"/pages/{was['notion_id']}", {"properties": props(columns, {**mine, **moved})})
+                            save(e["id"], was["notion_id"], ph, shared)
+                            report["entities_updated"] += 1
+                            continue
+                        except NotionError as x:
+                            if not (x.status == 404 or (x.status == 400 and "archived" in x.message.lower())):
+                                raise
+                    r = self.api("POST", "/pages", {"parent": {"database_id": ids[e["kind"]]},
+                                                    "properties": props(columns, {**mine, **shared})})
+                    save(e["id"], r["id"], ph, shared)
+                    report["entities_created"] += 1
+                except NotionError as x:
+                    if x.status in (401, 403):
+                        raise
+                    report["errors"].append(f"{e['name']}：{x}")
+        with self.db() as conn:
+            report["entities"] = {k: conn.execute("SELECT COUNT(*) FROM entities WHERE kind=?", (k,)).fetchone()[0] for k in _ent.NAMES}
+            report["entities"]["added"] = conn.execute("SELECT COUNT(*) FROM entities WHERE origin='notion'").fetchone()[0]
+
     # ------------------------------------------------------------------ the status page
     def status_page(self, nid: str, report: dict) -> None:
         lore = report["lore"]
         counts = (f"背景知識：共 {lore['total']} 筆（已確認 {lore['confirmed']}、草稿 {lore['draft']}、已移除 {lore['removed']}；"
                   f"查核後先不用的 {lore['held_back']}）。分類：已分類 {lore['filed']['已分類']}、部分分類 {lore['filed']['部分分類']}、"
                   f"未分類 {lore['filed']['未分類']}")
-        did = report["created"] or report["updated"] or report["removed"] or report["checks"] or report["submissions"] or report["filings"]
-        if self.get("status_hash") == _hash([3, counts]) and not did:
+        ents = report.get("entities") or {}
+        counts += "\n世界的骨架：" + "、".join(f"{t} {ents.get(k, 0)}" for k, t in _ent.NAMES.items()) + f"（其中協作者新增 {ents.get('added', 0)}）"
+        did = (report["created"] or report["updated"] or report["removed"] or report["checks"] or report["submissions"] or report["filings"]
+               or report["entities_created"] or report["entity_changes"] or report["entities_added"])
+        if self.get("status_hash") == _hash([4, counts]) and not did:
             return
         when = datetime.now(TAIPEI).strftime("%Y-%m-%d %H:%M")
         blocks = [
@@ -982,27 +1280,35 @@ class Sync:
             _para("同步大約每 30 分鐘一輪，只送有變動的資料，而且送得很慢（每次間隔幾秒），不會搶到同一個 Notion 裡其他程式的額度。"
                   "伺服器上刪掉的資料，這裡不會刪，只會標成「已移除」。"),
             _heading("分類"),
-            _bullet("世界知識", rest="：背景知識（首領、副本、區域、陣營、活動），之後會加知識條目和時間線。"),
+            _bullet("世界知識", rest="：背景知識（首領、副本、區域、陣營、活動），和世界的骨架：地區、陣營、種族、職業、專業技能。"),
             _bullet("虛擬居民", rest="：之後放角色卡和居民的記憶。"),
             _bullet("虛擬玩家", rest="：預留，之後再做。"),
             _bullet("協作區", rest="：和協作者一起找資料、查核知識。工作單、資料來源、知識投稿是 Notion 這邊的正本，伺服器每一輪讀回來並留一份備份。"),
             _heading("最近一次有變動的同步"),
             _para(f"時間：{when}（台灣時間）"),
             _para(f"這次：新增 {report['created']}、更新 {report['updated']}、標成已移除 {report['removed']}；"
-                  f"讀到查核 {report['checks']}、讀到分類 {report['filings']}、收下投稿 {report['submissions']}、退回投稿 {report['turned_back']}"),
+                  f"讀到查核 {report['checks']}、讀到分類 {report['filings']}、收下投稿 {report['submissions']}、退回投稿 {report['turned_back']}；"
+                  f"世界的骨架新增 {report['entities_created']}、更新 {report['entities_updated']}、讀到協作者新增 {report['entities_added']}、"
+                  f"讀到修改 {report['entity_changes']}"),
             _para(counts),
         ]
         if report["errors"]:
             blocks.append(_para(f"有 {len(report['errors'])} 筆沒送成功，下一輪會再試。"))
         self.replace_body(nid, blocks)
-        self.put("status_hash", _hash([3, counts]))
+        self.put("status_hash", _hash([4, counts]))
 
     def run(self) -> dict:
         report = {"created": 0, "updated": 0, "removed": 0, "checks": 0, "checks_reset": 0, "filings": 0, "submissions": 0,
+                  "entities_created": 0, "entities_updated": 0, "entities_added": 0, "entity_changes": 0, "entities": {},
                   "turned_back": 0, "errors": [], "lore": {}}
         ids = self.structure()
         for key in ("tasks", "sources"):
             self.read(key, ids[key])
+        if self.ents.get("seed"):
+            with self.db() as conn:
+                self.ents["seed"](conn)               # what the game data has now
+        self.read_entities(ids, report)
+        self.sync_entities(ids, report)
         self.read_submissions(self.read("submissions", ids["submissions"]), report)
         self.read_checks(self.read("lore", ids["lore"]), report)
         self.sync_lore(ids["lore"], report)
@@ -1011,14 +1317,14 @@ class Sync:
 
 
 def register(app, db, owner_only, client: Optional[Callable] = None, root: Optional[str] = None,
-             kept: Optional[Dict[str, Callable]] = None) -> Dict[str, Any]:
+             kept: Optional[Dict[str, Callable]] = None, ents: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """GET /api/v1/notion: how syncing goes; POST /api/v1/notion/sync: a sync now (both the server's own token only).
     Syncs by itself only in a server that is really started, and only when AH_NOTION_TOKEN and AH_NOTION_PAGE are set.
-    `kept`: lore.register's deeds, to take submissions in as drafts."""
+    `kept`: lore.register's deeds, to take submissions in as drafts; `ents`: entities.register's (the world database, the seeding)."""
     token, page = settings()
     root = page_id(root) if root else page
     api = client or (Client(token) if token else None)
-    sync = Sync(db, api, root, kept) if api and root else None
+    sync = Sync(db, api, root, kept, ents) if api and root else None
     state = {"running": False, "last_run": None, "last_report": None, "last_error": None}
     lock = threading.Lock()
 

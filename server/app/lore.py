@@ -68,22 +68,30 @@ SURE = ("確定", "大約", "推測", "不確定")             # how sure its ye
 # column: what it is. year_*: years counted from the Dark Portal's opening (year 0; before it, below 0).
 # source_names: names of rows in Notion's 資料來源 (None: not said yet, so guessed from the sources' addresses; []: none);
 # source_url: the one address that shows it best (None: the first address among its sources; "": none)
-META = ("topic", "era", "known_by", "forever", "year_from", "year_to", "year_sure", "source_names", "source_url")
+# rel_*: rows of the five tables it is about (entities.py: region:12, faction:469…); game_ids: things the game data names
+# that are not in those tables (npc:4829, quest:10, item:723, object:31). None: not said yet, so guessed from its names; []: none
+RELS = {"rel_region": "region", "rel_faction": "faction", "rel_race": "race", "rel_class": "class", "rel_profession": "profession"}
+META = ("topic", "era", "known_by", "forever", "year_from", "year_to", "year_sure", "source_names", "source_url", *RELS, "game_ids")
+LISTS = ("source_names", *RELS, "game_ids")
 FILED = ("topic", "era", "known_by", "forever")      # all four said: 已分類
 YEARS = (-20000, 2000)
 
 
 def meta_value(field: str, v: Any) -> Any:
     """A filing value as it is kept, or ValueError."""
-    if field == "source_names":
+    if field in LISTS:
         if v is None:
             return None
         out = []
         for x in v if isinstance(v, list) else [v]:
             x = " ".join(str(x).split())[:100]
+            if field in RELS and x and not x.startswith(RELS[field] + ":"):
+                raise ValueError(f"{x} is not a {RELS[field]}")
+            if field == "game_ids" and x and not re.fullmatch(r"(npc|quest|item|object):\d{1,7}", x):
+                raise ValueError(f"{x} is not a game ID (npc:123, quest:123, item:123, object:123)")
             if x and x not in out:
                 out.append(x)
-        return out[:20]
+        return out[:50]
     if field == "source_url":
         if v is None:
             return None
@@ -126,10 +134,10 @@ def set_meta(conn, note_id: str, changes: Dict[str, Any], by: Optional[str], via
         raise ValueError("the end year is before the start year")
     done, stamp = [], _now()
     for f, v in new.items():
-        old = json.loads(n[f]) if f == "source_names" and n[f] is not None else n[f]
+        old = json.loads(n[f]) if f in LISTS and n[f] is not None else n[f]
         if old == v:
             continue
-        kept = json.dumps(v, ensure_ascii=False) if f == "source_names" and v is not None else v
+        kept = json.dumps(v, ensure_ascii=False) if f in LISTS and v is not None else v
         conn.execute(f"UPDATE lore_notes SET {f}=? WHERE id=?", (kept, note_id))
         conn.execute("INSERT INTO lore_meta_log (note_id, field, old, new, by, at, via) VALUES (?,?,?,?,?,?,?)",
                      (note_id, f, json.dumps(old, ensure_ascii=False), json.dumps(v, ensure_ascii=False), (by or "")[:80], stamp, via))
@@ -172,6 +180,12 @@ class NoteIn(BaseModel):
     source_names: Optional[List[str]] = Field(None, max_length=20, description="names of the sources it rests on, as Notion's 資料來源 lists them")
     source_url: Optional[str] = Field(None, max_length=500, pattern=r"^(https?://\S+)?$",
                                       description="the one address that shows it best (a page, not a site's front)")
+    rel_region: Optional[List[str]] = Field(None, max_length=50, description="the 地區 it is about (region:12, …)")
+    rel_faction: Optional[List[str]] = Field(None, max_length=50, description="the 陣營 it is about (faction:469, …)")
+    rel_race: Optional[List[str]] = Field(None, max_length=50, description="the 種族 it is about (race:1, …)")
+    rel_class: Optional[List[str]] = Field(None, max_length=50, description="the 職業 it is about (class:1, …)")
+    rel_profession: Optional[List[str]] = Field(None, max_length=50, description="the 專業技能 it is about (profession:171, …)")
+    game_ids: Optional[List[str]] = Field(None, max_length=50, description="things the game data names that it is about: npc:4829, quest:10, item:723, object:31")
 
 
 def _now() -> str:
@@ -217,8 +231,7 @@ def _note(r) -> Dict[str, Any]:
             "status": r["status"], "version": r["version"], "written_by": r["written_by"], "confirmed_at": r["confirmed_at"],
             "created_at": r["created_at"], "updated_at": r["updated_at"], "kind": r["kind"] or "basic", "on": r["on_date"],
             "confirmed_by": json.loads(r["confirmed_by"] or "[]"), "check": r["check_flag"], "check_note": r["check_note"],
-            **{f: r[f] for f in META if f != "source_names"},
-            "source_names": json.loads(r["source_names"]) if r["source_names"] is not None else None, "filed": filed(r)}
+            **{f: (json.loads(r[f]) if r[f] is not None else None) if f in LISTS else r[f] for f in META}, "filed": filed(r)}
 
 
 def ensure(conn) -> None:
