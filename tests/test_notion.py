@@ -1,4 +1,5 @@
 """The copy to Notion and what is read back from it, against a pretend Notion that keeps what it is sent."""
+import copy
 import itertools
 import re
 
@@ -22,6 +23,7 @@ class FakeNotion:
         self.tick = itertools.count(1)
         self.blocks = {ROOT: {"type": "page", "kids": [], "props": {}, "archived": False}}
         self.log = []
+        self.bodies = []
 
     def stamp(self, b, who=BOT):
         b["edited"] = f"2026-12-24T{next(self.tick):05d}"
@@ -45,6 +47,7 @@ class FakeNotion:
     def __call__(self, method, path, body=None):
         from app.notion import NotionError
         self.log.append((method, path))
+        self.bodies.append((method, path, body))
         p = path.split("?")[0]
         if p == "/users/me":
             return {"id": dashed(BOT)}
@@ -70,7 +73,7 @@ class FakeNotion:
             return {"id": nid}
         if p == "/databases" and method == "POST":
             nid = self.make(body["parent"]["page_id"], "child_database", title=body["title"][0]["text"]["content"],
-                            schema=dict(body["properties"]), rows=[])
+                            schema=copy.deepcopy(body["properties"]), rows=[])
             return {"id": nid}
         if m := re.fullmatch(r"/databases/(\w+)/query", p):
             since = ((body.get("filter") or {}).get("last_edited_time") or {}).get("on_or_after") or ""
@@ -80,7 +83,7 @@ class FakeNotion:
         if m := re.fullmatch(r"/databases/(\w+)", p):
             db = self.blocks[m[1]]
             if method == "PATCH":
-                db["schema"].update(body["properties"])
+                db["schema"].update(copy.deepcopy(body["properties"]))
             return {"properties": db["schema"]}
         if m := re.fullmatch(r"/pages/(\w+)", p):
             b = self.blocks.get(m[1])
@@ -284,6 +287,128 @@ def test_a_submission_becomes_a_draft_or_is_turned_back(tmp_path):
     import sqlite3
     kept = sqlite3.connect(str(tmp_path / "n.db")).execute("SELECT COUNT(*) FROM notion_rows WHERE db='submissions'").fetchone()[0]
     assert kept == 3
+
+
+def test_filing_is_read_back_kept_with_who_and_never_written_over(tmp_path):
+    import sqlite3
+    fake = FakeNotion()
+    client, notion = make(tmp_path, fake)
+    page = client.post("/api/v1/lore/pages/fetch", json={"title": "Onyxia", "about": ["奧妮克希亞"]}, headers=AUTH).json()
+    note = client.put("/api/v1/lore/notes", json={"title": "奧妮克希亞", "text": "黑龍公主。", "about": ["奧妮克希亞"],
+                                                    "sources": [f"page:{page['id']}"]}, headers=AUTH).json()
+    client.post(f"/api/v1/lore/notes/{note['id']}/confirm", headers=AUTH)
+    assert note["filed"] == "未分類" and note["source_names"] is None
+    notion["once"]()
+    row = by_title(fake)["奧妮克希亞"]
+    src = {prop(r, "名稱"): fake.blocks[r_id]["props"] and r_id for r_id, r in zip(fake.db("資料來源")["rows"], fake.rows("資料來源"))}
+    assert prop(row, "分類狀態") == "未分類" and prop(row, "來源網址") == "https://warcraft.wiki.gg/wiki/Onyxia"
+    assert prop(row, "資料來源") == [src["Warcraft Wiki"]]                 # guessed from the page's address
+    got = client.get(f"/api/v1/lore/notes/{note['id']}/history", headers=AUTH).json()
+    assert got["note"]["source_names"] == ["Warcraft Wiki"] and got["filings"][0]["by"] == "伺服器（依網址比對）"
+
+    # the collaborator files it in Notion: kept on the note with who did it; what the note says stays as checked
+    deep = "https://warcraft.wiki.gg/wiki/Onyxia#History"
+    fake.edit(row, 類型="首領", 時代="第二次大戰之後", 誰會知道="在地", 永恆="經典舊有", 年份=-5, 結束年份=5, 年份確定性="大約",
+              資料來源=[src["Warcraft Wiki"], src["NorgannonDB（永恆版）"]], 來源網址=deep, 查核者="ChatGPT")
+    report = notion["once"]()
+    assert report["filings"] == 9 and report["checks"] == 0, report
+    n = client.get(f"/api/v1/lore/notes/{note['id']}/history", headers=AUTH).json()
+    assert (n["note"]["topic"], n["note"]["era"], n["note"]["known_by"], n["note"]["forever"]) == ("首領", "第二次大戰之後", "在地", "經典舊有")
+    assert (n["note"]["year_from"], n["note"]["year_to"], n["note"]["year_sure"]) == (-5, 5, "大約")
+    assert n["note"]["source_names"] == ["Warcraft Wiki", "NorgannonDB（永恆版）"] and n["note"]["source_url"] == deep
+    assert n["note"]["status"] == "confirmed" and n["note"]["version"] == 1 and n["note"]["filed"] == "已分類"
+    assert {f["field"]: f["by"] for f in n["filings"]}["topic"] == "ChatGPT"
+    assert prop(row, "分類狀態") == "已分類" and prop(row, "分類者") == "ChatGPT" and prop(row, "類型") == "首領"
+
+    # read again: nothing written
+    fake.log.clear()
+    assert notion["once"]()["filings"] == 0
+    assert all(m == "GET" or p.endswith("/query") for m, p in fake.log)
+
+    # the server changes the text: the filled columns are not sent again (so never written over)
+    client.put("/api/v1/lore/notes", json={"id": note["id"], "title": "奧妮克希亞", "text": "黑龍公主，死亡之翼的女兒。",
+                                           "about": ["奧妮克希亞"]}, headers=AUTH)
+    fake.bodies.clear()
+    notion["once"]()
+    sent = [b for m, p, b in fake.bodies if m == "PATCH" and p.startswith("/pages/") and "版本" in (b or {}).get("properties", {})]
+    assert sent and not any("類型" in b["properties"] or "資料來源" in b["properties"] for b in sent)
+    assert prop(row, "類型") == "首領" and prop(row, "版本") == 2
+
+    # the owner refiles it on the server: that column is sent, the others are left as they are
+    client.put("/api/v1/lore/notes", json={"id": note["id"], "title": "奧妮克希亞", "text": "黑龍公主，死亡之翼的女兒。",
+                                           "about": ["奧妮克希亞"], "known_by": "常識"}, headers=AUTH)
+    notion["once"]()
+    assert prop(row, "誰會知道") == "常識" and prop(row, "時代") == "第二次大戰之後"
+
+    # what it may not be is put back; an end before the start is refused
+    fake.edit(row, 年份=99999)
+    notion["once"]()
+    assert prop(row, "年份") == -5
+    fake.edit(row, 結束年份=-50)
+    notion["once"]()
+    assert prop(row, "結束年份") == 5 and client.get(f"/api/v1/lore/notes/{note['id']}/history", headers=AUTH).json()["note"]["year_to"] == 5
+
+    # sources taken away: none, and not guessed again
+    fake.edit(row, 資料來源=[], 來源網址=None)
+    notion["once"]()
+    n = client.get(f"/api/v1/lore/notes/{note['id']}/history", headers=AUTH).json()["note"]
+    assert n["source_names"] == [] and n["source_url"] == ""
+    assert prop(row, "資料來源") == [] and prop(row, "來源網址") is None
+
+    # a source renamed in Notion: renamed on the notes that name it
+    fake.edit(row, 資料來源=[src["NorgannonDB（永恆版）"]])
+    notion["once"]()
+    fake.edit(fake.blocks[src["NorgannonDB（永恆版）"]], 名稱="NorgannonDB")
+    notion["once"]()
+    assert client.get(f"/api/v1/lore/notes/{note['id']}/history", headers=AUTH).json()["note"]["source_names"] == ["NorgannonDB"]
+    assert prop(row, "資料來源") == [src["NorgannonDB（永恆版）"]]
+
+    # a choice taken away from a column is put back
+    opts = fake.db("背景知識")["schema"]["類型"]["select"]["options"]
+    fake.db("背景知識")["schema"]["類型"]["select"]["options"] = [o for o in opts if o["name"] != "專業技能"]
+    notion["once"]()
+    assert "專業技能" in [o["name"] for o in fake.db("背景知識")["schema"]["類型"]["select"]["options"]]
+
+    # a note filed on the server is checked: a choice it does not have is refused
+    bad = client.put("/api/v1/lore/notes", json={"id": note["id"], "title": "奧妮克希亞", "text": "黑龍公主，死亡之翼的女兒。",
+                                                 "about": ["奧妮克希亞"], "known_by": "大概"}, headers=AUTH)
+    assert bad.status_code == 422
+    kept = sqlite3.connect(str(tmp_path / "n.db")).execute("SELECT COUNT(*) FROM lore_meta_log WHERE note_id=?", (note["id"],)).fetchone()[0]
+    assert kept >= 12
+
+
+def test_a_submission_is_filed_as_it_said(tmp_path):
+    fake = FakeNotion()
+    client, notion = make(tmp_path, fake)
+    notion["once"]()
+    src = dict(zip([prop(r, "名稱") for r in fake.rows("資料來源")], fake.db("資料來源")["rows"]))
+    sub = fake.add("知識投稿", 標題="第二次大戰", 內容="獸人和人類的第二次戰爭。", 關於=["第二次大戰"], 類型="歷史事件", 時代="第二次大戰",
+                   誰會知道="常識", 永恆="經典舊有", 年份=6, 結束年份=10, 年份確定性="確定", 資料來源=[src["Warcraft Wiki"]],
+                   來源網址="https://warcraft.wiki.gg/wiki/Second_War", 來源說明="Warcraft Wiki", 投稿者="ChatGPT", 送出=True)
+    assert notion["once"]()["submissions"] == 1
+    n = client.get(f"/api/v1/lore/notes/{prop(sub, '伺服器筆記ID')}/history", headers=AUTH).json()
+    assert (n["note"]["topic"], n["note"]["known_by"], n["note"]["year_from"], n["note"]["year_to"]) == ("歷史事件", "常識", 6, 10)
+    assert n["note"]["source_names"] == ["Warcraft Wiki"] and n["note"]["source_url"] == "https://warcraft.wiki.gg/wiki/Second_War"
+    assert n["note"]["filed"] == "已分類" and {f["by"] for f in n["filings"]} == {"ChatGPT"}
+    row = by_title(fake)["第二次大戰"]
+    assert prop(row, "類型") == "歷史事件" and prop(row, "年份") == 6 and prop(row, "資料來源") == [src["Warcraft Wiki"]]
+
+
+def test_notes_taken_in_before_are_filed_from_their_submission(tmp_path):
+    import json
+    import sqlite3
+    fake = FakeNotion()
+    client, notion = make(tmp_path, fake)
+    n = client.put("/api/v1/lore/notes", json={"title": "x", "text": "y", "about": ["z"]}, headers=AUTH).json()
+    conn = sqlite3.connect(str(tmp_path / "n.db"))
+    conn.row_factory = sqlite3.Row
+    with conn:
+        conn.execute("INSERT INTO lore_submissions VALUES (?,?,?,?)", ("abc", n["id"], json.dumps(
+            {"類型": "首領", "誰會知道": "在地", "永恆": "永恆新增", "時代": "", "投稿者": "ChatGPT"}, ensure_ascii=False), "2026-12-24T00:00:00Z"))
+        notion["sync"].refile(conn)
+    got = client.get(f"/api/v1/lore/notes/{n['id']}/history", headers=AUTH).json()
+    assert (got["note"]["topic"], got["note"]["known_by"], got["note"]["forever"], got["note"]["filed"]) == ("首領", "在地", "永恆新增", "部分分類")
+    assert got["filings"][0]["via"] == "submission" and got["filings"][0]["by"] == "ChatGPT"
 
 
 def test_sync_is_off_without_settings(client):

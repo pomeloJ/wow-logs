@@ -24,7 +24,7 @@ import json
 import re
 import secrets
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Literal, Optional
 
 from fastapi import Depends, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -52,9 +52,91 @@ CREATE TABLE IF NOT EXISTS lore_checks (
     id INTEGER PRIMARY KEY, note_id TEXT NOT NULL, note_version INTEGER NOT NULL, result TEXT NOT NULL, note TEXT,
     suggestion TEXT, basis TEXT, checker TEXT, checked_at TEXT NOT NULL, via TEXT);
 CREATE INDEX IF NOT EXISTS ix_lore_checks_note ON lore_checks(note_id, id);
+CREATE TABLE IF NOT EXISTS lore_meta_log (
+    id INTEGER PRIMARY KEY, note_id TEXT NOT NULL, field TEXT NOT NULL, old TEXT, new TEXT, by TEXT, at TEXT NOT NULL, via TEXT);
+CREATE INDEX IF NOT EXISTS ix_lore_meta_log_note ON lore_meta_log(note_id, id);
 """
 # what a check found (a fact-checker's answer, kept in lore_checks): right, to be changed, doubtful, could not be checked
 RESULTS = {"正確": "right", "需要修改": "fix", "有疑問": "doubt", "無法查證": "unknown"}
+
+# What a note is filed under, beside what it says (for virtual residents to find what they would know). Changing these
+# is not changing what the note says: its version, its confirmation and its checks stay. Every change is kept in lore_meta_log.
+TOPICS = ("區域", "副本", "首領", "人物", "勢力", "種族", "職業", "專業技能", "歷史事件", "物品", "任務", "其他")
+KNOWN = ("常識", "在地", "專業", "祕密")            # who would know it: everyone, those living near, a trade or faction, a few
+FOREVER = ("經典舊有", "永恆新增", "永恆改動", "不確定")
+SURE = ("確定", "大約", "推測", "不確定")             # how sure its year is
+# column: what it is. year_*: years counted from the Dark Portal's opening (year 0; before it, below 0).
+# source_names: names of rows in Notion's 資料來源 (None: not said yet, so guessed from the sources' addresses; []: none);
+# source_url: the one address that shows it best (None: the first address among its sources; "": none)
+META = ("topic", "era", "known_by", "forever", "year_from", "year_to", "year_sure", "source_names", "source_url")
+FILED = ("topic", "era", "known_by", "forever")      # all four said: 已分類
+YEARS = (-20000, 2000)
+
+
+def meta_value(field: str, v: Any) -> Any:
+    """A filing value as it is kept, or ValueError."""
+    if field == "source_names":
+        if v is None:
+            return None
+        out = []
+        for x in v if isinstance(v, list) else [v]:
+            x = " ".join(str(x).split())[:100]
+            if x and x not in out:
+                out.append(x)
+        return out[:20]
+    if field == "source_url":
+        if v is None:
+            return None
+        v = str(v).strip()
+        if v and not re.fullmatch(r"https?://\S{1,490}", v):
+            raise ValueError(f"not an address: {v[:60]}")
+        return v
+    if v is None or v == "":
+        return None
+    if field in ("year_from", "year_to"):
+        if isinstance(v, float) and v.is_integer():
+            v = int(v)
+        if not isinstance(v, int) or isinstance(v, bool) or not YEARS[0] <= v <= YEARS[1]:
+            raise ValueError(f"not a year: {v}")
+        return v
+    v = " ".join(str(v).split())
+    allowed = {"topic": TOPICS, "known_by": KNOWN, "forever": FOREVER, "year_sure": SURE}.get(field)
+    if allowed is not None and v not in allowed:
+        raise ValueError(f"{v} is not one of {'、'.join(allowed)}")
+    if field == "era" and len(v) > 40:
+        raise ValueError("era: at most 40 characters")
+    return v
+
+
+def filed(n) -> str:
+    """How far a note is filed: 已分類 (type, era, who knows, 永恆 all said), 部分分類, 未分類."""
+    have = sum(1 for f in FILED if n[f])
+    return "已分類" if have == len(FILED) else "未分類" if not have else "部分分類"
+
+
+def set_meta(conn, note_id: str, changes: Dict[str, Any], by: Optional[str], via: str) -> List[str]:
+    """Change what a note is filed under (only the fields given; each checked by meta_value, ValueError if one is not
+    right, nothing changed then). Its version and confirmation stay. Each change kept in lore_meta_log. The fields changed."""
+    n = conn.execute("SELECT * FROM lore_notes WHERE id=?", (note_id,)).fetchone()
+    if not n:
+        return []
+    new = {f: meta_value(f, v) for f, v in changes.items() if f in META}
+    after = {f: (new[f] if f in new else n[f]) for f in ("year_from", "year_to")}
+    if after["year_from"] is not None and after["year_to"] is not None and after["year_to"] < after["year_from"]:
+        raise ValueError("the end year is before the start year")
+    done, stamp = [], _now()
+    for f, v in new.items():
+        old = json.loads(n[f]) if f == "source_names" and n[f] is not None else n[f]
+        if old == v:
+            continue
+        kept = json.dumps(v, ensure_ascii=False) if f == "source_names" and v is not None else v
+        conn.execute(f"UPDATE lore_notes SET {f}=? WHERE id=?", (kept, note_id))
+        conn.execute("INSERT INTO lore_meta_log (note_id, field, old, new, by, at, via) VALUES (?,?,?,?,?,?,?)",
+                     (note_id, f, json.dumps(old, ensure_ascii=False), json.dumps(v, ensure_ascii=False), (by or "")[:80], stamp, via))
+        done.append(f)
+    if done:
+        conn.execute("UPDATE lore_notes SET updated_at=? WHERE id=?", (stamp, note_id))
+    return done
 
 
 class FetchIn(BaseModel):
@@ -78,6 +160,18 @@ class NoteIn(BaseModel):
                                             "Left out: as it was, else basic")
     on: Optional[str] = Field(None, pattern=r"^(\d{4}-\d{2}(-\d{2})?)?$",
                               description="an event's day (2026-12-09) or month (2027-03); empty takes it away. Left out: as it was")
+    # what it is filed under (see META); each left out: as it was; empty (or null) takes it away
+    topic: Optional[Literal[("",) + TOPICS]] = Field(None, description="what kind of thing it is about: " + "、".join(TOPICS))
+    era: Optional[str] = Field(None, max_length=40, description="the age of the world it belongs to (for now in words)")
+    known_by: Optional[Literal[("",) + KNOWN]] = Field(None, description="who would know it: 常識 everyone, 在地 those living near, "
+                                                                          "專業 a trade or faction, 祕密 a few")
+    forever: Optional[Literal[("",) + FOREVER]] = Field(None, description="whether 永恆 has it as the old game did, added it or changed it")
+    year_from: Optional[int] = Field(None, ge=YEARS[0], le=YEARS[1], description="the year it happened or began, from the Dark Portal (year 0)")
+    year_to: Optional[int] = Field(None, ge=YEARS[0], le=YEARS[1], description="the year it ended, when it lasted")
+    year_sure: Optional[Literal[("",) + SURE]] = Field(None, description="how sure the year is: " + "、".join(SURE))
+    source_names: Optional[List[str]] = Field(None, max_length=20, description="names of the sources it rests on, as Notion's 資料來源 lists them")
+    source_url: Optional[str] = Field(None, max_length=500, pattern=r"^(https?://\S+)?$",
+                                      description="the one address that shows it best (a page, not a site's front)")
 
 
 def _now() -> str:
@@ -122,20 +216,23 @@ def _note(r) -> Dict[str, Any]:
     return {"id": r["id"], "title": r["title"], "text": r["text"], "about": json.loads(r["about"]), "sources": json.loads(r["sources"]),
             "status": r["status"], "version": r["version"], "written_by": r["written_by"], "confirmed_at": r["confirmed_at"],
             "created_at": r["created_at"], "updated_at": r["updated_at"], "kind": r["kind"] or "basic", "on": r["on_date"],
-            "confirmed_by": json.loads(r["confirmed_by"] or "[]"), "check": r["check_flag"], "check_note": r["check_note"]}
+            "confirmed_by": json.loads(r["confirmed_by"] or "[]"), "check": r["check_flag"], "check_note": r["check_note"],
+            **{f: r[f] for f in META if f != "source_names"},
+            "source_names": json.loads(r["source_names"]) if r["source_names"] is not None else None, "filed": filed(r)}
 
 
 def ensure(conn) -> None:
     """Columns added to lore_notes after it was first made: kind (basic, event), an event's day; who confirmed it
-    (a JSON list of names: 站長, a fact-checker); what the last check found that holds it back (fix, doubt) and what it said."""
+    (a JSON list of names: 站長, a fact-checker); what the last check found that holds it back (fix, doubt) and what it said;
+    what it is filed under (META)."""
     have = [r[1] for r in conn.execute("PRAGMA table_info(lore_notes)")]
     if "confirmed_by" not in have and "status" in have:
         conn.execute("ALTER TABLE lore_notes ADD COLUMN confirmed_by TEXT")
         conn.execute("""UPDATE lore_notes SET confirmed_by='["站長"]' WHERE status='confirmed'""")
         have.append("confirmed_by")
-    for col in ("kind", "on_date", "confirmed_by", "check_flag", "check_note"):
+    for col in ("kind", "on_date", "confirmed_by", "check_flag", "check_note", *META):
         if col not in have:
-            conn.execute(f"ALTER TABLE lore_notes ADD COLUMN {col} TEXT")
+            conn.execute(f"ALTER TABLE lore_notes ADD COLUMN {col} {'INTEGER' if col.startswith('year_') else 'TEXT'}")
 
 
 def about(conn, names: List[str]) -> Dict[str, List[Dict[str, Any]]]:
@@ -272,11 +369,18 @@ def register(app, db, can_read, can_write, owner_only, fetch: Optional[Callable]
             nid = body.id or secrets.token_urlsafe(6)
             vals = (body.title.strip(), body.text.strip(), json.dumps(names, ensure_ascii=False),
                     json.dumps(body.sources, ensure_ascii=False), body.by or (old["written_by"] if old else writer))
+            meta = {f: getattr(body, f) for f in META if f in body.model_fields_set}
+            try:
+                for f, v in meta.items():
+                    meta_value(f, v)
+            except ValueError as e:
+                raise HTTPException(422, str(e))
             kind = body.kind or (old["kind"] if old else None) or "basic"
             on = (body.on or None) if body.on is not None else (old["on_date"] if old else None)
             if old and vals[:4] == (old["title"], old["text"], old["about"], old["sources"]):
                 # only what kind of note it is, or an event's day: what it says is as checked, so it stays as it was
                 conn.execute("UPDATE lore_notes SET kind=?, on_date=?, updated_at=? WHERE id=?", (kind, on, now, nid))
+                filing(conn, nid, meta, body.by or writer)
                 return _note(conn.execute("SELECT * FROM lore_notes WHERE id=?", (nid,)).fetchone())
             if old:
                 conn.execute("INSERT OR REPLACE INTO lore_note_versions VALUES (?,?,?,?,?,?,?,?,?)",
@@ -287,7 +391,14 @@ def register(app, db, can_read, can_write, owner_only, fetch: Optional[Callable]
             else:
                 conn.execute("INSERT INTO lore_notes (id, title, text, about, sources, written_by, status, version, created_at, updated_at, owner, "
                              "kind, on_date) VALUES (?,?,?,?,?,?,'draft',1,?,?,?,?,?)", (nid, *vals, now, now, token, kind, on))
+            filing(conn, nid, meta, body.by or writer)
             return _note(conn.execute("SELECT * FROM lore_notes WHERE id=?", (nid,)).fetchone())
+
+    def filing(conn, nid: str, meta: Dict[str, Any], writer: Optional[str]) -> None:
+        try:
+            set_meta(conn, nid, meta, writer or "站長", "server")
+        except ValueError as e:                      # the end year before the start
+            raise HTTPException(422, str(e))
 
     @app.post("/api/v1/lore/notes/{note_id}/confirm", dependencies=[Depends(owner_only)])
     def confirm(note_id: str, confirmed: bool = True):
@@ -310,14 +421,17 @@ def register(app, db, can_read, can_write, owner_only, fetch: Optional[Callable]
 
     @app.get("/api/v1/lore/notes/{note_id}/history", dependencies=[Depends(owner_only)])
     def history(note_id: str):
-        """The note now and each earlier version of it, newest first (the server's own token only)."""
+        """The note now and each earlier version of it, newest first; its checks; each change to what it is filed under
+        (filings: field, old, new, by, at, via). The server's own token only."""
         with db() as conn:
             now = conn.execute("SELECT * FROM lore_notes WHERE id=?", (note_id,)).fetchone()
             if not now:
                 raise HTTPException(404, "no such note")
             old = conn.execute("SELECT * FROM lore_note_versions WHERE note_id=? ORDER BY version DESC", (note_id,)).fetchall()
             checks = [dict(c) for c in conn.execute("SELECT * FROM lore_checks WHERE note_id=? ORDER BY id DESC", (note_id,))]
-        return {"note": _note(now), "checks": checks, "versions": [{"version": r["version"], "title": r["title"], "text": r["text"],
+            filings = [{**dict(c), "old": json.loads(c["old"]) if c["old"] else None, "new": json.loads(c["new"]) if c["new"] else None}
+                       for c in conn.execute("SELECT * FROM lore_meta_log WHERE note_id=? ORDER BY id DESC", (note_id,))]
+        return {"note": _note(now), "checks": checks, "filings": filings, "versions": [{"version": r["version"], "title": r["title"], "text": r["text"],
                                                    "about": json.loads(r["about"]), "sources": json.loads(r["sources"]),
                                                    "status": r["status"], "written_by": r["written_by"], "replaced_at": r["saved_at"]}
                                                   for r in old]}
