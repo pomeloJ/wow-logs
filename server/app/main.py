@@ -297,6 +297,8 @@ def create_app(
     narration_tts=None,
     narration_sfx=None,
     feed_painter=None,
+    notion_client=None,
+    notion_page=None,
 ) -> FastAPI:
     db_path = db_path or os.environ.get("AH_DB_PATH", "data/adventure.db")
     write_token = write_token or os.environ.get("AH_API_TOKEN", "")
@@ -1243,6 +1245,8 @@ def create_app(
                                os.path.join(os.path.dirname(os.path.abspath(db_path)), "shots"), shot_keeper)
     from . import lore
     kept = lore.register(app, db, can_read, can_write, owner_only, lore_fetch)       # 背景知識, shared by the whole server
+    from . import notion                 # a one-way copy to the owner's Notion (a place to read it, a backup)
+    app.state.notion = notion.register(app, db, owner_only, notion_client, notion_page)
     told = groups.register(app, db, can_read, activity, maps_dir, world, shots, can_write, claim)
     from . import cover                  # 封面戰報: a party link's preview picture
     told["page_head"].update(cover.register(app, db, told, maps_dir, shots,
