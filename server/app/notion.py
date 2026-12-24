@@ -50,6 +50,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from fastapi import Depends
 
 from . import entities as _ent
+from . import gametext as _gt
 from . import lore as _lore
 
 VERSION = "2022-06-28"
@@ -330,6 +331,12 @@ GUIDE = [
     ("b", "種類、日期：遊戲裡有日期的活動才選「活動」，日期寫 2026-12-09 或只寫月份 2027-03。"),
     ("b", "資料來源、來源網址、來源說明、授權：一定要有來源。資料來源可以連多筆；來源網址放最能證明這則內容的那一頁。沒有來源的投稿會被退回。"),
     ("b", "寫好之後勾「送出」。伺服器收下後，「處理狀態」會變成「已收成草稿」，並填上伺服器筆記ID；之後這則會出現在背景知識，請改用查核欄位修正它。被退回的會在「處理說明」寫原因，改好之後把處理狀態改回「待處理」就會再收一次。"),
+    ("h", "遊戲內文字（唯讀）"),
+    ("p", "「世界知識 → 遊戲內文字」是玩家在遊戲裡實際看到的文字：NPC 說的話、對話視窗、任務說明、交任務時說的話、書本和牌匾、NPC 頭銜，"
+          "還有在哪個區域、小地區看到的。這是最可靠的譯名來源：人名、地名、種族名請以這裡的寫法為準。"),
+    ("b", "可以篩選種類、區域、NPC ID、任務ID，或用 Notion 的搜尋找一段字。"),
+    ("b", "查核或投稿用到它時，在「查核依據」或「來源說明」寫「遊戲內文字 #伺服器ID」，例如「遊戲內文字 #123」。"),
+    ("b", "這張表只有伺服器會寫，不要改；改了不會讀回伺服器。表上的文字只有玩家看過的才有，會隨著大家玩慢慢變多。"),
     ("h", "規則"),
     ("b", "永恆是獨立的時間線：燃燒的遠征之後的劇情不要寫進來；不確定屬於哪個時代就在「時代」選不確定。"),
     ("b", "Wowhead 只能一筆一筆人工查，不要整批抓。其他網站也是：看授權和使用條款，不要整站爬。"),
@@ -340,6 +347,31 @@ GUIDE = [
 ]
 
 ORIGIN = {"game": "遊戲資料", "seed": "固定清單", "notion": "協作者新增"}
+
+# 遊戲內文字: only the server writes it, slowly — at most this many rows made and changed in one round
+GT_NEW, GT_CHANGED = 150, 50
+GT_HOW = {"say": "說", "yell": "大喊", "emote": "動作", "whisper": "密語", "party": "隊伍", "boss_emote": "首領動作",
+          "boss_whisper": "首領密語"}
+GAMETEXT_PROPS = {
+    "文字": {"title": {}},
+    "種類": _sel(*_gt.KINDS.values(), colors=["blue", "green", "purple", "orange", "yellow", "brown", "pink", "gray", "red"]),
+    "說法": _sel(*GT_HOW.values()),
+    "誰說的": {"rich_text": {}},
+    "NPC ID": {"number": {}},
+    "任務": {"rich_text": {}},
+    "任務ID": {"number": {}},
+    "書名": {"rich_text": {}},
+    "頁": {"number": {}},
+    "區域": {"rich_text": {}},
+    "小地區": {"rich_text": {}},
+    "看到次數": {"number": {}},
+    "第一次看到": {"date": {}},
+    "最後看到": {"date": {}},
+    "伺服器ID": {"rich_text": {}},
+}
+GAMETEXT_ABOUT = ("遊戲裡的人說的話和寫的字，由玩家的插件記下來：NPC 說的話、對話視窗、任務說明和交任務時說的話、書本和牌匾、NPC 頭銜。"
+                  "同一段文字只有一列。玩家的角色名都換成了 $N。這張表是唯讀的：伺服器是正本，在這裡改的內容不會讀回伺服器，"
+                  "這一列下次更新時會被蓋掉。引用時寫「遊戲內文字 #伺服器ID」。")
 
 
 def entity_specs(kind: str, origin: str = "game") -> Dict[str, Tuple[str, str, Any]]:
@@ -376,6 +408,7 @@ DBS = [  # key, the part it is under, title, icon, description, columns, rows it
      "處理狀態、伺服器筆記ID、處理說明是伺服器填的，其他欄是協作者的。", SUB_PROPS, None),
     *ENTITY_DBS,
     ("lore", "world", "背景知識", "📜", LORE_ABOUT, {**LORE_PROPS, **SHARED_PROPS, **CHECK_PROPS}, None),
+    ("gametext", "world", "遊戲內文字", "💬", GAMETEXT_ABOUT, GAMETEXT_PROPS, None),
 ]
 
 
@@ -1364,6 +1397,75 @@ class Sync:
             report["entities"] = {k: conn.execute("SELECT COUNT(*) FROM entities WHERE kind=?", (k,)).fetchone()[0] for k in _ent.NAMES}
             report["entities"]["added"] = conn.execute("SELECT COUNT(*) FROM entities WHERE origin='notion'").fetchone()[0]
 
+    # ------------------------------------------------------------------ 遊戲內文字, the server's alone
+    @staticmethod
+    def _day(at: Optional[str]) -> Optional[str]:
+        try:
+            return datetime.fromisoformat((at or "").replace("Z", "+00:00")).astimezone(TAIPEI).strftime("%Y-%m-%d")
+        except ValueError:
+            return None
+
+    @classmethod
+    def gametext_values(cls, r: dict) -> Dict[str, Any]:
+        return {"文字": r["text"], "種類": _gt.KINDS.get(r["kind"], ""), "說法": GT_HOW.get(r["how"] or "", ""),
+                "誰說的": r["speaker"] or "", "NPC ID": r["npc_id"], "任務": r["quest_name"] or "", "任務ID": r["quest_id"],
+                "書名": r["item"] or "", "頁": r["page"], "區域": r["zone"] or "", "小地區": r["subzone"] or "",
+                "看到次數": r["times"], "第一次看到": cls._day(r["first_at"]), "最後看到": cls._day(r["last_at"]),
+                "伺服器ID": str(r["id"])}
+
+    @staticmethod
+    def gametext_hash(v: Dict[str, Any]) -> str:
+        """What a row is sent again for: anything but how often and when last it was seen, which are sent along only as
+        the count doubles (so a line heard every day is not sent every round)."""
+        return _hash({**{k: x for k, x in v.items() if k not in ("看到次數", "最後看到")}, "看到": int(v["看到次數"] or 0).bit_length()})
+
+    def sync_gametext(self, dbid: str, report: dict) -> None:
+        """遊戲內文字 to Notion, slowly: up to GT_NEW rows made and GT_CHANGED changed a round, the rest in the next.
+        A text whose speaker is a player's character (never meant to be kept) is left out."""
+        stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with self.db() as conn:
+            _gt.ensure(conn)
+            names = set(_gt._names(conn))
+            rows = [dict(r) for r in conn.execute("SELECT * FROM game_texts ORDER BY id")]
+            kept = {r["local_id"]: dict(r) for r in conn.execute("SELECT * FROM notion_sync WHERE kind='gametext'")}
+        rows = [r for r in rows if (r["speaker"] or "") not in names]
+        report["gametext"] = {"total": len(rows), "sent": 0}
+        made = changed = 0
+        # the changed first, those sent longest ago first, then the new by their ID
+        todo = sorted((r for r in rows if str(r["id"]) in kept), key=lambda r: kept[str(r["id"])]["synced_at"]) + \
+            [r for r in rows if str(r["id"]) not in kept]
+        for r in todo:
+            v = self.gametext_values(r)
+            ph = self.gametext_hash(v)
+            was = kept.get(str(r["id"]))
+            if was and was["props_hash"] == ph:
+                continue
+            if (changed >= GT_CHANGED) if was else (made >= GT_NEW):
+                continue
+            try:
+                nid = None
+                if was:
+                    try:
+                        self.api("PATCH", f"/pages/{was['notion_id']}", {"properties": props(GAMETEXT_PROPS, v)})
+                        nid = was["notion_id"]
+                        changed += 1
+                    except NotionError as x:
+                        if not (x.status == 404 or (x.status == 400 and "archived" in x.message.lower())):
+                            raise
+                if not nid:
+                    nid = self.api("POST", "/pages", {"parent": {"database_id": dbid}, "properties": props(GAMETEXT_PROPS, v)})["id"]
+                    made += 1
+                with self.db() as conn:
+                    conn.execute("INSERT OR REPLACE INTO notion_sync (kind, local_id, notion_id, props_hash, body_hash, synced_at) "
+                                 "VALUES ('gametext',?,?,?,'',?)", (str(r["id"]), bare(nid), ph, stamp))
+            except NotionError as x:
+                if x.status in (401, 403):
+                    raise
+                report["errors"].append(f"遊戲內文字 #{r['id']}：{x}")
+        report["gametext_created"], report["gametext_updated"] = made, changed
+        with self.db() as conn:
+            report["gametext"]["sent"] = conn.execute("SELECT COUNT(*) FROM notion_sync WHERE kind='gametext'").fetchone()[0]
+
     # ------------------------------------------------------------------ the status page
     def status_page(self, nid: str, report: dict) -> None:
         lore = report["lore"]
@@ -1372,8 +1474,12 @@ class Sync:
                   f"未分類 {lore['filed']['未分類']}")
         ents = report.get("entities") or {}
         counts += "\n世界的骨架：" + "、".join(f"{t} {ents.get(k, 0)}" for k, t in _ent.NAMES.items()) + f"（其中協作者新增 {ents.get('added', 0)}）"
+        gt = report.get("gametext") or {}
+        if gt:
+            counts += f"\n遊戲內文字：共 {gt['total']} 段，已送到這裡 {gt['sent']} 段" + ("（其餘的之後幾輪慢慢送）" if gt["sent"] < gt["total"] else "")
         did = (report["created"] or report["updated"] or report["removed"] or report["checks"] or report["submissions"] or report["filings"]
-               or report["entities_created"] or report["entity_changes"] or report["entities_added"])
+               or report["entities_created"] or report["entity_changes"] or report["entities_added"]
+               or report.get("gametext_created") or report.get("gametext_updated"))
         if self.get("status_hash") == _hash([4, counts]) and not did:
             return
         when = datetime.now(TAIPEI).strftime("%Y-%m-%d %H:%M")
@@ -1382,7 +1488,8 @@ class Sync:
             _para("同步大約每 30 分鐘一輪，只送有變動的資料，而且送得很慢（每次間隔幾秒），不會搶到同一個 Notion 裡其他程式的額度。"
                   "伺服器上刪掉的資料，這裡不會刪，只會標成「已移除」。"),
             _heading("分類"),
-            _bullet("世界知識", rest="：背景知識（首領、副本、區域、陣營、活動），和世界的骨架：地區、陣營、種族、職業、專業技能。"),
+            _bullet("世界知識", rest="：背景知識（首領、副本、區域、陣營、活動），世界的骨架：地區、陣營、種族、職業、專業技能，"
+                                     "和遊戲內文字（玩家在遊戲裡看到的 NPC 說的話、任務說明、書本，唯讀）。"),
             _bullet("虛擬居民", rest="：之後放角色卡和居民的記憶。"),
             _bullet("虛擬玩家", rest="：預留，之後再做。"),
             _bullet("協作區", rest="：和協作者一起找資料、查核知識。工作單、資料來源、知識投稿是 Notion 這邊的正本，伺服器每一輪讀回來並留一份備份。"),
@@ -1391,7 +1498,8 @@ class Sync:
             _para(f"這次：新增 {report['created']}、更新 {report['updated']}、標成已移除 {report['removed']}；"
                   f"讀到查核 {report['checks']}、讀到分類 {report['filings']}、收下投稿 {report['submissions']}、退回投稿 {report['turned_back']}；"
                   f"世界的骨架新增 {report['entities_created']}、更新 {report['entities_updated']}、讀到協作者新增 {report['entities_added']}、"
-                  f"讀到修改 {report['entity_changes']}"),
+                  f"讀到修改 {report['entity_changes']}；遊戲內文字新增 {report.get('gametext_created', 0)}、"
+                  f"更新 {report.get('gametext_updated', 0)}"),
             _para(counts),
         ]
         if report["errors"]:
@@ -1402,7 +1510,7 @@ class Sync:
     def run(self) -> dict:
         report = {"created": 0, "updated": 0, "removed": 0, "checks": 0, "checks_reset": 0, "filings": 0, "submissions": 0,
                   "entities_created": 0, "entities_updated": 0, "entities_added": 0, "entity_changes": 0, "entities": {}, "repaired": 0,
-                  "turned_back": 0, "errors": [], "lore": {}}
+                  "turned_back": 0, "errors": [], "lore": {}, "gametext": {}, "gametext_created": 0, "gametext_updated": 0}
         ids = self.structure()
         for key in ("tasks", "sources"):
             self.read(key, ids[key])
@@ -1417,6 +1525,7 @@ class Sync:
         self.read_submissions(report)
         self.read_checks(self.read("lore", ids["lore"]), report)
         self.sync_lore(ids["lore"], report)
+        self.sync_gametext(ids["gametext"], report)
         self.status_page(ids["status"], report)
         return report
 

@@ -545,7 +545,7 @@ def test_the_five_tables_are_built_from_the_game_data_and_filled_by_a_collaborat
     assert report and not report["errors"], notion["state"]["last_error"] or report["errors"]
     world = next(k for k in fake.blocks[ROOT]["kids"] if fake.blocks[k]["title"] == "世界知識")
     assert [fake.blocks[k]["title"] for k in fake.blocks[world]["kids"] if fake.blocks[k]["type"] == "child_database"] == \
-        ["地區", "陣營", "種族", "職業", "專業技能", "背景知識"]
+        ["地區", "陣營", "種族", "職業", "專業技能", "背景知識", "遊戲內文字"]
     region, race, klass = by_title(fake, "地區"), by_title(fake, "種族"), by_title(fake, "職業")
     nid = {t: next(k for k in fake.db(db)["rows"] if fake.blocks[k] is row) for db in ("地區", "陣營", "種族", "職業")
            for t, row in by_title(fake, db).items()}
@@ -648,3 +648,61 @@ def test_rows_added_in_notion_that_fell_together_are_taken_apart(tmp_path):
         assert client.get(f"/api/v1/lore/notes/{n['id']}/history", headers=AUTH).json()["note"]["rel_region"] == [f"region:n{one_id}"]
     assert prop(by_title(fake)["鹽脊"], "相關地區") == [one_id] and prop(two, "伺服器ID") == f"region:n{two_id}"
     assert notion["once"]()["repaired"] == 0
+
+
+def test_game_texts_go_to_a_table_of_their_own_slowly_and_read_only(tmp_path):
+    import sqlite3
+    from app import gametext, notion as n
+    fake = FakeNotion()
+    client, notion = make(tmp_path, fake)
+    with sqlite3.connect(tmp_path / "n.db") as c:
+        c.row_factory = sqlite3.Row
+        c.execute("INSERT INTO characters (id, name, created_at, updated_at) VALUES ('c1', '測試德魯伊', 'x', 'x')")
+        for i in range(5):
+            gametext.take(c, "NPC_SPEECH", {"kind": "say", "speaker": "衛兵", "npc_id": 68, "text": f"第 {i} 句話。",
+                                            "zone_name": "暴風城", "subzone": "貿易區"}, "2026-12-24T10:00:00+08:00")
+        gametext.take(c, "GAME_TEXT", {"kind": "book", "text": "很長的書。" * 600, "item": "暴風城的歷史", "page": 2},
+                      "2026-12-24T23:30:00Z")
+        gametext.take(c, "NPC_SPEECH", {"kind": "say", "speaker": "測試德魯伊", "text": "玩家自己說的。"}, "2026-12-24T10:00:00Z")
+    was = n.GT_NEW
+    n.GT_NEW = 4
+    try:
+        r = notion["once"]()
+        assert r and not r["errors"], notion["state"]["last_error"]
+        assert r["gametext_created"] == 4 and r["gametext"] == {"total": 6, "sent": 4}
+        assert len(fake.rows("遊戲內文字")) == 4
+        status = next(k for k in fake.blocks[ROOT]["kids"] if fake.blocks[k]["title"] == "說明與同步狀態")
+        assert "已送到這裡 4 段" in fake.text(fake.blocks[status])
+        r = notion["once"]()
+        assert r["gametext_created"] == 2 and r["gametext"]["sent"] == 6
+    finally:
+        n.GT_NEW = was
+    rows = by_title(fake, "遊戲內文字")
+    assert "玩家自己說的。" not in rows                       # a player's character never goes
+    guard = rows["第 0 句話。"]
+    assert (prop(guard, "種類"), prop(guard, "說法"), prop(guard, "誰說的"), prop(guard, "NPC ID"), prop(guard, "小地區")) == \
+        ("NPC 說的話", "說", "衛兵", 68, "貿易區")
+    assert prop(guard, "第一次看到") == "2026-12-24" and prop(guard, "看到次數") == 1
+    book = next(r for t, r in rows.items() if t.startswith("很長的書"))
+    assert len(prop(book, "文字")) == 3000 and prop(book, "書名") == "暴風城的歷史" and prop(book, "最後看到") == "2026-12-25"
+    guide = next(b for b in fake.blocks.values() if b.get("title") == "給協作者的說明")
+    assert "遊戲內文字 #" in fake.text(guide)
+
+    # seen again: sent again only once the count doubles
+    with sqlite3.connect(tmp_path / "n.db") as c:
+        c.row_factory = sqlite3.Row
+        gametext.take(c, "NPC_SPEECH", {"kind": "say", "speaker": "衛兵", "npc_id": 68, "text": "第 0 句話。"}, "2026-12-26T10:00:00Z")
+    assert notion["once"]()["gametext_updated"] == 1 and prop(guard, "看到次數") == 2
+    with sqlite3.connect(tmp_path / "n.db") as c:
+        c.row_factory = sqlite3.Row
+        gametext.take(c, "NPC_SPEECH", {"kind": "say", "speaker": "衛兵", "npc_id": 68, "text": "第 0 句話。"}, "2026-12-27T10:00:00Z")
+    fake.log.clear()
+    assert notion["once"]()["gametext_updated"] == 0
+    assert all(m == "GET" or p.endswith("/query") for m, p in fake.log)
+
+    # thrown away in Notion: made again when it is next sent
+    guard["archived"] = True
+    with sqlite3.connect(tmp_path / "n.db") as c:
+        c.row_factory = sqlite3.Row
+        gametext.take(c, "NPC_SPEECH", {"kind": "say", "speaker": "衛兵", "npc_id": 68, "text": "第 0 句話。"}, "2026-12-28T10:00:00Z")
+    assert notion["once"]()["gametext_created"] == 1
