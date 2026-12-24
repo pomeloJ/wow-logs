@@ -369,7 +369,8 @@ def register(app, db, can_read, can_write, owner_only, fetch: Optional[Callable]
     @app.put("/api/v1/lore/notes")
     def write_note_route(body: NoteIn, writer: Optional[str] = Depends(can_write)):
         """Write a note or change one. It is a draft until the server's owner confirms it; changing a
-        confirmed note makes it a draft again (changing only its kind or day does not). A player's token may change only the drafts it wrote; the
+        confirmed note makes it a draft again (changing only its kind, its day or its sources does not: its
+        version and checks stay, and a change of sources is kept in its history of filing). A player's token may change only the drafts it wrote; the
         server's own token may change any. The note as it was is kept (GET /lore/notes/{id}/history)."""
         return write_note(body, label(writer), writer)
 
@@ -402,6 +403,14 @@ def register(app, db, can_read, can_write, owner_only, fetch: Optional[Callable]
             if old and vals[:4] == (old["title"], old["text"], old["about"], old["sources"]):
                 # only what kind of note it is, or an event's day: what it says is as checked, so it stays as it was
                 conn.execute("UPDATE lore_notes SET kind=?, on_date=?, updated_at=? WHERE id=?", (kind, on, now, nid))
+                filing(conn, nid, meta, body.by or writer)
+                return _note(conn.execute("SELECT * FROM lore_notes WHERE id=?", (nid,)).fetchone())
+            if old and vals[:3] == (old["title"], old["text"], old["about"]):
+                # only where it comes from (a source said as it is): what it says is as checked, so its version,
+                # confirmation and checks stay; the change is kept in lore_meta_log
+                conn.execute("UPDATE lore_notes SET sources=?, kind=?, on_date=?, updated_at=? WHERE id=?", (vals[3], kind, on, now, nid))
+                conn.execute("INSERT INTO lore_meta_log (note_id, field, old, new, by, at, via) VALUES (?,?,?,?,?,?,?)",
+                             (nid, "sources", old["sources"], vals[3], (body.by or writer or "")[:80], now, "write"))
                 filing(conn, nid, meta, body.by or writer)
                 return _note(conn.execute("SELECT * FROM lore_notes WHERE id=?", (nid,)).fetchone())
             if old:

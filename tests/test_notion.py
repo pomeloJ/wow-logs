@@ -248,6 +248,25 @@ def test_a_check_confirms_or_holds_back_and_starts_again_when_the_text_changes(t
     assert notion["once"]()["checks"] == 0                        # its own reset is not read as a check
 
 
+def test_a_change_of_sources_only_keeps_the_note_as_checked(tmp_path):
+    fake = FakeNotion()
+    client, notion = make(tmp_path, fake)
+    body = {"title": "阿庫麥爾", "text": "黑暗深淵深處的九頭蛇。", "about": ["阿庫麥爾"], "sources": ["人工查閱 Warcraft Wiki https://warcraft.wiki.gg/wiki/Aku'mai"]}
+    note = client.put("/api/v1/lore/notes", json=body, headers=AUTH).json()
+    notion["once"]()
+    row = by_title(fake)["阿庫麥爾"]
+    fake.edit(row, 查核結果="正確", 查核者="阿黑欸")
+    notion["once"]()
+    said = ["依 Warcraft Wiki「Aku'mai」頁整理，未逐則核對。 https://warcraft.wiki.gg/wiki/Aku'mai"]
+    got = client.put("/api/v1/lore/notes", json={**body, "id": note["id"], "sources": said}, headers=AUTH).json()
+    assert (got["status"], got["version"], got["sources"]) == ("confirmed", 1, said)
+    assert notion["once"]()["checks_reset"] == 0
+    assert prop(row, "查核結果") == "正確" and prop(row, "狀態") == "已確認" and "未逐則核對" in prop(row, "來源")
+    assert "未逐則核對" in fake.text(row)
+    history = client.get(f"/api/v1/lore/notes/{note['id']}/history", headers=AUTH).json()
+    assert any(f["field"] == "sources" for f in history["filings"]) and not history["versions"]
+
+
 def test_a_held_back_note_is_not_told(tmp_path):
     from app import lore, narration
     fake = FakeNotion()
