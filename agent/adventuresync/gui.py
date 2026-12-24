@@ -191,7 +191,7 @@ class Worker(threading.Thread):
         self._plugins_busy = False                    # an update of them under way (on a thread of its own)
         self._up: Optional[Uploader] = None           # the uploader of the settings now, for the plugins' threads
         self.ui_auto = True                           # UI 設定備份 before an addon is changed (a box in its window)
-        self.plugins_on = False                       # the 插件 tab (BETA) turned on in 設定: only then is GitHub asked
+        self.plugins_on = True                        # the 插件 tab: GitHub is asked about the other addons on ticks
 
     def ask(self, what: str, cfg: Any = None) -> None:
         self.requests.put((what, cfg))
@@ -1318,10 +1318,28 @@ def main(config: Optional[str] = None) -> int:
     tabs = ttk.Notebook(root)
     tabs.pack(fill="both", expand=True)
     tab_chars, tab_adv, tab_sync, tab_plugins, tab_setup, tab_log = (ttk.Frame(tabs, padding=(px(18), px(14))) for _ in range(6))
-    for tab, text in ((tab_chars, "角色"), (tab_adv, "冒險"), (tab_sync, "同步"), (tab_plugins, "插件 BETA"), (tab_setup, "設定"),
+    for tab, text in ((tab_chars, "角色"), (tab_adv, "冒險"), (tab_sync, "同步"), (tab_plugins, "插件"), (tab_setup, "設定"),
                       (tab_log, "紀錄")):
         tabs.add(tab, text=text)
-    tabs.hide(tab_plugins)                               # until turned on in 設定 (實驗功能)
+    # 插件 is new: a small dot beside its name until the tab has been opened once on this computer
+    if not remembered(path).get("plugins_new_seen"):
+        r_ = px(3)
+        w_, h_ = 2 * r_ + px(2), px(12)
+        new_dot = tk.PhotoImage(width=w_, height=h_)
+        cx_, cy_ = w_ - r_ - 1, px(4)                    # right of the name, a little high, like a badge
+        for y in range(h_):
+            for x in range(w_):
+                if (x + 0.5 - cx_) ** 2 + (y + 0.5 - cy_) ** 2 <= r_ * r_:
+                    new_dot.put("#f08c00", to=(x, y, x + 1, y + 1))
+        tabs.tab(tab_plugins, image=new_dot, compound="right")
+        tabs.new_dot = new_dot                           # kept, or Tk forgets the picture
+
+        def plugins_opened(_: Any = None) -> None:
+            if tabs.select() == str(tab_plugins) and getattr(tabs, "new_dot", None):
+                tabs.tab(tab_plugins, image="")
+                tabs.new_dot = None
+                remember(path, plugins_new_seen=True)
+        tabs.bind("<<NotebookTabChanged>>", plugins_opened, add="+")
 
     # ---- 角色: one card per character the addon has recorded on this computer
     top = ttk.Frame(tab_chars)
@@ -2062,7 +2080,7 @@ def main(config: Optional[str] = None) -> int:
     ttk.Label(sharing, text="超過時，伺服器會刪掉最舊的截圖（你這個權杖所有角色合計）。", style="CardMuted.TLabel").pack(
         anchor="w", padx=(px(25), 0), pady=(px(4), 0))
 
-    # ---- 插件 BETA: the other addons in the game (Questie, Z-Perl …) kept up to date from their GitHub releases
+    # ---- 插件: the other addons in the game (Questie, Z-Perl …) kept up to date from their GitHub releases
     plugins_head = ttk.Frame(tab_plugins)
     plugins_head.pack(fill="x", pady=(0, px(10)))
     plugins_titles = ttk.Frame(plugins_head)
@@ -2408,7 +2426,8 @@ def main(config: Optional[str] = None) -> int:
              "pinned": ("固定版本", "#e8edfb", ACCENT)}
     plugins_seen: Dict[str, Any] = {"games": None, "at": None, "busy": False, "cloud": None, "cloud_at": None,
                                     "cloud_error": None, "device": None, "default": "self", "asking": False,
-                                    "pick": None, "custom": None}
+                                    "pick": None, "custom": None,
+                                    "plan_open": bool(remembered(path).get("plugins_sync_open", False))}
 
     def plugin_state(a: Dict[str, Any]) -> str:
         if not a["present"]:
@@ -2558,10 +2577,34 @@ def main(config: Optional[str] = None) -> int:
         default = plugins_seen.get("default") or "self"
         follow, plan = (me.get("follow") or "self", me.get("plan")) if me else ("self", None)
         choice = (me.get("choice") or "default") if me else "default"
-        tk.Label(top_, text="☁", bg=SKY, fg=ACCENT, font=font(13)).pack(side="left", padx=(0, px(6)))
-        tk.Label(top_, text="跨電腦同步", bg=SKY, fg=ACCENT_DARK, font=font(11, "bold")).pack(side="left")
+        # folded by default (most days it is only updating): the title opens and closes it, remembered per computer;
+        # a pick being looked at or 自訂 open keeps it open
+        is_open = plugins_seen["plan_open"] or bool(plugins_seen.get("custom")) or plugins_seen.get("pick") not in (None, choice)
+
+        def fold(_: Any = None) -> None:
+            plugins_seen["plan_open"] = not is_open
+            remember(path, plugins_sync_open=plugins_seen["plan_open"])
+            draw_plugins()
+        heads = [tk.Label(top_, text="▾" if is_open else "▸", bg=SKY, fg=ACCENT_DARK, font=font(10), width=2),
+                 tk.Label(top_, text="☁", bg=SKY, fg=ACCENT, font=font(13)),
+                 tk.Label(top_, text="跨電腦同步", bg=SKY, fg=ACCENT_DARK, font=font(11, "bold"))]
+        for i, w_ in enumerate(heads):
+            w_.pack(side="left", padx=(0, px(6)) if i == 1 else 0)
+            w_.configure(cursor="hand2")
+            w_.bind("<Button-1>", fold)
         tk.Label(top_, text=mode_text(follow), bg="#ffffff", fg=ACCENT_DARK, font=font(9, "bold"), padx=px(8),
                  highlightthickness=1, highlightbackground=SKY_LINE).pack(side="left", padx=(px(10), 0))
+        if not is_open:                                 # folded: only what needs doing, on the title's line
+            games_ = (plan or {}).get("games") or []
+            inst_, hand_ = sum(len(g["install"]) for g in games_), sum(len(g["manual"]) for g in games_)
+            note_ = ("雲端還沒有這台的紀錄" if me is None else
+                     "　".join(t for t in (f"{inst_} 個可自動裝" if inst_ else "", f"{hand_} 個要手動裝" if hand_ else "") if t)
+                     or ("已經一樣" if plan else ""))
+            if plugins_seen["cloud_error"]:
+                note_ = plugins_seen["cloud_error"]
+            if note_:
+                tk.Label(top_, text=note_, bg=SKY, fg=BAD if plugins_seen["cloud_error"] else WARN if inst_ or hand_ else MUTED,
+                         font=font(9)).pack(side="left", padx=(px(10), 0))
         link_ = tk.Label(top_, text="到網站管理 ↗", bg=SKY, fg=ACCENT, cursor="hand2", font=font(9))
         link_.pack(side="right")
         link_.bind("<Button-1>", lambda _: webbrowser.open(site))
@@ -2569,6 +2612,8 @@ def main(config: Optional[str] = None) -> int:
         again_.pack(side="right", padx=(0, px(12)))
         if plugins_seen["asking"]:
             again_.configure(state="disabled")
+        if not is_open:
+            return
         at = plugins_seen["cloud_at"]
         tk.Label(box, text=(f"雲端的清單：{time.strftime('%H:%M', time.localtime(at))} 取得" if at else "還沒取得雲端的清單") +
                  (f"　·　{plugins_seen['cloud_error']}" if plugins_seen["cloud_error"] else ""),
@@ -3011,36 +3056,9 @@ def main(config: Optional[str] = None) -> int:
     setup_actions = ttk.Frame(connection, style="Inner.TFrame")
     setup_actions.pack(fill="x", pady=(px(12), 0))
 
-    # features still being tried, each off until turned on here (kept in window.json, per computer)
-    beta_card = card(tab_setup, "實驗功能")
-    beta_var = tk.BooleanVar(value=bool(remembered(path).get("plugins_beta", False)))
-
-    def beta_changed(first: bool = False) -> None:
-        on = bool(beta_var.get())
-        if not first:
-            remember(path, plugins_beta=on)
-        worker.plugins_on = on
-        if on:
-            tabs.add(tab_plugins)                       # back where it was, before 設定
-            if not first:
-                worker.ask("plugins")
-                tabs.select(tab_plugins)
-        else:
-            tabs.hide(tab_plugins)
-
-    beta_row = ttk.Frame(beta_card, style="Inner.TFrame")
-    beta_row.pack(anchor="w")
-    ttk.Checkbutton(beta_row, text="插件管理", variable=beta_var, command=beta_changed).pack(side="left")
-    tk.Label(beta_row, text="BETA", bg="#fff1d6", fg=WARN, font=font(8, "bold"), padx=px(6)).pack(side="left", padx=(px(6), 0))
-    ttk.Label(beta_card, text="多一個「插件 BETA」分頁：列出 Questie、Z-Perl 等插件裝的版本和 GitHub 上的最新版，可以一鍵更新全部；"
-              "在網站的設定頁可以讓這台跟另一台電腦（或所有電腦合併）的插件一樣。",
-              style="CardMuted.TLabel", wraplength=px(640), justify="left").pack(anchor="w", padx=(px(25), 0), pady=(px(2), 0))
-    beta_changed(first=True)
-
     # one row per character found in the game's saved data, each with a token of its own
     people_card = card(tab_setup, "個別角色的權杖")
     people_card.pack(fill="x", pady=(px(12), 0))
-    beta_card.pack(fill="x", pady=(px(12), 0))
     ttk.Label(people_card, text="通常不用填；只有某個角色要用另一個人的權杖時才填。", style="CardMuted.TLabel").pack(anchor="w", pady=(0, px(6)))
     people = ttk.Frame(people_card, style="Inner.TFrame")
     people.pack(fill="x")

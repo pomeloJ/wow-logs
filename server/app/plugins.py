@@ -1,6 +1,6 @@
 """The other addons each computer has in the game (Questie, Z-Perl …), as the sync program last told them.
 
-The sync program's 插件 tab (BETA) sends what it found in the game's AddOns folders: the addons it looks after,
+The sync program's 插件 tab sends what it found in the game's AddOns folders: the addons it looks after,
 with their versions, and the names of the other folders. They are kept per token ("owner" for the server's own)
 and per computer (its device name), so each computer can be shown what the others with the same token have, and
 the same set kept on all of them. Nothing here installs anything: the sync program does that, from GitHub.

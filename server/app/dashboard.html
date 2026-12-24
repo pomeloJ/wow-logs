@@ -3081,7 +3081,7 @@ async function load(quiet) {
           ...on.map(e => el("div", null, el("b", { text: (e.slot_name || "") + "　" }), el("span", { class: "ench", text: "✦ " + (e.enchant || "已附魔（編號 " + e.enchant_id + "）") }))),
           open.length ? el("div", { class: "none", text: "還沒附魔：" + open.map(e => e.slot_name).join("、") }) : el("div", { class: "none", text: "可附魔的部位都附魔了。" })));
     }
-    // 插件 (BETA): each computer's addons as its sync program last told them, beside the newest release on GitHub; and
+    // 插件: each computer's addons as its sync program last told them, beside the newest release on GitHub; and
     // 跨電腦同步: which list each computer is to have (its own, another's, or all merged), and what it then lacks. The
     // sync program puts in the five with a GitHub release (照雲端設定安裝); the others are listed to put in by hand.
     let plugCards = [];
@@ -3090,7 +3090,7 @@ async function load(quiet) {
       const verOlder = (a, b) => { for (let i = 0; i < Math.max(a.length, b.length); i++) { const x = a[i] || 0, y = b[i] || 0; if (x !== y) return x < y; } return false; };
       const tagName = t => String(t || "").split("/").pop().split("+")[0].replace(/^v(?=\d)/, "");
       const pcCard = el("section", { class: "card c-full plg" }, el("div", { class: "cardhead" }, el("h2", { text: "我的電腦與插件" }),
-        el("span", { class: "small", text: "BETA・同步程式回報的" })));
+        el("span", { class: "small", text: "同步程式回報的" })));
       const syncCard = el("section", { class: "card c-full plg" }, el("div", { class: "cardhead" }, el("h2", { text: "跨電腦同步" }),
         el("span", { class: "small", text: "每台要用哪份插件清單" })),
         el("p", { class: "intro" }, "選每台要跟哪台一樣。",
@@ -3189,7 +3189,7 @@ async function load(quiet) {
           }).filter(Boolean);
           if (lines.length) pcCard.append(el("div", { class: "gone" }, ...lines));
         }
-        pcCard.append(el("p", { class: "plgnote", text: "✓ 是最新版，橘色 ↑ 是有新版。安裝或更新在同步程式的「插件 BETA」分頁。" }));
+        pcCard.append(el("p", { class: "plgnote", text: "✓ 是最新版，橘色 ↑ 是有新版。安裝或更新在同步程式的「插件」分頁。" }));
         // 跨電腦同步: first the default (every computer without a choice of its own follows it, new ones too), then a
         // box a computer: its mode as a badge and how far off as a second, the details folded away until asked for.
         // A choice opens a panel, each option with what it would mean; nothing is saved until 確定.
