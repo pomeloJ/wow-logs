@@ -415,7 +415,11 @@ def register(app, db, can_write, activity: Callable, world=None, claim=lambda wr
                     name = it.get("name")
                     if it.get("enchant_id"):          # an enchanted piece is told apart from the bare ones
                         name = f"{name}（" + (ENCHANT_LEAD.sub("", it["enchant"]) if it.get("enchant") else "有附魔") + "）"
-                    m = merged.setdefault((it.get("item_id"), it.get("enchant_id")),
+                    # a 裝備後綁定 / 使用後綁定 copy not bound yet (addon 0.4.16 on) can still be sold or given
+                    free = it.get("bind_type") in (2, 3) and it.get("bound") is False
+                    if free:
+                        name = f"{name}（{'裝備' if it['bind_type'] == 2 else '使用'}後綁定，還沒綁定）"
+                    m = merged.setdefault((it.get("item_id"), it.get("enchant_id"), free),
                                           {"name": name, "count": 0, "value": 0, "quality": it.get("quality")})
                     n = it.get("count") or 1
                     m["count"] += n

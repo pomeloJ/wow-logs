@@ -140,13 +140,16 @@ C_Item = { GetItemInfo = function(ref)
                local g = MOCK.gear[id]
                if MOCK.notLoaded and MOCK.notLoaded[id] then return nil end
                return "x", "x", 2, g and g.ilvl or 1, g and g.req or 1, g and g.type or "t", g and g.sub or "s", 20,
-                      g and g.loc or "", 1, MOCK.prices[id]
+                      g and g.loc or "", 1, MOCK.prices[id], 0, 0, MOCK.binds and MOCK.binds[id]
            end,
+           -- bound to the character: by the slot worn (MOCK.boundSlots), nil where it is not said
+           IsBound = function(loc) return MOCK.boundSlots and MOCK.boundSlots[loc.slot] end,
            GetItemStats = function(ref)
                local g = MOCK.gear[itemId(ref)]
                return g and g.stats or {}
            end,
            GetItemNameByID = function() return "名稱" end }
+ItemLocation = { CreateFromEquipmentSlot = function(_, slot) return { slot = slot } end }
 MOCK.bags = { [0] = { { itemID = 2589, stackCount = 12, quality = 1, itemName = "亞麻布" },
                       { itemID = 2589, stackCount = 8, quality = 1, itemName = "亞麻布" }, false,
                       { itemID = 6948, stackCount = 1, quality = 1, hyperlink = "|Hitem:6948|h[爐石]|h" } } }
