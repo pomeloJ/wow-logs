@@ -284,3 +284,24 @@ def test_an_items_tooltip_and_its_green_effects_other_than_the_enchant():
     assert dagger["tooltip"][1] == {"text": "單手", "right": "匕首", "color": "ffffff"}
     assert dagger["effects"] == ["擊中時可能： 對敵人射出一支暗影箭，並造成77點暗影傷害。"]
     assert got["bags"][0]["tooltip"] is None and got["bags"][0]["effects"] is None      # an older addon
+
+
+def test_how_a_piece_binds_and_whether_it_is_bound_are_given(client):
+    """Addon 0.4.16 on: bind_type and bound on each piece, named in `bind`; an unbound 裝備後綁定 copy is told
+    apart in the voice's bag list (it can still be sold or given); an older addon's pieces give nulls."""
+    snapshot(client, equipment=[
+        {"slot": 16, "item_id": 2140, "name": "雕花匕首", "bind_type": 2, "bound": True},
+        {"slot": 11, "item_id": 50, "name": "舊戒指"}],
+        bags={"slots": 16, "free": 13, "items": [
+            {"item_id": 2140, "name": "雕花匕首", "count": 2, "bind_type": 2, "bound": False},
+            {"item_id": 2140, "name": "雕花匕首", "count": 1, "bind_type": 2, "bound": True},
+            {"item_id": 2589, "name": "亞麻布", "count": 5, "bind_type": 0, "bound": False}]})
+    got = client.get("/api/v1/characters/c1/items", headers=READ).json()
+    worn = {e["slot"]: e for e in got["equipment"]}
+    assert (worn[16]["bind_type"], worn[16]["bind"], worn[16]["bound"]) == (2, "裝備後綁定", True)
+    assert (worn[11]["bind_type"], worn[11]["bind"], worn[11]["bound"]) == (None, None, None)
+    bags = sorted((b["item_id"], b["bound"], b["count"], b["bind"]) for b in got["bags"])
+    assert bags == [(2140, False, 2, "裝備後綁定"), (2140, True, 1, "裝備後綁定"), (2589, False, 5, "不綁定")]
+    tok = client.post("/api/v1/characters/c1/voice-token", headers=AUTH).json()["token"]
+    text = client.get(f"/voice?t={tok}&show=bags").text
+    assert "- 雕花匕首（裝備後綁定，還沒綁定） x2" in text and "- 雕花匕首 x1" in text and "- 亞麻布 x5" in text

@@ -1382,3 +1382,22 @@ def test_a_set_saved_while_standing_still_is_in_the_snapshot_at_once():
     g.fire("EQUIPMENT_SETS_CHANGED")                    # no moving, no tick: only the set saved
     again = lua_list(g.db.characters[CHAR].data.equipment_sets)
     assert [x.item_id for x in lua_list(again[1].slots)] == [5964, 2140]
+
+def test_how_an_item_binds_and_whether_this_copy_is_bound_are_kept():
+    """bind_type from the item's info (2 = 裝備後綁定) on every entry; `bound` on what is worn and on each bag entry,
+    a bound copy kept apart from an unbound one of the same item (that one can still be sold or given)."""
+    g = Game()
+    g.lua.execute(GEAR + """
+MOCK.binds = { [2140] = 2, [2589] = 0 }
+MOCK.boundSlots = { [16] = true }
+MOCK.bags[0] = { { itemID = 2140, stackCount = 1, quality = 2, hyperlink = "|Hitem:2140|h[匕首]|h", isBound = true },
+                 { itemID = 2140, stackCount = 1, quality = 2, hyperlink = "|Hitem:2140|h[匕首]|h", isBound = false },
+                 { itemID = 2140, stackCount = 1, quality = 2, hyperlink = "|Hitem:2140|h[匕首]|h", isBound = false },
+                 { itemID = 2589, stackCount = 5, quality = 1, itemName = "亞麻布", isBound = false } }
+""")
+    g.login()
+    data = g.db.characters[CHAR].data
+    dagger = next(e for e in lua_list(data.equipment) if e.slot == 16)
+    assert (dagger.bind_type, dagger.bound) == (2, True)
+    bags = sorted(((e.item_id, e.bound, e.count, e.bind_type) for e in lua_list(data.bags["items"])), key=str)
+    assert bags == [(2140, False, 2, 2), (2140, True, 1, 2), (2589, False, 5, 0)]

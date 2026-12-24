@@ -63,6 +63,18 @@ def enchant_of(e: Dict[str, Any]) -> Dict[str, Any]:
             "enchant": words if isinstance(words, str) and words else None}
 
 
+BIND_NAMES = {0: "不綁定", 1: "拾取後綁定", 2: "裝備後綁定", 3: "使用後綁定", 4: "任務物品"}
+
+
+def bind_of(e: Dict[str, Any]) -> Dict[str, Any]:
+    """How the item binds and whether this copy is bound (addon 0.4.16 on): `bind_type` as the game gives it
+    (0 none, 1 拾取後綁定, 2 裝備後綁定, 3 使用後綁定, 4 任務物品), `bind` its name, `bound` true / false;
+    each None from an older addon or where the game did not say."""
+    t, b = e.get("bind_type"), e.get("bound")
+    t = t if isinstance(t, int) and not isinstance(t, bool) else None
+    return {"bind_type": t, "bind": BIND_NAMES.get(t), "bound": b if isinstance(b, bool) else None}
+
+
 def tooltip_of(e: Dict[str, Any]) -> Dict[str, Any]:
     """What the item's tooltip says (addon 0.4.14 on), line by line: {"text", "right" (the words on the right,
     as 匕首 beside 單手), "color" ("rrggbb")}, the name first; and `effects`, its green lines (擊中時可能：…,
@@ -167,7 +179,7 @@ def build(d: Dict[str, Any], names: Optional[Dict[int, str]] = None) -> Dict[str
                 "quality": e.get("quality"), "item_level": e.get("item_level"), "req_level": e.get("req_level"),
                 "type": e.get("item_type"), "subtype": e.get("item_subtype"),
                 "stats": e.get("stats") if isinstance(e.get("stats"), dict) else None,
-                "sell_price": e.get("sell_price"), **enchant_of(e), **tooltip_of(e)}
+                "sell_price": e.get("sell_price"), **enchant_of(e), **bind_of(e), **tooltip_of(e)}
 
     equipment = []
     worn: Dict[int, Dict[str, Any]] = {}
@@ -231,7 +243,7 @@ def build(d: Dict[str, Any], names: Optional[Dict[int, str]] = None) -> Dict[str
                 if round(new.get(k, 0) - old.get(k, 0), 2) != 0}
         comparisons.append({
             "item": {k: row[k] for k in ("item_id", "name", "quality", "item_level", "req_level", "subtype", "stats",
-                                         "sell_price", "enchant_id", "enchant")},
+                                         "sell_price", "enchant_id", "enchant", "bind_type", "bind", "bound")},
             "slot": slot, "slot_name": SLOT_NAMES.get(slot),
             "equipped": {k: current[k] for k in ("item_id", "name", "quality", "item_level", "subtype", "stats",
                                                  "sell_price", "enchant_id", "enchant")} if current else None,
@@ -269,7 +281,7 @@ def bank(d: Dict[str, Any], names: Optional[Dict[int, str]] = None) -> Optional[
                      "quality": it.get("quality"), "count": n, "item_level": it.get("item_level"),
                      "req_level": it.get("req_level"), "type": it.get("item_type"), "subtype": it.get("item_subtype"),
                      "stats": it.get("stats") if isinstance(it.get("stats"), dict) else None,
-                     "sell_price": price, "value": value, **enchant_of(it), **tooltip_of(it)})
+                     "sell_price": price, "value": value, **enchant_of(it), **bind_of(it), **tooltip_of(it)})
     seen = b.get("seen_at")
     return {"seen_at": datetime.fromtimestamp(seen, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             if isinstance(seen, (int, float)) else None,
@@ -396,6 +408,12 @@ def register(app, db, can_read, world=None) -> None:
         words could not be read. `stats` are what the game gives for the item and may leave the enchant
         out: its effect is in `enchant`. Swapping a piece for one in the bags leaves the old one's
         enchant on it. An enchanted piece in the bags is its own row, apart from bare ones of the same item.
+
+        Binding (addon 0.4.16 on): each piece worn, in the bags or the bank (and the bag side of
+        `comparisons`) carries `bind_type` (0 none, 1 拾取後綁定, 2 裝備後綁定, 3 使用後綁定, 4 任務物品),
+        `bind` its name, and `bound`: whether this copy is bound to the character. A 裝備後綁定 piece with
+        `bound` false can still be sold or given. A bound copy in the bags is its own row, apart from
+        unbound ones of the same item. All null from an older addon.
 
         Tooltips (addon 0.4.14 on): each piece worn, in the bags or the bank carries `tooltip`, the lines
         its tooltip shows (`text`, `right`, `color` "rrggbb"; the name first), and `effects`, its green lines

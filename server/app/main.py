@@ -151,7 +151,8 @@ limited token ever shows chat messages. `GET /api/v1/token` says what a token is
 
 * how the character is doing now: `/characters/{id}/snapshot`, `/items`, `/bank`, `/quests`. Gear, bags and bank
   carry each piece's enchant (`enchant_id`, `enchant` in words) and, in `/items` and `/bank`, what its tooltip says
-  (`tooltip` line by line, `effects` its green lines: 擊中時可能：…, 裝備：…, 使用：…); `/items` also has the equipment manager's sets
+  (`tooltip` line by line, `effects` its green lines: 擊中時可能：…, 裝備：…, 使用：…) and how it binds (`bind`:
+  拾取後綁定, 裝備後綁定 …; `bound`: whether that copy is bound already); `/items` also has the equipment manager's sets
   (`equipment_sets`: which is worn, what each holds, how many pieces are on, in the bags or lost)
 * the equipment manager (裝備管理員) on its own: `/characters/{id}/equipment-sets`: the set worn now, each set's
   pieces with where each is (worn, bags, bank, missing) and its enchant, and the sets lately put on
@@ -827,7 +828,9 @@ def create_app(
         As the addon sends it, unshaped: `/items` and `/bank` give the gear, bags and bank tidied, with slot names.
         From addon 0.4.13 pieces in `equipment`, `bags.items` and `bank.items` carry `enchant_id` and `enchant`,
         and `equipment_sets` lists the equipment manager's sets (see `/items`). From 0.4.14 they also carry `tip`,
-        their tooltip's lines as `{l: left words, r: right words, c: "rrggbb"}` (`/items` gives them as `tooltip`)."""
+        their tooltip's lines as `{l: left words, r: right words, c: "rrggbb"}` (`/items` gives them as `tooltip`).
+        From 0.4.16 they carry `bind_type` (0 none, 1 拾取後綁定, 2 裝備後綁定, 3 使用後綁定, 4 任務物品) and `bound`
+        (that copy bound to the character; a bound copy in the bags is an entry of its own)."""
         allow(scope, character_id)
         with db() as conn:
             row = conn.execute(

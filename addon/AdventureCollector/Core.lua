@@ -350,16 +350,18 @@ local function sellPrice(id)
     return type(price) == "number" and price or nil
 end
 
--- What the client knows about an item: vendor price, level, slot, type and, for gear, its
+-- What the client knows about an item: vendor price, level, slot, type, how it binds
+-- (bind_type: 0 none, 1 拾取後綁定, 2 裝備後綁定, 3 使用後綁定, 4 任務物品) and, for gear, its
 -- stats. `ref` is an item link when there is one (random-suffix gear needs the link to give
 -- its real stats) or an item id. Everything is nil until the client has loaded the item.
 local function itemDetails(ref)
     local fn = type(C_Item) == "table" and C_Item.GetItemInfo or GetItemInfo
-    local _, _, _, ilvl, minLevel, itemType, subType, _, equipLoc, _, price = safe(fn, ref)
+    local _, _, _, ilvl, minLevel, itemType, subType, _, equipLoc, _, price, _, _, bindType = safe(fn, ref)
     local function num(v) v = plain(v) return type(v) == "number" and v or nil end
     local function str(v) v = plain(v) return type(v) == "string" and v ~= "" and v or nil end
     local out = { sell_price = num(price), item_level = num(ilvl), req_level = num(minLevel),
-                  item_type = str(itemType), item_subtype = str(subType), equip_loc = str(equipLoc) }
+                  item_type = str(itemType), item_subtype = str(subType), equip_loc = str(equipLoc),
+                  bind_type = num(bindType) }
     if out.equip_loc and type(ref) == "string" then
         local statsFn = type(C_Item) == "table" and C_Item.GetItemStats or GetItemStats
         local stats = safe(statsFn, ref)
@@ -498,6 +500,16 @@ function ns.tip.read(link, id)
     return out
 end
 
+-- Whether the piece worn in this slot is bound to the character (nil where the client cannot say).
+function ns.boundWorn(slot)
+    if type(C_Item) ~= "table" or type(C_Item.IsBound) ~= "function" or type(ItemLocation) ~= "table" then return nil end
+    local loc = safe(ItemLocation.CreateFromEquipmentSlot, ItemLocation, slot)
+    if not loc then return nil end
+    local bound = plain(safe(C_Item.IsBound, loc))
+    if bound == nil then return nil end
+    return bound and true or false
+end
+
 function scanners.equipment()
     local out = {}
     for slot = 1, 19 do
@@ -512,6 +524,7 @@ function scanners.equipment()
             local ench = safe(ns.enchant.read, { slot = slot }, id, link)
             if type(ench) == "table" then e.enchant_id, e.enchant = ench.enchant_id, ench.enchant end
             e.tip = safe(ns.tip.read, link, id)
+            e.bound = ns.boundWorn(slot)
             out[#out + 1] = e
         end
     end
@@ -563,14 +576,17 @@ local function scanContainers(first, final, list)
                 local info = safe(C_Container.GetContainerItemInfo, bag, slot)
                 local id = type(info) == "table" and plain(info.itemID) or nil
                 if type(id) == "number" then
-                    -- an enchanted piece is kept apart from the bare ones of the same item
+                    -- an enchanted piece is kept apart from the bare ones of the same item, and a bound
+                    -- one from those that are not (an unbound 裝備後綁定 piece can still be sold or given)
                     local link = plain(info.hyperlink)
                     local enchant = ns.enchant.id(link)
-                    local key = enchant and id .. ":" .. enchant or id
+                    local bound = plain(info.isBound)
+                    if bound ~= nil then bound = bound and true or false end
+                    local key = (enchant and id .. ":" .. enchant or tostring(id)) .. (bound and "#bound" or "")
                     local e = byId[key]
                     if not e then
                         e = itemDetails(type(link) == "string" and link or id)
-                        e.item_id, e.count, e.quality = id, 0, plain(info.quality)
+                        e.item_id, e.count, e.quality, e.bound = id, 0, plain(info.quality), bound
                         e.name = plain(info.itemName) or itemName(link, id)
                         e.tip = safe(ns.tip.read, link, id)
                         if enchant then

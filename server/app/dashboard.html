@@ -218,6 +218,7 @@ details.grow[open] > summary { background: var(--accent-soft); border: 1px solid
 details.grow[open] > summary .wname { font-weight: 600; }
 .wname .ench { display: block; font-size: 12px; font-weight: 400; color: #2f9e44; }
 .wname .ench.eff { white-space: normal; }
+.wname .ench.unbound { color: #b7791f; }
 .gametip { background: #10131c; border: 1px solid #3a4256; border-radius: 6px; padding: 8px 10px; margin: 2px 0 8px;
   max-width: 340px; font-size: 13px; line-height: 1.45; color: #fff; }
 .gametip .tl { display: flex; justify-content: space-between; gap: 12px; }
@@ -2922,7 +2923,10 @@ async function load(quiet) {
     const tipLines = i => list(i.tip).filter(x => x && typeof x.l === "string" && x.l);
     const isGreen = c => /^[0-9a-f]{6}$/i.test(c || "") && parseInt(c.slice(2, 4), 16) > 0xd0 && parseInt(c.slice(0, 2), 16) < 0x60 && parseInt(c.slice(4, 6), 16) < 0x60;
     const effects = i => tipLines(i).slice(1).filter(x => isGreen(x.c) && !(i.enchant && i.enchant.split("；").includes(x.l))).map(x => x.l);
-    const itemNotes = i => el("span", null, enchLine(i), ...effects(i).map(t => el("span", { class: "ench eff", text: "◆ " + t })));
+    // addon 0.4.16+: a 裝備後綁定 / 使用後綁定 piece not bound yet can still be sold or given; only that is marked
+    const bindLine = i => (i.bind_type === 2 || i.bind_type === 3) && i.bound === false
+      ? el("span", { class: "ench unbound", text: "◇ " + (i.bind_type === 2 ? "裝備後綁定" : "使用後綁定") + "，還沒綁定（可以賣或給人）" }) : null;
+    const itemNotes = i => el("span", null, enchLine(i), bindLine(i), ...effects(i).map(t => el("span", { class: "ench eff", text: "◆ " + t })));
     const tipBox = i => {
       const lines = tipLines(i);
       return lines.length ? el("div", { class: "gametip" }, ...lines.map(x => el("div", { class: "tl" },
