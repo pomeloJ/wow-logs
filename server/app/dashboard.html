@@ -2926,7 +2926,7 @@ async function load(quiet) {
     const tipLines = i => list(i.tip).filter(x => x && typeof x.l === "string" && x.l);
     const isGreen = c => /^[0-9a-f]{6}$/i.test(c || "") && parseInt(c.slice(2, 4), 16) > 0xd0 && parseInt(c.slice(0, 2), 16) < 0x60 && parseInt(c.slice(4, 6), 16) < 0x60;
     const effects = i => tipLines(i).slice(1).filter(x => isGreen(x.c) && !(i.enchant && i.enchant.split("；").includes(x.l))).map(x => x.l);
-    // addon 0.4.16+: a 裝備後綁定 / 使用後綁定 piece not bound yet can still be sold or given; only that is marked
+    // addon 0.4.17+: a 裝備後綁定 / 使用後綁定 piece not bound yet can still be sold or given; only that is marked
     const bindLine = i => (i.bind_type === 2 || i.bind_type === 3) && i.bound === false
       ? el("span", { class: "ench unbound", text: "◇ " + (i.bind_type === 2 ? "裝備後綁定" : "使用後綁定") + "，還沒綁定（可以賣或給人）" }) : null;
     const itemNotes = i => el("span", null, enchLine(i), bindLine(i), ...effects(i).map(t => el("span", { class: "ench eff", text: "◆ " + t })));

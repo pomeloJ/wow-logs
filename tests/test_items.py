@@ -287,7 +287,7 @@ def test_an_items_tooltip_and_its_green_effects_other_than_the_enchant():
 
 
 def test_how_a_piece_binds_and_whether_it_is_bound_are_given(client):
-    """Addon 0.4.16 on: bind_type and bound on each piece, named in `bind`; an unbound 裝備後綁定 copy is told
+    """Addon 0.4.17 on: bind_type and bound on each piece, named in `bind`; an unbound 裝備後綁定 copy is told
     apart in the voice's bag list (it can still be sold or given); an older addon's pieces give nulls."""
     snapshot(client, equipment=[
         {"slot": 16, "item_id": 2140, "name": "雕花匕首", "bind_type": 2, "bound": True},

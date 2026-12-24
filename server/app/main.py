@@ -832,7 +832,7 @@ def create_app(
         From addon 0.4.13 pieces in `equipment`, `bags.items` and `bank.items` carry `enchant_id` and `enchant`,
         and `equipment_sets` lists the equipment manager's sets (see `/items`). From 0.4.14 they also carry `tip`,
         their tooltip's lines as `{l: left words, r: right words, c: "rrggbb"}` (`/items` gives them as `tooltip`).
-        From 0.4.16 they carry `bind_type` (0 none, 1 拾取後綁定, 2 裝備後綁定, 3 使用後綁定, 4 任務物品) and `bound`
+        From 0.4.17 they carry `bind_type` (0 none, 1 拾取後綁定, 2 裝備後綁定, 3 使用後綁定, 4 任務物品) and `bound`
         (that copy bound to the character; a bound copy in the bags is an entry of its own)."""
         allow(scope, character_id)
         with db() as conn:

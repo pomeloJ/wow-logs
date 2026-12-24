@@ -67,7 +67,7 @@ BIND_NAMES = {0: "不綁定", 1: "拾取後綁定", 2: "裝備後綁定", 3: "�
 
 
 def bind_of(e: Dict[str, Any]) -> Dict[str, Any]:
-    """How the item binds and whether this copy is bound (addon 0.4.16 on): `bind_type` as the game gives it
+    """How the item binds and whether this copy is bound (addon 0.4.17 on): `bind_type` as the game gives it
     (0 none, 1 拾取後綁定, 2 裝備後綁定, 3 使用後綁定, 4 任務物品), `bind` its name, `bound` true / false;
     each None from an older addon or where the game did not say."""
     t, b = e.get("bind_type"), e.get("bound")
@@ -409,7 +409,7 @@ def register(app, db, can_read, world=None) -> None:
         out: its effect is in `enchant`. Swapping a piece for one in the bags leaves the old one's
         enchant on it. An enchanted piece in the bags is its own row, apart from bare ones of the same item.
 
-        Binding (addon 0.4.16 on): each piece worn, in the bags or the bank (and the bag side of
+        Binding (addon 0.4.17 on): each piece worn, in the bags or the bank (and the bag side of
         `comparisons`) carries `bind_type` (0 none, 1 拾取後綁定, 2 裝備後綁定, 3 使用後綁定, 4 任務物品),
         `bind` its name, and `bound`: whether this copy is bound to the character. A 裝備後綁定 piece with
         `bound` false can still be sold or given. A bound copy in the bags is its own row, apart from
