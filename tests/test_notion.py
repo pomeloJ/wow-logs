@@ -248,6 +248,28 @@ def test_a_check_confirms_or_holds_back_and_starts_again_when_the_text_changes(t
     assert notion["once"]()["checks"] == 0                        # its own reset is not read as a check
 
 
+def test_a_check_of_a_version_since_rewritten_is_not_taken_for_the_new_one(tmp_path):
+    fake = FakeNotion()
+    client, notion = make(tmp_path, fake)
+    note = client.put("/api/v1/lore/notes", json={"title": "提里斯法的大鐘", "text": "洛丹倫廢墟的大鐘。", "about": ["提里斯法林地"]},
+                      headers=AUTH).json()
+    notion["once"]()
+    row = by_title(fake)["提里斯法的大鐘"]
+    # rewritten on the server; before the new text reaches Notion, the old one is checked there
+    client.put("/api/v1/lore/notes", json={"id": note["id"], "title": "提里斯法的大鐘", "text": "羅德隆廢墟的大鐘。",
+                                            "about": ["提里斯法林地"]}, headers=AUTH)
+    fake.edit(row, 查核結果="正確", 查核者="阿黑欸")
+    got = notion["once"]()
+    assert got["checks"] == 0 and got["checks_outdated"] == 1
+    seen = client.get(f"/api/v1/lore/notes/{note['id']}/history", headers=AUTH).json()["note"]
+    assert seen["status"] == "draft" and seen["version"] == 2
+    assert prop(row, "版本") == 2 and prop(row, "查核結果") == "未查核" and "羅德隆廢墟" in fake.text(row)
+    assert notion["once"]()["checks"] == 0
+    fake.edit(row, 查核結果="正確", 查核者="阿黑欸")                  # checked again, on the text as it is now
+    assert notion["once"]()["checks"] == 1
+    assert client.get(f"/api/v1/lore/notes/{note['id']}/history", headers=AUTH).json()["note"]["status"] == "confirmed"
+
+
 def test_a_change_of_sources_only_keeps_the_note_as_checked(tmp_path):
     fake = FakeNotion()
     client, notion = make(tmp_path, fake)

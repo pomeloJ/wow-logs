@@ -937,7 +937,13 @@ class Sync:
                 n = conn.execute("SELECT * FROM lore_notes WHERE id=?", (was["local_id"],)).fetchone()
                 if not n:
                     continue
-                if h != (was["check_hash"] or _hash(CHECK_EMPTY)):
+                seen = v.get("版本")
+                if h != (was["check_hash"] or _hash(CHECK_EMPTY)) and isinstance(seen, (int, float)) and seen < n["version"]:
+                    # checked on a version the server has since rewritten, before the new one reached Notion: it is not
+                    # an answer for the text as it is now; the row's check columns are set back when the new text goes
+                    conn.execute("UPDATE notion_sync SET check_version=? WHERE kind='lore' AND local_id=?", (int(seen), n["id"]))
+                    report["checks_outdated"] = report.get("checks_outdated", 0) + 1
+                elif h != (was["check_hash"] or _hash(CHECK_EMPTY)):
                     if got["查核結果"] != "未查核":
                         lore.check(conn, n["id"], got["查核結果"], got["查核說明"], got["建議改法"], got["查核依據"],
                                    got["查核者"], via="notion")
@@ -1484,6 +1490,10 @@ class Sync:
                 got = {k: v.get(k) or "" for k in CHECK_EMPTY}
                 got["查核結果"] = got["查核結果"] or "未查核"
                 h = _hash(got)
+                card = conn.execute("SELECT version FROM residents WHERE id=?", (was["local_id"],)).fetchone()
+                seen = v.get("版本")
+                if card and isinstance(seen, (int, float)) and seen < card["version"]:
+                    continue                          # a check of a version since rewritten: set back when the new one goes
                 if h != (was["check_hash"] or _hash(CHECK_EMPTY)):
                     if got["查核結果"] != "未查核":
                         _res.check(conn, was["local_id"], got["查核結果"], got["查核說明"], got["建議改法"], got["查核依據"],
