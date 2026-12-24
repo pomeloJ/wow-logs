@@ -1075,6 +1075,68 @@ def test_boss_lines_are_kept_in_instances_and_groups_only():
     assert len(of(g, "NPC_SPEECH")) == 3
 
 
+NPC_WINDOW = """
+local guid, name = UnitGUID, UnitName
+UnitGUID = function(u) if u == "npc" then return MOCK.npcGuid end return guid(u) end
+UnitName = function(u) if u == "npc" then return MOCK.npcName end return name(u) end
+GetSubZoneText = function() return MOCK.subzone or "" end
+C_TooltipInfo = { GetUnit = function(u) return { lines = { { leftText = MOCK.npcName }, { leftText = MOCK.npcTitle } } } end }
+C_GossipInfo = { GetText = function() return MOCK.said end }
+function GetQuestID() return 9 end
+function GetTitleText() return "第一步" end
+function GetQuestText() return "去找雕像，測試德魯伊。" end
+function GetObjectiveText() return "找到雕像。" end
+function GetProgressText() return "找到了嗎？" end
+function GetRewardText() return "做得好！" end
+function GetGreetingText() return "需要幫忙嗎？" end
+function ItemTextGetItem() return "西部荒野的歷史" end
+function ItemTextGetText() return MOCK.page end
+function ItemTextGetPage() return MOCK.pageNo end
+MOCK.npcGuid, MOCK.npcName, MOCK.npcTitle = "Creature-0-1-2-3-235-0000AB", "薩爾瑪·薩丁", "<廚師>"
+MOCK.subzone = "薩丁農場"
+"""
+
+
+def test_the_game_s_own_texts_are_kept_once_a_session():
+    g = Game()
+    g.login()
+    g.lua.execute(NPC_WINDOW)
+    g.lua.execute('MOCK.said = "你好，旅行者。"')
+    g.fire("GOSSIP_SHOW")
+    g.fire("GOSSIP_SHOW")                                     # the same window again: written once
+    g.fire("QUEST_GREETING")
+    g.fire("QUEST_DETAIL")
+    g.fire("QUEST_PROGRESS")
+    g.fire("QUEST_COMPLETE")
+    g.lua.execute('MOCK.page, MOCK.pageNo = "第一頁。", 1')
+    g.fire("ITEM_TEXT_READY")
+    g.lua.execute('MOCK.page, MOCK.pageNo = "第二頁。", 2')
+    g.fire("ITEM_TEXT_READY")
+    g.fire("MERCHANT_SHOW")
+    guid = "Creature-0-1-2-3-547-0000AB"
+    g.fire("CHAT_MSG_MONSTER_SAY", "滾開！", "巨型血牙野豬", "", "", "", "", 0, 0, "", 0, 1, guid)   # out in the world, alone
+    texts = [dict(p) for p in of(g, "GAME_TEXT")]
+    assert [(p["kind"], p["text"]) for p in texts] == [
+        ("gossip", "你好，旅行者。"), ("greeting", "需要幫忙嗎？"), ("quest_detail", "去找雕像，測試德魯伊。\n\n找到雕像。"),
+        ("quest_progress", "找到了嗎？"), ("quest_reward", "做得好！"), ("book", "第一頁。"), ("book", "第二頁。"), ("say", "滾開！")]
+    assert texts[0]["npc_id"] == 235 and texts[0]["npc_name"] == "薩爾瑪·薩丁" and texts[0]["sub_name"] == "廚師"
+    assert texts[0]["subzone"] == "薩丁農場" and texts[0]["zone_name"] == "黑海岸"
+    assert texts[2]["quest_id"] == 9 and texts[2]["quest_name"] == "第一步"
+    assert texts[6]["item"] == "西部荒野的歷史" and texts[6]["page"] == 2 and "npc_id" not in texts[6]
+    assert texts[7]["npc_id"] == 547 and texts[7]["npc_name"] == "巨型血牙野豬"
+    assert "NPC_SPEECH" not in types(g)
+    shop = dict(of(g, "NPC_INTERACTION")[0])
+    assert shop["sub_name"] == "廚師" and shop["subzone"] == "薩丁農場"
+    g.lua.execute('MOCK.npcTitle = "等級 10"')                 # no title: the line under the name is its level
+    g.mock.time += 120
+    g.fire("MERCHANT_SHOW")
+    assert "sub_name" not in dict(of(g, "NPC_INTERACTION")[1])
+    g.slash("npc off")
+    g.lua.execute('MOCK.said = "別的話"')
+    g.fire("GOSSIP_SHOW")
+    assert len(of(g, "GAME_TEXT")) == 8
+
+
 def test_loot_rolls_are_written_once_when_over():
     g = Game()
     in_group(g)

@@ -4,7 +4,7 @@ local ADDON_NAME, ns = ...
 ADDON_NAME = ADDON_NAME or "AdventureCollector"
 ns = ns or {}
 
-local VERSION = "0.4.14"
+local VERSION = "0.4.16"
 local DEFAULTS = {
     enabled = true,
     locationEnabled = true,
@@ -2233,7 +2233,9 @@ local function interaction(kind)
     if lastInteraction[key] and t - lastInteraction[key] < 60 then return end
     lastInteraction[key] = t
     local npcId = type(guid) == "string" and tonumber(guid:match("^%a+%-%d+%-%d+%-%d+%-%d+%-(%d+)%-%x+$"))
-    addEvent("NPC_INTERACTION", here({ kind = kind, npc_name = name, npc_id = npcId or nil }))
+    addEvent("NPC_INTERACTION", here({ kind = kind, npc_name = name, npc_id = npcId or nil,
+                                      sub_name = npcId and ns.gameText and safe(ns.gameText.title, "npc") or nil,
+                                      subzone = plain(safe(GetSubZoneText)) ~= "" and plain(safe(GetSubZoneText)) or nil }))
 end
 
 function handlers.MERCHANT_SHOW() interaction("merchant") end
@@ -2333,7 +2335,7 @@ end
 for event, kind in pairs(SPEECH) do
     handlers[event] = function(text, speaker, _, _, target, ...)
         if not charId or not db or db.settings.npcSpeech == false then return end
-        if not (plain(safe(IsInInstance)) or plain(safe(IsInGroup))) then return end
+        local story = plain(safe(IsInInstance)) or plain(safe(IsInGroup))
         text, speaker, target = plain(text), plain(speaker), plain(target)
         if type(text) ~= "string" then return end
         if type(speaker) == "string" then
@@ -2341,14 +2343,92 @@ for event, kind in pairs(SPEECH) do
         end
         text = cleanText(text)
         if text == "" then return end
+        local guid = plain((select(7, ...)))
+        local npcId = type(guid) == "string" and tonumber(guid:match("^%a+%-%d+%-%d+%-%d+%-%d+%-(%d+)%-%x+$"))
+        if not story then                    -- out in the world, alone: kept as 遊戲內文字, once a session
+            ns.gameText.add(kind, text, { npc_id = npcId or nil, npc_name = speaker })
+            return
+        end
         local key, t = tostring(speaker) .. "|" .. text, now()
         if lastSpeech[key] and t - lastSpeech[key] < 10 then return end
         lastSpeech[key] = t
-        local guid = plain((select(7, ...)))
-        local npcId = type(guid) == "string" and tonumber(guid:match("^%a+%-%d+%-%d+%-%d+%-%d+%-(%d+)%-%x+$"))
         addEvent("NPC_SPEECH", here({ kind = kind, speaker = speaker, npc_id = npcId or nil, text = text,
                                      target = target ~= "" and target or nil, group_id = (savedGroup() or {}).id }))
     end
+end
+
+-- 遊戲內文字: what the game's people say and write besides their lines in a fight: what an NPC's window
+-- says (對話), a quest's text when it is offered, asked about and handed in, the greeting before a list
+-- of quests, a book's or a plaque's pages, and the title under an NPC's name (＜旅店老闆＞), with the
+-- part of the zone it was in. Each text once a session (the server keeps each once for good); the same
+-- switch as the NPC lines (/adventure npc off).
+ns.gameText = { seen = {} }
+function ns.gameText.npc(unit)
+    local guid = plain(safe(UnitGUID, unit))
+    local id = type(guid) == "string" and tonumber(guid:match("^%a+%-%d+%-%d+%-%d+%-%d+%-(%d+)%-%x+$")) or nil
+    return id, plain(safe(UnitName, unit))
+end
+-- The line under an NPC's name in its tooltip, when it is a title and not its level (等級 30 人型生物).
+function ns.gameText.title(unit)
+    local id = ns.gameText.npc(unit)
+    if not id then return nil end
+    local T, text = C_TooltipInfo, nil
+    if type(T) == "table" and type(T.GetUnit) == "function" then
+        local data = safe(T.GetUnit, unit)
+        local line = type(data) == "table" and not isSecret(data) and type(data.lines) == "table" and data.lines[2]
+        text = type(line) == "table" and plain(line.leftText) or nil
+    else
+        local lines = safe(ns.enchant.lines, function(tip) tip:SetUnit(unit) end)
+        text = type(lines) == "table" and type(lines[2]) == "table" and lines[2].text or nil
+    end
+    if type(text) ~= "string" or text == "" or text:find("%d") then return nil end
+    text = text:gsub("^%s*[<＜]%s*", ""):gsub("%s*[>＞]%s*$", "")
+    return text ~= "" and text or nil
+end
+function ns.gameText.add(kind, text, info)
+    if not charId or not db or db.settings.npcSpeech == false then return end
+    text = plain(text)
+    if type(text) ~= "string" then return end
+    text = cleanText(text)
+    if text == "" then return end
+    info = info or {}
+    local key = kind .. "|" .. tostring(info.npc_id or info.npc_name or "") .. "|" .. tostring(info.quest_id or info.item or "")
+        .. "|" .. tostring(info.page or "") .. "|" .. text
+    if ns.gameText.seen[key] then return end
+    ns.gameText.seen[key] = true
+    local p = here({ kind = kind, text = text, subzone = plain(safe(GetSubZoneText)) })
+    if p.subzone == "" then p.subzone = nil end
+    for k, v in pairs(info) do p[k] = v end
+    addEvent("GAME_TEXT", p)
+end
+-- what the NPC the window belongs to is: its game ID, name and title
+function ns.gameText.from()
+    local id, name = ns.gameText.npc("npc")
+    return { npc_id = id, npc_name = name, sub_name = id and safe(ns.gameText.title, "npc") or nil }
+end
+function ns.gameText.quest(kind, text)
+    local info = ns.gameText.from()
+    local id = plain(safe(GetQuestID))
+    info.quest_id = type(id) == "number" and id > 0 and id or nil
+    info.quest_name = plain(safe(GetTitleText))
+    ns.gameText.add(kind, text, info)
+end
+function handlers.GOSSIP_SHOW()
+    local text = type(C_GossipInfo) == "table" and safe(C_GossipInfo.GetText) or safe(GetGossipText)
+    ns.gameText.add("gossip", text, ns.gameText.from())
+end
+function handlers.QUEST_GREETING() ns.gameText.add("greeting", safe(GetGreetingText), ns.gameText.from()) end
+function handlers.QUEST_DETAIL()
+    local body, goal = plain(safe(GetQuestText)), plain(safe(GetObjectiveText))
+    local text = table.concat({ type(body) == "string" and body or "", type(goal) == "string" and goal or "" }, "\n\n")
+    ns.gameText.quest("quest_detail", text)
+end
+function handlers.QUEST_PROGRESS() ns.gameText.quest("quest_progress", safe(GetProgressText)) end
+function handlers.QUEST_COMPLETE() ns.gameText.quest("quest_reward", safe(GetRewardText)) end
+function handlers.ITEM_TEXT_READY()
+    local page = plain(safe(ItemTextGetPage))
+    ns.gameText.add("book", safe(ItemTextGetText), { item = plain(safe(ItemTextGetItem)),
+                                                    page = type(page) == "number" and page or nil })
 end
 
 function ns.chatCommand(msg)
@@ -3805,7 +3885,8 @@ SlashCmdList.ADVENTURECOLLECTOR = function(msg)
     elseif msg == "npc on" or msg == "npc off" or msg == "npc" then
         if db then
             if msg ~= "npc" then db.settings.npcSpeech = msg == "npc on" end
-            say("NPC 與首領台詞紀錄：" .. (db.settings.npcSpeech == false and "關閉" or "開啟（副本裡或組隊時）"))
+            say("NPC 與首領台詞紀錄：" .. (db.settings.npcSpeech == false and "關閉" or
+                "開啟（副本裡或組隊時記成台詞；其他時候和對話、任務文字、書本、NPC 頭銜一起記成遊戲內文字）"))
         end
     elseif msg == "names" then
         nameProbe()

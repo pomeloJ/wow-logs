@@ -13,6 +13,8 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import Depends, HTTPException, Query
 
+from . import gametext
+
 RANKS = {0: "normal", 1: "elite", 2: "rare_elite", 3: "boss", 4: "rare"}
 ITEM_CLASS = {0: "消耗品", 1: "容器", 2: "武器", 3: "寶石", 4: "護甲", 5: "材料", 6: "彈藥", 7: "商品材料", 9: "配方",
               11: "箭袋", 12: "任務物品", 13: "鑰匙", 15: "雜項"}
@@ -308,6 +310,13 @@ def register(app, world: World, db, can_read) -> None:
                             "choice": bool(rewards.get("choice")),
                             "items": [_item_brief(c, i) for i in rewards.get("items") or []]},
             }
+        # what players saw of it in the game (遊戲內文字): the text when offered, asked about and handed in
+        with db() as conn:
+            seen = gametext.for_quest(conn, quest_id)
+        if seen:
+            out["game_text"] = seen
+            if not out["description"]:
+                out["description"] = seen.get("quest_detail") or seen.get("quest_log")
         if character_id:
             out["status"] = quest_status(character_id, quest_id)
         return out
@@ -583,6 +592,12 @@ def register(app, world: World, db, can_read) -> None:
                 "SELECT v.item_id, i.name, i.name_zh FROM world_vendors v LEFT JOIN world_items i "
                 "USING (item_id) WHERE v.npc_id=? ORDER BY v.item_id LIMIT 200", (npc_id,)).fetchall()
             e["sells"] = [{"id": r["item_id"], "name": _name(r)} for r in rows]
+        # its title and what it says, as players saw them in the game (遊戲內文字)
+        with db() as conn:
+            seen = gametext.for_npc(conn, npc_id)
+        if seen["title"]:                    # the game data has the English one only
+            e["title"] = seen["title"]
+        e["said"] = seen["said"]
         return e
 
     @app.get("/api/v1/world/names", dependencies=dep)

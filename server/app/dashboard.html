@@ -736,7 +736,9 @@ const EVENT = { LOCATION_SAMPLE: "位置", ZONE_CHANGED: "換區", WEATHER_CHANG
   ITEM_LOOTED: "拾取", MOB_KILLED: "擊殺", MAP_SCREENSHOT: "地圖截圖", MONEY_CHANGED: "金錢", XP_GAINED: "經驗",
   SKILL_UP: "技能提升", GROUP_JOINED: "組隊", GROUP_LEFT: "隊伍解散", GROUP_MEMBER_JOINED: "隊友加入", GROUP_MEMBER_LEFT: "隊友離隊",
   PARTY_LOOT: "隊友拾取", PARTY_MEMBER_DIED: "隊友死亡", GROUP_MEMBER_LEVEL_UP: "隊友升級", PARTY_POSITIONS: "隊友位置", GROUP_METER: "傷害統計", GROUP_ENCOUNTER: "首領戰統計", THREAT: "仇恨", TRADE_COMPLETED: "交易", COMBAT: "戰鬥", INSTANCE_ENTERED: "進副本", INSTANCE_LEFT: "離開副本", ENCOUNTER_END: "首領戰",
-  NPC_INTERACTION: "互動", ACHIEVEMENT_EARNED: "成就", FLIGHT_STARTED: "起飛", FLIGHT_ENDED: "降落", CHAT_MESSAGE: "聊天", TERRAIN: "地形" };
+  NPC_INTERACTION: "互動", ACHIEVEMENT_EARNED: "成就", FLIGHT_STARTED: "起飛", FLIGHT_ENDED: "降落", CHAT_MESSAGE: "聊天", TERRAIN: "地形", GAME_TEXT: "遊戲內文字" };
+const GAME_TEXT = { gossip: "對話", greeting: "任務問候", quest_detail: "任務說明", quest_progress: "任務進行中", quest_reward: "交任務", book: "書本",
+  say: "說", yell: "喊", emote: "動作", whisper: "密語", party: "隊伍", boss_emote: "首領動作", boss_whisper: "首領密語" };
 const NPC_KIND = { merchant: "商人", trainer: "訓練師", mailbox: "信箱", bank: "銀行", auction: "拍賣場", flightmaster: "飛行管理員" };
 const CHANNEL = { say: "說", yell: "喊", party: "隊伍", raid: "團隊", guild: "公會", whisper: "密語", general: "綜合", trade: "交易", other_channels: "頻道" };
 const STANDING = { 1: "仇恨", 2: "敵對", 3: "冷淡", 4: "中立", 5: "友善", 6: "尊敬", 7: "崇敬", 8: "崇拜" };
@@ -2186,7 +2188,8 @@ function describe(e) {
   if (e.event_type === "THREAT") return (p.mob_name || "目標") + "　" + (p.samples ? p.samples.split(";").length : 0) + " 筆仇恨讀數";
   if (e.event_type === "INSTANCE_ENTERED" || e.event_type === "INSTANCE_LEFT") return (p.name || "副本 " + p.instance_id) + (p.difficulty ? "（" + p.difficulty + "）" : "");
   if (e.event_type === "ENCOUNTER_END") return (p.name || "首領 " + p.encounter_id) + (p.success ? "　擊敗" : "　失敗");
-  if (e.event_type === "NPC_INTERACTION") return (NPC_KIND[p.kind] || p.kind) + (p.npc_name ? "：" + p.npc_name : "") + at;
+  if (e.event_type === "NPC_INTERACTION") return (NPC_KIND[p.kind] || p.kind) + (p.npc_name ? "：" + p.npc_name : "") + (p.sub_name ? "＜" + p.sub_name + "＞" : "") + at;
+  if (e.event_type === "GAME_TEXT") return (GAME_TEXT[p.kind] || p.kind) + "　" + (p.npc_name || p.item || "") + (p.quest_name ? "「" + p.quest_name + "」" : "") + "：" + String(p.text || "").slice(0, 80);
   if (e.event_type === "ACHIEVEMENT_EARNED") return p.name || "成就 #" + p.achievement_id;
   if (e.event_type === "FLIGHT_STARTED" || e.event_type === "FLIGHT_ENDED") return where || "";
   if (e.event_type === "CHAT_MESSAGE") return `[${CHANNEL[p.channel_type] || p.channel_type}] ${p.sender || ""}：${p.message || ""}`;

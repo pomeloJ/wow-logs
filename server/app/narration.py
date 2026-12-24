@@ -28,7 +28,7 @@ from fastapi import Depends, HTTPException, Query
 from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
-from . import lore
+from . import gametext, lore
 from .film import filmed
 
 MAX_LINES, MAX_TEXT = 160, 300
@@ -254,9 +254,13 @@ def background(conn, d: Dict[str, Any], world, s: Optional[Dict[str, Any]] = Non
         flat = lambda v: " ".join(str(x) for x in v) if isinstance(v, list) else str(v or "")       # noqa: E731
         with world.conn() as c:
             for q in quests:
-                r = c.execute("SELECT level, text_zh FROM world_quests WHERE name_zh=? AND hidden=0 ORDER BY quest_id LIMIT 1", (q,)).fetchone()
+                r = c.execute("SELECT quest_id, level, text_zh FROM world_quests WHERE name_zh=? AND hidden=0 ORDER BY quest_id LIMIT 1",
+                              (q,)).fetchone()
                 zh = json.loads(r["text_zh"] or "{}") if r else {}
                 told = " ".join(x for x in (flat(zh.get("objectives")), flat(zh.get("description"))) if x).strip()
+                if r and not told:                   # the game data has none: what players saw of it (遊戲內文字)
+                    seen = gametext.for_quest(conn, r["quest_id"])
+                    told = (seen.get("quest_log") or seen.get("quest_detail") or "").replace("\n", " ").strip()
                 if told:
                     out.append(f"- 任務「{q}」（{r['level']} 級，遊戲裡的任務文字）：{told[:400]}")
     got = lore.about(conn, names)

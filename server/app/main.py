@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 
+from . import gametext
 from . import navigate
 from . import sections as sections_mod
 from fastapi.openapi.utils import get_openapi
@@ -679,6 +680,8 @@ def create_app(
                     ),
                 )
                 accepted += cur.rowcount
+            if accepted:
+                gametext.catch_up(conn)          # 遊戲內文字: the texts the new events carry, each kept once
         return {
             "success": True, "accepted": accepted,
             "duplicates": len(batch.events) - accepted, "rejected": 0,
@@ -1248,6 +1251,7 @@ def create_app(
     from . import notion                 # a one-way copy to the owner's Notion (a place to read it, a backup)
     from . import entities                # 地區, 陣營, 種族, 職業, 專業技能: the world's frame, built on the game data
     ents = entities.register(app, db, can_read, world)
+    gametext.register(app, db, can_read)  # 遊戲內文字: what the game's people say and write, as players saw it
     app.state.notion = notion.register(app, db, owner_only, notion_client, notion_page, kept, ents)
     told = groups.register(app, db, can_read, activity, maps_dir, world, shots, can_write, claim)
     from . import cover                  # 封面戰報: a party link's preview picture
