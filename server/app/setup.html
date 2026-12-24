@@ -47,9 +47,8 @@ ol.steps .copy + small, ol.steps small + small { margin-top: 8px; }
   border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; user-select: all; }
 .copy button { font: inherit; font-size: 14px; padding: 5px 14px; border-radius: 8px; border: 1px solid var(--line); background: none; color: var(--ink); cursor: pointer; white-space: nowrap; }
 kbd { font: inherit; font-weight: 600; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 1px 7px; white-space: nowrap; }
-/* 我的電腦與插件 (BETA): shown only to someone signed in; the same list as the sync program's 插件 tab, looked at only */
+/* 我的電腦與插件: shown only to someone signed in; the same list as the sync program's 插件 tab, looked at only */
 .mine[hidden] { display: none; }
-.mine h2 .beta { font-size: 11px; letter-spacing: .04em; color: var(--accent); border: 1px solid var(--accent); border-radius: 99px; padding: 0 7px; margin-left: 6px; }
 .mine .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
 .mine .pcs { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; padding: 0; list-style: none; }
 .mine .pcs li { border: 1px solid var(--line); border-radius: 10px; padding: 6px 12px; font-size: 14px; background: var(--bg); }
@@ -107,7 +106,7 @@ footer { margin-top: 28px; color: var(--muted); font-size: 13px; text-align: cen
   </ol>
 
   <section class="mine" id="mine" hidden aria-label="我的電腦與插件">
-    <h2>我的電腦與插件<span class="beta">BETA</span></h2>
+    <h2>我的電腦與插件</h2>
     <div class="card" id="minebody"></div>
   </section>
 
@@ -160,13 +159,13 @@ fetch("/api/v1/setup").then(r => r.json()).then(show).catch(() => show({ builds:
 
 // 我的電腦與插件: for someone signed in (a Google account, or the token this browser keeps from the main page), each
 // computer's addons as its sync program last told them, beside the newest release on GitHub. Only looked at here:
-// installing and updating is the sync program's (插件 BETA tab). Nothing at all for anyone else.
+// installing and updating is the sync program's (插件 tab). Nothing at all for anyone else.
 const numbers = v => (String(v || "").match(/\d+/g) || []).slice(0, 6).map(Number);
 const older = (a, b) => { for (let i = 0; i < Math.max(a.length, b.length); i++) { const x = a[i] || 0, y = b[i] || 0; if (x !== y) return x < y; } return false; };
 const tagName = t => String(t || "").split("/").pop().split("+")[0].replace(/^v(?=\d)/, "");
 const ago = at => { const m = Math.max(0, Math.round((Date.now() - new Date(at)) / 60000));
   return m < 1 ? "剛剛" : m < 60 ? m + " 分鐘前" : m < 1440 ? Math.round(m / 60) + " 小時前" : Math.round(m / 1440) + " 天前"; };
-// 我的電腦與插件 (BETA): each computer's addons as its sync program told them, beside the newest releases; and
+// 我的電腦與插件: each computer's addons as its sync program told them, beside the newest releases; and
 // 跨電腦同步: which list each computer is to have (its own, another's, or all of them merged), and what it then lacks.
 let mineAuth = {};
 async function mine() {
@@ -214,7 +213,7 @@ function showMine(d) {
     }).filter(Boolean);
     if (lines.length) body.append(el("div", { class: "gone" }, ...lines));
   }
-  body.append(el("p", { class: "note", text: "✓ 是最新版，橘色 ↑ 是有新版。安裝或更新在同步程式的「插件 BETA」分頁。" }));
+  body.append(el("p", { class: "note", text: "✓ 是最新版，橘色 ↑ 是有新版。安裝或更新在同步程式的「插件」分頁。" }));
   // choosing which list each computer is to have is on the main page's 插件 tab
   const go = el("a", { href: "/", class: "golink", text: "到主頁的「插件」分頁管理跨電腦同步 →" });
   go.addEventListener("click", () => { try { localStorage.setItem("adventure-hub-tab", "plugins"); } catch (e) { /* the page's own tab */ } });

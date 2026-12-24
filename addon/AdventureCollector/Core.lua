@@ -1325,12 +1325,32 @@ end
 
 -- The client loads item data lazily; rescan once it arrives so prices and stats fill in.
 function handlers.GET_ITEM_INFO_RECEIVED() dirty.equipment, dirty.bags = true, true end
-function handlers.PLAYER_EQUIPMENT_CHANGED() dirty.equipment, dirty.stats, dirty.equipment_sets = true, true, true end
-function handlers.EQUIPMENT_SETS_CHANGED() dirty.equipment_sets = true end
+-- Gear changed, or a set of the equipment manager saved, put on or deleted: the snapshot taken again a moment
+-- after (once, however many of these come together), not left to the next position sample. Standing still, that
+-- came only once a minute, so a set saved and then /reload or logout within the minute was saved as it was before.
+-- Taken only where the position can be read (as samplePosition does), never with it missing.
+function ns.snapshotSoon()
+    if ns.snapshotDue or type(C_Timer) ~= "table" or type(C_Timer.After) ~= "function" then return end
+    ns.snapshotDue = true
+    C_Timer.After(1, function()
+        ns.snapshotDue = nil
+        local mapID, x = getPosition()
+        if mapID and x then takeSnapshot() end
+    end)
+end
+function handlers.PLAYER_EQUIPMENT_CHANGED()
+    dirty.equipment, dirty.stats, dirty.equipment_sets = true, true, true
+    ns.snapshotSoon()
+end
+function handlers.EQUIPMENT_SETS_CHANGED()
+    dirty.equipment_sets = true
+    ns.snapshotSoon()
+end
 
 -- A set of the equipment manager put on: noted with its name, and the sets read again (which is worn).
 function handlers.EQUIPMENT_SWAP_FINISHED(result, setID)
     dirty.equipment_sets = true
+    ns.snapshotSoon()
     setID = plain(setID)
     if not charId or not plain(result) or type(setID) ~= "number" then return end
     local name = type(C_EquipmentSet) == "table" and plain((safe(C_EquipmentSet.GetEquipmentSetInfo, setID))) or nil

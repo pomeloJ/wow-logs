@@ -552,7 +552,7 @@ class Uploader:
         return self._feed_put("/api/v1/feed/studio/style", body, token)
 
     def client_addons(self, games: Optional[List[Dict[str, Any]]] = None, program: Optional[str] = None) -> List[Dict[str, Any]]:
-        """This computer's other addons (the 插件 BETA tab's list) kept on the server under its device name, when
+        """This computer's other addons (the 插件 tab's list) kept on the server under its device name, when
         `games` is given; -> every computer's with the same token, the one told last first. Asked with this
         computer's own token (the first one). Raises RuntimeError when the server does not take it."""
         return self.client_addons_state(games, program).get("devices") or []

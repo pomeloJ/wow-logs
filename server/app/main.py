@@ -1207,7 +1207,7 @@ def create_app(
         if addons_read_only(request):
             raise HTTPException(403, "唯讀 Token 不能改插件設定")
         return addons_owner(request, authorization)
-    # each computer's other addons (the sync program's 插件 BETA)
+    # each computer's other addons (the sync program's 插件 tab)
     plugins.register(app, db, can_write, addons_owner, changer_of=addons_changer, read_only=addons_read_only)
     from . import admin
     admin.register(app, db)
