@@ -1255,7 +1255,9 @@ def create_app(
     from . import entities                # 地區, 陣營, 種族, 職業, 專業技能: the world's frame, built on the game data
     ents = entities.register(app, db, can_read, world)
     gametext.register(app, db, can_read)  # 遊戲內文字: what the game's people say and write, as players saw it
-    app.state.notion = notion.register(app, db, owner_only, notion_client, notion_page, kept, ents)
+    from . import residents               # 虛擬居民: a card for each of the world's people who would live as a resident
+    people = residents.register(app, db, can_read, owner_only, world)
+    app.state.notion = notion.register(app, db, owner_only, notion_client, notion_page, kept, ents, people)
     told = groups.register(app, db, can_read, activity, maps_dir, world, shots, can_write, claim)
     from . import cover                  # 封面戰報: a party link's preview picture
     told["page_head"].update(cover.register(app, db, told, maps_dir, shots,

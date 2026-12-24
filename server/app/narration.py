@@ -226,13 +226,6 @@ def told_lately(conn, whole: str, notes: List[Dict[str, Any]], last: int = LATEL
     return out
 
 
-def _day(on: Optional[str]):
-    try:
-        return datetime.strptime(on, "%Y-%m-%d").date() if on and len(on) == 10 else datetime.strptime(on, "%Y-%m").date() if on else None
-    except ValueError:
-        return None
-
-
 def background(conn, d: Dict[str, Any], world, s: Optional[Dict[str, Any]] = None) -> List[str]:
     """What is known about the places, bosses and quests of a session beyond its own numbers: the quests' own
     text (world database), and the shared notes and source pages kept about them (lore.py), each note with its id
@@ -278,11 +271,14 @@ def background(conn, d: Dict[str, Any], world, s: Optional[Dict[str, Any]] = Non
             vetted.update(mine)
         draft = "" if n["status"] == "confirmed" else "（草稿，還沒確認）"
         if n.get("kind") == "event":
-            on = _day(n.get("on"))
+            again = (n.get("on") or "").startswith("每")
+            on = lore.next_on(n.get("on"), day)
             gap = (on - day).days if on and day else None
             if gap is not None and not -30 <= gap <= 120:
                 continue
-            when = ("" if gap is None or len(n["on"]) < 10 else                    # a month only: for the order, not to be told as a day
+            when = (f"｜{n['on']}，" + ("就是這一場那天" if gap == 0 else f"下一次在這一場之後 {gap} 天") if again and gap is not None else
+                    f"｜{n['on']}" if again else
+                    "" if gap is None or len(n["on"]) < 10 else                    # a month only: for the order, not to be told as a day
                     f"｜{n['on']}，" + (f"這一場之後 {gap} 天" if gap > 0 else "就是這一場那天" if gap == 0 else f"這一場之前 {-gap} 天已經開始"))
             events.append((abs(gap) if gap is not None else 999, f"- [{n['id']}]〔{'、'.join(mine)}｜活動{when}〕{n['title']}：{n['text']}{draft}"))
         elif n["id"] not in told:

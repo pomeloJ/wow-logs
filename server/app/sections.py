@@ -45,6 +45,7 @@ ALWAYS = {
     f"{P}/lore/notes/{{note_id}}/checks",                                   # what fact-checkers found
     f"{P}/entities", f"{P}/entities/{{entity_id}}",                          # the world's frame: about the game, not a player
     f"{P}/gametext", f"{P}/gametext/summary",                               # 遊戲內文字: the game's own words, no player's name in them
+    f"{P}/residents", f"{P}/residents/{{rid}}",                              # 虛擬居民: the game's people, no player in them
 }
 ROUTES = {
     f"{P}/locations": "location", f"{P}/world/route": "location", f"{P}/world/route/image": "location",

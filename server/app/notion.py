@@ -329,9 +329,16 @@ GUIDE = [
     ("b", "標題、內容：用繁體中文、白話寫，幾句話就好，不要整段翻譯原文。"),
     ("b", "關於：遊戲裡顯示的繁中名稱（首領、副本、區域、人物），可以填好幾個。伺服器靠這些名字把知識對到玩家的紀錄。"),
     ("b", "類型、時代、誰會知道、永恆、年份、相關地區（等五欄）、遊戲ID：分類用，和背景知識的同名欄位一樣。「誰會知道」是給虛擬居民用的：常識是大家都知道，在地是住在附近的人才知道，專業是特定職業或陣營才知道，祕密是只有少數人知道。"),
-    ("b", "種類、日期：遊戲裡有日期的活動才選「活動」，日期寫 2026-12-09 或只寫月份 2027-03。"),
+    ("b", "種類、日期：遊戲裡有日期的活動才選「活動」，日期寫 2026-12-09 或只寫月份 2027-03；"
+          "固定週期的活動寫「每週日」「每週日 14:00」或「每月第1個週日」。"),
     ("b", "資料來源、來源網址、來源說明、授權：一定要有來源。資料來源可以連多筆；來源網址放最能證明這則內容的那一頁。沒有來源的投稿會被退回。"),
     ("b", "寫好之後勾「送出」。伺服器收下後，「處理狀態」會變成「已收成草稿」，並填上伺服器筆記ID；之後這則會出現在背景知識，請改用查核欄位修正它。被退回的會在「處理說明」寫原因，改好之後把處理狀態改回「待處理」就會再收一次。"),
+    ("h", "居民卡（虛擬居民）"),
+    ("p", "「虛擬居民 → 居民卡」是之後會在遊戲世界裡說話的居民，一位一列，先做閃金鎮和十字路口當試點。名字、陣營、等級、給的任務來自遊戲資料；"
+          "個性、說話方式、口頭禪、作息、人際、心事、會聊的話題是照他在任務裡說的話寫的草稿（每列內頁有原文）。"),
+    ("b", "查核方式和背景知識一樣，只填「查核」開頭的五欄。正確：寫得像遊戲裡的他，沒有和遊戲或背景知識矛盾。需要修改：在「建議改法」寫要怎麼改。"),
+    ("b", "特別看：人際裡提到的人名是不是遊戲裡的譯名、關係是不是任務裡看得出來的；口頭禪是不是自己的話，不是照抄任務原文。"),
+    ("b", "名字、英文名、NPC ID、陣營、等級、給的任務、狀態、版本是伺服器的，改了會被改回來。"),
     ("h", "遊戲內文字（唯讀）"),
     ("p", "「世界知識 → 遊戲內文字」是玩家在遊戲裡實際看到的文字：NPC 說的話、對話視窗、任務說明、交任務時說的話、書本和牌匾、NPC 頭銜，"
           "還有在哪個區域、小地區看到的。這是最可靠的譯名來源：人名、地名、種族名請以這裡的寫法為準。"),
@@ -402,6 +409,32 @@ ENTITY_DBS = [(k, "world", title, icon, about + " 名稱、英文名、遊戲ID�
                + "是伺服器的（協作者新增的列，名稱和英文名是協作者的）；其他欄協作者可以填，伺服器讀回去存，不會蓋掉。改的時候在「填寫者」寫上名字。",
                entity_columns(k), None) for k, title, icon, about in _ent.KINDS]
 
+RESIDENT_PROPS = {
+    "名字": {"title": {}},
+    "英文名": {"rich_text": {}},
+    "NPC ID": {"number": {}},
+    "城鎮": {"relation": "region"},
+    "陣營": _sel("聯盟", "部落", "中立", "敵對", colors=["blue", "red", "gray", "default"]),
+    "身分": {"rich_text": {}},
+    "等級": {"number": {}},
+    "個性": {"rich_text": {}},
+    "說話方式": {"rich_text": {}},
+    "口頭禪": {"rich_text": {}},
+    "作息": {"rich_text": {}},
+    "人際": {"rich_text": {}},
+    "心事": {"rich_text": {}},
+    "會聊的話題": {"rich_text": {}},
+    "給的任務": {"rich_text": {}},
+    "狀態": _sel("已確認", "草稿", colors=["green", "yellow"]),
+    "版本": {"number": {}},
+    "寫的人": {"rich_text": {}},
+    "查核紀錄": {"rich_text": {}},
+    "伺服器ID": {"rich_text": {}},
+    "更新時間": {"date": {}},
+}
+RESIDENT_ABOUT = ("虛擬居民的角色卡，一位居民一列。名字、英文名、NPC ID、陣營、等級、給的任務來自遊戲資料；個性、說話方式、口頭禪、作息、人際、"
+                  "心事、會聊的話題是照遊戲裡他說的話（每列內頁）寫的草稿。伺服器的欄位改了會被改回來；要修正請用「查核」開頭的五欄，和背景知識一樣。")
+
 DBS = [  # key, the part it is under, title, icon, description, columns, rows it starts with
     ("tasks", "collab", "工作單", "📋", "誰要做什麼。派給「協作者」的是協作者的工作；協作者開的單先設成「待核准」。", TASK_PROPS, TASKS),
     ("sources", "collab", "資料來源", "🔗", "知識可以從哪裡來、用什麼條件。「待驗證」的還沒有人查證過。", SOURCE_PROPS, SOURCES),
@@ -410,6 +443,7 @@ DBS = [  # key, the part it is under, title, icon, description, columns, rows it
     *ENTITY_DBS,
     ("lore", "world", "背景知識", "📜", LORE_ABOUT, {**LORE_PROPS, **SHARED_PROPS, **CHECK_PROPS}, None),
     ("gametext", "world", "遊戲內文字", "💬", GAMETEXT_ABOUT, GAMETEXT_PROPS, None),
+    ("residents", "residents", "居民卡", "🧑", RESIDENT_ABOUT, {**RESIDENT_PROPS, **CHECK_PROPS}, None),
 ]
 
 
@@ -647,8 +681,8 @@ def row_values(row: dict) -> Dict[str, Any]:
 
 class Sync:
     def __init__(self, db: Callable, api: Callable, root: str, kept: Optional[Dict[str, Callable]] = None,
-                 ents: Optional[Dict[str, Any]] = None):
-        self.db, self.api, self.root, self.kept, self.ents = db, api, bare(root), kept or {}, ents or {}
+                 ents: Optional[Dict[str, Any]] = None, people: Optional[Dict[str, Any]] = None):
+        self.db, self.api, self.root, self.kept, self.ents, self.people = db, api, bare(root), kept or {}, ents or {}, people or {}
         with db() as conn:
             conn.executescript(SCHEMA)
             have = [r[1] for r in conn.execute("PRAGMA table_info(notion_sync)")]
@@ -970,7 +1004,7 @@ class Sync:
                     note = write(lore.NoteIn(title=title, text=text, about=about[:20], sources=[source[:500]],
                                              by=(v.get("投稿者") or "").strip()[:80] or "協作者",
                                              kind="event" if v.get("種類") == "活動" else "basic",
-                                             on=on if re.fullmatch(r"\d{4}-\d{2}(-\d{2})?", on) else None, **meta), "協作者")
+                                             on=on if re.fullmatch(_lore.ON, on) else None, **meta), "協作者")
                 except HTTPException as e:
                     why = str(e.detail)
                 except ValueError as e:              # the note's own checks (lengths, the day's form)
@@ -1404,6 +1438,101 @@ class Sync:
             report["entities"] = {k: conn.execute("SELECT COUNT(*) FROM entities WHERE kind=?", (k,)).fetchone()[0] for k in _ent.NAMES}
             report["entities"]["added"] = conn.execute("SELECT COUNT(*) FROM entities WHERE origin='notion'").fetchone()[0]
 
+    # ------------------------------------------------------------------ 居民卡
+    @staticmethod
+    def resident_values(r: dict, ctx: Dict[str, Any]) -> Dict[str, Any]:
+        town = ctx["out"]["region"].get(r["town"]) if r.get("town") else None
+        return {"名字": r["name"], "英文名": r["name_en"] or "", "NPC ID": r["npc_id"], "城鎮": [town] if town else [],
+                "陣營": r["faction"] or "", "身分": r["role"] or "", "等級": r["level"], "個性": r["personality"] or "",
+                "說話方式": r["speech"] or "", "口頭禪": "／".join(r["phrases"]), "作息": r["routine"] or "", "人際": r["people"] or "",
+                "心事": r["worries"] or "", "會聊的話題": "、".join(r["topics"]), "給的任務": "、".join(f"quest:{q}" for q in r["quests"][:30]),
+                "狀態": "已確認" if r["status"] == "confirmed" else "草稿", "版本": r["version"], "寫的人": r["written_by"] or "",
+                "查核紀錄": r["check_note"] or "", "伺服器ID": r["id"], "更新時間": r["updated_at"]}
+
+    def resident_body(self, r: dict) -> List[dict]:
+        from . import gametext as gt
+        quotes = self.people["quotes"](r["npc_id"], r["quests"]) if self.people.get("quotes") else []
+        with self.db() as conn:
+            said = gt.for_npc(conn, r["npc_id"], 8)["said"]
+        blocks = []
+        if quotes:
+            blocks.append(_heading("他在任務裡說的話"))
+            blocks.append(_para("遊戲的原文，照這些寫他的個性和說話方式；居民講話時要用自己的話，不要照念。"))
+            blocks += [_bullet(f"〈{q['quest']}〉", rest=q["text"].replace("\n", " ")) for q in quotes]
+        if said:
+            blocks.append(_heading("玩家看到他說過的話（遊戲內文字，輔助）"))
+            blocks += [_bullet(t["text"][:400]) for t in said]
+        if r["sources"]:
+            blocks.append(_heading("來源"))
+            blocks += [_bullet(x) for x in r["sources"]]
+        return blocks
+
+    def sync_residents(self, dbid: str, report: dict) -> None:
+        """居民卡 both ways: the checks someone wrote are read and acted on (residents.check); every card is sent where it
+        changed, its check columns set back to 未查核 when what it says changed (a new version)."""
+        from . import residents as _res
+        bot = self.me()
+        rows = self.read("residents", dbid)
+        with self.db() as conn:
+            _res.ensure(conn)
+            kept = {r["notion_id"]: dict(r) for r in conn.execute("SELECT * FROM notion_sync WHERE kind='resident'")}
+            for row in rows:
+                was = kept.get(bare(row["id"]))
+                if not was or bare(((row.get("last_edited_by") or {}).get("id")) or "") == bot:
+                    continue
+                v = row_values(row)
+                got = {k: v.get(k) or "" for k in CHECK_EMPTY}
+                got["查核結果"] = got["查核結果"] or "未查核"
+                h = _hash(got)
+                if h != (was["check_hash"] or _hash(CHECK_EMPTY)):
+                    if got["查核結果"] != "未查核":
+                        _res.check(conn, was["local_id"], got["查核結果"], got["查核說明"], got["建議改法"], got["查核依據"],
+                                   got["查核者"], via="notion")
+                        report["resident_checks"] += 1
+                    conn.execute("UPDATE notion_sync SET check_hash=? WHERE kind='resident' AND local_id=?", (h, was["local_id"]))
+                conn.execute("UPDATE notion_sync SET props_hash='' WHERE kind='resident' AND local_id=?", (was["local_id"],))
+            cards = [_res.out(r) for r in conn.execute("SELECT * FROM residents ORDER BY id")]
+            kept = {r["local_id"]: dict(r) for r in conn.execute("SELECT * FROM notion_sync WHERE kind='resident'")}
+        if not cards:
+            return
+        ctx = self.context()
+        stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        columns = {**RESIDENT_PROPS, **CHECK_PROPS}
+        for r in cards:
+            values, body = self.resident_values(r, ctx), self.resident_body(r)
+            ph, bh = _hash(values), _hash(body)
+            was = kept.get(r["id"])
+            sent = json.loads(was["shared"] or "{}") if was else {}
+            reset = bool(was) and sent.get("v") != r["version"]
+            try:
+                nid = None
+                if was:
+                    if was["props_hash"] == ph and was["body_hash"] == bh and not reset:
+                        continue
+                    try:
+                        self.api("PATCH", f"/pages/{was['notion_id']}", {"properties": props(columns, {**values, **(CHECK_EMPTY if reset else {})})})
+                        if was["body_hash"] != bh:
+                            self.replace_body(was["notion_id"], body)
+                        nid = was["notion_id"]
+                        report["residents_updated"] += 1
+                    except NotionError as x:
+                        if not (x.status == 404 or (x.status == 400 and "archived" in x.message.lower())):
+                            raise
+                if not nid:
+                    nid = self.api("POST", "/pages", {"parent": {"database_id": dbid}, "properties": props(columns, {**values, **CHECK_EMPTY}),
+                                                      "children": body[:100]})["id"]
+                    report["residents_created"] += 1
+                    reset = True
+                with self.db() as conn:
+                    conn.execute("INSERT OR REPLACE INTO notion_sync (kind, local_id, notion_id, props_hash, body_hash, synced_at, check_hash, shared) "
+                                 "VALUES ('resident',?,?,?,?,?,?,?)", (r["id"], bare(nid), ph, bh, stamp,
+                                                                         _hash(CHECK_EMPTY) if reset else was["check_hash"],
+                                                                         json.dumps({"v": r["version"]})))
+            except NotionError as x:
+                if x.status in (401, 403):
+                    raise
+                report["errors"].append(f"居民卡 {r['name']}：{x}")
+
     # ------------------------------------------------------------------ 遊戲內文字, the server's alone
     @staticmethod
     def _day(at: Optional[str]) -> Optional[str]:
@@ -1486,7 +1615,8 @@ class Sync:
             counts += f"\n遊戲內文字：共 {gt['total']} 段，已送到這裡 {gt['sent']} 段" + ("（其餘的之後幾輪慢慢送）" if gt["sent"] < gt["total"] else "")
         did = (report["created"] or report["updated"] or report["removed"] or report["checks"] or report["submissions"] or report["filings"]
                or report["entities_created"] or report["entity_changes"] or report["entities_added"]
-               or report.get("gametext_created") or report.get("gametext_updated"))
+               or report.get("gametext_created") or report.get("gametext_updated") or report.get("residents_created")
+               or report.get("residents_updated") or report.get("resident_checks"))
         if self.get("status_hash") == _hash([4, counts]) and not did:
             return
         when = datetime.now(TAIPEI).strftime("%Y-%m-%d %H:%M")
@@ -1497,7 +1627,7 @@ class Sync:
             _heading("分類"),
             _bullet("世界知識", rest="：背景知識（首領、副本、區域、陣營、活動），世界的骨架：地區、陣營、種族、職業、專業技能，"
                                      "和遊戲內文字（玩家在遊戲裡看到的 NPC 說的話、任務說明、書本，唯讀）。"),
-            _bullet("虛擬居民", rest="：之後放角色卡和居民的記憶。"),
+            _bullet("虛擬居民", rest="：居民卡（試點：閃金鎮、十字路口），之後放居民的記憶。"),
             _bullet("虛擬玩家", rest="：預留，之後再做。"),
             _bullet("協作區", rest="：和協作者一起找資料、查核知識。工作單、資料來源、知識投稿是 Notion 這邊的正本，伺服器每一輪讀回來並留一份備份。"),
             _heading("最近一次有變動的同步"),
@@ -1506,7 +1636,8 @@ class Sync:
                   f"讀到查核 {report['checks']}、讀到分類 {report['filings']}、收下投稿 {report['submissions']}、退回投稿 {report['turned_back']}；"
                   f"世界的骨架新增 {report['entities_created']}、更新 {report['entities_updated']}、讀到協作者新增 {report['entities_added']}、"
                   f"讀到修改 {report['entity_changes']}；遊戲內文字新增 {report.get('gametext_created', 0)}、"
-                  f"更新 {report.get('gametext_updated', 0)}"),
+                  f"更新 {report.get('gametext_updated', 0)}；居民卡新增 {report.get('residents_created', 0)}、"
+                  f"更新 {report.get('residents_updated', 0)}、讀到查核 {report.get('resident_checks', 0)}"),
             _para(counts),
         ]
         if report["errors"]:
@@ -1517,7 +1648,8 @@ class Sync:
     def run(self) -> dict:
         report = {"created": 0, "updated": 0, "removed": 0, "checks": 0, "checks_reset": 0, "filings": 0, "submissions": 0,
                   "entities_created": 0, "entities_updated": 0, "entities_added": 0, "entity_changes": 0, "entities": {}, "repaired": 0,
-                  "turned_back": 0, "errors": [], "lore": {}, "gametext": {}, "gametext_created": 0, "gametext_updated": 0}
+                  "turned_back": 0, "errors": [], "lore": {}, "gametext": {}, "gametext_created": 0, "gametext_updated": 0,
+                  "residents_created": 0, "residents_updated": 0, "resident_checks": 0}
         ids = self.structure()
         for key in ("tasks", "sources"):
             self.read(key, ids[key])
@@ -1531,6 +1663,7 @@ class Sync:
         self.read("submissions", ids["submissions"])
         self.read_submissions(report)
         self.read_checks(self.read("lore", ids["lore"]), report)
+        self.sync_residents(ids["residents"], report)    # a few rows: before 背景知識, which may take a long while
         self.sync_lore(ids["lore"], report)
         self.sync_gametext(ids["gametext"], report)
         self.status_page(ids["status"], report)
@@ -1538,14 +1671,15 @@ class Sync:
 
 
 def register(app, db, owner_only, client: Optional[Callable] = None, root: Optional[str] = None,
-             kept: Optional[Dict[str, Callable]] = None, ents: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+             kept: Optional[Dict[str, Callable]] = None, ents: Optional[Dict[str, Any]] = None,
+             people: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """GET /api/v1/notion: how syncing goes; POST /api/v1/notion/sync: a sync now (both the server's own token only).
     Syncs by itself only in a server that is really started, and only when AH_NOTION_TOKEN and AH_NOTION_PAGE are set.
     `kept`: lore.register's deeds, to take submissions in as drafts; `ents`: entities.register's (the world database, the seeding)."""
     token, page = settings()
     root = page_id(root) if root else page
     api = client or (Client(token) if token else None)
-    sync = Sync(db, api, root, kept, ents) if api and root else None
+    sync = Sync(db, api, root, kept, ents, people) if api and root else None
     state = {"running": False, "last_run": None, "last_report": None, "last_error": None}
     lock = threading.Lock()
 

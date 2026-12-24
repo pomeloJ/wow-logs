@@ -59,6 +59,40 @@ CREATE INDEX IF NOT EXISTS ix_lore_meta_log_note ON lore_meta_log(note_id, id);
 # what a check found (a fact-checker's answer, kept in lore_checks): right, to be changed, doubtful, could not be checked
 RESULTS = {"正確": "right", "需要修改": "fix", "有疑問": "doubt", "無法查證": "unknown"}
 
+# an event's day: a day (2026-12-09), a month (2027-03), or one that comes again: 每週日, 每週日 14:00, 每月第1個週日
+WEEKDAYS = "一二三四五六日"
+ON = (r"\d{4}-\d{2}(-\d{2})?|每週[" + WEEKDAYS + r"](\s\d{1,2}:\d{2})?|每月第[1-4一二三四]個週[" + WEEKDAYS + r"](\s\d{1,2}:\d{2})?")
+
+
+def next_on(on: Optional[str], ref) -> Optional[Any]:
+    """The day of an event `on` names, for a day `ref` (a date): itself for a day; the first of a month; for one that comes
+    again, the next time it comes on or after `ref`. None when it is not one of those."""
+    from datetime import date, datetime as _dt, timedelta as _td
+    on = (on or "").strip()
+    try:
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", on):
+            return _dt.strptime(on, "%Y-%m-%d").date()
+        if re.fullmatch(r"\d{4}-\d{2}", on):
+            return _dt.strptime(on, "%Y-%m").date()
+    except ValueError:
+        return None
+    if ref is None:
+        return None
+    m = re.match(r"每週([" + WEEKDAYS + r"])", on)
+    if m:
+        return ref + _td(days=(WEEKDAYS.index(m[1]) - ref.weekday()) % 7)
+    m = re.match(r"每月第([1-4一二三四])個週([" + WEEKDAYS + r"])", on)
+    if m:
+        nth, wd = "1234一二三四".index(m[1]) % 4 + 1, WEEKDAYS.index(m[2])
+        y, mo = ref.year, ref.month
+        for _ in range(2):
+            first = date(y, mo, 1)
+            day = first + _td(days=(wd - first.weekday()) % 7 + 7 * (nth - 1))
+            if day >= ref:
+                return day
+            y, mo = (y + 1, 1) if mo == 12 else (y, mo + 1)
+    return None
+
 # What a note is filed under, beside what it says (for virtual residents to find what they would know). Changing these
 # is not changing what the note says: its version, its confirmation and its checks stay. Every change is kept in lore_meta_log.
 TOPICS = ("區域", "副本", "首領", "人物", "勢力", "種族", "職業", "專業技能", "歷史事件", "物品", "任務", "其他")
@@ -172,8 +206,9 @@ class NoteIn(BaseModel):
     kind: Optional[str] = Field(None, pattern="^(basic|event)$",
                                 description="basic: what stays true (the level cap); event: something on the calendar (raids opening next month). "
                                             "Left out: as it was, else basic")
-    on: Optional[str] = Field(None, pattern=r"^(\d{4}-\d{2}(-\d{2})?)?$",
-                              description="an event's day (2026-12-09) or month (2027-03); empty takes it away. Left out: as it was")
+    on: Optional[str] = Field(None, pattern="^(" + ON + ")?$",
+                              description="an event's day (2026-12-09) or month (2027-03), or one that comes again (每週日, 每週日 14:00, "
+                                          "每月第1個週日); empty takes it away. Left out: as it was")
     # what it is filed under (see META); each left out: as it was; empty (or null) takes it away
     topic: Optional[Literal[("",) + TOPICS]] = Field(None, description="what kind of thing it is about: " + "、".join(TOPICS))
     era: Optional[Literal[("",) + ERAS + tuple(ERA_SAID)]] = Field(None, description="the age of the world it belongs to: " + "、".join(ERAS))
