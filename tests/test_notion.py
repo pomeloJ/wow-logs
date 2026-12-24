@@ -89,6 +89,8 @@ class FakeNotion:
             b = self.blocks.get(m[1])
             if not b:
                 raise NotionError(404, "object_not_found", "nope")
+            if method == "GET":
+                return {"id": dashed(m[1]), "properties": b["props"]}
             if b["archived"]:
                 raise NotionError(400, "validation_error", "Can't edit block that is archived.")
             b["props"].update(body["properties"])
@@ -548,3 +550,43 @@ def test_the_five_tables_are_built_from_the_game_data_and_filled_by_a_collaborat
     # the tables to read from the server
     got = client.get("/api/v1/entities?kind=race&q=Human", headers={"Authorization": f"Bearer {READ_TOKEN}"}).json()
     assert [r["name"] for r in got["items"]] == ["人類"] and got["items"][0]["start"] == ["region:12"]
+
+
+def test_rows_added_in_notion_that_fell_together_are_taken_apart(tmp_path):
+    """Rows a collaborator added were once kept by the start of their ID, the same for a whole workspace: one row on the
+    server stood for all of them. Once, that row is taken away, each is taken in by its whole ID, and notes linked to the
+    one are linked to what their submission or their row in Notion links to."""
+    import json
+    import sqlite3
+    from app.main import create_app
+    fake = FakeNotion()
+    app = create_app(str(tmp_path / "n.db"), TOKEN, READ_TOKEN, world_db=world_db(tmp_path / "world.db"),
+                     notion_client=fake, notion_page=ROOT)
+    client, notion = TestClient(app), app.state.notion
+    a = client.put("/api/v1/lore/notes", json={"title": "鹽脊", "text": "鱷魚。", "about": ["鹽脊"]}, headers=AUTH).json()
+    b = client.put("/api/v1/lore/notes", json={"title": "聖物守護者", "text": "守著聖物。", "about": ["聖物守護者"]}, headers=AUTH).json()
+    notion["once"]()
+    one = fake.add("地區", 名稱="挖掘場：濕地", 層級="副本", 填寫者="阿黑欸")
+    two = fake.add("地區", 名稱="沉沒之城", 層級="副本", 填寫者="阿黑欸")
+    nid = {id(fake.blocks[k]): k for k in fake.db("地區")["rows"]}
+    one_id, two_id = nid[id(one)], nid[id(two)]
+    fake.edit(by_title(fake)["聖物守護者"], 相關地區=[one_id])     # linked in Notion by the collaborator
+    conn = sqlite3.connect(str(tmp_path / "n.db"))
+    with conn:                                                  # as the old way left it
+        conn.execute("DELETE FROM notion_state WHERE key IN ('repair:ids', 'read:region', 'read:lore')")
+        conn.execute("INSERT INTO entities VALUES ('region:n000000000000', 'region', '沉沒之城', NULL, NULL, 'notion', '{}', 'x', 'x')")
+        conn.execute("INSERT INTO notion_sync (kind, local_id, notion_id, props_hash, body_hash, synced_at, shared) "
+                     "VALUES ('entity', 'region:n000000000000', ?, '', '', 'x', '{}')", (two_id,))
+        for n in (a, b):
+            conn.execute("UPDATE lore_notes SET rel_region='[\"region:n000000000000\"]' WHERE id=?", (n["id"],))
+        conn.execute("UPDATE notion_sync SET shared=? WHERE kind='lore' AND local_id=?",
+                     (json.dumps({"相關地區": [one_id]}), b["id"]))     # the link was read then (to the one row)
+        conn.execute("INSERT INTO lore_submissions VALUES ('s1', ?, ?, 'x')", (a["id"], json.dumps({"相關地區": [one_id]})))
+    report = notion["once"]()
+    assert report["entities_added"] == 2 and report["repaired"] == 2, report
+    rows = {r["name"]: r["id"] for r in client.get("/api/v1/entities?kind=region", headers=AUTH).json()["items"] if r["origin"] == "notion"}
+    assert rows == {"挖掘場：濕地": f"region:n{one_id}", "沉沒之城": f"region:n{two_id}"}
+    for n in (a, b):
+        assert client.get(f"/api/v1/lore/notes/{n['id']}/history", headers=AUTH).json()["note"]["rel_region"] == [f"region:n{one_id}"]
+    assert prop(by_title(fake)["鹽脊"], "相關地區") == [one_id] and prop(two, "伺服器ID") == f"region:n{two_id}"
+    assert notion["once"]()["repaired"] == 0

@@ -1159,13 +1159,26 @@ class Sync:
             kept = {r["notion_id"]: dict(r) for r in conn.execute("SELECT * FROM notion_sync WHERE kind='entity'")}
         now_ = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         others = lambda r: bare(((r.get("last_edited_by") or {}).get("id")) or "") != bot   # noqa: E731
+        new = set()
         for kind, rows in fresh.items():         # first every row added there, so links between them can be read
             for r in rows:
                 nid = bare(r["id"])
-                if nid in kept or not others(r):
+                if nid in kept:
                     continue
                 v = row_values(r)
-                eid = f"{kind}:n{nid[:12]}"
+                sid = (v.get("伺服器ID") or "").strip()
+                with self.db() as conn:
+                    mine = sid and conn.execute("SELECT 1 FROM entities WHERE id=? AND kind=?", (sid, kind)).fetchone()
+                    linked = sid and conn.execute("SELECT 1 FROM notion_sync WHERE kind='entity' AND local_id=?", (sid,)).fetchone()
+                    if mine and not linked:              # a row the server made, its link here lost: linked again, read whole
+                        conn.execute("INSERT INTO notion_sync (kind, local_id, notion_id, props_hash, body_hash, synced_at, shared) "
+                                     "VALUES ('entity',?,?,'','',?,'{}')", (sid, nid, now_))
+                if mine:
+                    if not linked:
+                        kept[nid] = {"local_id": sid, "notion_id": nid, "shared": "{}", "props_hash": ""}
+                        new.add(nid)
+                    continue                             # else a copy of a row that is there: left alone
+                eid = f"{kind}:n{nid}"                   # the whole ID: IDs in one workspace begin alike
                 try:
                     with self.db() as conn:
                         if _ent.add(conn, kind, eid, v.get("名稱") or "", v.get("英文名"), None, "notion", {},
@@ -1176,13 +1189,14 @@ class Sync:
                 except ValueError:                   # no name yet: taken in once it has one
                     continue
                 kept[nid] = {"local_id": eid, "notion_id": nid, "shared": "{}", "props_hash": ""}
+                new.add(nid)
         ctx = self.context()
         races = _ent.races_of(ctx["entities"])
         for kind, rows in fresh.items():
             for r in rows:
                 nid = bare(r["id"])
                 was = kept.get(nid)
-                if not was or not others(r):
+                if not was or (not others(r) and nid not in new):
                     continue
                 v = row_values(r)
                 with self.db() as conn:
@@ -1212,6 +1226,55 @@ class Sync:
                     mine, _ = self.entity_values(e, ctx, races)
                     if any(not _same(v.get(k), x) for k, x in mine.items()):
                         conn.execute("UPDATE notion_sync SET props_hash='' WHERE kind='entity' AND local_id=?", (e["id"],))
+
+    SHORT = re.compile(r"^(region|faction|race|class|profession):n[0-9a-f]{12}$")
+
+    def repair_ids(self) -> List[str]:
+        """Once: rows a collaborator added were first kept by the start of their ID alone, which is the same for every row
+        of a workspace, so they fell together into one. That one is taken away, and its tables read whole again, so each
+        row is taken in by its whole ID. The IDs taken away."""
+        if self.get("repair:ids"):
+            return []
+        with self.db() as conn:
+            bad = [r["id"] for r in conn.execute("SELECT id FROM entities WHERE origin='notion'") if self.SHORT.match(r["id"])]
+            for eid in bad:
+                conn.execute("DELETE FROM entities WHERE id=?", (eid,))
+                conn.execute("DELETE FROM entity_log WHERE entity_id=?", (eid,))
+                conn.execute("DELETE FROM notion_sync WHERE kind='entity' AND local_id=?", (eid,))
+        for k in {_ent.kind_of(b) for b in bad}:
+            self.put(f"read:{k}", "")
+        self.put("repair:pending", json.dumps(bad))
+        self.put("repair:ids", "1")
+        return bad
+
+    def repair_notes(self, report: dict) -> None:
+        """After repair_ids and the tables read again: a note linked to a row taken away is linked to the rows its
+        submission (or, without one, its row in 背景知識) links to."""
+        bad = set(json.loads(self.get("repair:pending") or "[]"))
+        if not bad:
+            return
+        ctx = self.context()
+        cols = {f: c for c, f in SHARED.items() if f in _lore.RELS}
+        with self.db() as conn:
+            notes = [dict(r) for r in conn.execute("SELECT * FROM lore_notes")]
+        for n in notes:
+            hit = {f for f in cols if set(json.loads(n[f] or "[]")) & bad}
+            if not hit:
+                continue
+            with self.db() as conn:
+                s = conn.execute("SELECT data FROM lore_submissions WHERE note_id=?", (n["id"],)).fetchone()
+                was = conn.execute("SELECT notion_id FROM notion_sync WHERE kind='lore' AND local_id=?", (n["id"],)).fetchone()
+            v = json.loads(s["data"]) if s else row_values(self.api("GET", f"/pages/{was['notion_id']}")) if was else {}
+            got = {}
+            for f in hit:
+                now = [x for x in json.loads(n[f] or "[]") if x not in bad]
+                for x in _from_col(SHARED_PROPS[cols[f]], f, _norm(cols[f], v.get(cols[f])), ctx):
+                    if x not in now:
+                        now.append(x)
+                got[f] = now
+            with self.db() as conn:
+                report["repaired"] += len(_lore.set_meta(conn, n["id"], got, "伺服器（修正連結）", "repair"))
+        self.put("repair:pending", "[]")
 
     def sync_entities(self, ids: Dict[str, str], report: dict) -> None:
         """Every row of the five tables to Notion: made where it is not there yet, else only what moved. Twice, so a link
@@ -1299,7 +1362,7 @@ class Sync:
 
     def run(self) -> dict:
         report = {"created": 0, "updated": 0, "removed": 0, "checks": 0, "checks_reset": 0, "filings": 0, "submissions": 0,
-                  "entities_created": 0, "entities_updated": 0, "entities_added": 0, "entity_changes": 0, "entities": {},
+                  "entities_created": 0, "entities_updated": 0, "entities_added": 0, "entity_changes": 0, "entities": {}, "repaired": 0,
                   "turned_back": 0, "errors": [], "lore": {}}
         ids = self.structure()
         for key in ("tasks", "sources"):
@@ -1307,7 +1370,9 @@ class Sync:
         if self.ents.get("seed"):
             with self.db() as conn:
                 self.ents["seed"](conn)               # what the game data has now
+        self.repair_ids()
         self.read_entities(ids, report)
+        self.repair_notes(report)
         self.sync_entities(ids, report)
         self.read_submissions(self.read("submissions", ids["submissions"]), report)
         self.read_checks(self.read("lore", ids["lore"]), report)
