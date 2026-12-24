@@ -1367,3 +1367,18 @@ C_Item.GetItemInfo = function(ref) return "x" end
     g.tick(60)
     assert g.lua.eval("WORN") > worn                        # the gear was looked at again
     assert g.lua.eval("ASKED") == asked                     # but each tooltip read once
+
+def test_a_set_saved_while_standing_still_is_in_the_snapshot_at_once():
+    """A set saved again (another piece in it) was only read at the next position sample: standing still, a minute
+    on, so /reload within the minute saved the set as it was before. Now the snapshot is taken again straight away."""
+    g = Game()
+    g.lua.execute(GEAR)
+    g.login()
+    first = lua_list(g.db.characters[CHAR].data.equipment_sets)
+    assert [x.item_id for x in lua_list(first[1].slots)] == [2140]
+    g.lua.execute(
+        "local f = C_EquipmentSet.GetItemIDs; C_EquipmentSet.GetItemIDs = function(id) "
+        "if id == 5 then return { [3] = 5964, [16] = 2140 } end return f(id) end")
+    g.fire("EQUIPMENT_SETS_CHANGED")                    # no moving, no tick: only the set saved
+    again = lua_list(g.db.characters[CHAR].data.equipment_sets)
+    assert [x.item_id for x in lua_list(again[1].slots)] == [5964, 2140]
