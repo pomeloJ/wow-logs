@@ -103,7 +103,7 @@ def test_play_is_cut_where_it_stops_and_a_long_stretch_gives_posts_of_its_own():
     serial = feed.brief({**long[0], "threads": ["連續 3 段都有陣亡"], "last_hook": "下次不躺", "note": "是我自己拉錯怪",
                          "recent": [{"title": "日記・濕地", "caption": "昨天的事"}]}, me)
     assert all(x in serial for x in ("## 連續劇", "- 連續 3 段都有陣亡", "上一則結尾留的話（這次的事正好碰到它講的）：「下次不躺」", "之前的貼文（日記・濕地）：昨天的事",
-                                     "## 玩家自己補充（當事人說的真相）\n是我自己拉錯怪"))
+                                     "## 玩家自己補充（當事人說的真相，也是這則要寫的重點）\n是我自己拉錯怪"))
     assert "## 連續劇" not in told and "## 玩家自己補充" not in told
     assert [feed.about(n) for n in (7, 13, 25, 42, 60, 137, 192)] == ["7", "十幾", "二十幾", "四十幾", "六十", "一百多", "快兩百"]
     assert feed.rough(2294) == "二十幾銀" and feed.rough(1908) == "十幾銀"
