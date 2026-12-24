@@ -986,8 +986,14 @@ class Sync:
                 self.told(nid, v, {"處理狀態": "退回", "處理說明": f"沒有收下：{why}。改好之後把處理狀態改回「待處理」。"})
 
     def told(self, nid: str, v: dict, said: dict) -> None:
-        """A submission's row says what became of it; the copy says it too, so a row turned back is not taken up again."""
-        self.api("PATCH", f"/pages/{nid}", {"properties": props(SUB_PROPS, said)})
+        """A submission's row says what became of it; the copy says it too, so a row turned back is not taken up again.
+        A row deleted in Notion meanwhile is not there to say it: the copy says so (刪除), and the round goes on."""
+        try:
+            self.api("PATCH", f"/pages/{nid}", {"properties": props(SUB_PROPS, said)})
+        except NotionError as x:
+            if not (x.status == 404 or (x.status == 400 and "archived" in x.message.lower())):
+                raise
+            said = {**said, "刪除": True}
         with self.db() as conn:
             conn.execute("UPDATE notion_rows SET data=? WHERE db='submissions' AND notion_id=?",
                          (json.dumps({**v, **said}, ensure_ascii=False), nid))

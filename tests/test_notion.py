@@ -314,6 +314,31 @@ def test_a_submission_read_by_a_round_that_stopped_is_taken_by_the_next(tmp_path
     assert notion["once"]()["submissions"] == 0
 
 
+def test_a_submission_deleted_in_notion_before_it_was_told_does_not_stop_the_round(tmp_path):
+    from app.notion import NotionError
+    fake = FakeNotion()
+    client, notion = make(tmp_path, fake)
+    notion["once"]()
+    row = fake.add("知識投稿", 標題="焚木村", 內容="入夜就變狼人。", 關於=["銀松森林"], 來源說明="Warcraft Wiki", 投稿者="阿黑欸", 送出=True)
+    rid, call = next(k for k, b in fake.blocks.items() if b is row), FakeNotion.__call__
+
+    def stops(self, method, path, body=None):
+        if method == "PATCH" and path == f"/pages/{rid}":
+            raise NotionError(502, "bad_gateway", "down")
+        return call(self, method, path, body)
+    FakeNotion.__call__ = stops
+    try:
+        assert notion["once"]() is None
+    finally:
+        FakeNotion.__call__ = call
+    row["archived"] = True                               # deleted by the collaborator meanwhile
+    got = notion["once"]()
+    assert got and not got["errors"], notion["state"]["last_error"]
+    fake.log.clear()
+    notion["once"]()
+    assert not any(m == "PATCH" and p == f"/pages/{rid}" for m, p in fake.log)   # not tried again
+
+
 def test_filing_is_read_back_kept_with_who_and_never_written_over(tmp_path):
     import sqlite3
     fake = FakeNotion()
