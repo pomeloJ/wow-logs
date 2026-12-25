@@ -1166,6 +1166,8 @@ class Sync:
         with self.db() as conn:
             notes = [dict(r) for r in conn.execute("SELECT * FROM lore_notes ORDER BY created_at")]
             kept = {r["local_id"]: dict(r) for r in conn.execute("SELECT * FROM notion_sync WHERE kind='lore'")}
+        # notes not in Notion yet go first: a new row is one request, a changed one several, and a round may be cut short
+        notes.sort(key=lambda n: n["id"] in kept)
         ctx = self.context()
         self.guess_sources(notes, ctx)
         self.guess_refs(notes, ctx)

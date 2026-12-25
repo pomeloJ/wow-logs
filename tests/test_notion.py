@@ -1,6 +1,7 @@
 """The copy to Notion and what is read back from it, against a pretend Notion that keeps what it is sent."""
 import copy
 import itertools
+import json
 import re
 
 from fastapi.testclient import TestClient
@@ -268,6 +269,22 @@ def test_a_check_of_a_version_since_rewritten_is_not_taken_for_the_new_one(tmp_p
     fake.edit(row, 查核結果="正確", 查核者="阿黑欸")                  # checked again, on the text as it is now
     assert notion["once"]()["checks"] == 1
     assert client.get(f"/api/v1/lore/notes/{note['id']}/history", headers=AUTH).json()["note"]["status"] == "confirmed"
+
+
+def test_notes_not_in_notion_yet_are_sent_before_changed_ones(tmp_path):
+    fake = FakeNotion()
+    client, notion = make(tmp_path, fake)
+    old = client.put("/api/v1/lore/notes", json={"title": "舊的", "text": "原本的內容。", "about": ["艾爾文森林"]}, headers=AUTH).json()
+    notion["once"]()
+    client.put("/api/v1/lore/notes", json={"id": old["id"], "title": "舊的", "text": "改過的內容。", "about": ["艾爾文森林"]}, headers=AUTH)
+    client.put("/api/v1/lore/notes", json={"title": "新的", "text": "新寫的內容。", "about": ["艾爾文森林"]}, headers=AUTH)
+    fake.bodies.clear()
+    got = notion["once"]()
+    assert got["created"] == 1 and got["updated"] == 1
+    said = [(m, json.dumps(b, ensure_ascii=False)) for m, p, b in fake.bodies if b]
+    made = next(i for i, (m, b) in enumerate(said) if m == "POST" and "新的" in b)
+    patched = next(i for i, (m, b) in enumerate(said) if m == "PATCH" and "舊的" in b)
+    assert made < patched
 
 
 def test_a_change_of_sources_only_keeps_the_note_as_checked(tmp_path):
