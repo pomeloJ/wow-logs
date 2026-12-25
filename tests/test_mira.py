@@ -206,9 +206,13 @@ def test_the_first_round_builds_the_parts_and_moves_what_notion_held(tmp_path):
     assert client.get("/api/v1/mira").status_code == 401
     got = mira["once"]()
     assert got and not got["errors"], (got, mira["state"]["last_error"])
-    assert {t["key"] for t in fake.tables.values()} >= {"tasks", "sources", "submissions", "region", "lore", "gametext", "residents"}
+    assert {t["key"] for t in fake.tables.values()} >= {"tasks", "sources", "submissions", "region", "lore", "gametext", "residents",
+                                                        "messages"}
+    msgs = fake.table("messages")                       # 交辦與回報, linked to 工作單
+    assert {f["key"] for f in msgs["fields"]} >= {"title", "to", "opened_by", "status", "detail", "reply", "rel_task"}
     assert {p["title"] for p in fake.pages.values()} >= {"說明與同步狀態", "世界知識", "協作區", "給協作者的說明"}
-    assert "用「、」分開" in next(p["content"] for p in fake.pages.values() if p["title"] == "給協作者的說明")
+    guide = next(p["content"] for p in fake.pages.values() if p["title"] == "給協作者的說明")
+    assert "用「、」分開" in guide and "交辦與回報" in guide
     row = fake.find("lore", server_id=a["id"])
     assert fake.value("lore", row, "about") == ["閃金鎮", "旅店老闆法雷"]      # choices made as they are needed
     assert fake.value("lore", row, "check_result") == "未查核" and "獅王之傲旅店" in row["content"]

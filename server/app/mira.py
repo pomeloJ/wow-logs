@@ -74,6 +74,32 @@ TIMES = {"建立時間", "更新時間", "確認時間"}           # the server'
 UNIQUE = {"lore", "gametext", "residents"}             # rows only the server adds: known by 伺服器ID
 MOVED = ("sources", "tasks", "submissions")             # Notion's own, moved once
 
+# 交辦與回報: the platform's own table (none in Notion), where the owner, Claude and a collaborator leave word for each
+# other: an instruction or an answer to a report one way, a round's report the other. The server makes it and reads
+# nothing in it: what is said there is for the people who read it.
+MESSAGES = ("messages", "交辦與回報", "📨",
+            "傳話用：站長和 Claude 給協作者的確認、指示、提醒，協作者每一輪跑完的報告。協作者每一輪開始前先讀「給＝協作者、"
+            "狀態＝待讀」的列。要做的一件工作開工作單，這裡只傳話。")
+MESSAGE_FIELDS = [
+    {"name": "標題", "key": "title", "type": "text", "role": "title"},
+    {"name": "給", "key": "to", "type": "select", "options": [{"name": n} for n in ("協作者", "站長", "Claude")]},
+    {"name": "發起者", "key": "opened_by", "type": "select", "options": [{"name": n} for n in ("站長", "Claude", "協作者")]},
+    {"name": "狀態", "key": "status", "type": "select", "role": "status",
+     "options": [{"name": n} for n in ("待讀", "已收到", "已處理")]},
+    {"name": "內容", "key": "detail", "type": "long_text"},
+    {"name": "回覆", "key": "reply", "type": "long_text", "description": "收到的一方寫：理解了什麼、做了什麼、還有什麼問題"},
+    {"name": "備註", "key": "notes", "type": "notes"},
+]
+MESSAGES_GUIDE = [
+    "## 交辦與回報：每一輪先讀、跑完回報",
+    "- 每一輪開始前，先讀「交辦與回報」裡「給＝協作者」而且「狀態＝待讀」的列，從舊到新。",
+    "- 讀完一列就把狀態改成「已收到」，在「回覆」寫一兩句你理解的指示；照著做完再改「已處理」，回覆補上結果。",
+    "- 指示和說明頁或工作單不一樣時，以較新的那一列為準；看不懂或做不到就在回覆說，不要猜。",
+    "- 每一輪跑完，新增一列：給＝站長、發起者＝協作者、狀態＝待讀，「內容」寫這一輪的報告（查了幾列、各結果幾列、"
+    "主要問題、全表現況、下一輪打算）。站長或 Claude 讀過會改「已收到」並回覆。",
+    "- 要做的一件工作（例如查證一批譯名）還是開工作單；這裡只傳話，可以在內容寫工作單的標題。",
+]
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS mira_sync (
     kind TEXT NOT NULL, local_id TEXT NOT NULL, notion_id TEXT NOT NULL, props_hash TEXT, body_hash TEXT,
@@ -148,6 +174,8 @@ def guide_md() -> str:
         for a, b in words:
             text = text.replace(a, b)
         lines += [{"h": f"## {text}", "b": f"- {text}"}.get(kind, text), ""]
+    for text in MESSAGES_GUIDE:
+        lines += [text, ""]
     return "\n".join(lines).strip() + "\n"
 
 
@@ -282,6 +310,19 @@ class MiraSync(N.Sync):
                     "name": title, "key": key, "description": about[:1000], "page_id": ids[parent], "fields": own,
                     "unique_fields": ["server_id"] if key in UNIQUE else []})["id"]
             ids[key] = tables[key]
+        key, title, icon, about = MESSAGES
+        if key not in tables:
+            tables[key] = self.api("POST", f"/workspaces/{self.ws}/tables", {
+                "name": title, "key": key, "description": about, "page_id": ids["collab"], "fields": MESSAGE_FIELDS,
+                "unique_fields": []})["id"]
+        ids[key] = tables[key]
+        have = {f["key"] for f in self.api("GET", f"/tables/{ids[key]}").get("fields") or []}
+        for f in MESSAGE_FIELDS:                       # a column taken away put back
+            if f["key"] not in have:
+                self.api("POST", f"/tables/{ids[key]}/fields", f)
+        if "rel_task" not in have:
+            self.api("POST", f"/tables/{ids[key]}/fields", {"name": "相關工作單", "key": "rel_task", "type": "relation",
+                                                            "target_table_id": ids["tasks"]})
         for key, *_ in N.DBS:                          # the links, once every table is there; a column taken away put back
             have = {f["key"]: f for f in self.api("GET", f"/tables/{ids[key]}").get("fields") or []}
             for c, s in columns(key).items():
