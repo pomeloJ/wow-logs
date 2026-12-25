@@ -30,6 +30,9 @@ What is read back, and what it does (all of it data written by others, never ins
 * a submission ticked 送出 becomes a draft note, written by its 投稿者, resting on its source.
 * every row of 工作單, 資料來源 and 知識投稿 is copied into notion_rows (a backup).
 
+Once the self-hosted platform is set up (mira.py, where the collaborator works now), nothing is read back from
+Notion: it is sent to only (Sync.one_way), a place to read the server's data and a backup.
+
 Not sent: the wiki pages' own text, the player's token that wrote a note, anyone's personal notebook.
 A note removed on the server stays in Notion, marked 已移除 (it is a backup).
 
@@ -683,9 +686,13 @@ def row_values(row: dict) -> Dict[str, Any]:
 
 
 class Sync:
+    VIA = "notion"                 # what is read back is logged as come from here
+
     def __init__(self, db: Callable, api: Callable, root: str, kept: Optional[Dict[str, Callable]] = None,
-                 ents: Optional[Dict[str, Any]] = None, people: Optional[Dict[str, Any]] = None):
+                 ents: Optional[Dict[str, Any]] = None, people: Optional[Dict[str, Any]] = None, one_way: bool = False):
         self.db, self.api, self.root, self.kept, self.ents, self.people = db, api, bare(root), kept or {}, ents or {}, people or {}
+        # one way: sent to, never read back (the collaborator works on the self-hosted platform instead, mira.py)
+        self.one_way = one_way
         with db() as conn:
             conn.executescript(SCHEMA)
             have = [r[1] for r in conn.execute("PRAGMA table_info(notion_sync)")]
@@ -949,7 +956,7 @@ class Sync:
                 elif h != (was["check_hash"] or _hash(CHECK_EMPTY)):
                     if got["查核結果"] != "未查核":
                         lore.check(conn, n["id"], got["查核結果"], got["查核說明"], got["建議改法"], got["查核依據"],
-                                   got["查核者"], via="notion")
+                                   got["查核者"], via=self.VIA)
                         report["checks"] += 1
                     conn.execute("UPDATE notion_sync SET check_hash=?, check_version=? WHERE kind='lore' AND local_id=?",
                                  (h, n["version"] if got["查核結果"] != "未查核" else None, n["id"]))
@@ -966,7 +973,7 @@ class Sync:
                             continue
                         x = _from_col(SHARED_PROPS[col], field, now, ctx)
                         try:
-                            if _lore.set_meta(conn, n["id"], {field: x}, who, "notion"):
+                            if _lore.set_meta(conn, n["id"], {field: x}, who, self.VIA):
                                 report["filings"] += 1
                             sent[col] = now
                         except ValueError:            # not a value it may have: put back as the note has it
@@ -1343,7 +1350,7 @@ class Sync:
                         x = [ctx["back"].get(target, {})[i] for i in now if i in ctx["back"].get(target, {})] \
                             if typ in ("link", "sources") else now
                         try:
-                            if _ent.change(conn, e["id"], {field: x}, who, "notion"):
+                            if _ent.change(conn, e["id"], {field: x}, who, self.VIA):
                                 report["entity_changes"] += 1
                             sent[col] = now
                         except ValueError:            # not a value it may have: put back as the row has it
@@ -1486,7 +1493,7 @@ class Sync:
         changed, its check columns set back to 未查核 when what it says changed (a new version)."""
         from . import residents as _res
         bot = self.me()
-        rows = self.read("residents", dbid)
+        rows = [] if self.one_way else self.read("residents", dbid)
         with self.db() as conn:
             _res.ensure(conn)
             kept = {r["notion_id"]: dict(r) for r in conn.execute("SELECT * FROM notion_sync WHERE kind='resident'")}
@@ -1505,7 +1512,7 @@ class Sync:
                 if h != (was["check_hash"] or _hash(CHECK_EMPTY)):
                     if got["查核結果"] != "未查核":
                         _res.check(conn, was["local_id"], got["查核結果"], got["查核說明"], got["建議改法"], got["查核依據"],
-                                   got["查核者"], via="notion")
+                                   got["查核者"], via=self.VIA)
                         report["resident_checks"] += 1
                     conn.execute("UPDATE notion_sync SET check_hash=? WHERE kind='resident' AND local_id=?", (h, was["local_id"]))
                 conn.execute("UPDATE notion_sync SET props_hash='' WHERE kind='resident' AND local_id=?", (was["local_id"],))
@@ -1669,18 +1676,21 @@ class Sync:
                   "turned_back": 0, "errors": [], "lore": {}, "gametext": {}, "gametext_created": 0, "gametext_updated": 0,
                   "residents_created": 0, "residents_updated": 0, "resident_checks": 0}
         ids = self.structure()
-        for key in ("tasks", "sources"):
-            self.read(key, ids[key])
+        if not self.one_way:
+            for key in ("tasks", "sources"):
+                self.read(key, ids[key])
         if self.ents.get("seed"):
             with self.db() as conn:
                 self.ents["seed"](conn)               # what the game data has now
-        self.repair_ids()
-        self.read_entities(ids, report)
-        self.repair_notes(report)
+        if not self.one_way:
+            self.repair_ids()
+            self.read_entities(ids, report)
+            self.repair_notes(report)
         self.sync_entities(ids, report)
-        self.read("submissions", ids["submissions"])
-        self.read_submissions(report)
-        self.read_checks(self.read("lore", ids["lore"]), report)
+        if not self.one_way:
+            self.read("submissions", ids["submissions"])
+            self.read_submissions(report)
+            self.read_checks(self.read("lore", ids["lore"]), report)
         self.sync_residents(ids["residents"], report)    # a few rows: before 背景知識, which may take a long while
         self.sync_lore(ids["lore"], report)
         self.sync_gametext(ids["gametext"], report)
@@ -1690,14 +1700,14 @@ class Sync:
 
 def register(app, db, owner_only, client: Optional[Callable] = None, root: Optional[str] = None,
              kept: Optional[Dict[str, Callable]] = None, ents: Optional[Dict[str, Any]] = None,
-             people: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+             people: Optional[Dict[str, Any]] = None, one_way: bool = False) -> Dict[str, Any]:
     """GET /api/v1/notion: how syncing goes; POST /api/v1/notion/sync: a sync now (both the server's own token only).
     Syncs by itself only in a server that is really started, and only when AH_NOTION_TOKEN and AH_NOTION_PAGE are set.
     `kept`: lore.register's deeds, to take submissions in as drafts; `ents`: entities.register's (the world database, the seeding)."""
     token, page = settings()
     root = page_id(root) if root else page
     api = client or (Client(token) if token else None)
-    sync = Sync(db, api, root, kept, ents, people) if api and root else None
+    sync = Sync(db, api, root, kept, ents, people, one_way) if api and root else None
     state = {"running": False, "last_run": None, "last_report": None, "last_error": None}
     lock = threading.Lock()
 

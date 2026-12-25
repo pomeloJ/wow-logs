@@ -1,0 +1,869 @@
+"""The self-hosted platform (Mira, its working name): where the collaborator (another AI, or a person) works with the
+server's knowledge, as Notion was, without Notion's limit of a few requests a second. Notion stays a one-way copy.
+
+Where it goes: the workspace AH_MIRA_WORKSPACE on the platform at AH_MIRA_URL, with the server's own key AH_MIRA_KEY
+(all three in /etc/adventure-hub/mira.env, never in the code). The same parts as in Notion (notion.SECTIONS), the
+same tables with the same columns (notion.DBS), each column under a fixed key (KEY), so a column renamed on the
+platform is still found.
+
+What is the same as in Notion, done by notion.Sync's own code: who writes which column, a check read back and acted on
+(against the version it was written on), what a note is filed under read back, a submission ticked 送出 taken in
+as a draft, a row a collaborator added to the five tables taken in. What differs:
+* What someone else did is told by the platform: each round reads, table by table, the rows changed since the last
+  look (GET /tables/{id}/changes) with who changed them; a row changed only by this key is the server's own.
+  The look moves on once the round is done, so a round that fails reads the same rows again.
+* Rows go many at a time (POST /tables/{id}/records/batch): 背景知識, 遊戲內文字 and 居民卡 by their 伺服器ID, the
+  platform's unique key there; the other tables, where a collaborator adds rows and leaves 伺服器ID empty, by the
+  row's own ID on the platform, kept here (mira_sync), and 伺服器ID filled in by the server once it reads the row.
+* A choice the platform does not have yet (a new place in 關於) is added to its column before a row uses it.
+* 知識投稿's 關於 is words split by 「、」, which a collaborator may write without making choices.
+* Kept apart from Notion's: the same tables, named mira_* (mira_sync, mira_rows, mira_state); lore_submissions is shared.
+
+The first round moves what Notion holds that the server does not make itself: 工作單, 資料來源 and 知識投稿, from the
+copy the server keeps of them (notion_rows), each with its Notion ID (舊 Notion ID).
+"""
+import json
+import os
+import re
+import threading
+import time
+import urllib.error
+import urllib.request
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from fastapi import Depends
+
+from . import entities as _ent
+from . import gametext as _gt
+from . import lore as _lore
+from . import notion as N
+from .notion import (CHECK_EMPTY, CHECK_PROPS, GAMETEXT_PROPS, GUIDE, RESIDENT_PROPS, SECTIONS, SHARED, SHARED_PROPS, TAIPEI,
+                     _blank, _hash, bare, entity_columns, entity_specs, props)
+
+EVERY = 10 * 60                # seconds between two rounds: no limit to keep under, only what changed is sent
+FIRST = 90                     # seconds after the server starts
+BATCH = 200                    # rows in one batch write
+
+# every column's fixed key on the platform, by its name (the same in every table it is in)
+KEY = {
+    "標題": "title", "狀態": "status", "類型": "topic", "派給": "assignee", "發起者": "opened_by", "優先": "priority", "說明": "detail",
+    "範圍": "scope", "結果": "result", "驗收備註": "review_note", "相關連結": "link", "名稱": "name", "網址": "url",
+    "涵蓋內容": "covers", "永恆專屬": "forever_only", "授權": "license", "取得方式": "access", "可信度": "trust",
+    "驗證說明": "verify_note", "驗證者": "verified_by", "內容": "text", "關於": "about", "種類": "kind", "日期": "on_date",
+    "時代": "era", "誰會知道": "known_by", "永恆": "forever", "年份": "year_from", "結束年份": "year_to", "年份確定性": "year_sure",
+    "資料來源": "sources_rel", "相關地區": "rel_region", "相關陣營": "rel_faction", "相關種族": "rel_race", "相關職業": "rel_class",
+    "相關專業技能": "rel_profession", "遊戲ID": "game_id", "來源網址": "source_url", "來源說明": "source_note", "投稿者": "submitted_by",
+    "送出": "send", "處理狀態": "handled", "伺服器筆記ID": "note_id", "處理說明": "handled_note", "英文名": "name_en", "出處": "origin",
+    "伺服器ID": "server_id", "層級": "level", "上層": "parent", "陣營控制": "control", "等級範圍": "levels", "氣候地形": "terrain",
+    "描述": "about_text", "別名": "aliases", "填寫者": "filled_by", "類別": "category", "家鄉地區": "home", "陣營": "faction",
+    "家鄉": "homeland", "出生地": "start_zone", "可選職業": "classes", "可選種族": "races", "陣營限制": "faction_limit",
+    "相關專業": "related", "來源": "sources", "寫的人": "written_by", "確認者": "confirmed_by", "查核紀錄": "check_log",
+    "版本": "version", "更新時間": "updated", "確認時間": "confirmed_at", "分類狀態": "filed", "分類者": "filed_by",
+    "查核結果": "check_result", "查核說明": "check_note", "建議改法": "check_fix", "查核依據": "check_basis", "查核者": "checker",
+    "文字": "text", "說法": "how", "誰說的": "speaker", "NPC ID": "npc_id", "任務": "quest", "任務ID": "quest_id", "書名": "book",
+    "頁": "page", "區域": "zone", "小地區": "subzone", "看到次數": "times", "第一次看到": "first_seen", "最後看到": "last_seen",
+    "名字": "name", "城鎮": "town", "身分": "role", "等級": "level_n", "個性": "personality", "說話方式": "speech",
+    "口頭禪": "phrases", "作息": "routine", "人際": "people", "心事": "worries", "會聊的話題": "topics", "給的任務": "quests",
+    "建立時間": "created",
+}
+SHORT = {"名稱", "名字", "英文名", "伺服器ID", "伺服器筆記ID", "遊戲ID", "寫的人", "確認者", "分類者", "查核者", "驗證者", "填寫者",
+         "投稿者", "誰說的", "任務", "書名", "區域", "小地區", "日期", "別名", "等級範圍", "身分", "標題", "文字"}
+TIMES = {"建立時間", "更新時間", "確認時間"}           # the server's own times: a date and a time
+UNIQUE = {"lore", "gametext", "residents"}             # rows only the server adds: known by 伺服器ID
+MOVED = ("sources", "tasks", "submissions")             # Notion's own, moved once
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS mira_sync (
+    kind TEXT NOT NULL, local_id TEXT NOT NULL, notion_id TEXT NOT NULL, props_hash TEXT, body_hash TEXT,
+    synced_at TEXT NOT NULL, check_hash TEXT, check_version INTEGER, shared TEXT, PRIMARY KEY (kind, local_id));
+"""
+
+
+def dashed(nid: str) -> str:
+    b = bare(nid)
+    return f"{b[:8]}-{b[8:12]}-{b[12:16]}-{b[16:20]}-{b[20:]}" if len(b) == 32 else nid
+
+
+def split_about(text: Any) -> List[str]:
+    """關於 as a collaborator writes it on the platform (「、」 between, or a comma), as a list."""
+    if isinstance(text, list):
+        return [x for x in text if x]
+    return [x.strip() for x in re.split(r"[、,，;；\n]", text or "") if x.strip()]
+
+
+def columns(key: str) -> Dict[str, dict]:
+    """A table's columns as notion.DBS has them (Notion's specs), without the times the platform keeps itself."""
+    cols = next(d[5] for d in N.DBS if d[0] == key)
+    cols = {c: s for c, s in cols.items() if next(iter(s)) not in ("created_time", "last_edited_time")}
+    if key == "submissions":
+        cols = {**cols, "關於": {"rich_text": {}}}
+    return cols
+
+
+def field_of(name: str, spec: dict) -> dict:
+    """A column as the platform makes it."""
+    t = next(iter(spec))
+    f: Dict[str, Any] = {"name": name, "key": KEY[name]}
+    if t == "title":
+        f.update(type="text", role="title")
+    elif t == "rich_text":
+        f["type"] = "text" if name in SHORT else "long_text"
+    elif t == "number":
+        f.update(type="number", precision=0)
+    elif t in ("select", "multi_select"):
+        f["type"] = t
+        f["options"] = [{"name": o["name"]} for o in ((spec[t] or {}).get("options") or [])]
+    elif t == "date":
+        f["type"] = "datetime" if name in TIMES else "date"
+    else:
+        f["type"] = t                                    # url, checkbox
+    if name == "狀態" and t == "select":
+        f["role"] = "status"
+    return f
+
+
+def md(blocks: List[dict]) -> str:
+    """Notion's blocks (notion._para, _heading, _bullet) as Markdown."""
+    out = []
+    for b in blocks:
+        t = b.get("type")
+        text = ""
+        for r in (b.get(t) or {}).get("rich_text") or []:
+            s, link = r["text"]["content"], (r["text"].get("link") or {}).get("url")
+            text += f"[{s}]({link})" if link else s
+        out.append({"heading_2": "## ", "bulleted_list_item": "- "}.get(t, "") + text)
+    return "\n\n".join(out)
+
+
+def guide_md() -> str:
+    """給協作者的說明, as notion.GUIDE says it, said for this platform."""
+    words = [("只在 Notion 裡填資料；伺服器每 30 分鐘來讀一次", "只在這個平台上填資料；伺服器每 10 分鐘來讀一次"),
+             ("或用 Notion 的搜尋找一段字", "或用搜尋找一段字"), ("可以填好幾個。", "可以填好幾個，用「、」分開，例如：閃金鎮、旅店老闆法雷。"),
+             ("Notion", "這個平台")]
+    lines = ["> 用 API 金鑰的協作者：先帶著自己的金鑰讀 `GET /api/v1/guide`，再讀每張表的 `GET /tables/{表ID}/guide`。"
+             "新增一列時「伺服器ID」請留空，伺服器讀到之後會補上。", ""]
+    for kind, text in GUIDE:
+        for a, b in words:
+            text = text.replace(a, b)
+        lines += [{"h": f"## {text}", "b": f"- {text}"}.get(kind, text), ""]
+    return "\n".join(lines).strip() + "\n"
+
+
+class MiraError(Exception):
+    def __init__(self, status: int, code: str = "", message: str = ""):
+        super().__init__(f"{status} {code}: {message}".strip())
+        self.status, self.code, self.message = status, code, message
+
+
+def settings() -> Tuple[str, str, str]:
+    return (os.environ.get("AH_MIRA_URL", "").strip().rstrip("/"), os.environ.get("AH_MIRA_KEY", "").strip(),
+            os.environ.get("AH_MIRA_WORKSPACE", "").strip())
+
+
+class Client:
+    """The platform's API with the server's key: JSON in and out, a 503 (nothing was kept) tried again a little later."""
+
+    def __init__(self, base: str, key: str, sleep: Callable = time.sleep):
+        self.base, self.key, self.sleep = base, key, sleep
+
+    def __call__(self, method: str, path: str, body: Optional[dict] = None) -> dict:
+        for tries in range(3):
+            req = urllib.request.Request(self.base + path, method=method,
+                                         data=json.dumps(body, ensure_ascii=False).encode() if body is not None else None,
+                                         headers={"Authorization": f"Bearer {self.key}", "Content-Type": "application/json"})
+            try:
+                with urllib.request.urlopen(req, timeout=120) as r:
+                    data = r.read()
+                    return json.loads(data) if data else {}
+            except urllib.error.HTTPError as e:
+                try:
+                    err = (json.loads(e.read() or b"{}") or {}).get("error") or {}
+                except ValueError:
+                    err = {}
+                if e.code == 503 and tries < 2:
+                    self.sleep(10)
+                    continue
+                raise MiraError(e.code, err.get("code", ""), err.get("message", ""))
+            except (urllib.error.URLError, TimeoutError) as e:
+                if tries < 2:
+                    self.sleep(10)
+                    continue
+                raise MiraError(0, "network", type(e).__name__)
+        raise MiraError(0, "network", "gave up")
+
+
+class _Conn:
+    """A connection whose SQL names Notion's own tables as this platform's (notion_sync → mira_sync, …)."""
+    NAMES = re.compile(r"\bnotion_(sync|rows|state)\b")
+
+    def __init__(self, conn):
+        self._c = conn
+
+    def execute(self, sql, *a):
+        return self._c.execute(self.NAMES.sub(r"mira_\1", sql), *a)
+
+    def executescript(self, sql):
+        return self._c.executescript(self.NAMES.sub(r"mira_\1", sql))
+
+    def __getattr__(self, name):
+        return getattr(self._c, name)
+
+
+class MiraSync(N.Sync):
+    VIA = "mira"
+
+    def __init__(self, db: Callable, api: Callable, ws: str, kept=None, ents=None, people=None):
+        self.raw_db = db
+
+        @contextmanager
+        def mine():
+            with db() as conn:
+                yield _Conn(conn)
+        with db() as conn:
+            conn.executescript(SCHEMA)
+        super().__init__(mine, api, ws, kept, ents, people)
+        self.ws = ws
+        self.fields: Dict[str, Dict[str, dict]] = {}      # table key -> field key -> the field as the platform has it
+        self.ids: Dict[str, str] = {}
+        self.cursors: Dict[str, str] = {}                 # where each table's look ends, kept once the round is done
+
+    def me(self) -> str:
+        return "me"
+
+    # ------------------------------------------------------------------ the platform's parts
+    def structure(self) -> Dict[str, str]:
+        tree = self.api("GET", f"/workspaces/{self.ws}/tree")
+
+        def walk(pages):
+            for p in pages:
+                yield p
+                yield from walk(p.get("children") or [])
+        pages = list(walk(tree.get("pages") or []))
+        by_id = {p["id"]: p for p in pages}
+        ids: Dict[str, str] = {}
+
+        def page(key, title, icon, content, parent=None):
+            was = self.get(f"page:{key}")
+            if was and was in by_id:
+                return was
+            hit = next((p["id"] for p in pages if p.get("title") == title and (parent is None or p.get("parent_id") in (parent, None))), None)
+            if not hit:
+                body = {"title": title, "icon": icon, "content": content}
+                if parent:
+                    body["parent_id"] = parent
+                hit = self.api("POST", f"/workspaces/{self.ws}/pages", body)["id"]
+                if key == "status":
+                    self.put("status_hash", "")
+            self.put(f"page:{key}", hit)
+            return hit
+        for key, title, icon, intro in SECTIONS:
+            ids[key] = page(key, title, icon, "\n\n".join(intro or []))
+        ids["guide"] = page("guide", "給協作者的說明", "📘", "", ids["collab"])
+        text = guide_md()
+        if self.get("guide_hash") != _hash(text):
+            p = self.api("GET", f"/pages/{ids['guide']}")
+            self.api("PATCH", f"/pages/{ids['guide']}", {"version": p["version"], "content": text})
+            self.put("guide_hash", _hash(text))
+        tables = {t.get("key"): t["id"] for t in tree.get("tables") or []}
+        for key, parent, title, icon, about, cols, _ in N.DBS:
+            if key not in tables:
+                own = [field_of(c, s) for c, s in columns(key).items() if "relation" not in s]
+                keys = {f["key"] for f in own}
+                if "server_id" not in keys:
+                    own.append({"name": "伺服器ID", "key": "server_id", "type": "text",
+                                "description": "伺服器填的，新增列時請留空；伺服器讀到這一列後會補上"})
+                own += [{"name": "舊 Notion ID", "key": "notion_id", "type": "text", "hidden": True,
+                         "description": "搬家用：這一列在 Notion 的頁面 ID"},
+                        {"name": "備註", "key": "notes", "type": "notes"}]
+                about = about if isinstance(about, str) else "".join(about or [])
+                tables[key] = self.api("POST", f"/workspaces/{self.ws}/tables", {
+                    "name": title, "key": key, "description": about[:1000], "page_id": ids[parent], "fields": own,
+                    "unique_fields": ["server_id"] if key in UNIQUE else []})["id"]
+            ids[key] = tables[key]
+        for key, *_ in N.DBS:                          # the links, once every table is there; a column taken away put back
+            have = {f["key"]: f for f in self.api("GET", f"/tables/{ids[key]}").get("fields") or []}
+            for c, s in columns(key).items():
+                if KEY[c] in have:
+                    continue
+                f = ({"name": c, "key": KEY[c], "type": "relation", "target_table_id": ids[s["relation"]]}
+                     if "relation" in s else field_of(c, s))
+                self.api("POST", f"/tables/{ids[key]}/fields", f)
+                have = {f["key"]: f for f in self.api("GET", f"/tables/{ids[key]}").get("fields") or []}
+            self.fields[key] = have
+        self.ids = ids
+        return ids
+
+    def options(self, key: str, values: Dict[str, Any]) -> None:
+        """Choices a row is about to use, added to their column where it has none by that name yet."""
+        for name, v in values.items():
+            f = self.fields.get(key, {}).get(KEY.get(name, ""))
+            if not f or f["type"] not in ("select", "multi_select") or v in (None, "", []):
+                continue
+            have = {o["name"] for o in f.get("options") or []}
+            for x in ([v] if isinstance(v, str) else v):
+                if x and x not in have:
+                    o = self.api("POST", f"/fields/{f['id']}/options", {"name": x})
+                    f.setdefault("options", []).append({"name": x, "key": o.get("key"), "id": o.get("id")})
+                    have.add(x)
+
+    def to_fields(self, key: str, values: Dict[str, Any]) -> Dict[str, Any]:
+        """Plain values by column name (as notion.Sync makes them) as the platform's fields by key."""
+        cols = columns(key)
+        out = {}
+        for name, v in values.items():
+            if name not in cols:
+                continue
+            t = next(iter(cols[name]))
+            if t == "relation":
+                v = [dashed(x) for x in (v or [])]
+            elif t == "multi_select":
+                v = list(dict.fromkeys(x for x in (v or []) if x))
+            elif key == "submissions" and name == "關於":
+                v = "、".join(v) if isinstance(v, list) else v
+            elif t == "checkbox":
+                v = bool(v)
+            elif t == "date":
+                v = (v or None) if name in TIMES else ((v or "")[:10] or None)
+            elif t == "number":
+                v = None if v in (None, "") else v
+            elif v == "":
+                v = None
+            out[KEY[name]] = v
+        return out
+
+    def from_record(self, key: str, rec: dict) -> Dict[str, Any]:
+        """A row as the platform gives it, as plain values by column name."""
+        cols = columns(key)
+        f = rec.get("fields") or {}
+        out = {}
+        for name, spec in cols.items():
+            t, k = next(iter(spec)), KEY[name]
+            if k not in f:
+                continue
+            v = f[k]
+            if t in ("select", "multi_select"):
+                opts = {o.get("key"): o["name"] for o in (self.fields.get(key, {}).get(k) or {}).get("options") or []}
+                v = [opts.get(x, x) for x in (v or [])] if t == "multi_select" else (opts.get(v, v) if v else "")
+            elif t == "relation":
+                v = [bare(x["id"] if isinstance(x, dict) else x) for x in (v or [])]
+            elif t == "number" and isinstance(v, str):
+                try:
+                    v = int(v) if re.fullmatch(r"-?\d+", v) else float(v)
+                except ValueError:
+                    v = None
+            elif t == "checkbox":
+                v = bool(v)
+            elif key == "submissions" and name == "關於":
+                v = split_about(v)
+            elif t in ("title", "rich_text"):
+                v = v or ""
+            out[name] = v
+        return out
+
+    def row(self, key: str, rec: dict, others: bool) -> dict:
+        """A row as notion.Sync reads one: Notion's form, its last editor this key ("me") or someone else."""
+        cols = columns(key)
+        if key == "submissions":
+            cols = {**cols, "關於": {"multi_select": {}}}
+        v = self.from_record(key, rec)
+        return {"id": bare(rec["id"]), "properties": props(cols, v), "last_edited_time": rec.get("updated_at"),
+                "last_edited_by": {"id": "other" if others else "me"}, "record": rec}
+
+    def records(self, tid: str) -> List[dict]:
+        out, cursor = [], None
+        while True:
+            r = self.api("GET", f"/tables/{tid}/records?limit=1000&include_total=false" + (f"&cursor={cursor}" if cursor else ""))
+            out += r.get("items") or []
+            cursor = r.get("next_cursor")
+            if not cursor:
+                return out
+
+    def read(self, key: str, tid: str) -> List[dict]:
+        """The rows changed since the last look (every row the first time), each with whether someone else changed it."""
+        cur = self.get(f"cursor:{key}")
+        got: Dict[str, Tuple[dict, bool]] = {}
+        if not cur:
+            start = self.api("GET", f"/tables/{tid}/changes").get("next_cursor")
+            for rec in self.records(tid):
+                got[rec["id"]] = (rec, False)
+            self.cursors[key] = start
+        else:
+            while True:
+                r = self.api("GET", f"/tables/{tid}/changes?cursor={cur}&limit=500")
+                for it in r.get("items") or []:
+                    rec = it.get("record")
+                    others = any(not w.get("me") for w in it.get("changed_by") or [])
+                    if not rec or rec.get("deleted_at"):
+                        got.pop(it.get("record_id"), None)
+                        continue
+                    was = got.get(rec["id"])
+                    got[rec["id"]] = (rec, others or bool(was and was[1]))
+                cur = r.get("next_cursor") or cur
+                if not r.get("has_more"):
+                    break
+            self.cursors[key] = cur
+        rows = [self.row(key, rec, others) for rec, others in got.values()]
+        stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with self.db() as conn:
+            for r in rows:
+                if key == "sources":
+                    self.renamed(conn, r["id"], N.row_values(r).get("名稱") or "")
+                if key in MOVED:
+                    conn.execute("INSERT OR REPLACE INTO notion_rows VALUES (?,?,?,?,?)",
+                                 (key, r["id"], json.dumps(N.row_values(r), ensure_ascii=False), r["last_edited_time"], stamp))
+        if key in MOVED:                                # a row a collaborator added: its 伺服器ID filled in
+            for r in rows:
+                if not (r["record"].get("fields") or {}).get("server_id"):
+                    try:
+                        self.patch(key, r["id"], {"server_id": r["id"]})
+                    except MiraError:
+                        pass
+        return rows
+
+    def patch(self, key: str, nid: str, fields: Dict[str, Any]) -> dict:
+        """One row's fields changed, on the version it is at now (read again once if someone changed it meanwhile)."""
+        for tries in range(2):
+            rec = self.api("GET", f"/records/{dashed(nid)}")
+            if rec.get("deleted_at"):
+                raise MiraError(404, "trashed", "")
+            try:
+                return self.api("PATCH", f"/records/{dashed(nid)}", {"version": rec["version"], "fields": fields})
+            except MiraError as e:
+                if e.status != 409 or tries:
+                    raise
+        return {}
+
+    def batch(self, key: str, rows: List[Tuple[Dict[str, Any], Optional[str]]]) -> List[dict]:
+        """Rows written many at a time: by 伺服器ID where it is the table's key (a row there changed, else made), else made.
+        Each answer in order: {status, id} or {status: failed, error}."""
+        out = []
+        for i in range(0, len(rows), BATCH):
+            part = rows[i:i + BATCH]
+            body = {"on_conflict": "update", "records": [{"fields": f, **({"content": c} if c is not None else {})} for f, c in part]}
+            out += self.api("POST", f"/tables/{self.ids[key]}/records/batch", body).get("results") or []
+        return out
+
+    def told(self, nid: str, v: dict, said: dict) -> None:
+        try:
+            self.patch("submissions", nid, self.to_fields("submissions", said))
+        except MiraError as x:
+            if x.status != 404:
+                raise
+            said = {**said, "刪除": True}
+        with self.db() as conn:
+            conn.execute("UPDATE notion_rows SET data=? WHERE db='submissions' AND notion_id=?",
+                         (json.dumps({**v, **said}, ensure_ascii=False), nid))
+
+    def repair_ids(self) -> List[str]:
+        return []                                       # a mend of Notion's past, nothing of this platform's
+
+    def repair_notes(self, report: dict) -> None:
+        return None
+
+    # ------------------------------------------------------------------ what Notion held, moved once
+    def move(self, report: dict, keys: Tuple[str, ...]) -> None:
+        """工作單, 資料來源 and 知識投稿 from the copy kept of Notion's rows, once each, with its Notion ID; a submission's
+        draft (lore_submissions) kept under its new ID too, so it is never taken in twice. 知識投稿 after the five tables
+        are here, so its links reach their rows."""
+        keys = tuple(k for k in keys if self.get(f"moved:{k}") != "1")
+        if not keys:
+            return
+        with self.db() as conn:
+            kept = {k: [dict(r) for r in self.raw_rows(conn, k)] for k in keys}
+        links = {r["notion_id"]: r["local_id"] for r in self.raw_db_rows("SELECT notion_id, local_id FROM notion_sync WHERE kind='entity'")}
+        # a Notion row's ID -> its row here: 資料來源 as moved before
+        mapped: Dict[str, str] = {bare(r["fields"]["notion_id"]): bare(r["id"]) for r in self.records(self.ids["sources"])
+                                  if (r.get("fields") or {}).get("notion_id")}
+        for key in keys:
+            ctx = self.context()
+            todo = []
+            for r in kept[key]:
+                v = json.loads(r["data"])
+                for col, spec in columns(key).items():
+                    if "relation" in spec and v.get(col):   # links to Notion rows: to the same rows here
+                        target = spec["relation"]
+                        v[col] = [mapped[x] if target == "sources" else ctx["out"].get(target, {}).get(links.get(x, ""))
+                                  for x in v[col] if (mapped.get(x) if target == "sources" else links.get(x))]
+                        v[col] = [x for x in v[col] if x]
+                if key == "submissions" and isinstance(v.get("時代"), str) and v["時代"].startswith("永恆第一年"):
+                    v["時代"] = "永恆第一年"                  # Notion had made 「永恆第一年（25年）」 of a word written so
+                for col in ("時代", "類型", "誰會知道", "永恆", "年份確定性"):
+                    choices = {o["name"] for o in (SHARED_PROPS.get(col, {}).get("select") or {}).get("options") or []}
+                    if key == "submissions" and v.get(col) and choices and v[col] not in choices:
+                        v[col] = None                     # not a choice of the list: left for the collaborator to choose
+                fields = self.to_fields(key, v)
+                fields.update(server_id=r["notion_id"], notion_id=r["notion_id"])
+                self.options(key, {c: x for c, x in v.items() if c in columns(key)})
+                todo.append((r["notion_id"], fields))
+            res = self.batch(key, [(f, None) for _, f in todo])
+            with self.db() as conn:
+                for (nid, _), got in zip(todo, res):
+                    if not got.get("id"):
+                        report["errors"].append(f"搬移 {key} {nid}：{got.get('error') or got.get('status')}")
+                        continue
+                    new = bare(got["id"])
+                    mapped[nid] = new
+                    if key == "submissions":
+                        conn._c.execute("INSERT OR IGNORE INTO lore_submissions SELECT ?, note_id, data, taken_at FROM lore_submissions "
+                                        "WHERE notion_id=?", (new, nid))
+                    report["moved"] = report.get("moved", 0) + 1
+            self.put(f"moved:{key}", "1")
+
+    def raw_rows(self, conn, key):
+        """Notion's own copy of a table's rows (notion_rows itself, not this platform's); none where Notion never was."""
+        if not conn._c.execute("SELECT 1 FROM sqlite_master WHERE name='notion_rows'").fetchone():
+            return []
+        return conn._c.execute("SELECT notion_id, data, edited_at FROM notion_rows WHERE db=? ORDER BY edited_at, notion_id", (key,)).fetchall()
+
+    def raw_db_rows(self, sql, *a):
+        with self.raw_db() as conn:
+            if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='notion_sync'").fetchone():
+                return []
+            return [dict(r) for r in conn.execute(sql, *a)]
+
+    # ------------------------------------------------------------------ the five tables
+    def sync_entities(self, ids: Dict[str, str], report: dict) -> None:
+        stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        for _ in range(2):                              # twice: a link to a row made in the first goes in the second
+            ctx = self.context()
+            races = _ent.races_of(ctx["entities"])
+            with self.db() as conn:
+                kept = {r["local_id"]: dict(r) for r in conn.execute("SELECT * FROM notion_sync WHERE kind='entity'")}
+            new: Dict[str, List[Tuple[dict, str, dict, dict]]] = {}
+            for e in ctx["entities"]:
+                mine, shared = self.entity_values(e, ctx, races)
+                ph = _hash(mine)
+                was = kept.get(e["id"])
+                try:
+                    if was:
+                        sent = json.loads(was.get("shared") or "{}")
+                        specs = entity_specs(e["kind"], e["origin"])
+                        moved = {c: x for c, x in shared.items() if sent.get(c, _blank(specs[c][1])) != x}
+                        if was["props_hash"] == ph and not moved:
+                            continue
+                        values = {**mine, **moved}
+                        self.options(e["kind"], values)
+                        try:
+                            self.patch(e["kind"], was["notion_id"], self.to_fields(e["kind"], values))
+                            self.save_entity(e["id"], was["notion_id"], ph, shared, stamp, ctx)
+                            report["entities_updated"] += 1
+                            continue
+                        except MiraError as x:
+                            if x.status != 404:
+                                raise
+                    values = {**mine, **shared}
+                    self.options(e["kind"], values)
+                    new.setdefault(e["kind"], []).append((e, ph, shared, self.to_fields(e["kind"], values)))
+                except MiraError as x:
+                    report["errors"].append(f"{e['name']}：{x}")
+            for kind, rows in new.items():
+                try:
+                    res = self.batch(kind, [(f, None) for *_, f in rows])
+                except MiraError as x:
+                    report["errors"].append(f"{N._ent.NAMES.get(kind, kind)}：{x}")
+                    continue
+                for (e, ph, shared, _), got in zip(rows, res):
+                    if got.get("id"):
+                        self.save_entity(e["id"], got["id"], ph, shared, stamp, ctx)
+                        report["entities_created"] += 1
+                    else:
+                        report["errors"].append(f"{e['name']}：{got.get('error') or got.get('status')}")
+        with self.db() as conn:
+            report["entities"] = {k: conn.execute("SELECT COUNT(*) FROM entities WHERE kind=?", (k,)).fetchone()[0] for k in _ent.NAMES}
+            report["entities"]["added"] = conn.execute("SELECT COUNT(*) FROM entities WHERE origin='notion'").fetchone()[0]
+
+    def save_entity(self, eid, nid, ph, shared, stamp, ctx) -> None:
+        with self.db() as conn:
+            conn.execute("INSERT OR REPLACE INTO notion_sync (kind, local_id, notion_id, props_hash, body_hash, synced_at, shared) "
+                         "VALUES ('entity',?,?,?,'',?,?)", (eid, bare(nid), ph, stamp, json.dumps(shared, ensure_ascii=False)))
+        ctx["out"][_ent.kind_of(eid)][eid] = bare(nid)
+        ctx["back"][_ent.kind_of(eid)][bare(nid)] = eid
+
+    # ------------------------------------------------------------------ 背景知識
+    def last_check(self, n: dict) -> Dict[str, str]:
+        """The check columns as a row new here starts with: the last check of the note's version, if it has one (what the
+        checker sees they did), else empty."""
+        with self.db() as conn:
+            c = conn.execute("SELECT * FROM lore_checks WHERE note_id=? AND note_version=? ORDER BY id DESC LIMIT 1",
+                             (n["id"], n["version"])).fetchone()
+        if not c:
+            return dict(CHECK_EMPTY)
+        return {"查核結果": c["result"], "查核說明": c["note"] or "", "建議改法": c["suggestion"] or "", "查核依據": c["basis"] or "",
+                "查核者": c["checker"] or ""}
+
+    def sync_lore(self, dbid: str, report: dict) -> None:
+        with self.db() as conn:
+            notes = [dict(r) for r in conn.execute("SELECT * FROM lore_notes ORDER BY created_at")]
+            kept = {r["local_id"]: dict(r) for r in conn.execute("SELECT * FROM notion_sync WHERE kind='lore'")}
+        ctx = self.context()
+        self.guess_sources(notes, ctx)
+        self.guess_refs(notes, ctx)
+        ctx = self.context()
+        now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        todo = []                                       # (note ID, fields, content, saved as)
+        for n in notes:
+            values, shared, body = self.lore_values(n, ctx), self.shared_values(n, ctx), md(self.lore_body(n, ctx["pages"]))
+            ph, bh = _hash(values), _hash(body)
+            was = kept.pop(n["id"], None)
+            if not was:
+                check = self.last_check(n)
+                sent = {**values, **shared, **check}
+                done = (_hash(check), n["version"] if check["查核結果"] != "未查核" else None)
+                todo.append((n["id"], sent, body, (ph, bh, done, shared), "created"))
+                continue
+            stale = was["check_version"] is not None and n["version"] > was["check_version"]
+            sent_shared = json.loads(was["shared"]) if was.get("shared") else {}
+            moved = {c: x for c, x in shared.items() if sent_shared.get(c, N._norm(c, None)) != x}
+            if was["props_hash"] == ph and was["body_hash"] == bh and not stale and not moved:
+                continue
+            fields = {**values, **moved, **(CHECK_EMPTY if stale else {})}
+            done = (_hash(CHECK_EMPTY), None) if stale else ("keep",)
+            todo.append((n["id"], fields, body if was["body_hash"] != bh else None, (ph, bh, done, {**sent_shared, **moved}), "updated"))
+            report["checks_reset"] += int(stale)
+        for local, was in kept.items():                 # removed on the server: kept here, marked so
+            if was["props_hash"] != "removed":
+                todo.append((local, {"伺服器ID": local, "狀態": "已移除"}, None, ("removed", "removed", ("keep",), None), "removed"))
+        for n_id, values, *_ in todo:
+            self.options("lore", values)
+        for i in range(0, len(todo), BATCH):
+            part = todo[i:i + BATCH]
+            try:
+                res = self.batch("lore", [(self.to_fields("lore", v), c) for _, v, c, _, _ in part])
+            except MiraError as x:
+                report["errors"].append(f"背景知識：{x}")
+                continue
+            with self.db() as conn:
+                for (local, _, _, (ph, bh, done, shared), what), got in zip(part, res):
+                    if not got.get("id"):
+                        report["errors"].append(f"{local}：{got.get('error') or got.get('status')}")
+                        continue
+                    conn.execute("INSERT INTO notion_sync (kind, local_id, notion_id, props_hash, body_hash, synced_at) VALUES ('lore',?,?,?,?,?) "
+                                 "ON CONFLICT(kind, local_id) DO UPDATE SET notion_id=excluded.notion_id, props_hash=excluded.props_hash, "
+                                 "body_hash=excluded.body_hash, synced_at=excluded.synced_at", (local, bare(got["id"]), ph, bh, now))
+                    if shared is not None:
+                        conn.execute("UPDATE notion_sync SET shared=? WHERE kind='lore' AND local_id=?", (json.dumps(shared, ensure_ascii=False), local))
+                    if done != ("keep",):
+                        conn.execute("UPDATE notion_sync SET check_hash=?, check_version=? WHERE kind='lore' AND local_id=?", (*done, local))
+                    report[what] += 1
+        with self.db() as conn:
+            rows = conn.execute("SELECT props_hash FROM notion_sync WHERE kind='lore'").fetchall()
+        report["lore"] = {"total": len(rows), "removed": sum(r["props_hash"] == "removed" for r in rows),
+                          "confirmed": sum(n["status"] == "confirmed" for n in notes),
+                          "draft": sum(n["status"] != "confirmed" for n in notes),
+                          "held_back": sum(bool(n.get("check_flag")) for n in notes),
+                          "filed": {k: sum(_lore.filed(n) == k for n in notes) for k in ("已分類", "部分分類", "未分類")}}
+
+    # ------------------------------------------------------------------ 居民卡
+    def sync_residents(self, dbid: str, report: dict) -> None:
+        from . import residents as _res
+        rows = self.read("residents", dbid)
+        with self.db() as conn:
+            _res.ensure(conn)
+            kept = {r["notion_id"]: dict(r) for r in conn.execute("SELECT * FROM notion_sync WHERE kind='resident'")}
+            for row in rows:
+                was = kept.get(row["id"])
+                if not was or row["last_edited_by"]["id"] == "me":
+                    continue
+                v = N.row_values(row)
+                got = {k: v.get(k) or "" for k in CHECK_EMPTY}
+                got["查核結果"] = got["查核結果"] or "未查核"
+                h = _hash(got)
+                card = conn.execute("SELECT version FROM residents WHERE id=?", (was["local_id"],)).fetchone()
+                seen = v.get("版本")
+                if card and isinstance(seen, (int, float)) and seen < card["version"]:
+                    continue
+                if h != (was["check_hash"] or _hash(CHECK_EMPTY)):
+                    if got["查核結果"] != "未查核":
+                        _res.check(conn, was["local_id"], got["查核結果"], got["查核說明"], got["建議改法"], got["查核依據"],
+                                   got["查核者"], via=self.VIA)
+                        report["resident_checks"] += 1
+                    conn.execute("UPDATE notion_sync SET check_hash=? WHERE kind='resident' AND local_id=?", (h, was["local_id"]))
+                conn.execute("UPDATE notion_sync SET props_hash='' WHERE kind='resident' AND local_id=?", (was["local_id"],))
+            cards = [_res.out(r) for r in conn.execute("SELECT * FROM residents ORDER BY id")]
+            kept = {r["local_id"]: dict(r) for r in conn.execute("SELECT * FROM notion_sync WHERE kind='resident'")}
+        ctx = self.context()
+        stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        todo = []
+        for r in cards:
+            values, body = self.resident_values(r, ctx), md(self.resident_body(r))
+            ph, bh = _hash(values), _hash(body)
+            was = kept.get(r["id"])
+            sent = json.loads(was["shared"] or "{}") if was else {}
+            reset = not was or sent.get("v") != r["version"]
+            if was and was["props_hash"] == ph and was["body_hash"] == bh and not reset:
+                continue
+            todo.append((r, {**values, **(CHECK_EMPTY if reset else {})}, body if not was or was["body_hash"] != bh else None,
+                         ph, bh, reset, was))
+        for _, values, *_ in todo:
+            self.options("residents", values)
+        if not todo:
+            return
+        try:
+            res = self.batch("residents", [(self.to_fields("residents", v), c) for _, v, c, *_ in todo])
+        except MiraError as x:
+            report["errors"].append(f"居民卡：{x}")
+            return
+        with self.db() as conn:
+            for (r, _, _, ph, bh, reset, was), got in zip(todo, res):
+                if not got.get("id"):
+                    report["errors"].append(f"居民卡 {r['name']}：{got.get('error') or got.get('status')}")
+                    continue
+                conn.execute("INSERT OR REPLACE INTO notion_sync (kind, local_id, notion_id, props_hash, body_hash, synced_at, check_hash, shared) "
+                             "VALUES ('resident',?,?,?,?,?,?,?)", (r["id"], bare(got["id"]), ph, bh, stamp,
+                                                                     _hash(CHECK_EMPTY) if reset else was["check_hash"],
+                                                                     json.dumps({"v": r["version"]})))
+                report["residents_created" if not was else "residents_updated"] += 1
+
+    # ------------------------------------------------------------------ 遊戲內文字, the server's alone
+    def sync_gametext(self, dbid: str, report: dict) -> None:
+        stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with self.db() as conn:
+            _gt.ensure(conn)
+            names = set(_gt._names(conn))
+            rows = [dict(r) for r in conn.execute("SELECT * FROM game_texts ORDER BY id")]
+            kept = {r["local_id"]: dict(r) for r in conn.execute("SELECT * FROM notion_sync WHERE kind='gametext'")}
+        rows = [r for r in rows if (r["speaker"] or "") not in names]
+        report["gametext"] = {"total": len(rows), "sent": 0}
+        todo = []
+        for r in rows:
+            v = self.gametext_values(r)
+            ph = self.gametext_hash(v)
+            was = kept.get(str(r["id"]))
+            if not was or was["props_hash"] != ph:
+                todo.append((r, v, ph, was))
+        for _, v, *_ in todo:
+            self.options("gametext", v)
+        for i in range(0, len(todo), BATCH):
+            part = todo[i:i + BATCH]
+            try:
+                res = self.batch("gametext", [(self.to_fields("gametext", v), None) for _, v, *_ in part])
+            except MiraError as x:
+                report["errors"].append(f"遊戲內文字：{x}")
+                continue
+            with self.db() as conn:
+                for (r, v, ph, was), got in zip(part, res):
+                    if not got.get("id"):
+                        report["errors"].append(f"遊戲內文字 #{r['id']}：{got.get('error') or got.get('status')}")
+                        continue
+                    conn.execute("INSERT OR REPLACE INTO notion_sync (kind, local_id, notion_id, props_hash, body_hash, synced_at) "
+                                 "VALUES ('gametext',?,?,?,'',?)", (str(r["id"]), bare(got["id"]), ph, stamp))
+                    report["gametext_updated" if was else "gametext_created"] += 1
+        with self.db() as conn:
+            report["gametext"]["sent"] = conn.execute("SELECT COUNT(*) FROM notion_sync WHERE kind='gametext'").fetchone()[0]
+
+    # ------------------------------------------------------------------ the status page
+    def status_page(self, nid: str, report: dict) -> None:
+        lore = report["lore"]
+        ents = report.get("entities") or {}
+        gt = report.get("gametext") or {}
+        counts = (f"背景知識：共 {lore['total']} 筆（已確認 {lore['confirmed']}、草稿 {lore['draft']}、已移除 {lore['removed']}；"
+                  f"查核後先不用的 {lore['held_back']}）。分類：已分類 {lore['filed']['已分類']}、部分分類 {lore['filed']['部分分類']}、"
+                  f"未分類 {lore['filed']['未分類']}\n\n世界的骨架：" + "、".join(f"{t} {ents.get(k, 0)}" for k, t in _ent.NAMES.items())
+                  + f"（其中協作者新增 {ents.get('added', 0)}）" + (f"\n\n遊戲內文字：共 {gt.get('total', 0)} 段" if gt else ""))
+        did = any(report.get(k) for k in ("created", "updated", "removed", "checks", "submissions", "filings", "entities_created",
+                                          "entity_changes", "entities_added", "gametext_created", "gametext_updated",
+                                          "residents_created", "residents_updated", "resident_checks", "moved"))
+        if self.get("status_hash") == _hash([1, counts]) and not did:
+            return
+        when = datetime.now(TAIPEI).strftime("%Y-%m-%d %H:%M")
+        text = "\n\n".join([
+            N.FOOT.replace("下一次同步會被蓋掉", "下一次同步會被蓋掉（查核欄、分類欄和協作區的表除外）"),
+            "同步大約每 10 分鐘一輪，只送有變動的資料，也只讀上一輪之後有人改過的列。Notion 那邊還留著一份單向的副本，在那裡改的不會讀回伺服器。",
+            "## 最近一次有變動的同步",
+            f"時間：{when}（台灣時間）",
+            f"這次：背景知識新增 {report['created']}、更新 {report['updated']}、標成已移除 {report['removed']}；讀到查核 {report['checks']}、"
+            f"讀到分類 {report['filings']}、收下投稿 {report['submissions']}、退回投稿 {report['turned_back']}；世界的骨架新增 "
+            f"{report['entities_created']}、更新 {report['entities_updated']}、讀到協作者新增 {report['entities_added']}、讀到修改 "
+            f"{report['entity_changes']}；遊戲內文字新增 {report.get('gametext_created', 0)}、更新 {report.get('gametext_updated', 0)}；"
+            f"居民卡新增 {report.get('residents_created', 0)}、更新 {report.get('residents_updated', 0)}、讀到查核 {report.get('resident_checks', 0)}",
+            counts] + ([f"有 {len(report['errors'])} 筆沒送成功，下一輪會再試。"] if report["errors"] else []))
+        p = self.api("GET", f"/pages/{nid}")
+        self.api("PATCH", f"/pages/{nid}", {"version": p["version"], "content": text})
+        self.put("status_hash", _hash([1, counts]))
+
+    def run(self) -> dict:
+        report = {"created": 0, "updated": 0, "removed": 0, "checks": 0, "checks_reset": 0, "filings": 0, "submissions": 0,
+                  "entities_created": 0, "entities_updated": 0, "entities_added": 0, "entity_changes": 0, "entities": {},
+                  "repaired": 0, "turned_back": 0, "errors": [], "lore": {}, "gametext": {}, "gametext_created": 0,
+                  "gametext_updated": 0, "residents_created": 0, "residents_updated": 0, "resident_checks": 0, "moved": 0}
+        self.cursors = {}
+        ids = self.structure()
+        self.move(report, ("sources", "tasks"))
+        for key in ("tasks", "sources"):
+            self.read(key, ids[key])
+        if self.ents.get("seed"):
+            with self.db() as conn:
+                self.ents["seed"](conn)
+        self.read_entities(ids, report)
+        self.sync_entities(ids, report)
+        self.move(report, ("submissions",))
+        self.read("submissions", ids["submissions"])
+        self.read_submissions(report)
+        self.read_checks(self.read("lore", ids["lore"]), report)
+        self.sync_residents(ids["residents"], report)
+        self.sync_lore(ids["lore"], report)
+        self.sync_gametext(ids["gametext"], report)
+        self.status_page(ids["status"], report)
+        for key, cur in self.cursors.items():            # the looks move on only now the round is done
+            if cur:
+                self.put(f"cursor:{key}", cur)
+        return report
+
+
+def register(app, db, owner_only, client: Optional[Callable] = None, workspace: Optional[str] = None,
+             kept=None, ents=None, people=None) -> Dict[str, Any]:
+    """GET /api/v1/mira: how syncing goes; POST /api/v1/mira/sync: a round now (the server's own token only). Syncs by
+    itself only in a server that is really started, and only when AH_MIRA_URL, AH_MIRA_KEY and AH_MIRA_WORKSPACE are set."""
+    base, key, ws = settings()
+    ws = workspace or ws
+    api = client or (Client(base, key) if base and key else None)
+    sync = MiraSync(db, api, ws, kept, ents, people) if api and ws else None
+    state = {"running": False, "last_run": None, "last_report": None, "last_error": None}
+    lock = threading.Lock()
+
+    def once() -> Optional[dict]:
+        if not sync or not lock.acquire(blocking=False):
+            return None
+        state["running"] = True
+        try:
+            report = sync.run()
+            state["last_report"], state["last_error"] = report, None
+            return report
+        except Exception as e:                       # said in GET /mira; the next round tries again
+            state["last_error"] = str(e)[:500]
+            return None
+        finally:
+            state["running"] = False
+            state["last_run"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            lock.release()
+
+    @app.get("/api/v1/mira", dependencies=[Depends(owner_only)])
+    def status():
+        """How the sync with the self-hosted platform goes: whether it is set up, its workspace, the last round's time,
+        what it did and its error if it failed. The server's own token only."""
+        why = None if sync else ("AH_MIRA_URL / AH_MIRA_KEY is not set" if not api else "AH_MIRA_WORKSPACE is not set")
+        return {"enabled": bool(sync), "why_not": why, "workspace": ws, "every_minutes": EVERY // 60, **state}
+
+    @app.post("/api/v1/mira/sync", dependencies=[Depends(owner_only)])
+    def sync_now():
+        if not sync:
+            return {"started": False, "why_not": "the platform is not set up"}
+        if state["running"]:
+            return {"started": False, "why_not": "a sync is running"}
+        threading.Thread(target=once, daemon=True).start()
+        return {"started": True}
+
+    def watch() -> None:
+        if not sync or client is not None:
+            return
+
+        def loop() -> None:
+            time.sleep(FIRST)
+            while True:
+                once()
+                time.sleep(EVERY)
+        threading.Thread(target=loop, name="mira-sync", daemon=True).start()
+    app.router.on_startup.append(watch)
+    return {"once": once, "state": state, "sync": sync, "enabled": bool(sync)}

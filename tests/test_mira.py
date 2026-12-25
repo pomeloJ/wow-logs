@@ -1,0 +1,282 @@
+"""The sync with the self-hosted platform, against a pretend one that keeps what it is sent and says who changed what."""
+import itertools
+import json
+import sqlite3
+import uuid
+
+from fastapi.testclient import TestClient
+
+from conftest import AUTH, READ_TOKEN, TOKEN
+
+WS = "01a2abf5-6abc-774b-a88f-d1262073e208"
+
+
+class FakeMira:
+    """Pages, tables and rows, answering the calls the sync makes; each change logged with who made it ("me": the server's key)."""
+
+    def __init__(self):
+        self.pages, self.tables, self.records, self.fields, self.log = {}, {}, {}, {}, []
+        self.seq = itertools.count(1)
+
+    def new(self):
+        return str(uuid.uuid4())
+
+    # what a test does as someone else (a collaborator) or looks at
+    def table(self, key):
+        return next(t for t in self.tables.values() if t["key"] == key)
+
+    def rows(self, key):
+        t = self.table(key)
+        return [r for r in self.records.values() if r["table_id"] == t["id"] and not r["deleted_at"]]
+
+    def find(self, key, **want):
+        return next(r for r in self.rows(key) if all(self.value(key, r, k) == v for k, v in want.items()))
+
+    def value(self, key, rec, k):
+        f = next(x for x in self.table(key)["fields"] if x["key"] == k)
+        v = rec["fields"].get(k)
+        if f["type"] == "select":
+            return next((o["name"] for o in f["options"] if o["key"] == v), v)
+        if f["type"] == "multi_select":
+            return [next((o["name"] for o in f["options"] if o["key"] == x), x) for x in v or []]
+        return v
+
+    def edit(self, key, rec, who="other", **values):
+        self.write(self.table(key), rec, values, who)
+
+    def add(self, key, who="other", **values):
+        t = self.table(key)
+        rec = {"id": self.new(), "table_id": t["id"], "version": 0, "fields": {}, "deleted_at": None, "content": ""}
+        self.records[rec["id"]] = rec
+        self.write(t, rec, values, who, create=True)
+        return rec
+
+    # the platform's rules
+    def write(self, t, rec, values, who, create=False):
+        for k, v in values.items():
+            f = next((x for x in t["fields"] if x["key"] == k), None)
+            if f is None:
+                raise Exception(f"no field {k}")
+            if f["type"] in ("select", "multi_select") and v not in (None, []):
+                names = {o["name"]: o["key"] for o in f["options"]}
+                vals = [v] if f["type"] == "select" else v
+                missing = [x for x in vals if x not in names and x not in names.values()]
+                if missing:
+                    raise ValueError(f"選項「{missing[0]}」不存在")
+                vals = [names.get(x, x) for x in vals]
+                v = vals[0] if f["type"] == "select" else vals
+            if f["type"] == "relation" and v is not None:
+                v = [x if isinstance(x, str) else x["id"] for x in v]
+            rec["fields"][k] = v
+        if not create and not values:
+            return
+        rec["version"] += 1
+        self.log.append((next(self.seq), t["id"], rec["id"], who, ["create" if create else "update"]))
+
+    def out(self, rec):
+        t = self.tables[rec["table_id"]]
+        f = dict(rec["fields"])
+        for x in t["fields"]:
+            if x["type"] == "relation" and f.get(x["key"]) is not None:
+                f[x["key"]] = [{"id": i, "title": "", "table_id": x["target_table_id"], "trashed": False} for i in f[x["key"]]]
+        return {"id": rec["id"], "table_id": rec["table_id"], "version": rec["version"], "fields": f,
+                "updated_at": "2026-12-25T00:00:00Z", "deleted_at": rec["deleted_at"]}
+
+    def __call__(self, method, path, body=None):
+        from app.mira import MiraError
+        p, _, q = path.partition("?")
+        query = dict(x.split("=", 1) for x in q.split("&") if x)
+        parts = p.strip("/").split("/")
+        if parts[:2] == ["workspaces", WS]:
+            if parts[2] == "tree":
+                return {"pages": [{"id": i, "title": x["title"], "parent_id": x.get("parent_id")} for i, x in self.pages.items()],
+                        "tables": [{"id": i, "key": t["key"], "name": t["name"]} for i, t in self.tables.items()]}
+            if parts[2] == "pages":
+                i = self.new()
+                self.pages[i] = {**body, "version": 1}
+                return {"id": i, **self.pages[i]}
+            if parts[2] == "tables":
+                i = self.new()
+                fields = []
+                for f in body["fields"]:
+                    fields.append({**f, "id": self.new(), "options": [{"name": o["name"], "key": f"opt_{self.new()[:8]}", "id": self.new()}
+                                                                      for o in f.get("options") or []]})
+                self.tables[i] = {"id": i, "key": body["key"], "name": body["name"], "fields": fields, "unique": body.get("unique_fields") or []}
+                return self.tables[i]
+        if parts[0] == "pages":
+            pg = self.pages[parts[1]]
+            if method == "GET":
+                return {"id": parts[1], **pg}
+            if body["version"] != pg["version"]:
+                raise MiraError(409, "version_conflict")
+            pg.update(content=body["content"], version=pg["version"] + 1)
+            return {"id": parts[1], **pg}
+        if parts[0] == "tables":
+            t = self.tables[parts[1]]
+            if len(parts) == 2:
+                return t
+            if parts[2] == "fields":
+                f = {**body, "id": self.new(), "options": []}
+                t["fields"].append(f)
+                return f
+            if parts[2] == "records" and len(parts) == 3:
+                return {"items": [self.out(r) for r in self.records.values() if r["table_id"] == t["id"] and not r["deleted_at"]],
+                        "next_cursor": None}
+            if parts[2:] == ["records", "batch"]:
+                results = []
+                for i, r in enumerate(body["records"]):
+                    sid = r["fields"].get("server_id")
+                    was = next((x for x in self.records.values() if x["table_id"] == t["id"] and "server_id" in t["unique"]
+                                and sid and x["fields"].get("server_id") == sid), None)
+                    if "server_id" in t["unique"] and not sid:
+                        results.append({"index": i, "status": "failed", "error": "unique_key_missing"})
+                        continue
+                    try:
+                        if was:
+                            self.write(t, was, r["fields"], "me")
+                            rec, status = was, "updated"
+                        else:
+                            rec = {"id": self.new(), "table_id": t["id"], "version": 0, "fields": {}, "deleted_at": None, "content": ""}
+                            self.write(t, rec, r["fields"], "me", create=True)
+                            self.records[rec["id"]] = rec
+                            status = "created"
+                        if r.get("content") is not None:
+                            rec["content"] = r["content"]
+                        results.append({"index": i, "status": status, "id": rec["id"], "version": rec["version"]})
+                    except ValueError as e:
+                        results.append({"index": i, "status": "failed", "error": str(e)})
+                return {"results": results}
+            if parts[2] == "changes":
+                if "cursor" not in query:
+                    return {"items": [], "next_cursor": str(len(self.log)), "has_more": False}
+                seen = {}
+                for n, tid, rid, who, acts in self.log[int(query["cursor"]):]:
+                    if tid != t["id"]:
+                        continue
+                    seen.setdefault(rid, []).append({"me": who == "me", "actions": acts, "api_key": None, "user": {"username": who}})
+                items = [{"record_id": rid, "actions": [a for w in ws for a in w["actions"]], "changed_by": ws,
+                          "record": self.out(self.records[rid])} for rid, ws in seen.items()]
+                return {"items": items, "next_cursor": str(len(self.log)), "has_more": False}
+        if parts[0] == "fields" and parts[2] == "options":
+            f = next(f for t in self.tables.values() for f in t["fields"] if f["id"] == parts[1])
+            o = {"name": body["name"], "key": f"opt_{self.new()[:8]}", "id": self.new()}
+            f["options"].append(o)
+            return o
+        if parts[0] == "records":
+            rec = self.records.get(parts[1])
+            if not rec:
+                raise MiraError(404, "not_found")
+            if method == "GET":
+                return self.out(rec)
+            if body["version"] != rec["version"]:
+                raise MiraError(409, "version_conflict")
+            try:
+                self.write(self.tables[rec["table_id"]], rec, body["fields"], "me")
+            except ValueError as e:
+                raise MiraError(422, "field_invalid", str(e))
+            return self.out(rec)
+        raise Exception(f"not faked: {method} {path}")
+
+
+def make(tmp_path, fake, notion=None):
+    from app.main import create_app
+    app = create_app(str(tmp_path / "m.db"), TOKEN, READ_TOKEN, mira_client=fake, mira_workspace=WS,
+                     notion_client=notion, notion_page="https://www.notion.so/x-44058956d3fe80858879dd4a52c1cb24" if notion else None)
+    return TestClient(app), app.state.mira, app
+
+
+def note(client, **body):
+    return client.put("/api/v1/lore/notes", json={"about": ["閃金鎮"], "sources": ["依 Warcraft Wiki 整理"], **body}, headers=AUTH).json()
+
+
+def test_the_first_round_builds_the_parts_and_moves_what_notion_held(tmp_path):
+    fake = FakeMira()
+    client, mira, app = make(tmp_path, fake)
+    a = note(client, title="閃金鎮的旅店", text="獅王之傲旅店在鎮中心。", about=["閃金鎮", "旅店老闆法雷"])
+    conn = sqlite3.connect(str(tmp_path / "m.db"))
+    with conn:                                          # what the server kept of Notion's own tables
+        from app.notion import SCHEMA
+        conn.executescript(SCHEMA)
+        conn.execute("INSERT INTO notion_rows VALUES ('sources','s1',?,NULL,'x')", (json.dumps({"名稱": "Warcraft Wiki", "狀態": "可用", "網址": "https://warcraft.wiki.gg"}),))
+        conn.execute("INSERT INTO notion_rows VALUES ('tasks','t1',?,NULL,'x')", (json.dumps({"標題": "補地區的描述", "狀態": "待處理", "派給": "協作者"}),))
+        conn.execute("INSERT INTO notion_rows VALUES ('submissions','u1',?,NULL,'x')", (json.dumps(
+            {"標題": "永恆的時間線", "內容": "停在第一年。", "關於": ["魔獸世界：永恆", "時間線"], "時代": "永恆第一年（25年）",
+             "資料來源": ["s1"], "送出": True, "處理狀態": "已收成草稿", "伺服器筆記ID": a["id"]}),))
+        conn.execute("INSERT INTO lore_submissions VALUES ('u1', ?, '{}', 'x')", (a["id"],))
+    assert client.get("/api/v1/mira").status_code == 401
+    got = mira["once"]()
+    assert got and not got["errors"], (got, mira["state"]["last_error"])
+    assert {t["key"] for t in fake.tables.values()} >= {"tasks", "sources", "submissions", "region", "lore", "gametext", "residents"}
+    assert {p["title"] for p in fake.pages.values()} >= {"說明與同步狀態", "世界知識", "協作區", "給協作者的說明"}
+    assert "用「、」分開" in next(p["content"] for p in fake.pages.values() if p["title"] == "給協作者的說明")
+    row = fake.find("lore", server_id=a["id"])
+    assert fake.value("lore", row, "about") == ["閃金鎮", "旅店老闆法雷"]      # choices made as they are needed
+    assert fake.value("lore", row, "check_result") == "未查核" and "獅王之傲旅店" in row["content"]
+    src = fake.find("sources", notion_id="s1")
+    sub = fake.find("submissions", notion_id="u1")
+    assert sub["fields"]["about"] == "魔獸世界：永恆、時間線" and fake.value("submissions", sub, "era") == "永恆第一年"
+    assert sub["fields"]["sources_rel"] == [src["id"]]
+    assert fake.value("tasks", fake.rows("tasks")[0], "assignee") == "協作者"
+    assert got["moved"] == 3 and got["created"] == 1
+    # nothing changed: nothing sent, and the moved submission is not taken in again
+    before = len(fake.log)
+    again = mira["once"]()
+    assert (again["created"], again["updated"], again["submissions"], again["moved"]) == (0, 0, 0, 0)
+    assert len(fake.log) == before
+    assert app.state.notion["sync"] is None
+
+
+def test_a_check_by_someone_else_is_read_back_and_one_on_an_old_version_is_not(tmp_path):
+    fake = FakeMira()
+    client, mira, _ = make(tmp_path, fake)
+    a = note(client, title="杜漢的煩惱", text="狗頭人佔了礦坑。")
+    b = note(client, title="法雷的旅店", text="洛丹倫廢墟的旅店。")
+    mira["once"]()
+    ra, rb = fake.find("lore", server_id=a["id"]), fake.find("lore", server_id=b["id"])
+    fake.edit("lore", ra, check_result="正確", checker="阿黑欸")
+    client.put("/api/v1/lore/notes", json={"id": b["id"], "title": "法雷的旅店", "text": "羅德隆廢墟的旅店。", "about": ["閃金鎮"]}, headers=AUTH)
+    fake.edit("lore", rb, check_result="正確", checker="阿黑欸")       # the old text, before the new reached the platform
+    got = mira["once"]()
+    assert got["checks"] == 1 and got["checks_outdated"] == 1
+    hist = lambda n: client.get(f"/api/v1/lore/notes/{n['id']}/history", headers=AUTH).json()["note"]   # noqa: E731
+    assert hist(a)["status"] == "confirmed" and hist(a)["confirmed_by"] == ["阿黑欸"]
+    assert hist(b)["status"] == "draft"
+    assert fake.value("lore", rb, "check_result") == "未查核" and rb["fields"]["version"] == 2 and "羅德隆廢墟" in rb["content"]
+    checks = client.get(f"/api/v1/lore/notes/{a['id']}/checks", headers=AUTH).json()["items"]
+    assert checks[0]["via"] == "mira"
+    # filed by someone else: kept on the note; the same answer read again is not a new check
+    fake.edit("lore", ra, era="永恆第一年", checker="阿黑欸")
+    got = mira["once"]()
+    assert got["checks"] == 0 and got["filings"] == 1 and hist(a)["era"] == "永恆第一年"
+
+
+def test_a_submission_is_taken_in_and_a_row_added_to_the_five_tables_is_kept(tmp_path):
+    fake = FakeMira()
+    client, mira, _ = make(tmp_path, fake)
+    mira["once"]()
+    sub = fake.add("submissions", title="旅店老闆法雷", text="閃金鎮獅王之傲旅店的老闆。", about="閃金鎮、旅店老闆法雷",
+                   source_url="https://warcraft.wiki.gg/wiki/Innkeeper_Farley", send=True, handled="待處理", era="永恆第一年")
+    place = fake.add("region", name="沉沒之城", level="副本", filled_by="阿黑欸")
+    got = mira["once"]()
+    assert got["submissions"] == 1 and got["entities_added"] == 1, got
+    assert fake.value("submissions", sub, "handled") == "已收成草稿" and sub["fields"]["server_id"] == sub["id"].replace("-", "")
+    nid = sub["fields"]["note_id"]
+    n = client.get(f"/api/v1/lore/notes/{nid}/history", headers=AUTH).json()["note"]
+    assert n["about"] == ["閃金鎮", "旅店老闆法雷"] and n["status"] == "draft" and n["era"] == "永恆第一年"
+    assert fake.find("lore", server_id=nid)                       # and it is in 背景知識 in the same round
+    regions = {e["name"]: e for e in client.get("/api/v1/entities?kind=region", headers=AUTH).json()["items"]}
+    assert regions["沉沒之城"]["origin"] == "notion"
+    assert place["fields"]["server_id"] == "region:n" + place["id"].replace("-", "")
+
+
+def test_notion_is_one_way_once_the_platform_is_set_up(tmp_path):
+    from test_notion import FakeNotion, by_title
+    fake, notion_fake = FakeMira(), FakeNotion()
+    client, mira, app = make(tmp_path, fake, notion_fake)
+    a = note(client, title="杜漢的煩惱", text="狗頭人佔了礦坑。")
+    notion = app.state.notion
+    assert notion["sync"].one_way
+    notion["once"]()
+    notion_fake.edit(by_title(notion_fake)["杜漢的煩惱"], 查核結果="正確", 查核者="阿黑欸")
+    assert notion["once"]()["checks"] == 0
+    assert client.get(f"/api/v1/lore/notes/{a['id']}/history", headers=AUTH).json()["note"]["status"] == "draft"

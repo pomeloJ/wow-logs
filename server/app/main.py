@@ -301,6 +301,8 @@ def create_app(
     feed_painter=None,
     notion_client=None,
     notion_page=None,
+    mira_client=None,
+    mira_workspace=None,
 ) -> FastAPI:
     db_path = db_path or os.environ.get("AH_DB_PATH", "data/adventure.db")
     write_token = write_token or os.environ.get("AH_API_TOKEN", "")
@@ -1257,7 +1259,10 @@ def create_app(
     gametext.register(app, db, can_read)  # 遊戲內文字: what the game's people say and write, as players saw it
     from . import residents               # 虛擬居民: a card for each of the world's people who would live as a resident
     people = residents.register(app, db, can_read, owner_only, world)
-    app.state.notion = notion.register(app, db, owner_only, notion_client, notion_page, kept, ents, people)
+    from . import mira                    # the self-hosted platform: where the collaborator works now (Notion stays a copy)
+    app.state.mira = mira.register(app, db, owner_only, mira_client, mira_workspace, kept, ents, people)
+    app.state.notion = notion.register(app, db, owner_only, notion_client, notion_page, kept, ents, people,
+                                       one_way=app.state.mira["enabled"])
     told = groups.register(app, db, can_read, activity, maps_dir, world, shots, can_write, claim)
     from . import cover                  # 封面戰報: a party link's preview picture
     told["page_head"].update(cover.register(app, db, told, maps_dir, shots,
