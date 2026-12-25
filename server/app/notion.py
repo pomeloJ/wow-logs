@@ -358,6 +358,9 @@ ORIGIN = {"game": "遊戲資料", "seed": "固定清單", "notion": "協作者�
 
 # 遊戲內文字: only the server writes it, slowly — at most this many rows made and changed in one round
 GT_NEW, GT_CHANGED = 150, 50
+# 背景知識 rows changed, at most, in a round (new rows are not counted): a changed row is several requests, and a round
+# that ran for hours would read the checkers' answers only that often; the rest go in the next round
+LORE_CHANGED = 300
 GT_HOW = {"say": "說", "yell": "大喊", "emote": "動作", "whisper": "密語", "party": "隊伍", "boss_emote": "首領動作",
           "boss_whisper": "首領密語"}
 GAMETEXT_PROPS = {
@@ -1209,6 +1212,9 @@ class Sync:
                 # (and the server has read back) is never written over
                 moved = {c: x for c, x in shared.items() if sent.get(c, _norm(c, None)) != x}
                 if was["props_hash"] == ph and was["body_hash"] == bh and not stale and not moved:
+                    continue
+                if report["updated"] >= LORE_CHANGED:
+                    report["lore_left"] = report.get("lore_left", 0) + 1
                     continue
                 try:
                     if was["props_hash"] != ph or stale or moved:

@@ -287,6 +287,25 @@ def test_notes_not_in_notion_yet_are_sent_before_changed_ones(tmp_path):
     assert made < patched
 
 
+def test_a_round_updates_so_many_changed_notes_and_leaves_the_rest_for_the_next(tmp_path, monkeypatch):
+    from app import notion as _n
+    monkeypatch.setattr(_n, "LORE_CHANGED", 2)
+    fake = FakeNotion()
+    client, notion = make(tmp_path, fake)
+    notes = [client.put("/api/v1/lore/notes", json={"title": f"第{i}則", "text": "原本的內容。", "about": ["艾爾文森林"]},
+                        headers=AUTH).json() for i in range(3)]
+    notion["once"]()
+    for n in notes:
+        client.put("/api/v1/lore/notes", json={"id": n["id"], "title": n["title"], "text": "改過的內容。", "about": ["艾爾文森林"]},
+                   headers=AUTH)
+    client.put("/api/v1/lore/notes", json={"title": "新的", "text": "新寫的內容。", "about": ["艾爾文森林"]}, headers=AUTH)
+    got = notion["once"]()
+    assert (got["created"], got["updated"], got["lore_left"]) == (1, 2, 1)
+    got = notion["once"]()
+    assert (got["created"], got["updated"], got.get("lore_left", 0)) == (0, 1, 0)
+    assert all("改過的內容" in fake.text(r) for t, r in by_title(fake).items() if t != "新的")
+
+
 def test_a_change_of_sources_only_keeps_the_note_as_checked(tmp_path):
     fake = FakeNotion()
     client, notion = make(tmp_path, fake)
