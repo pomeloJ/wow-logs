@@ -96,3 +96,38 @@ def test_an_event_that_comes_again_has_its_next_day(tmp_path, source):  # noqa: 
     note = {"title": "荊棘谷釣魚大賽", "text": "每週日下午在藏寶海灣。", "about": ["藏寶海灣"], "kind": "event", "on": "每週日 14:00"}
     assert client.put("/api/v1/lore/notes", json=note, headers=AUTH).json()["on"] == "每週日 14:00"
     assert client.put("/api/v1/lore/notes", json={**note, "on": "每週八"}, headers=AUTH).status_code == 422
+
+
+def test_race_and_class_go_to_the_platform_and_what_a_collaborator_fills_is_kept(tmp_path, source):  # noqa: F811
+    """居民卡's 種族 and 職業: a trainer's class from what the game calls it; what someone else fills on the platform is
+    read back onto the card, with no new version and the checks left as they are."""
+    import sqlite3
+    from fastapi.testclient import TestClient
+    from app.main import create_app
+    from app import residents as R
+    from test_mira import WS, FakeMira
+    world = tmp_path / "world.db"
+    assert importer_main(["import", "--source", "norgannondb", "--path", str(source), "--out", str(world)]) == 0
+    fake = FakeMira()
+    app = create_app(str(tmp_path / "r.db"), TOKEN, READ_TOKEN, str(world), mira_client=fake, mira_workspace=WS)
+    client, mira = TestClient(app), app.state.mira
+    card = client.put("/api/v1/residents", json=CARD, headers=AUTH).json()
+    assert (card["race"], card["class_name"]) == (None, None)            # a cook: the game data says neither
+    report = mira["once"]()
+    assert report and not report["errors"], report["errors"]
+    row = fake.find("residents", server_id="npc:235")
+    assert fake.value("residents", row, "race") in ("", None) and fake.value("residents", row, "class_name") in ("", None)
+    fake.edit("residents", row, race="人類", class_name="沒有職業", check_result="正確", checker="阿黑欸")
+    report = mira["once"]()
+    assert report.get("resident_kin") == 1 and report["resident_checks"] == 1
+    got = client.get("/api/v1/residents/npc:235", headers=READ).json()
+    assert (got["race"], got["class_name"], got["version"], got["status"]) == ("人類", "沒有職業", 1, "confirmed")
+    mira["once"]()                                                        # sent back as it is: not read again as a change
+    assert fake.value("residents", row, "race") == "人類" and fake.value("residents", row, "check_result") == "正確"
+    assert client.get("/api/v1/residents/npc:235", headers=READ).json()["race"] == "人類"
+
+    with sqlite3.connect(tmp_path / "r.db") as c:                         # a trainer, its class not said: the game's
+        c.row_factory = sqlite3.Row
+        c.execute("UPDATE residents SET role_en='Priest Trainer', class_name=NULL")
+        R.ensure(c)
+        assert c.execute("SELECT class_name FROM residents").fetchone()[0] == "牧師"

@@ -49,6 +49,13 @@ ROLES = {
     "Rogue Trainer": "盜賊訓練師", "Priest Trainer": "牧師訓練師", "Shaman Trainer": "薩滿訓練師", "Mage Trainer": "法師訓練師",
     "Warlock Trainer": "術士訓練師", "Druid Trainer": "德魯伊訓練師", "Demon Trainer": "惡魔訓練師", "Pet Trainer": "寵物訓練師",
 }
+# a resident's race and class: the game data has no race for an NPC, and a class only in what a trainer is; filled
+# from that where it can be, else by a collaborator on the platform (read back, kept on the card, not a new version)
+CLASS_OF = {"Warrior Trainer": "戰士", "Paladin Trainer": "聖騎士", "Hunter Trainer": "獵人", "Rogue Trainer": "盜賊",
+            "Priest Trainer": "牧師", "Shaman Trainer": "薩滿", "Mage Trainer": "法師", "Warlock Trainer": "術士",
+            "Druid Trainer": "德魯伊", "Demon Trainer": "術士", "Pet Trainer": "獵人"}
+CLASSES = ("戰士", "聖騎士", "獵人", "盜賊", "牧師", "薩滿", "法師", "術士", "德魯伊", "沒有職業")
+RACES = ("人類", "矮人", "地精", "夜精靈", "獸人", "牛頭人", "不死族", "食人妖", "天裔精靈", "哥布林", "高等精靈", "其他")
 
 
 def _now() -> str:
@@ -57,6 +64,26 @@ def _now() -> str:
 
 def ensure(conn) -> None:
     conn.executescript(SCHEMA)
+    have = {r[1] for r in conn.execute("PRAGMA table_info(residents)")}
+    for col in ("race", "class_name"):
+        if col not in have:
+            conn.execute(f"ALTER TABLE residents ADD COLUMN {col} TEXT")
+    for en, cls in CLASS_OF.items():                    # a trainer's class, where nobody has said one
+        conn.execute("UPDATE residents SET class_name=? WHERE role_en=? AND COALESCE(class_name,'')=''", (cls, en))
+
+
+def set_kin(conn, rid: str, race: Optional[str] = None, cls: Optional[str] = None) -> bool:
+    """A resident's race or class as someone filled it (a name, or '' to clear): kept on the card as it is, no new
+    version, since it is who the NPC is in the game, not what was written to play it by. True when it changed."""
+    r = conn.execute("SELECT race, class_name FROM residents WHERE id=?", (rid,)).fetchone()
+    if not r:
+        return False
+    new = {"race": r["race"] if race is None else (race.strip()[:20] or None),
+           "class_name": r["class_name"] if cls is None else (cls.strip()[:20] or None)}
+    if new == {"race": r["race"], "class_name": r["class_name"]}:
+        return False
+    conn.execute("UPDATE residents SET race=?, class_name=? WHERE id=?", (new["race"], new["class_name"], rid))
+    return True
 
 
 def out(r) -> Dict[str, Any]:
@@ -89,6 +116,8 @@ class ResidentIn(BaseModel):
     town: Optional[str] = Field(None, max_length=80, description="where it lives: a 地區 row (region:12) or its name (閃金鎮)")
     role: Optional[str] = Field(None, max_length=60, description="what it does, as residents would say it (旅店老闆); "
                                 "left out: from the game's own words for it")
+    race: Optional[str] = Field(None, max_length=20, description="its race (人類); left out: as the card has it")
+    class_name: Optional[str] = Field(None, max_length=20, description="its class (牧師); left out: as the card has it, or a trainer's own")
     personality: str = Field("", max_length=1000, description="what it is like")
     speech: str = Field("", max_length=1000, description="how it talks: its words, its tone, what it never says")
     phrases: List[str] = Field(default_factory=list, max_length=10, description="what it says often, in its own words (not quoted from quests)")
@@ -191,7 +220,10 @@ def register(app, db, can_read, owner_only, world=None) -> Dict[str, Any]:
             frame = {"name": g["name"], "name_en": g["name_en"], "town": town, "faction": g["faction"],
                      "role": (body.role or "").strip() or ROLES.get(g["role_en"] or "") or (old["role"] if old else None),
                      "role_en": g["role_en"], "level": g["level"], "quests": json.dumps(g["quests"]),
-                     "sources": json.dumps(body.sources, ensure_ascii=False), "updated_at": now}
+                     "sources": json.dumps(body.sources, ensure_ascii=False), "updated_at": now,
+                     "race": (body.race or "").strip() or (old["race"] if old else None),
+                     "class_name": (body.class_name or "").strip() or (old["class_name"] if old else None)
+                     or CLASS_OF.get(g["role_en"] or "")}
             if old and all((old[k] or "") == (v or "") for k, v in vals.items()):
                 conn.execute("UPDATE residents SET " + ", ".join(f"{k}=?" for k in frame) + " WHERE id=?", (*frame.values(), old["id"]))
                 return out(conn.execute("SELECT * FROM residents WHERE id=?", (old["id"],)).fetchone())

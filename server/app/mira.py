@@ -39,6 +39,7 @@ from . import entities as _ent
 from . import gametext as _gt
 from . import lore as _lore
 from . import notion as N
+from . import residents as _res
 from .notion import (CHECK_EMPTY, CHECK_PROPS, GAMETEXT_PROPS, GUIDE, RESIDENT_PROPS, SECTIONS, SHARED, SHARED_PROPS, TAIPEI,
                      _blank, _hash, bare, entity_columns, entity_specs, props)
 
@@ -66,7 +67,7 @@ KEY = {
     "頁": "page", "區域": "zone", "小地區": "subzone", "看到次數": "times", "第一次看到": "first_seen", "最後看到": "last_seen",
     "名字": "name", "城鎮": "town", "身分": "role", "等級": "level_n", "個性": "personality", "說話方式": "speech",
     "口頭禪": "phrases", "作息": "routine", "人際": "people", "心事": "worries", "會聊的話題": "topics", "給的任務": "quests",
-    "建立時間": "created",
+    "建立時間": "created", "種族": "race", "職業": "class_name",
 }
 SHORT = {"名稱", "名字", "英文名", "伺服器ID", "伺服器筆記ID", "遊戲ID", "寫的人", "確認者", "分類者", "查核者", "驗證者", "填寫者",
          "投稿者", "誰說的", "任務", "書名", "區域", "小地區", "日期", "別名", "等級範圍", "身分", "標題", "文字"}
@@ -100,6 +101,16 @@ MESSAGES_GUIDE = [
     "- 要做的一件工作（例如查證一批譯名）還是開工作單；這裡只傳話，可以在內容寫工作單的標題。",
 ]
 
+# 居民卡's race and class, on the platform only: the server fills a trainer's class; what a collaborator fills is read
+# back and kept on the card (residents.set_kin), sent again only when the card's own value changed
+RESIDENT_KIN = {"種族": N._sel(*_res.RACES), "職業": N._sel(*_res.CLASSES)}
+RESIDENT_GUIDE = [
+    "## 居民卡的種族和職業",
+    "- 「種族」「職業」兩欄可以填，伺服器會讀回去存在居民卡上，不算新版本，查核欄不會被清掉。",
+    "- 訓練師的職業伺服器已經照身分填好；其他人請照遊戲裡看到的填（模型、任務文字、資料站）。不是戰鬥職業的一般商人、旅店老闆選「沒有職業」。",
+    "- 查不到就留空，不要猜；選項裡沒有的種族選「其他」，在查核說明寫是什麼。",
+]
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS mira_sync (
     kind TEXT NOT NULL, local_id TEXT NOT NULL, notion_id TEXT NOT NULL, props_hash TEXT, body_hash TEXT,
@@ -125,6 +136,8 @@ def columns(key: str) -> Dict[str, dict]:
     cols = {c: s for c, s in cols.items() if next(iter(s)) not in ("created_time", "last_edited_time")}
     if key == "submissions":
         cols = {**cols, "關於": {"rich_text": {}}}
+    if key == "residents":                              # the platform's only: who the NPC is, filled by either side
+        cols = {**cols, **RESIDENT_KIN}
     return cols
 
 
@@ -174,7 +187,7 @@ def guide_md() -> str:
         for a, b in words:
             text = text.replace(a, b)
         lines += [{"h": f"## {text}", "b": f"- {text}"}.get(kind, text), ""]
-    for text in MESSAGES_GUIDE:
+    for text in MESSAGES_GUIDE + RESIDENT_GUIDE:
         lines += [text, ""]
     return "\n".join(lines).strip() + "\n"
 
@@ -697,8 +710,11 @@ class MiraSync(N.Sync):
                           "filed": {k: sum(_lore.filed(n) == k for n in notes) for k in ("已分類", "部分分類", "未分類")}}
 
     # ------------------------------------------------------------------ 居民卡
+    @staticmethod
+    def resident_values(r: dict, ctx: Dict[str, Any]) -> Dict[str, Any]:
+        return {**N.Sync.resident_values(r, ctx), "種族": r.get("race") or "", "職業": r.get("class_name") or ""}
+
     def sync_residents(self, dbid: str, report: dict) -> None:
-        from . import residents as _res
         rows = self.read("residents", dbid)
         with self.db() as conn:
             _res.ensure(conn)
@@ -721,6 +737,11 @@ class MiraSync(N.Sync):
                                    got["查核者"], via=self.VIA)
                         report["resident_checks"] += 1
                     conn.execute("UPDATE notion_sync SET check_hash=? WHERE kind='resident' AND local_id=?", (h, was["local_id"]))
+                sent = json.loads(was["shared"] or "{}")
+                race, cls = (v.get("種族") or ""), (v.get("職業") or "")      # filled by someone else: kept on the card
+                if _res.set_kin(conn, was["local_id"], race if race != sent.get("race", "") else None,
+                                cls if cls != sent.get("class", "") else None):
+                    report["resident_kin"] = report.get("resident_kin", 0) + 1
                 conn.execute("UPDATE notion_sync SET props_hash='' WHERE kind='resident' AND local_id=?", (was["local_id"],))
             cards = [_res.out(r) for r in conn.execute("SELECT * FROM residents ORDER BY id")]
             kept = {r["local_id"]: dict(r) for r in conn.execute("SELECT * FROM notion_sync WHERE kind='resident'")}
@@ -754,7 +775,8 @@ class MiraSync(N.Sync):
                 conn.execute("INSERT OR REPLACE INTO notion_sync (kind, local_id, notion_id, props_hash, body_hash, synced_at, check_hash, shared) "
                              "VALUES ('resident',?,?,?,?,?,?,?)", (r["id"], bare(got["id"]), ph, bh, stamp,
                                                                      _hash(CHECK_EMPTY) if reset else was["check_hash"],
-                                                                     json.dumps({"v": r["version"]})))
+                                                                     json.dumps({"v": r["version"], "race": r.get("race") or "",
+                                                                                 "class": r.get("class_name") or ""})))
                 report["residents_created" if not was else "residents_updated"] += 1
 
     # ------------------------------------------------------------------ 遊戲內文字, the server's alone
