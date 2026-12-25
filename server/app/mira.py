@@ -42,7 +42,7 @@ from . import notion as N
 from .notion import (CHECK_EMPTY, CHECK_PROPS, GAMETEXT_PROPS, GUIDE, RESIDENT_PROPS, SECTIONS, SHARED, SHARED_PROPS, TAIPEI,
                      _blank, _hash, bare, entity_columns, entity_specs, props)
 
-EVERY = 10 * 60                # seconds between two rounds: no limit to keep under, only what changed is sent
+EVERY = 2 * 60                 # seconds between two rounds: the platform is our own, on the LAN, with no limit to keep under; a round with nothing changed is a few seconds
 FIRST = 90                     # seconds after the server starts
 BATCH = 200                    # rows in one batch write
 
@@ -139,7 +139,7 @@ def md(blocks: List[dict]) -> str:
 
 def guide_md() -> str:
     """給協作者的說明, as notion.GUIDE says it, said for this platform."""
-    words = [("只在 Notion 裡填資料；伺服器每 30 分鐘來讀一次", "只在這個平台上填資料；伺服器每 10 分鐘來讀一次"),
+    words = [("只在 Notion 裡填資料；伺服器每 30 分鐘來讀一次", "只在這個平台上填資料；伺服器每 2 分鐘來讀一次"),
              ("或用 Notion 的搜尋找一段字", "或用搜尋找一段字"), ("可以填好幾個。", "可以填好幾個，用「、」分開，例如：閃金鎮、旅店老闆法雷。"),
              ("Notion", "這個平台")]
     lines = ["> 用 API 金鑰的協作者：先帶著自己的金鑰讀 `GET /api/v1/guide`，再讀每張表的 `GET /tables/{表ID}/guide`。"
@@ -770,7 +770,7 @@ class MiraSync(N.Sync):
         when = datetime.now(TAIPEI).strftime("%Y-%m-%d %H:%M")
         text = "\n\n".join([
             N.FOOT.replace("下一次同步會被蓋掉", "下一次同步會被蓋掉（查核欄、分類欄和協作區的表除外）"),
-            "同步大約每 10 分鐘一輪，只送有變動的資料，也只讀上一輪之後有人改過的列。Notion 那邊還留著一份單向的副本，在那裡改的不會讀回伺服器。",
+            "同步大約每 2 分鐘一輪，只送有變動的資料，也只讀上一輪之後有人改過的列。Notion 那邊還留著一份單向的副本，在那裡改的不會讀回伺服器。",
             "## 最近一次有變動的同步",
             f"時間：{when}（台灣時間）",
             f"這次：背景知識新增 {report['created']}、更新 {report['updated']}、標成已移除 {report['removed']}；讀到查核 {report['checks']}、"
