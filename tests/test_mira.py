@@ -178,9 +178,9 @@ class FakeMira:
         raise Exception(f"not faked: {method} {path}")
 
 
-def make(tmp_path, fake, notion=None):
+def make(tmp_path, fake, notion=None, world_db=None):
     from app.main import create_app
-    app = create_app(str(tmp_path / "m.db"), TOKEN, READ_TOKEN, mira_client=fake, mira_workspace=WS,
+    app = create_app(str(tmp_path / "m.db"), TOKEN, READ_TOKEN, mira_client=fake, mira_workspace=WS, world_db=world_db,
                      notion_client=notion, notion_page="https://www.notion.so/x-44058956d3fe80858879dd4a52c1cb24" if notion else None)
     return TestClient(app), app.state.mira, app
 
@@ -284,3 +284,46 @@ def test_notion_is_one_way_once_the_platform_is_set_up(tmp_path):
     notion_fake.edit(by_title(notion_fake)["杜漢的煩惱"], 查核結果="正確", 查核者="阿黑欸")
     assert notion["once"]()["checks"] == 0
     assert client.get(f"/api/v1/lore/notes/{a['id']}/history", headers=AUTH).json()["note"]["status"] == "draft"
+
+
+def test_a_name_the_game_data_does_not_have_keeps_a_submission_out_until_it_is_confirmed(tmp_path):
+    from test_notion import world_db
+    fake = FakeMira()
+    client, mira, _ = make(tmp_path, fake, world_db=world_db(tmp_path / "world.db"))
+    a = note(client, title="微風島的傳說", text="閃金鎮的老人說海上有座微風島。", about=["閃金鎮", "微風島"])
+    got = mira["once"]()
+    assert got and not got["errors"], (got, mira["state"]["last_error"])
+    isle = fake.find("names", server_id="微風島")                   # every note's 關於 looked over
+    assert fake.value("names", isle, "status") == "待查" and a["id"] in isle["fields"]["uses"]
+    assert not [r for r in fake.rows("names") if r["fields"]["server_id"] == "閃金鎮"]     # the game's own name
+    guide = next(p["content"] for p in fake.pages.values() if p["title"] == "給協作者的說明")
+    assert "譯名查證" in guide and "不要自己翻譯" in guide
+    # a submission about a name not known is turned back saying which, and the name is listed
+    sub = fake.add("submissions", title="幽暗城的藥劑師", text="閃金鎮來的信提到瑟格雷德。", about="閃金鎮、瑟格雷德",
+                   source_url="https://warcraft.wiki.gg/wiki/Undercity", send=True, handled="待處理", era="永恆第一年")
+    got = mira["once"]()
+    assert got["submissions"] == 0 and got["turned_back"] == 1, got
+    assert fake.value("submissions", sub, "handled") == "退回" and "「瑟格雷德」" in sub["fields"]["handled_note"]
+    row = fake.find("names", server_id="瑟格雷德")
+    assert "投稿〈幽暗城的藥劑師〉" in row["fields"]["uses"] and got["names_waiting"] == 2
+    # 確認 without where it comes from is not kept: said why, set back to 待查
+    fake.edit("names", row, status="確認")
+    got = mira["once"]()
+    assert got["names_read"] == 1 and fake.value("names", row, "status") == "待查" and "出處" in row["fields"]["server_note"]
+    # confirmed with its source, the submission sent again: taken in the same round
+    fake.edit("names", row, status="確認", origin="任務〈幽暗城的信〉裡的 NPC 名字")
+    fake.edit("submissions", sub, handled="待處理")
+    got = mira["once"]()
+    assert got["submissions"] == 1, got
+    assert fake.value("submissions", sub, "handled") == "已收成草稿" and not row["fields"]["server_note"]
+    # 改用: a submission with the wrong name is told the one to use
+    fake.edit("names", isle, status="改用", use="閃金鎮")
+    sub2 = fake.add("submissions", title="微風島的漁夫", text="住在微風島。", about="微風島", source_url="https://warcraft.wiki.gg/wiki/x",
+                    send=True, handled="待處理", era="永恆第一年")
+    got = mira["once"]()
+    assert fake.value("submissions", sub2, "handled") == "退回" and "請改用「閃金鎮」" in sub2["fields"]["handled_note"]
+    # nothing changed: nothing sent
+    mira["once"]()
+    before = len(fake.log)
+    again = mira["once"]()
+    assert (again["names_read"], again["names_sent"], again["submissions"]) == (0, 0, 0) and len(fake.log) == before

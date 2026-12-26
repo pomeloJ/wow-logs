@@ -1012,6 +1012,7 @@ class Sync:
                                           f"（{v['授權'].strip()}）" if (v.get("授權") or "").strip() else "") if x)
             why = ("沒有標題" if not title else "沒有內容" if not text else "沒有來源（來源網址或來源說明）" if not source
                    else "標題超過 120 字" if len(title) > 120 else "內容超過 4000 字" if len(text) > 4000 else None)
+            why = why or self.name_problem(about, title)
             note = None
             if not why:
                 on = (v.get("日期") or "").strip()
@@ -1035,6 +1036,10 @@ class Sync:
             else:
                 report["turned_back"] += 1
                 self.told(nid, v, {"處理狀態": "退回", "處理說明": f"沒有收下：{why}。改好之後把處理狀態改回「待處理」。"})
+
+    def name_problem(self, about: List[str], title: str) -> Optional[str]:
+        """Why a submission's names keep it out, or None (here none: the platform's sync checks them, mira.MiraSync)."""
+        return None
 
     def told(self, nid: str, v: dict, said: dict) -> None:
         """A submission's row says what became of it; the copy says it too, so a row turned back is not taken up again.

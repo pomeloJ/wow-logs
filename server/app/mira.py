@@ -38,6 +38,7 @@ from fastapi import Depends
 from . import entities as _ent
 from . import gametext as _gt
 from . import lore as _lore
+from . import names as _names
 from . import notion as N
 from . import residents as _res
 from .notion import (CHECK_EMPTY, CHECK_PROPS, GAMETEXT_PROPS, GUIDE, RESIDENT_PROPS, SECTIONS, SHARED, SHARED_PROPS, TAIPEI,
@@ -109,6 +110,35 @@ RESIDENT_GUIDE = [
     "- 「種族」「職業」兩欄可以填，伺服器會讀回去存在居民卡上，不算新版本，查核欄不會被清掉。",
     "- 訓練師的職業伺服器已經照身分填好；其他人請照遊戲裡看到的填（模型、任務文字、資料站）。不是戰鬥職業的一般商人、旅店老闆選「沒有職業」。",
     "- 查不到就留空，不要猜；選項裡沒有的種族選「其他」，在查核說明寫是什麼。",
+]
+
+# 譯名查證: the platform's own table of names not known yet (names.py). The server adds a row for each and says where
+# it is used and what in the game looks like it; a collaborator answers 確認 with its source, or 改用 with the name to
+# use. Read back each round before submissions are taken in, so a name confirmed lets its submission in the same round.
+NAMES = ("names", "譯名查證", "🔤",
+         "伺服器在遊戲資料、遊戲文字和世界的骨架裡都找不到的名字。協作者查證後把狀態改成「確認」（出處必填）或「改用」"
+         "（填正確的名字）。投稿的「關於」有待查或要改用的名字時，伺服器不收，會在處理說明寫是哪些名字。")
+NAME_FIELDS = [
+    {"name": "名稱", "key": "name", "type": "text", "role": "title"},
+    {"name": "狀態", "key": "status", "type": "select", "role": "status", "options": [{"name": n} for n in _names.STATES]},
+    {"name": "改用", "key": "use", "type": "text", "description": "選「改用」時填遊戲裡正確的名字"},
+    {"name": "出處", "key": "origin", "type": "long_text", "description": "選「確認」時必填：在哪裡看到這個名字（任務、NPC、資料站的哪一頁）"},
+    {"name": "說明", "key": "note", "type": "long_text", "description": "協作者寫：這個名字是什麼、為什麼這樣判斷"},
+    {"name": "用到的地方", "key": "uses", "type": "long_text", "description": "伺服器填的：哪些背景知識、投稿用了這個名字"},
+    {"name": "遊戲資料裡相近的", "key": "near", "type": "text", "description": "伺服器填的：遊戲資料裡看起來像的名字，不一定對"},
+    {"name": "伺服器說明", "key": "server_note", "type": "long_text", "description": "伺服器填的：答案沒有收下時寫原因"},
+    {"name": "伺服器ID", "key": "server_id", "type": "text", "description": "伺服器填的，就是名稱本身"},
+    {"name": "備註", "key": "notes", "type": "notes"},
+]
+NAMES_GUIDE = [
+    "## 譯名查證：名字對不上遊戲資料時",
+    "- 背景知識和投稿的「關於」裡，遊戲資料、遊戲文字、世界的骨架、居民卡都找不到的名字，伺服器會列在「譯名查證」，狀態是「待查」。",
+    "- 內文出現的人名、地名、物品名都要列進「關於」（用「、」分開），伺服器才檢查得到。",
+    "- 投稿的「關於」有待查或要改用的名字時，伺服器不收這則，「處理說明」會寫是哪些名字、遊戲資料裡相近的名字。",
+    "- 查到了：狀態改「確認」，「出處」寫在哪裡看到（遊戲裡的任務或 NPC、資料站的哪一頁），沒寫出處不算數。",
+    "- 名字錯了：狀態改「改用」，「改用」填遊戲裡正確的名字；用到它的背景知識列在「用到的地方」，請用查核欄提出改法。",
+    "- 查不到：不要自己翻譯。內文改用職務稱呼（例如「幽暗城的藥劑師」），把名字從「關於」拿掉再送出；名單上的這一列留著「待查」就好。",
+    "- 投稿被退回後，名字查證好或改好，把投稿的處理狀態改回「待處理」，伺服器下一輪會再收一次。",
 ]
 
 SCHEMA = """
@@ -187,7 +217,7 @@ def guide_md() -> str:
         for a, b in words:
             text = text.replace(a, b)
         lines += [{"h": f"## {text}", "b": f"- {text}"}.get(kind, text), ""]
-    for text in MESSAGES_GUIDE + RESIDENT_GUIDE:
+    for text in MESSAGES_GUIDE + RESIDENT_GUIDE + NAMES_GUIDE:
         lines += [text, ""]
     return "\n".join(lines).strip() + "\n"
 
@@ -269,6 +299,7 @@ class MiraSync(N.Sync):
         self.fields: Dict[str, Dict[str, dict]] = {}      # table key -> field key -> the field as the platform has it
         self.ids: Dict[str, str] = {}
         self.cursors: Dict[str, str] = {}                 # where each table's look ends, kept once the round is done
+        self.names = _names.Names((ents or {}).get("world"))
 
     def me(self) -> str:
         return "me"
@@ -336,6 +367,18 @@ class MiraSync(N.Sync):
         if "rel_task" not in have:
             self.api("POST", f"/tables/{ids[key]}/fields", {"name": "相關工作單", "key": "rel_task", "type": "relation",
                                                             "target_table_id": ids["tasks"]})
+        key, title, icon, about = NAMES
+        if key not in tables:
+            tables[key] = self.api("POST", f"/workspaces/{self.ws}/tables", {
+                "name": title, "key": key, "description": about, "page_id": ids["collab"], "fields": NAME_FIELDS,
+                "unique_fields": ["server_id"]})["id"]
+        ids[key] = tables[key]
+        have = {f["key"]: f for f in self.api("GET", f"/tables/{ids[key]}").get("fields") or []}
+        for f in NAME_FIELDS:                          # a column taken away put back
+            if f["key"] not in have:
+                self.api("POST", f"/tables/{ids[key]}/fields", f)
+                have = {f["key"]: f for f in self.api("GET", f"/tables/{ids[key]}").get("fields") or []}
+        self.fields[key] = have
         for key, *_ in N.DBS:                          # the links, once every table is there; a column taken away put back
             have = {f["key"]: f for f in self.api("GET", f"/tables/{ids[key]}").get("fields") or []}
             for c, s in columns(key).items():
@@ -436,6 +479,12 @@ class MiraSync(N.Sync):
 
     def read(self, key: str, tid: str) -> List[dict]:
         """The rows changed since the last look (every row the first time), each with whether someone else changed it."""
+        got = self.changed(key, tid)
+        return self.kept_rows(key, got)
+
+    def changed(self, key: str, tid: str) -> Dict[str, Tuple[dict, bool]]:
+        """The records changed since the last look (every one the first time), each with whether someone else changed it;
+        where the look ends is kept once the round is done."""
         cur = self.get(f"cursor:{key}")
         got: Dict[str, Tuple[dict, bool]] = {}
         if not cur:
@@ -458,6 +507,9 @@ class MiraSync(N.Sync):
                 if not r.get("has_more"):
                     break
             self.cursors[key] = cur
+        return got
+
+    def kept_rows(self, key: str, got: Dict[str, Tuple[dict, bool]]) -> List[dict]:
         rows = [self.row(key, rec, others) for rec, others in got.values()]
         stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         with self.db() as conn:
@@ -816,6 +868,74 @@ class MiraSync(N.Sync):
         with self.db() as conn:
             report["gametext"]["sent"] = conn.execute("SELECT COUNT(*) FROM notion_sync WHERE kind='gametext'").fetchone()[0]
 
+    # ------------------------------------------------------------------ 譯名查證
+    def name_problem(self, about: List[str], title: str) -> Optional[str]:
+        """A submission whose 關於 holds a name not known (or one to be said otherwise) is turned back saying which."""
+        if not self.names.available:
+            return None
+        with self.db() as conn:
+            self.names.ensure(conn)
+            return self.names.problem(conn, about, f"投稿〈{title}〉")
+
+    def read_names(self, report: dict) -> None:
+        """A collaborator's answers (確認 with its source, 改用 with the name to use), kept before submissions are taken in,
+        so a name confirmed lets its submission in the same round. A row a collaborator added is a name to look up."""
+        got = self.changed("names", self.ids["names"])
+        if not self.names.available:
+            return
+        opts = {o.get("key"): o["name"] for o in (self.fields.get("names", {}).get("status") or {}).get("options") or []}
+        with self.db() as conn:
+            self.names.ensure(conn)
+            for rec, others in got.values():
+                if not others:
+                    continue
+                v = rec.get("fields") or {}
+                name = _names.norm(v.get("server_id") or v.get("name"))
+                if not name:
+                    continue
+                self.names.waiting(conn, name)
+                status = opts.get(v.get("status"), v.get("status")) or "待查"
+                self.names.answer(conn, name, status, v.get("use") or "", v.get("origin") or "", v.get("note") or "", "協作者")
+                report["names_read"] += 1
+
+    def send_names(self, report: dict) -> None:
+        """Every note's 關於 looked over, and each name listed sent where it changed: where it is used, what in the game
+        looks like it, and why an answer was not kept (then its 狀態 set back to what the server holds)."""
+        if not self.names.available:
+            return
+        stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with self.db() as conn:
+            self.names.ensure(conn)
+            report["names_waiting"] = self.names.scan(conn)
+            rows = [dict(r) for r in conn.execute("SELECT * FROM lore_names ORDER BY name")]
+            kept = {r["local_id"]: r["props_hash"] for r in conn.execute("SELECT local_id, props_hash FROM notion_sync WHERE kind='name'")}
+        todo = []
+        for r in rows:
+            uses = [f"背景知識 {x}" for x in json.loads(r["notes"])] + json.loads(r["subs"])
+            fields = {"name": r["name"], "server_id": r["name"], "uses": "\n".join(uses) or None,
+                      "near": "、".join(json.loads(r["near"])) or None, "server_note": r["server_note"] or None}
+            ph = _hash([fields, r["status"]])
+            if kept.get(r["name"]) == ph:
+                continue
+            if r["name"] not in kept or r["server_note"]:
+                fields["status"] = r["status"]
+            todo.append((r["name"], fields, ph))
+        if not todo:
+            return
+        try:
+            res = self.batch("names", [(f, None) for _, f, _ in todo])
+        except MiraError as x:
+            report["errors"].append(f"譯名查證：{x}")
+            return
+        with self.db() as conn:
+            for (name, _, ph), got in zip(todo, res):
+                if not got.get("id"):
+                    report["errors"].append(f"譯名查證 {name}：{got.get('error') or got.get('status')}")
+                    continue
+                conn.execute("INSERT OR REPLACE INTO notion_sync (kind, local_id, notion_id, props_hash, body_hash, synced_at) "
+                             "VALUES ('name',?,?,?,'',?)", (name, bare(got["id"]), ph, stamp))
+                report["names_sent"] += 1
+
     # ------------------------------------------------------------------ the status page
     def status_page(self, nid: str, report: dict) -> None:
         lore = report["lore"]
@@ -824,10 +944,12 @@ class MiraSync(N.Sync):
         counts = (f"背景知識：共 {lore['total']} 筆（已確認 {lore['confirmed']}、草稿 {lore['draft']}、已移除 {lore['removed']}；"
                   f"查核後先不用的 {lore['held_back']}）。分類：已分類 {lore['filed']['已分類']}、部分分類 {lore['filed']['部分分類']}、"
                   f"未分類 {lore['filed']['未分類']}\n\n世界的骨架：" + "、".join(f"{t} {ents.get(k, 0)}" for k, t in _ent.NAMES.items())
-                  + f"（其中協作者新增 {ents.get('added', 0)}）" + (f"\n\n遊戲內文字：共 {gt.get('total', 0)} 段" if gt else ""))
+                  + f"（其中協作者新增 {ents.get('added', 0)}）" + (f"\n\n遊戲內文字：共 {gt.get('total', 0)} 段" if gt else "")
+                  + (f"\n\n譯名查證：待查 {report['names_waiting']} 個名字" if report.get("names_waiting") else ""))
         did = any(report.get(k) for k in ("created", "updated", "removed", "checks", "submissions", "filings", "entities_created",
                                           "entity_changes", "entities_added", "gametext_created", "gametext_updated",
-                                          "residents_created", "residents_updated", "resident_checks", "moved"))
+                                          "residents_created", "residents_updated", "resident_checks", "moved",
+                                          "names_read", "names_sent"))
         if self.get("status_hash") == _hash([1, counts]) and not did:
             return
         when = datetime.now(TAIPEI).strftime("%Y-%m-%d %H:%M")
@@ -850,7 +972,8 @@ class MiraSync(N.Sync):
         report = {"created": 0, "updated": 0, "removed": 0, "checks": 0, "checks_reset": 0, "filings": 0, "submissions": 0,
                   "entities_created": 0, "entities_updated": 0, "entities_added": 0, "entity_changes": 0, "entities": {},
                   "repaired": 0, "turned_back": 0, "errors": [], "lore": {}, "gametext": {}, "gametext_created": 0,
-                  "gametext_updated": 0, "residents_created": 0, "residents_updated": 0, "resident_checks": 0, "moved": 0}
+                  "gametext_updated": 0, "residents_created": 0, "residents_updated": 0, "resident_checks": 0, "moved": 0,
+                  "names_read": 0, "names_sent": 0, "names_waiting": 0}
         self.cursors = {}
         ids = self.structure()
         self.move(report, ("sources", "tasks"))
@@ -863,11 +986,13 @@ class MiraSync(N.Sync):
         self.sync_entities(ids, report)
         self.move(report, ("submissions",))
         self.read("submissions", ids["submissions"])
+        self.read_names(report)
         self.read_submissions(report)
         self.read_checks(self.read("lore", ids["lore"]), report)
         self.sync_residents(ids["residents"], report)
         self.sync_lore(ids["lore"], report)
         self.sync_gametext(ids["gametext"], report)
+        self.send_names(report)
         self.status_page(ids["status"], report)
         for key, cur in self.cursors.items():            # the looks move on only now the round is done
             if cur:
