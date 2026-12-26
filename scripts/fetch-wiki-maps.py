@@ -56,7 +56,15 @@ MAPS = {
     1457: ("Darnassus", "Darnassus"), 1458: ("Undercity", "Undercity"),
     1459: ("AlteracValley", "Alterac Valley"), 1460: ("WarsongGulch", "Warsong Gulch"),
     1461: ("ArathiBasin", "Arathi Basin"),
+    # Forever's own zones: the wiki keeps them under a whole file name of their own (no _c60), taken from the
+    # game files and marked coordinate-safe; Riverglades (大河林地) is filed under its internal name Riverlands.
+    2548: ("WorldMap-Riverlands.jpg", "Riverglades"), 2652: ("WorldMap-Shendralas.jpg", "Shen'dralas"),
 }
+
+
+def source_url(token: str) -> str:
+    """A token that is already a file name is fetched as it is; the rest are WorldMap-{token}_c60.jpg."""
+    return SOURCE.replace("WorldMap-{}_c60.jpg", token) if token.endswith(".jpg") else SOURCE.format(token)
 
 
 def main() -> int:
@@ -72,14 +80,14 @@ def main() -> int:
             print(f"{map_id}: unknown map id, skipped")
             continue
         token, name = MAPS[map_id]
-        path = cache / f"{map_id}-{token}.jpg"
+        path = cache / f"{map_id}-{token.removesuffix('.jpg')}.jpg"
         if not path.exists():
-            r = web.get(SOURCE.format(token))
+            r = web.get(source_url(token))
             if r.status_code == 429:  # rate limited: wait as asked, then try once more
                 wait = min(int(r.headers.get("Retry-After", "60") or 60), 300)
                 print(f"  rate limited, waiting {wait}s")
                 time.sleep(wait)
-                r = web.get(SOURCE.format(token))
+                r = web.get(source_url(token))
             time.sleep(5)  # be polite to the wiki
             if r.status_code != 200 or not r.content.startswith(b"\xff\xd8\xff"):
                 print(f"{map_id} {name}: not available (HTTP {r.status_code})")
