@@ -59,6 +59,7 @@ MAPS = {
     # Forever's own zones: the wiki keeps them under a whole file name of their own (no _c60), taken from the
     # game files and marked coordinate-safe; Riverglades (大河林地) is filed under its internal name Riverlands.
     2548: ("WorldMap-Riverlands.jpg", "Riverglades"), 2652: ("WorldMap-Shendralas.jpg", "Shen'dralas"),
+    2482: ("WorldMap-Hyjal-forever.jpg", "Mount Hyjal"), 2521: ("WorldMap-ZephrasIsle.jpg", "Zephras Isle"),
 }
 
 
