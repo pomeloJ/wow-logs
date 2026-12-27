@@ -699,6 +699,16 @@ class MiraSync(N.Sync):
         return {"查核結果": c["result"], "查核說明": c["note"] or "", "建議改法": c["suggestion"] or "", "查核依據": c["basis"] or "",
                 "查核者": c["checker"] or ""}
 
+    def owner_check(self, n: dict) -> Optional[Dict[str, str]]:
+        """The check columns for the owner's check of the note's version, when the last check of that version is theirs."""
+        with self.db() as conn:
+            c = conn.execute("SELECT * FROM lore_checks WHERE note_id=? AND note_version=? ORDER BY id DESC LIMIT 1",
+                             (n["id"], n["version"])).fetchone()
+        if not c or (c["via"] or "") != "owner":
+            return None
+        return {"查核結果": c["result"], "查核說明": c["note"] or "", "建議改法": c["suggestion"] or "", "查核依據": c["basis"] or "",
+                "查核者": c["checker"] or ""}
+
     def sync_lore(self, dbid: str, report: dict) -> None:
         with self.db() as conn:
             notes = [dict(r) for r in conn.execute("SELECT * FROM lore_notes ORDER BY created_at")]
@@ -722,10 +732,15 @@ class MiraSync(N.Sync):
             stale = was["check_version"] is not None and n["version"] > was["check_version"]
             sent_shared = json.loads(was["shared"]) if was.get("shared") else {}
             moved = {c: x for c, x in shared.items() if sent_shared.get(c, N._norm(c, None)) != x}
-            if was["props_hash"] == ph and was["body_hash"] == bh and not stale and not moved:
+            # the owner's word on the version as it is (lore.check via='owner') goes into the check columns, so the
+            # checker sees it there and not the check it answered; a checker's own check is theirs and stays as they left it
+            owner = None if stale else self.owner_check(n)
+            if owner is not None and _hash(owner) == was["check_hash"]:
+                owner = None
+            if was["props_hash"] == ph and was["body_hash"] == bh and not stale and not moved and owner is None:
                 continue
-            fields = {**values, **moved, **(CHECK_EMPTY if stale else {})}
-            done = (_hash(CHECK_EMPTY), None) if stale else ("keep",)
+            fields = {**values, **moved, **(CHECK_EMPTY if stale else owner or {})}
+            done = (_hash(CHECK_EMPTY), None) if stale else (_hash(owner), n["version"]) if owner else ("keep",)
             todo.append((n["id"], fields, body if was["body_hash"] != bh else None, (ph, bh, done, {**sent_shared, **moved}), "updated"))
             report["checks_reset"] += int(stale)
         for local, was in kept.items():                 # removed on the server: kept here, marked so

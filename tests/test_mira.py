@@ -254,6 +254,32 @@ def test_a_check_by_someone_else_is_read_back_and_one_on_an_old_version_is_not(t
     assert got["checks"] == 0 and got["filings"] == 1 and hist(a)["era"] == "永恆第一年"
 
 
+def test_the_owners_word_on_a_check_goes_into_the_check_columns(tmp_path):
+    fake = FakeMira()
+    client, mira, app = make(tmp_path, fake)
+    a = note(client, title="專家級製皮", text="辛特蘭和菲拉斯有專家級的製皮師傅。")
+    mira["once"]()
+    row = fake.find("lore", server_id=a["id"])
+    fake.edit("lore", row, check_result="需要修改", check_note="應為大師級", checker="阿黑欸")
+    mira["once"]()
+    assert fake.value("lore", row, "check_result") == "需要修改"
+    from app import lore
+    with sqlite3.connect(str(tmp_path / "m.db")) as conn:   # the owner keeps the text as it is: it is right
+        conn.row_factory = sqlite3.Row
+        lore.check(conn, a["id"], "正確", "專家級＝Artisan", "", "", "站長", via="owner")
+    got = mira["once"]()
+    assert fake.value("lore", row, "check_result") == "正確" and row["fields"]["checker"] == "站長"
+    assert row["fields"]["check_note"] == "專家級＝Artisan" and got["checks"] == 0      # not read back as a checker's
+    before = len(fake.log)
+    again = mira["once"]()                                   # sent once
+    assert again["updated"] == 0 and len(fake.log) == before
+    hist = client.get(f"/api/v1/lore/notes/{a['id']}/history", headers=AUTH).json()["note"]
+    assert hist["status"] == "confirmed"
+    fake.edit("lore", row, check_result="有疑問", checker="阿黑欸")   # a checker's word after it is theirs again
+    assert mira["once"]()["checks"] == 1
+    assert fake.value("lore", row, "check_result") == "有疑問"
+
+
 def test_a_submission_is_taken_in_and_a_row_added_to_the_five_tables_is_kept(tmp_path):
     fake = FakeMira()
     client, mira, _ = make(tmp_path, fake)
