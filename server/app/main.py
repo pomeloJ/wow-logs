@@ -838,7 +838,9 @@ def create_app(
         (that copy bound to the character; a bound copy in the bags is an entry of its own).
         From 0.4.18 `mount` is the mount ridden now (null on foot or on a flight) and `mounts` each mount the character
         has ridden (`name`, `spell`, `last`: unix time last on it), the latest first; `LOCATION_SAMPLE` events then
-        carry `mount` and `mount_spell` beside `mounted`. 騎術 is a spell in `spells` (初級騎術 …)."""
+        carry `mount` and `mount_spell` beside `mounted`. 騎術 is a spell in `spells` (初級騎術 …). From 0.4.19 they
+        carry `form` (the shapeshift form, as 旅行形態) and `moved` may have, as parts of `walk_fast`, `walk_travel`
+        (旅行形態, 幽魂之狼), `walk_cat` (獵豹形態) and `walk_dash` (疾奔, 疾跑, 獵豹守護)."""
         allow(scope, character_id)
         with db() as conn:
             row = conn.execute(

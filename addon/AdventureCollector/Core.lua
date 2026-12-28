@@ -4,7 +4,7 @@ local ADDON_NAME, ns = ...
 ADDON_NAME = ADDON_NAME or "AdventureCollector"
 ns = ns or {}
 
-local VERSION = "0.4.18"
+local VERSION = "0.4.19"
 local DEFAULTS = {
     enabled = true,
     locationEnabled = true,
@@ -348,6 +348,8 @@ local function getAbout()
             word = word .. k[1]:sub(1, 1)
         end
     end
+    local _, form = ns.trail.form()
+    out.form = form
     local m = out.mounted and safe(ns.mount.current)
     if m then
         out.mount, out.mount_spell = m.name, m.spell
@@ -973,6 +975,34 @@ function ns.trail.mapSize(mapID)
     return got
 end
 
+-- What made the player fast on foot (walk_fast), as parts of it: walk_travel (旅行形態, 幽魂之狼), walk_cat
+-- (獵豹形態) by the form, and walk_dash by a speed buff (疾奔, 疾跑, 獵豹守護…); a cat dashing is both.
+-- Asked only when fast, and kept a second, so the buffs are not looked through twice a second.
+ns.trail.FORMS = { [783] = "walk_travel", [2645] = "walk_travel", [768] = "walk_cat" }
+ns.trail.DASH = { [1850] = true, [9821] = true, [33357] = true, [2983] = true, [8696] = true, [11305] = true,
+                  [5118] = true, [13159] = true }
+function ns.trail.form()
+    local i = plain(safe(GetShapeshiftForm))
+    if type(i) ~= "number" or i == 0 then return nil, nil end
+    local _, second, _, fourth = safe(GetShapeshiftFormInfo, i)
+    local spell = plain(fourth)
+    local name = type(plain(second)) == "string" and plain(second) or (type(spell) == "number" and ns.spellName and ns.spellName(spell)) or nil
+    return spell, name
+end
+
+function ns.trail.fastBy()
+    local trail = ns.trail
+    if trail.byAt and trail.n - trail.byAt < 4 then return trail.by end     -- looked at within a second
+    local out = {}
+    local spell = trail.form()
+    if spell and trail.FORMS[spell] then out[#out + 1] = trail.FORMS[spell] end
+    for _, b in ipairs(safe(ns.mount.buffs) or {}) do
+        if b.spell and trail.DASH[b.spell] then out[#out + 1] = "walk_dash" break end
+    end
+    trail.by, trail.byAt = out, trail.n
+    return out
+end
+
 function ns.trail.how()
     local trail = ns.trail
     if plain(safe(UnitOnTaxi, "player")) then return "taxi" end
@@ -1008,7 +1038,10 @@ function ns.trail.tick()
         -- how fast now: the game's own speed, else the step itself (looked at every half second)
         local speed = plain(safe(GetUnitSpeed, "player"))
         if type(speed) ~= "number" or speed <= 0 then speed = d * 2 end
-        if speed > trail.FAST then trail.moved.walk_fast = (trail.moved.walk_fast or 0) + d end
+        if speed > trail.FAST then
+            trail.moved.walk_fast = (trail.moved.walk_fast or 0) + d
+            for _, k in ipairs(trail.fastBy()) do trail.moved[k] = (trail.moved[k] or 0) + d end
+        end
     end
     if how ~= "taxi" then                              -- a flight's way is the flight master's, not kept
         -- the way it is going now (this half second) against the way it left the last kept point (kh): a sharp
@@ -2999,6 +3032,7 @@ local function spellName(id)
     end
     return plain((safe(GetSpellInfo, id)))
 end
+ns.spellName = spellName                         -- for what is above it in the file
 
 local function formName()
     local i = plain(safe(GetShapeshiftForm))

@@ -3363,7 +3363,10 @@ async function load(quiet) {
       const bar = el("div", { class: "wbar", role: "img", "aria-label": ways.map(([k, n]) => `${n} ${distText(way[k])}`).join("、") });
       for (const [k, , c] of ways) { const i = el("i"); i.style.flex = String(way[k]); i.style.background = c; bar.append(i); }
       const keys = el("div", { class: "keys" }, ...ways.map(([k, n, c]) => {
-        const sp = el("span", { text: `${n} ${distText(way[k])}` + (k === "walk" && (way.walk_fast || 0) >= 50 ? `（加速 ${distText(way.walk_fast)}）` : "") });
+        // of the fast part (addon 0.4.19+): 旅行形態, 獵豹形態, 疾奔 (a cat dashing is in both)
+        const by = [["walk_travel", "旅行形態"], ["walk_cat", "獵豹"], ["walk_dash", "疾奔"]].filter(([q]) => (way[q] || 0) >= 20)
+          .map(([q, w]) => `${w} ${distText(way[q])}`).join("、");
+        const sp = el("span", { text: `${n} ${distText(way[k])}` + (k === "walk" && (way.walk_fast || 0) >= 50 ? `（加速 ${distText(way.walk_fast)}${by ? "：" + by : ""}）` : "") });
         sp.style.setProperty("--k", c); return sp;
       }), (way.taxi || 0) >= 50 ? el("span", { class: "fly", text: `另外搭鳥 ${distText(way.taxi)}` }) : null);
       const m = own * 0.9144, steps = Math.round(m / 0.75);

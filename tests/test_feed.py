@@ -568,6 +568,8 @@ def test_how_far_is_the_addons_count_when_it_sends_one_and_else_reckoned_from_sa
     # addon 0.4.10: of walk, the part gone faster than running (a cat or travel form), kept beside it, not added to it
     fast = new + [(at(30), "LOCATION_SAMPLE", s(13, 10, moved={"walk": 100, "walk_fast": 70}))]
     assert F.travel(fast) == {"walk": 192, "swim": 3, "taxi": 300, "walk_fast": 70}
+    parts_ = new + [(at(30), "LOCATION_SAMPLE", s(13, 10, moved={"walk": 100, "walk_fast": 70, "walk_travel": 40, "walk_dash": 30}))]
+    assert F.travel(parts_)["walk_travel"] == 40 and F.travel(parts_)["walk_dash"] == 30 and F.travel(parts_)["walk"] == 192
     # older addons: a straight line from one sample to the next (1 % across = 40 yards), mounted by the sample before,
     # a flight (FLIGHT_STARTED .. ENDED) as taxi, a jump (a hearthstone: far in no time) left out
     old = [(at(0), "LOCATION_SAMPLE", s(10, 10)), (at(15), "LOCATION_SAMPLE", s(11, 10, mounted=True)),

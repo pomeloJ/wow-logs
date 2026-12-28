@@ -1505,3 +1505,34 @@ C_MountJournal = { GetMountIDs = function() return { 7, 9 } end,
     g.login()
     p = dict(next(e for e in g.events() if e["event_type"] == "LOCATION_SAMPLE")["payload"])
     assert (p["mount"], p["mount_spell"]) == ("雷霆蜥蜴", 458)
+
+
+def test_the_fast_part_says_what_made_it_fast_travel_form_cat_or_dash():
+    """Of walk_fast (addon 0.4.19): walk_travel in 旅行形態, walk_cat in 獵豹形態, walk_dash under 疾奔; a cat
+    dashing counts in both; the sample names the form."""
+    g = Game(world=True)
+    g.lua.execute("""
+FORM, BUFFS = 0, {}
+function GetShapeshiftForm() return FORM end
+function GetShapeshiftFormInfo(i) local f = ({ [2] = { "旅行形態", 783 }, [3] = { "獵豹形態", 768 } })[i] return nil, f[1], nil, f[2] end
+function UnitBuff(unit, i) local b = BUFFS[i] if b then return b[1], nil, 0, nil, 15, 0, "player", nil, nil, b[2] end end
+""")
+    g.login()
+    walk = lambda yards, looks: [(setattr(g.mock, "x", g.mock.x + yards / 2000), g.mock.fast(), g.mock.fast()) for _ in range(looks)]
+    walk(0, 2)
+    g.mock.speed = 9.8
+    g.lua.execute("FORM = 2")
+    walk(4.9, 20)                                   # 98 yards in travel form
+    g.lua.execute('FORM = 3 BUFFS = { { "疾奔", 1850 } }')
+    g.mock.speed = 10.5
+    walk(5.25, 20)                                  # 105 yards a cat dashing
+    g.lua.execute("FORM, BUFFS = 0, {}")
+    g.mock.speed = 7
+    walk(3.5, 10)                                   # 35 yards running
+    g.lua.execute("FORM = 3")
+    g.tick(10)
+    p = dict(g.events()[-1]["payload"])
+    moved = dict(p["moved"])
+    assert abs(moved["walk_fast"] - 203) < 6
+    assert abs(moved["walk_travel"] - 98) < 6 and abs(moved["walk_cat"] - 105) < 6 and abs(moved["walk_dash"] - 105) < 6
+    assert p["form"] == "獵豹形態"

@@ -533,7 +533,9 @@ def killed_by(part: List[Tuple[datetime, str, Dict[str, Any]]], t: datetime) -> 
 
 # 走了多遠: each map's size in yards (across, down), from the game's own MAP_RECT events; kept up to date by sizes()
 MAP_SIZES: Dict[int, Tuple[float, float]] = {}
-TRAVEL_KINDS = ("walk", "mount", "swim", "ghost", "taxi", "walk_fast")     # walk_fast: the part of walk gone faster than running
+# walk_fast: the part of walk gone faster than running; of it (addon 0.4.19) walk_travel in 旅行形態 or 幽魂之狼,
+# walk_cat in 獵豹形態, walk_dash under a speed buff (疾奔, 疾跑, 獵豹守護): parts, which may overlap, never added to walk
+TRAVEL_KINDS = ("walk", "mount", "swim", "ghost", "taxi", "walk_fast", "walk_travel", "walk_cat", "walk_dash")
 TREK_YARDS = 22000            # on foot this far (about 20 km) in a stretch: 飛毛腿, and the page's 長途跋涉
 FAST_YARDS = 17               # yards a second past which a way between two samples is a flight (a bird goes ~30)
 
