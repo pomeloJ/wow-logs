@@ -68,7 +68,7 @@ KEY = {
     "頁": "page", "區域": "zone", "小地區": "subzone", "看到次數": "times", "第一次看到": "first_seen", "最後看到": "last_seen",
     "名字": "name", "城鎮": "town", "身分": "role", "等級": "level_n", "個性": "personality", "說話方式": "speech",
     "口頭禪": "phrases", "作息": "routine", "人際": "people", "心事": "worries", "會聊的話題": "topics", "給的任務": "quests",
-    "建立時間": "created", "種族": "race", "職業": "class_name",
+    "建立時間": "created", "種族": "race", "職業": "class_name", "性別": "gender", "推想": "guesses", "人際關係": "relations",
 }
 SHORT = {"名稱", "名字", "英文名", "伺服器ID", "伺服器筆記ID", "遊戲ID", "寫的人", "確認者", "分類者", "查核者", "驗證者", "填寫者",
          "投稿者", "誰說的", "任務", "書名", "區域", "小地區", "日期", "別名", "等級範圍", "身分", "標題", "文字"}
@@ -104,12 +104,32 @@ MESSAGES_GUIDE = [
 
 # 居民卡's race and class, on the platform only: the server fills a trainer's class; what a collaborator fills is read
 # back and kept on the card (residents.set_kin), sent again only when the card's own value changed
-RESIDENT_KIN = {"種族": N._sel(*_res.RACES), "職業": N._sel(*_res.CLASSES)}
+RESIDENT_KIN = {"種族": N._sel(*_res.RACES), "職業": N._sel(*_res.CLASSES), "性別": N._sel(*_res.GENDERS)}
+# and two written parts, on the platform only: what is guessed, kept apart; who it knows, one line each with its tie
+RESIDENT_MORE = {"推想": {"rich_text": {}}, "人際關係": {"rich_text": {}}}
+RESIDENT_WRITTEN = {"個性": "personality", "說話方式": "speech", "口頭禪": "phrases", "作息": "routine", "人際": "people",
+                    "心事": "worries", "會聊的話題": "topics", "推想": "guesses", "人際關係": "relations"}
 RESIDENT_GUIDE = [
-    "## 居民卡的種族和職業",
-    "- 「種族」「職業」兩欄可以填，伺服器會讀回去存在居民卡上，不算新版本，查核欄不會被清掉。",
+    "## 居民卡的種族、職業和性別",
+    "- 「種族」「職業」「性別」三欄可以填，伺服器會讀回去存在居民卡上，不算新版本，查核欄不會被清掉。",
     "- 訓練師的職業伺服器已經照身分填好；其他人請照遊戲裡看到的填（模型、任務文字、資料站）。不是戰鬥職業的一般商人、旅店老闆選「沒有職業」。",
-    "- 查不到就留空，不要猜；選項裡沒有的種族選「其他」，在查核說明寫是什麼。",
+    "- 查不到就留空，不要猜；選項裡沒有的種族選「其他」，在查核說明寫是什麼。性別看不出來選「不明」。",
+    "",
+    "## 居民卡：新增一張、改草稿",
+    "- 新增：在居民卡新增一列，填「NPC ID」（遊戲裡的 ID，必填）和「個性」（必填），再填說話方式、口頭禪、作息、人際、心事、"
+    "會聊的話題、推想、人際關係，城鎮、身分、種族、職業、性別有就填，「寫的人」寫你的名字。「伺服器ID」留空。",
+    "- 伺服器讀到之後會照遊戲資料補上名字、英文名、陣營、等級、給的任務，填上伺服器ID，這張卡就是一份草稿。"
+    "名字一律用遊戲的，你填的名字會被換掉。",
+    "- 收不下的時候（沒有 NPC ID、遊戲資料裡找不到、這個 NPC 已經有卡、沒寫個性、人際關係格式不對、城鎮不是地區表裡的名字），"
+    "伺服器會在「查核紀錄」寫原因，改好之後伺服器會再讀一次。",
+    "- 草稿（狀態＝草稿）可以直接改個性、說話方式、口頭禪、作息、人際、心事、會聊的話題、推想、人際關係、身分、城鎮："
+    "改了就是新的一版，查核欄會清空，要重新查核。已確認的卡不能直接改，改了會被改回來，請照舊用查核欄的「建議改法」。",
+    "- 口頭禪用「／」分開，會聊的話題用「、」分開。",
+    "- 「推想」放遊戲裡看不出來、是你推想的部分（例如他私底下怎麼想），跟其他欄分開，居民說話時會知道這些是推想。"
+    "其他欄只寫任務或遊戲內文字看得出來的。",
+    "- 「人際關係」一行一個人，寫成「對象｜關係｜依據」，例如「法雷｜同事｜任務 quest:10」。"
+    "關係選一個：" + "、".join(_res.TIES) + "。依據以" + "、".join(_res.BASES) + "開頭，後面可以寫是哪個任務或哪段文字。"
+    "對象要用遊戲裡的譯名，跟「關於」一樣。舊的「人際」欄照舊可以寫一段說明。",
 ]
 
 # 譯名查證: the platform's own table of names not known yet (names.py). The server adds a row for each and says where
@@ -167,7 +187,7 @@ def columns(key: str) -> Dict[str, dict]:
     if key == "submissions":
         cols = {**cols, "關於": {"rich_text": {}}}
     if key == "residents":                              # the platform's only: who the NPC is, filled by either side
-        cols = {**cols, **RESIDENT_KIN}
+        cols = {**cols, **RESIDENT_KIN, **RESIDENT_MORE}
     return cols
 
 
@@ -779,18 +799,97 @@ class MiraSync(N.Sync):
     # ------------------------------------------------------------------ 居民卡
     @staticmethod
     def resident_values(r: dict, ctx: Dict[str, Any]) -> Dict[str, Any]:
-        return {**N.Sync.resident_values(r, ctx), "種族": r.get("race") or "", "職業": r.get("class_name") or ""}
+        return {**N.Sync.resident_values(r, ctx), "種族": r.get("race") or "", "職業": r.get("class_name") or "",
+                "性別": r.get("gender") or "", "推想": r.get("guesses") or "", "人際關係": r.get("relations") or ""}
+
+    @staticmethod
+    def resident_in(v: Dict[str, Any], npc_id: int, town: Optional[str], by: str):
+        """A row's written part as a card to write (residents.ResidentIn): lists split as resident_values joins them."""
+        return _res.ResidentIn(
+            npc_id=npc_id, town=town, role=(v.get("身分") or "").strip() or None, race=v.get("種族") or None,
+            class_name=v.get("職業") or None, gender=v.get("性別") or None,
+            personality=v.get("個性") or "", speech=v.get("說話方式") or "",
+            phrases=[x.strip() for x in re.split(r"[／/\n]", v.get("口頭禪") or "") if x.strip()],
+            routine=v.get("作息") or "", people=v.get("人際") or "", worries=v.get("心事") or "",
+            topics=[x.strip() for x in re.split(r"[、\n]", v.get("會聊的話題") or "") if x.strip()],
+            guesses=v.get("推想") or "", relations=v.get("人際關係") or "", by=by,
+            sources=[f"{by}在協作平台寫的居民卡"])
+
+    def take_card(self, v: Dict[str, Any], ctx: Dict[str, Any], card: Optional[dict]) -> Tuple[Optional[dict], str]:
+        """A collaborator's card from a row: a new one (card None) or their change of a draft. (the card, '') once
+        written, else (None, why not), said so they can put it right."""
+        from fastapi import HTTPException
+        from pydantic import ValidationError
+        write = self.people.get("write")
+        if not write:
+            return None, "伺服器現在不能寫居民卡"
+        npc = v.get("NPC ID")
+        if card:
+            npc = card["npc_id"]
+        elif not isinstance(npc, (int, float)) or int(npc) != npc or npc <= 0:
+            return None, "沒有填 NPC ID（遊戲裡的 ID，一個數字）"
+        towns = [ctx["back"]["region"].get(x) for x in v.get("城鎮") or []]
+        if any(t is None for t in towns):
+            return None, "城鎮要連到「地區」表裡的一列"
+        if not (v.get("個性") or "").strip():
+            return None, "沒有寫個性"
+        bad = _res.tie_problems(v.get("人際關係") or "")
+        if bad:
+            return None, "人際關係：" + "；".join(bad)
+        with self.db() as conn:
+            if not card:
+                have = conn.execute("SELECT id, name FROM residents WHERE npc_id=?", (int(npc),)).fetchone()
+                if have:
+                    return None, f"這個 NPC 已經有居民卡：{have['name']}（伺服器ID {have['id']}），請改那一張"
+        by = " ".join((v.get("寫的人") or "").split())[:80]
+        if card and by == (card.get("written_by") or ""):
+            by = ""
+        by = by or (card.get("written_by") if card and card.get("written_by") not in (None, "", "站長") else "") or "協作者"
+        try:
+            body = self.resident_in(v, int(npc), towns[0] if towns else (card or {}).get("town"), by)
+            return write(body, by=by), ""
+        except ValidationError as x:
+            return None, "有欄位太長或格式不對：" + "；".join(f"{'.'.join(map(str, e['loc']))} {e['msg']}" for e in x.errors())[:300]
+        except HTTPException as x:
+            if "not in the game data" in str(x.detail):
+                return None, f"遊戲資料裡沒有 NPC ID {int(npc)}（或它沒有中文名字）"
+            return None, str(x.detail)[:300]
+
+    @staticmethod
+    def card_edited(v: Dict[str, Any], r: dict, ctx: Dict[str, Any]) -> bool:
+        """Whether a row's written part (or its 身分, 城鎮) is not what the card has: someone changed it there."""
+        now = MiraSync.resident_values(r, ctx)
+        def norm(name, x):
+            if name == "口頭禪":
+                return [y.strip() for y in re.split(r"[／/\n]", x or "") if y.strip()]
+            if name == "會聊的話題":
+                return [y.strip() for y in re.split(r"[、\n]", x or "") if y.strip()]
+            if name == "城鎮":
+                return sorted(x or [])
+            return "\n".join(y.strip() for y in (x or "").strip().splitlines() if y.strip())
+        return any(norm(c, v.get(c)) != norm(c, now.get(c)) for c in (*RESIDENT_WRITTEN, "身分", "城鎮"))
 
     def sync_residents(self, dbid: str, report: dict) -> None:
         rows = self.read("residents", dbid)
+        ctx = self.context()
+        new, edits, said = [], [], []                  # a collaborator's: a card added, a draft changed; why one was not taken
         with self.db() as conn:
             _res.ensure(conn)
             kept = {r["notion_id"]: dict(r) for r in conn.execute("SELECT * FROM notion_sync WHERE kind='resident'")}
             for row in rows:
                 was = kept.get(row["id"])
-                if not was or row["last_edited_by"]["id"] == "me":
+                if row["last_edited_by"]["id"] == "me":
                     continue
                 v = N.row_values(row)
+                if not was:
+                    new.append((row["id"], v))
+                    continue
+                r = conn.execute("SELECT * FROM residents WHERE id=?", (was["local_id"],)).fetchone()
+                if r and self.card_edited(v, _res.out(r), ctx):
+                    if r["status"] != "confirmed" and not (isinstance(v.get("版本"), (int, float)) and v["版本"] < r["version"]):
+                        edits.append((row["id"], v, _res.out(r)))
+                        continue                         # a new version: its checks start over, what was checked is no more
+                    # a confirmed card is changed only through its checks: sent back as it is
                 got = {k: v.get(k) or "" for k in CHECK_EMPTY}
                 got["查核結果"] = got["查核結果"] or "未查核"
                 h = _hash(got)
@@ -806,13 +905,39 @@ class MiraSync(N.Sync):
                     conn.execute("UPDATE notion_sync SET check_hash=? WHERE kind='resident' AND local_id=?", (h, was["local_id"]))
                 sent = json.loads(was["shared"] or "{}")
                 race, cls = (v.get("種族") or ""), (v.get("職業") or "")      # filled by someone else: kept on the card
+                sex = v.get("性別") or ""
                 if _res.set_kin(conn, was["local_id"], race if race != sent.get("race", "") else None,
-                                cls if cls != sent.get("class", "") else None):
+                                cls if cls != sent.get("class", "") else None, sex if sex != sent.get("gender", "") else None):
                     report["resident_kin"] = report.get("resident_kin", 0) + 1
                 conn.execute("UPDATE notion_sync SET props_hash='' WHERE kind='resident' AND local_id=?", (was["local_id"],))
+        for nid, v in new:
+            card, why = self.take_card(v, ctx, None)
+            if not card:
+                said.append((nid, why))
+                continue
+            try:                                         # her row is the card's: sent to by its 伺服器ID from now on
+                self.patch("residents", nid, {"server_id": card["id"]})
+            except MiraError as x:
+                report["errors"].append(f"居民卡 {card['name']}：{x}")
+                continue
+            report["residents_taken"] = report.get("residents_taken", 0) + 1
+        for nid, v, r in edits:
+            card, why = self.take_card(v, ctx, r)
+            if not card:
+                said.append((nid, why))
+                continue
+            report["residents_changed"] = report.get("residents_changed", 0) + 1
+            with self.db() as conn:
+                conn.execute("UPDATE notion_sync SET props_hash='' WHERE kind='resident' AND local_id=?", (r["id"],))
+        for nid, why in said:                           # left as written, so it can be put right; read again once it is
+            try:
+                self.patch("residents", nid, {"check_log": f"伺服器沒有收下：{why}"})
+            except MiraError as x:
+                report["errors"].append(f"居民卡：{x}")
+        report["residents_refused"] = report.get("residents_refused", 0) + len(said)
+        with self.db() as conn:
             cards = [_res.out(r) for r in conn.execute("SELECT * FROM residents ORDER BY id")]
             kept = {r["local_id"]: dict(r) for r in conn.execute("SELECT * FROM notion_sync WHERE kind='resident'")}
-        ctx = self.context()
         stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         todo = []
         for r in cards:
@@ -843,7 +968,8 @@ class MiraSync(N.Sync):
                              "VALUES ('resident',?,?,?,?,?,?,?)", (r["id"], bare(got["id"]), ph, bh, stamp,
                                                                      _hash(CHECK_EMPTY) if reset else was["check_hash"],
                                                                      json.dumps({"v": r["version"], "race": r.get("race") or "",
-                                                                                 "class": r.get("class_name") or ""})))
+                                                                                 "class": r.get("class_name") or "",
+                                                                                 "gender": r.get("gender") or ""})))
                 report["residents_created" if not was else "residents_updated"] += 1
 
     # ------------------------------------------------------------------ 遊戲內文字, the server's alone

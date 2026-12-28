@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS resident_checks (
     suggestion TEXT, basis TEXT, checker TEXT, checked_at TEXT NOT NULL, via TEXT);
 """
 # what is written to play a resident by: a change of any of these is a new version, a draft again
-WRITTEN = ("personality", "speech", "phrases", "routine", "people", "worries", "topics")
+WRITTEN = ("personality", "speech", "phrases", "routine", "people", "worries", "topics", "guesses", "relations")
 LISTS = ("phrases", "topics", "quests", "sources", "confirmed_by")
 SIDES = {"A": "聯盟", "H": "部落", "AH": "中立"}
 # what the game data calls what an NPC does (in English only), as residents would say it
@@ -55,6 +55,10 @@ CLASS_OF = {"Warrior Trainer": "戰士", "Paladin Trainer": "聖騎士", "Hunter
             "Priest Trainer": "牧師", "Shaman Trainer": "薩滿", "Mage Trainer": "法師", "Warlock Trainer": "術士",
             "Druid Trainer": "德魯伊", "Demon Trainer": "術士", "Pet Trainer": "獵人"}
 CLASSES = ("戰士", "聖騎士", "獵人", "盜賊", "牧師", "薩滿", "法師", "術士", "德魯伊", "沒有職業")
+GENDERS = ("男", "女", "不明")
+# 人際關係: one line for each person, 「對象｜關係｜依據」, the kind of tie from a fixed list and what shows it
+TIES = ("家人", "伴侶", "朋友", "同事", "上司", "部下", "師徒", "鄰居", "客人", "對手", "仇人", "認識")
+BASES = ("任務", "遊戲內文字", "推想")
 RACES = ("人類", "矮人", "地精", "夜精靈", "獸人", "牛頭人", "不死族", "食人妖", "天裔精靈", "哥布林", "高等精靈", "其他")
 
 
@@ -65,25 +69,41 @@ def _now() -> str:
 def ensure(conn) -> None:
     conn.executescript(SCHEMA)
     have = {r[1] for r in conn.execute("PRAGMA table_info(residents)")}
-    for col in ("race", "class_name"):
+    for col in ("race", "class_name", "gender", "guesses", "relations"):
         if col not in have:
             conn.execute(f"ALTER TABLE residents ADD COLUMN {col} TEXT")
     for en, cls in CLASS_OF.items():                    # a trainer's class, where nobody has said one
         conn.execute("UPDATE residents SET class_name=? WHERE role_en=? AND COALESCE(class_name,'')=''", (cls, en))
 
 
-def set_kin(conn, rid: str, race: Optional[str] = None, cls: Optional[str] = None) -> bool:
-    """A resident's race or class as someone filled it (a name, or '' to clear): kept on the card as it is, no new
-    version, since it is who the NPC is in the game, not what was written to play it by. True when it changed."""
-    r = conn.execute("SELECT race, class_name FROM residents WHERE id=?", (rid,)).fetchone()
+def set_kin(conn, rid: str, race: Optional[str] = None, cls: Optional[str] = None, gender: Optional[str] = None) -> bool:
+    """A resident's race, class or gender as someone filled it (a name, or '' to clear): kept on the card as it is, no
+    new version, since it is who the NPC is in the game, not what was written to play it by. True when it changed."""
+    r = conn.execute("SELECT race, class_name, gender FROM residents WHERE id=?", (rid,)).fetchone()
     if not r:
         return False
-    new = {"race": r["race"] if race is None else (race.strip()[:20] or None),
-           "class_name": r["class_name"] if cls is None else (cls.strip()[:20] or None)}
-    if new == {"race": r["race"], "class_name": r["class_name"]}:
+    given = {"race": race, "class_name": cls, "gender": gender}
+    new = {k: r[k] if v is None else (v.strip()[:20] or None) for k, v in given.items()}
+    if new == {k: r[k] for k in given}:
         return False
-    conn.execute("UPDATE residents SET race=?, class_name=? WHERE id=?", (new["race"], new["class_name"], rid))
+    conn.execute("UPDATE residents SET race=?, class_name=?, gender=? WHERE id=?", (*new.values(), rid))
     return True
+
+
+def tie_problems(text: str) -> List[str]:
+    """What is wrong with the lines of 人際關係 (「對象｜關係｜依據」), said so a collaborator can put it right."""
+    bad = []
+    for line in (x.strip() for x in (text or "").splitlines()):
+        if not line:
+            continue
+        parts = [x.strip() for x in re.split(r"[｜|]", line)]
+        if len(parts) != 3 or not all(parts):
+            bad.append(f"「{line}」要寫成「對象｜關係｜依據」三段")
+        elif parts[1] not in TIES:
+            bad.append(f"「{line}」的關係要是 {'、'.join(TIES)} 其中一個")
+        elif not any(parts[2].startswith(b) for b in BASES):
+            bad.append(f"「{line}」的依據要以 {'、'.join(BASES)} 開頭（例如「任務 quest:10」）")
+    return bad
 
 
 def out(r) -> Dict[str, Any]:
@@ -118,12 +138,15 @@ class ResidentIn(BaseModel):
                                 "left out: from the game's own words for it")
     race: Optional[str] = Field(None, max_length=20, description="its race (人類); left out: as the card has it")
     class_name: Optional[str] = Field(None, max_length=20, description="its class (牧師); left out: as the card has it, or a trainer's own")
+    gender: Optional[str] = Field(None, max_length=20, description="男, 女 or 不明; left out: as the card has it")
     personality: str = Field("", max_length=1000, description="what it is like")
     speech: str = Field("", max_length=1000, description="how it talks: its words, its tone, what it never says")
     phrases: List[str] = Field(default_factory=list, max_length=10, description="what it says often, in its own words (not quoted from quests)")
     routine: str = Field("", max_length=800, description="its day")
     people: str = Field("", max_length=1000, description="who it gets on with, or not, as the game shows it")
     worries: str = Field("", max_length=800, description="what weighs on it now")
+    guesses: str = Field("", max_length=1000, description="what is guessed, not shown by the game (kept apart from the rest)")
+    relations: str = Field("", max_length=2000, description="one line for each person: 對象｜關係｜依據 (TIES, BASES)")
     topics: List[str] = Field(default_factory=list, max_length=30, description="what it would talk about (names, as 背景知識's 關於)")
     sources: List[str] = Field(default_factory=list, max_length=10, description="what the card rests on, said as it is")
     by: Optional[str] = Field(None, max_length=80, description="who wrote it")
@@ -208,6 +231,9 @@ def register(app, db, can_read, owner_only, world=None) -> Dict[str, Any]:
         return card
 
     def write(body: ResidentIn, by: str = "站長") -> Dict[str, Any]:
+        bad = tie_problems(body.relations)
+        if bad:
+            raise HTTPException(422, "人際關係：" + "；".join(bad))
         g = game(body.npc_id)
         now = _now()
         with db() as conn:
@@ -216,6 +242,7 @@ def register(app, db, can_read, owner_only, world=None) -> Dict[str, Any]:
             vals = {"personality": body.personality.strip(), "speech": body.speech.strip(),
                     "phrases": json.dumps([p.strip() for p in body.phrases if p.strip()], ensure_ascii=False),
                     "routine": body.routine.strip(), "people": body.people.strip(), "worries": body.worries.strip(),
+                    "guesses": body.guesses.strip(), "relations": "\n".join(x.strip() for x in body.relations.splitlines() if x.strip()),
                     "topics": json.dumps([t.strip() for t in body.topics if t.strip()], ensure_ascii=False)}
             frame = {"name": g["name"], "name_en": g["name_en"], "town": town, "faction": g["faction"],
                      "role": (body.role or "").strip() or ROLES.get(g["role_en"] or "") or (old["role"] if old else None),
@@ -223,7 +250,8 @@ def register(app, db, can_read, owner_only, world=None) -> Dict[str, Any]:
                      "sources": json.dumps(body.sources, ensure_ascii=False), "updated_at": now,
                      "race": (body.race or "").strip() or (old["race"] if old else None),
                      "class_name": (body.class_name or "").strip() or (old["class_name"] if old else None)
-                     or CLASS_OF.get(g["role_en"] or "")}
+                     or CLASS_OF.get(g["role_en"] or ""),
+                     "gender": (body.gender or "").strip() or (old["gender"] if old else None)}
             if old and all((old[k] or "") == (v or "") for k, v in vals.items()):
                 conn.execute("UPDATE residents SET " + ", ".join(f"{k}=?" for k in frame) + " WHERE id=?", (*frame.values(), old["id"]))
                 return out(conn.execute("SELECT * FROM residents WHERE id=?", (old["id"],)).fetchone())
@@ -255,5 +283,5 @@ def register(app, db, can_read, owner_only, world=None) -> Dict[str, Any]:
             raise HTTPException(404, "no such resident")
         return got
 
-    return {"write": write, "quotes": lambda npc_id, quests: quotes(world, npc_id, quests)}
+    return {"write": write, "game": game, "quotes": lambda npc_id, quests: quotes(world, npc_id, quests)}
 

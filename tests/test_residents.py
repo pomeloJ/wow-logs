@@ -131,3 +131,64 @@ def test_race_and_class_go_to_the_platform_and_what_a_collaborator_fills_is_kept
         c.execute("UPDATE residents SET role_en='Priest Trainer', class_name=NULL")
         R.ensure(c)
         assert c.execute("SELECT class_name FROM residents").fetchone()[0] == "牧師"
+
+
+def test_a_collaborator_adds_a_card_and_changes_a_draft_on_the_platform(tmp_path, source):  # noqa: F811
+    """A row a collaborator adds to 居民卡 becomes a card (the game's part from the game data), her row its own; a draft
+    she changes there is a new version; one not taken is left as written, with why in 查核紀錄. 性別, 推想 and
+    人際關係 go both ways."""
+    from fastapi.testclient import TestClient
+    from app.main import create_app
+    from test_mira import WS, FakeMira
+    world = tmp_path / "world.db"
+    assert importer_main(["import", "--source", "norgannondb", "--path", str(source), "--out", str(world)]) == 0
+    fake = FakeMira()
+    app = create_app(str(tmp_path / "r.db"), TOKEN, READ_TOKEN, str(world), mira_client=fake, mira_workspace=WS)
+    client, mira = TestClient(app), app.state.mira
+    client.put("/api/v1/residents", json=CARD, headers=AUTH)
+    assert not mira["once"]()["errors"]
+
+    no_id = fake.add("residents", name="誰", personality="很兇。")
+    again = fake.add("residents", name="薩爾瑪", npc_id=235, personality="很兇。")
+    bad_tie = fake.add("residents", npc_id=547, personality="很兇。", relations="薩爾瑪·薩丁｜好朋友｜任務")
+    nowhere = fake.add("residents", npc_id=999999, personality="很兇。")
+    report = mira["once"]()
+    assert not report["errors"], report["errors"]
+    assert report["residents_refused"] == 4 and client.get("/api/v1/residents", headers=READ).json()["total"] == 1
+    said = {k: fake.value("residents", r, "check_log") for k, r in
+            (("no_id", no_id), ("again", again), ("bad_tie", bad_tie), ("nowhere", nowhere))}
+    assert "NPC ID" in said["no_id"] and "npc:235" in said["again"] and "關係要是" in said["bad_tie"] and "999999" in said["nowhere"]
+    assert fake.value("residents", bad_tie, "relations") == "薩爾瑪·薩丁｜好朋友｜任務"      # left as she wrote it
+    assert len(fake.rows("residents")) == 5
+
+    fake.edit("residents", bad_tie, relations="薩爾瑪·薩丁｜仇人｜推想：牠吃了她的豬", name="大野豬", gender="不明",
+              phrases="呼嚕。／哼！", topics="西部荒野、豬", guesses="牠其實怕火。", written_by="阿黑欸")
+    report = mira["once"]()
+    assert not report["errors"], report["errors"]
+    assert report.get("residents_taken") == 1 and report["residents_created"] == 1
+    got = client.get("/api/v1/residents/npc:547", headers=READ).json()
+    assert (got["name"], got["status"], got["version"], got["written_by"], got["gender"], got["phrases"], got["topics"]) == \
+        ("巨型血牙野豬", "draft", 1, "阿黑欸", "不明", ["呼嚕。", "哼！"], ["西部荒野", "豬"])
+    assert (got["guesses"], got["relations"]) == ("牠其實怕火。", "薩爾瑪·薩丁｜仇人｜推想：牠吃了她的豬")
+    assert len(fake.rows("residents")) == 5                               # her row is the card's, none made beside it
+    assert fake.value("residents", bad_tie, "server_id") == "npc:547" and fake.value("residents", bad_tie, "name") == "巨型血牙野豬"
+    mira["once"]()
+    assert client.get("/api/v1/residents/npc:547", headers=READ).json()["version"] == 1      # sent back: not a change
+
+    fake.edit("residents", bad_tie, worries="冬天快到了。")               # a draft changed there: a new version
+    report = mira["once"]()
+    got = client.get("/api/v1/residents/npc:547", headers=READ).json()
+    assert report.get("residents_changed") == 1 and (got["version"], got["worries"], got["written_by"]) == (2, "冬天快到了。", "阿黑欸")
+    assert fake.value("residents", bad_tie, "version") == 2
+
+    salma = fake.find("residents", server_id="npc:235")                  # a confirmed card: only through its checks
+    client.post("/api/v1/residents/npc:235/confirm", headers=AUTH)
+    mira["once"]()
+    fake.edit("residents", salma, worries="沒有了。")
+    mira["once"]()
+    assert client.get("/api/v1/residents/npc:235", headers=READ).json()["version"] == 1
+    assert fake.value("residents", salma, "worries") == "野豬越來越多。"
+    fake.edit("residents", salma, gender="女")                            # who it is: kept, no new version
+    mira["once"]()
+    got = client.get("/api/v1/residents/npc:235", headers=READ).json()
+    assert (got["gender"], got["version"], got["status"]) == ("女", 1, "confirmed")
