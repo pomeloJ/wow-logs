@@ -3,7 +3,7 @@ max_line_length = 180
 globals = { "AdventureCollectorDB", "SlashCmdList", "StaticPopupDialogs", "SLASH_ADVENTURECOLLECTOR1", "SLASH_ADVENTURECOLLECTOR2", "SLASH_ADVENTURETHREAT1",
             "AdventureCollector_AIShot", "BINDING_HEADER_ADVENTURECOLLECTOR", "BINDING_NAME_ADVENTURECOLLECTOR_AISHOT" }
 read_globals = {
-    "UnitCanAttack",
+    "UnitCanAttack", "C_MountJournal", "C_UnitAuras", "UnitBuff",
     "UnitFullName", "GetUnitName", "GetPlayerInfoByGUID", "GetTime", "UISpecialFrames", "UnitDetailedThreatSituation", "UnitHealthPercent", "UnitPowerPercent", "Minimap", "C_CVar", "GetCVar", "IsIndoors", "GetScreenWidth", "GetScreenHeight", "GetTradePlayerItemInfo", "GetTradeTargetItemInfo", "GetTradePlayerItemLink", "GetTradeTargetItemLink", "GetPlayerTradeMoney", "GetTargetTradeMoney", "MAX_TRADE_ITEMS", "ERR_TRADE_COMPLETE", "ERR_TRADE_CANCELLED", "TradeFrameRecipientNameText", "C_Spell", "CreateVector2D", "GameTooltip", "GetBindingAction", "GetBindingKey", "GetComboPoints",
     "GetCurrentBindingSet", "GetNumQuestWatches", "GetPlayerFacing", "GetQuestIndexForWatch", "GetShapeshiftForm", "GetShapeshiftFormInfo",
     "GetSpellInfo", "STANDARD_TEXT_FONT", "SaveBindings", "SetBinding", "UnitAffectingCombat", "UnitClassification",

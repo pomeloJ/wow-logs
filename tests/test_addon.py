@@ -1463,3 +1463,45 @@ MOCK.bags[0] = { { itemID = 2140, stackCount = 1, quality = 2, hyperlink = "|Hit
     assert (dagger.bind_type, dagger.bound) == (2, True)
     bags = sorted(((e.item_id, e.bound, e.count, e.bind_type) for e in lua_list(data.bags["items"])), key=str)
     assert bags == [(2140, False, 2, 2), (2140, True, 1, 2), (2589, False, 5, 0)]
+
+
+def test_the_mount_ridden_is_named_from_its_buff_and_its_reins_in_the_bags_and_kept():
+    """On a mount the samples say which one (the buff without an end whose name the reins in the bags carry);
+    a sprint (a buff with an end, not mounted) names nothing; each mount ridden is kept on the snapshot."""
+    g = Game()
+    g.lua.execute("""
+BUFFS = {}
+function UnitBuff(unit, i) local b = BUFFS[i] if b then return b[1], nil, 0, nil, b[2], 0, "player", nil, nil, b[3] end end
+table.insert(MOCK.bags[0], { itemID = 2411, stackCount = 1, quality = 1, itemName = "黑色戰馬的韁繩" })
+MOUNTED = false
+function IsMounted() return MOUNTED end
+""")
+    g.login()
+    g.lua.execute('BUFFS = { { "疾奔", 15, 1850 } }')        # sprinting: fast, but on foot
+    g.mock.x = 0.56
+    g.tick(15)
+    assert "mount" not in dict(g.events()[-1]["payload"]) and not dict(g.events()[-1]["payload"]).get("mounted")
+    g.lua.execute('BUFFS = { { "印記", 1800, 1126 }, { "黑色戰馬", 0, 470 } } MOUNTED = true')
+    g.mock.x = 0.58
+    g.tick(15)
+    p = dict(g.events()[-1]["payload"])
+    assert (p["mounted"], p["mount"], p["mount_spell"]) == (True, "黑色戰馬", 470)
+    d = g.db.characters[CHAR].data
+    assert d.mount == "黑色戰馬" and [(m.name, m.spell) for m in lua_list(d.mounts)] == [("黑色戰馬", 470)]
+    g.lua.execute("MOUNTED = false BUFFS = {}")
+    g.mock.x = 0.60
+    g.tick(15)
+    d = g.db.characters[CHAR].data
+    assert d.mount is None and [m.name for m in lua_list(d.mounts)] == ["黑色戰馬"]       # kept after getting off
+
+
+def test_the_mount_journal_names_the_active_mount_where_the_client_has_one():
+    g = Game()
+    g.lua.execute("""
+function IsMounted() return true end
+C_MountJournal = { GetMountIDs = function() return { 7, 9 } end,
+  GetMountInfoByID = function(id) if id == 9 then return "雷霆蜥蜴", 458, 1, true end return "棕色馬", 457, 1, false end }
+""")
+    g.login()
+    p = dict(next(e for e in g.events() if e["event_type"] == "LOCATION_SAMPLE")["payload"])
+    assert (p["mount"], p["mount_spell"]) == ("雷霆蜥蜴", 458)

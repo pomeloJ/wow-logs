@@ -3336,6 +3336,18 @@ async function load(quiet) {
         el("span", { class: "grow" }, ...sps.flatMap((sp, i) => [i ? "、" : "",
           el("span", { class: sp.passive ? "q0" : "", title: sp.passive ? "被動" : "", text: sp.name + (sp.rank ? "（" + sp.rank + "）" : "") })])))),
       d.spells ? "法術書是空的。" : "還沒有技能資料：更新插件到 0.4.7 以上，登入後存檔一次就會出現。");
+    // 騎術 (a spell in the book, not a profession) and the mounts ridden (addon 0.4.18+), under the professions
+    const riding = spells.filter(sp => /騎術$|Riding$/.test(sp.name || ""));
+    const rides = list(d.mounts);
+    if (riding.length || rides.length) {
+      const ul = el("ul", { class: "rows" });
+      if (riding.length) ul.append(el("li", null, el("span", { class: "grow", text: "騎術" }),
+        el("span", { class: "num", text: riding.map(sp => sp.name).join("、") })));
+      for (const m of rides) ul.append(el("li", null, el("span", { class: "grow", text: "🐎 " + m.name }, d.mount === m.name ? el("span", { class: "eqon", text: "騎著" }) : null),
+        el("span", { class: "num", text: m.last ? "最後騎 " + ago(new Date(m.last * 1000).toISOString()) : "" })));
+      if (riding.length && !rides.length) ul.append(el("li", null, el("span", { class: "grow muted", text: "騎過的坐騎：更新插件到 0.4.18 後騎一次就會記下" })));
+      profCard.append(el("div", { class: "eqhead", text: "騎術與坐騎" }), ul);
+    }
     if (profs.some(pf => pf.max_rank > 0 && pf.rank >= pf.max_rank)) {
       profCard.append(el("div", { class: "small", text: "橘色代表已達目前上限，要找訓練師學下一階才能繼續提升。" }));
     }

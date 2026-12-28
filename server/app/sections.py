@@ -73,7 +73,7 @@ FIELDS = {
     "items": {"equipment", "equipment_sets", "bags", "money"},
     "bank": {"bank"},
     "quests": {"quests", "quests_done"},
-    "character": {"stats", "professions", "reputations", "spells"},
+    "character": {"stats", "professions", "reputations", "spells", "mounts"},
     "activity": {"played_total", "played_level", "played_at"},
 }
 # the kinds of event that belong to a part other than "activity"

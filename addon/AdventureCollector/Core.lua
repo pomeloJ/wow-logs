@@ -4,7 +4,7 @@ local ADDON_NAME, ns = ...
 ADDON_NAME = ADDON_NAME or "AdventureCollector"
 ns = ns or {}
 
-local VERSION = "0.4.17"
+local VERSION = "0.4.18"
 local DEFAULTS = {
     enabled = true,
     locationEnabled = true,
@@ -259,6 +259,84 @@ local function gameTime()
     return string.format("%02d:%02d", h, m)
 end
 
+-- Which mount the player is on: { name, spell }, found once a ride (kept until off it). Asked of the
+-- mount journal where the client has one (the mount marked active, or the buff it knows as a mount),
+-- else the buff without an end whose name the mount's item in the bags carries (棕色馬 in 棕色馬的韁繩).
+-- Each mount ridden is kept per character (db.mounts[character]: name -> { spell, last }; the snapshot
+-- is made anew each time, so not in it). Not on a flight.
+ns.mount = {}
+function ns.mount.buffs()
+    local out = {}
+    for i = 1, 40 do
+        local name, spell, duration
+        if type(C_UnitAuras) == "table" and type(C_UnitAuras.GetBuffDataByIndex) == "function" then
+            local a = safe(C_UnitAuras.GetBuffDataByIndex, "player", i)
+            if type(a) ~= "table" or isSecret(a) then break end
+            name, spell, duration = plain(a.name), plain(a.spellId), plain(a.duration)
+        elseif type(UnitBuff) == "function" then
+            local n, _, _, _, d, _, _, _, _, id = safe(UnitBuff, "player", i)
+            if not n then break end
+            name, spell, duration = plain(n), plain(id), plain(d)
+        else break end
+        if type(name) == "string" then out[#out + 1] = { name = name, spell = spell, duration = duration } end
+    end
+    return out
+end
+
+function ns.mount.find()
+    local J = C_MountJournal
+    if type(J) == "table" and type(J.GetMountIDs) == "function" and type(J.GetMountInfoByID) == "function" then
+        local ids = safe(J.GetMountIDs)
+        for _, id in ipairs(type(ids) == "table" and not isSecret(ids) and ids or {}) do
+            local name, spell, _, active = safe(J.GetMountInfoByID, plain(id))
+            if plain(active) and type(plain(name)) == "string" then return { name = plain(name), spell = plain(spell) } end
+        end
+    end
+    local buffs = ns.mount.buffs()
+    if type(J) == "table" and type(J.GetMountFromSpell) == "function" then
+        for _, b in ipairs(buffs) do
+            if b.spell and plain(safe(J.GetMountFromSpell, b.spell)) then return { name = b.name, spell = b.spell } end
+        end
+    end
+    local items = {}
+    for bag = 0, 4 do
+        local n = type(C_Container) == "table" and plain(safe(C_Container.GetContainerNumSlots, bag)) or 0
+        for slot = 1, type(n) == "number" and n or 0 do
+            local info = safe(C_Container.GetContainerItemInfo, bag, slot)
+            local nm = type(info) == "table" and plain(info.itemName)
+            if type(nm) == "string" then items[#items + 1] = nm end
+        end
+    end
+    for _, b in ipairs(buffs) do
+        if (b.duration or 0) == 0 and #b.name >= 3 then
+            for _, nm in ipairs(items) do
+                if nm:find(b.name, 1, true) then return { name = b.name, spell = b.spell } end
+            end
+        end
+    end
+    return nil
+end
+
+function ns.mount.seen()
+    if not db or not charId then return nil end
+    if type(db.mounts) ~= "table" then db.mounts = {} end
+    if type(db.mounts[charId]) ~= "table" then db.mounts[charId] = {} end
+    return db.mounts[charId]
+end
+
+function ns.mount.current()
+    if not plain(safe(IsMounted)) or plain(safe(UnitOnTaxi, "player")) then ns.mount.cur = nil return nil end
+    if ns.mount.cur == nil then
+        ns.mount.cur = safe(ns.mount.find) or false
+        local m = ns.mount.cur
+        if m then
+            local all = ns.mount.seen()
+            if all then all[m.name] = { spell = m.spell, last = now() } end
+        end
+    end
+    return ns.mount.cur or nil
+end
+
 -- How the player is getting about. Only what is so is written, so a sample on foot carries
 -- nothing more; the second value is the same as a short word, to see that it changed.
 local function getAbout()
@@ -269,6 +347,12 @@ local function getAbout()
             out[k[1]] = true
             word = word .. k[1]:sub(1, 1)
         end
+    end
+    local m = out.mounted and safe(ns.mount.current)
+    if m then
+        out.mount, out.mount_spell = m.name, m.spell
+        local seen = ns.mount.seen()
+        if seen and seen[m.name] then seen[m.name].last = now() end
     end
     return out, word
 end
@@ -783,6 +867,14 @@ local function takeSnapshot(levelOverride)
         },
     }
     local data = db.characters[charId].data
+    local m = data.mounted and safe(ns.mount.current)
+    data.mount = m and m.name or nil
+    local rides = {}
+    for name, r in pairs(ns.mount.seen() or {}) do
+        rides[#rides + 1] = { name = name, spell = r.spell, last = r.last }
+    end
+    table.sort(rides, function(a, b) return (a.last or 0) > (b.last or 0) end)
+    data.mounts = #rides > 0 and rides or nil
     data.weather, _, data.weather_intensity = currentWeather()
     _, data.sex = looks("player")
     data.game_time = gameTime()
