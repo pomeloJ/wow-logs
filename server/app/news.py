@@ -315,6 +315,28 @@ def paper(d: Dict[str, Any], parts: List[Dict[str, Any]], f: Dict[str, Any], see
         wanted = {"name": most["name"], "lines": crimes}
     elif worst:
         wanted = {"name": worst, "lines": [f"罪狀：重擊本報隊伍 {num(hurt[worst])} 點", "下場：在逃，本報持續追蹤"]}
+    # the recorder's own column: the same night written up by another of the party reads differently
+    mine = next((m for m in meter if m["name"] == me), None)
+    if mine and len(meter) >= 2:
+        rank = 1 + sum(1 for m in meter if (m.get("damage") or 0) > (mine.get("damage") or 0))
+        bits = [f"打出 {num(mine.get('damage') or 0)} 點傷害，全隊第{cnum(rank)}"]
+        if roles.get(me) == "坦":
+            bits.append(f"吃下 {num(mine.get('taken') or 0)} 點傷害")
+        if (mine.get("healing") or 0) >= 1000:
+            bits.append(f"補了 {num(mine['healing'])} 點血")
+        if last_hits.get(me):
+            bits.append(f"搶下 {last_hits[me]} 次最後一擊")
+        if dead.get(me):
+            bits.append(f"自己倒下 {dead[me]} 次")
+        found = [i for i in d.get("my_loot") or [] if i.get("value")]
+        if found:
+            best = max(found, key=lambda i: i["value"] * (i.get("count") or 1))
+            bits.append(f"撿到最值錢的是「{best['name']}」")
+        stories.append({"score": 2.6, "tag": "記者手記", "title": [f"本報記者{me}", pick_one("現場直擊", "親身經歷", "第一手報導")],
+                        "body": f"本期由{me}隨隊採訪。記者此行" + "，".join(bits) + "。" +
+                                aside("記者表示：寫稿比打怪累。", "本報記者也有在出力，請讀者明鑑。", "")})
+    for st in stories:                              # near scores trade places from page to page
+        st["score"] += rng.random() * 0.8
     stories.sort(key=lambda s: -s["score"])
     stories = stories[:2 if wanted else 3]
 
@@ -474,7 +496,7 @@ def paper(d: Dict[str, Any], parts: List[Dict[str, Any]], f: Dict[str, Any], see
     # ------------------------------------------------ the page's dress: which layout, which ink, which stamp
     shot = bool(photo and photo.get("kind") == "shot")
     layouts = ["tower", "banner"] + (["photo", "photo"] if shot else []) + (["wanted"] if wanted else [])
-    layout = "wanted" if kind == "nemesis" and wanted else look.choice(layouts)
+    layout = "wanted" if kind == "nemesis" and wanted and look.random() < 0.5 else look.choice(layouts)
     inks = {"nemesis": ["red", "black"], "faster": ["blue", "red"], "levelup": ["green", "red"],
             "oneshot": ["red", "blue", "black"]}.get(kind, ["red", "blue", "green", "black"])
     stamps = {"nemesis": ["通緝", "號外"], "faster": ["破紀錄", "號外"], "levelup": ["喜報", "號外"],
@@ -491,7 +513,7 @@ def paper(d: Dict[str, Any], parts: List[Dict[str, Any]], f: Dict[str, Any], see
         **dress, "editorial": editorial, "figures": figures,
         "date": f"{start:%Y}年{start.month}月{start.day}日　星期{WEEK[start.weekday()]}　{edition}",
         "weather": f"天氣：{weather[-1].get('zone_name') or ''} {WEATHER[weather[-1]['weather']]}" if weather else None,
-        "topic": f"{place}專題", "window": f"{start:%H:%M} – {'現在' if d.get('ongoing') else f'{end:%H:%M}'} 現場直擊",
+        "byline": f"本報記者　{me}", "topic": f"{place}專題", "window": f"{start:%H:%M} – {'現在' if d.get('ongoing') else f'{end:%H:%M}'} 現場直擊",
         "flash": flash[:5], "head": head, "deck": deck, "paras": paras,
         "photo": {"url": photo["url"], "kind": photo["kind"], "caption": caption} if photo else None,
         "stories": stories, "wanted": wanted, "odd": odd[0] if odd else None,

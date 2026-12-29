@@ -463,8 +463,9 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
             top = {(m.get("id"), m.get("name")): dict(m) for m in act["top_monsters"]}
             for k in more:
                 kill_times.append(iso_s(k["ts"] // 1000))
-                kills_by[k["who"]] += 1
-                kills_of.setdefault(k["who"], Counter())[k["name"]] += 1
+                who_k = k["who"] or me           # the combat log leaves the recorder's own blows unnamed
+                kills_by[who_k] += 1
+                kills_of.setdefault(who_k, Counter())[k["name"]] += 1
                 if isinstance(k["id"], int):
                     monster_ids[k["name"]] = k["id"]
                 row = top.get((k["id"], k["name"])) or next((v for (i, n), v in top.items() if i == k["id"] and k["id"]), None)

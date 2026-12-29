@@ -130,7 +130,7 @@ document.body.classList.add("ink-" + (P.ink || "red"), "tone-" + (P.tone || "cre
 const len = s => [...s].length;
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, Math.floor(n)));
 
-const top = el("div", "top", null, el("span", null, P.date), el("span", null, [P.weather, "本報資料全取自戰鬥紀錄", P.price || "每份 1 銅"].filter(Boolean).join("　·　")));
+const top = el("div", "top", null, el("span", null, P.date), el("span", null, [P.weather, P.byline || "本報資料全取自戰鬥紀錄", P.price || "每份 1 銅"].filter(Boolean).join("　·　")));
 const motto = P.motto || ["全艾澤拉斯", "最愛管閒事的報紙"];
 const mast = el("div", "mast " + (P.mast || "block"), null, el("h1", "serif", "冒險小報"),
   el("div", "side", null, el("div", "motto", null, el("span", null, motto[0]), el("br"), el("span", null, motto[1])),
