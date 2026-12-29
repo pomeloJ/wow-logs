@@ -373,8 +373,48 @@ def paper(d: Dict[str, Any], parts: List[Dict[str, Any]], f: Dict[str, Any], see
         market.append(("拾獲物" if solo else "全隊拾獲物") + f"合計值 {money(stats['loot_value'])}。" +
                       (aside("拿去修裝備，大概還得再貼一點。", "") if stats["loot_value"] < 10000 else aside("可喜可賀。", "")))
     if dead:
-        obit = {"empty": False, "lines": [f"沉痛哀悼　{fn(n)}" + (f"　倒下 {k} 次" if k > 1 else "") for n, k in dead.items()],
-                "note": wit(pick_one("願其早日跑回屍體。", "靈魂醫者已在路上。"), "靈魂醫者已經認得路了。", "生前最後一句話，紀錄沒有收錄。", "跑屍體也是一種有氧運動。")}
+        # when and where each fell: a death inside a boss fight is told with that boss
+        fights = [(_at(e["timestamp"]) - timedelta(seconds=(e.get("duration") or 0) + 5), _at(e["timestamp"]) + timedelta(seconds=5), e)
+                  for e in d.get("encounters") or [] if e.get("timestamp")]
+        fell: Dict[str, List[Dict[str, Any]]] = {}
+        for h in d.get("highlights") or []:
+            if h.get("type") not in ("PLAYER_DIED", "PARTY_MEMBER_DIED") or not h.get("timestamp"):
+                continue
+            who_ = me if h["type"] == "PLAYER_DIED" else h.get("name")
+            if who_ not in dead:
+                continue
+            t = _at(h["timestamp"])
+            boss = next((e for a_, b_, e in fights if a_ <= t <= b_), None)
+            fell.setdefault(who_, []).append({"at": h["timestamp"], "boss": boss})
+        lines = []
+        for n, k in dead.items():
+            lines.append(f"沉痛哀悼　{fn(n)}" + (f"　倒下 {k} 次" if k > 1 else ""))
+            last = (fell.get(n) or [None])[-1]
+            if last:
+                lines.append(f"　　{hm(last['at'])} " + (f"倒在{last['boss']['name']}戰中" if last["boss"] else "倒於" + place) +
+                             ("（最後一次）" if k > 1 else ""))
+        # the note under it: what this death had, else one of many; its own draw, so pages don't all end alike
+        o = random.Random(int(hashlib.sha1((seed + "/obit").encode()).hexdigest()[:8], 16))
+        n0, k0 = max(dead.items(), key=lambda kv: kv[1])
+        boss0 = next((x["boss"] for x in fell.get(n0) or [] if x["boss"]), None)
+        special = []
+        if boss0 and boss0.get("success"):
+            special += [f"{n0}以身殉職，{boss0['name']}隨後也倒了，死得其所。", f"{boss0['name']}的最後一擊，選了{n0}。本報認為它眼光不錯。"]
+        elif boss0:
+            special += [f"{boss0['name']}今晚手下不留情。"]
+        if k0 >= 3:
+            special += [f"{n0}與靈魂醫者，已是老朋友。", f"{n0}倒下 {k0} 次，墓園管理員已經預留了專屬座位。"]
+        if roles.get(n0) == "補":
+            special += ["補師倒下的那一刻，隊友才知道血條會自己變短。"]
+        if roles.get(n0) == "坦":
+            special += ["坦克倒下的那一刻，全隊都學會了跑。"]
+        if len(dead) >= 3:
+            special += ["一次登這麼多位，本欄版面有點不夠。"]
+        plain = ["願其早日跑回屍體。", "靈魂醫者已在路上。", "本報致上最深的哀悼，並提醒：修裝備要錢。", "願其來世血量更厚。"]
+        jokes = ["靈魂醫者已經認得路了。", "生前最後一句話，紀錄沒有收錄。", "跑屍體也是一種有氧運動。", "據悉，復活後第一件事是檢查裝備耐久度。",
+                 "家屬表示：只是躺一下而已。", "地板很涼，請多保重。", "墓園的天使雕像，又多了一位熟客。", "本報查證：倒下前血條確實是空的。"]
+        pool = special * 2 + (jokes if funny else plain)
+        obit = {"empty": False, "lines": lines, "note": o.choice(pool)}
     else:
         obit = {"empty": True, "lines": [], "note": pick_one(f"{me}本期一次也沒倒下，本欄停刊一日。", f"{me}安然無恙，本欄無稿可登。", "單人出征、全身而退，本欄只好開天窗。")
                 if solo else wit(pick_one("本期無人倒下，本欄停刊一日。", "全員健在，本欄無稿可登。"), "全員健在。訃聞版記者今晚提早下班。", "沒人倒下，本欄只好開天窗。")}
