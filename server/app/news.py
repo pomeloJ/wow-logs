@@ -413,8 +413,7 @@ def paper(d: Dict[str, Any], parts: List[Dict[str, Any]], f: Dict[str, Any], see
         plain = ["願其早日跑回屍體。", "靈魂醫者已在路上。", "本報致上最深的哀悼，並提醒：修裝備要錢。", "願其來世血量更厚。"]
         jokes = ["靈魂醫者已經認得路了。", "生前最後一句話，紀錄沒有收錄。", "跑屍體也是一種有氧運動。", "據悉，復活後第一件事是檢查裝備耐久度。",
                  "家屬表示：只是躺一下而已。", "地板很涼，請多保重。", "墓園的天使雕像，又多了一位熟客。", "本報查證：倒下前血條確實是空的。"]
-        pool = special * 2 + (jokes if funny else plain)
-        obit = {"empty": False, "lines": lines, "note": o.choice(pool)}
+        obit = {"empty": False, "lines": lines, "note": o.choice(special if special and o.random() < 0.8 else jokes if funny else plain)}
     else:
         obit = {"empty": True, "lines": [], "note": pick_one(f"{me}本期一次也沒倒下，本欄停刊一日。", f"{me}安然無恙，本欄無稿可登。", "單人出征、全身而退，本欄只好開天窗。")
                 if solo else wit(pick_one("本期無人倒下，本欄停刊一日。", "全員健在，本欄無稿可登。"), "全員健在。訃聞版記者今晚提早下班。", "沒人倒下，本欄只好開天窗。")}
