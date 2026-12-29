@@ -134,7 +134,7 @@ SQLite 版本：伺服器 3.37.2（支援 `ON CONFLICT ... DO UPDATE`），本�
 ## 六、完成的樣子
 
 - [ ] 測試在 SQLite 和 PostgreSQL 都全部通過。
-- [ ] 守門測試會擋下新的 SQLite 專用語法。
+- [x] 守門測試會擋下新的 SQLite 專用語法。
 - [ ] `export`、`load`、`verify`、`replay` 都可以用，在測試資料上演練過一次完整轉換和一次退回。
 - [ ] 站長同意時間後正式切換，`verify` 全部對上，網站和同步正常。
 - [ ] 切換後一週穩定，再跟站長確認要不要關 spool、刪掉舊的匯出檔。
@@ -184,3 +184,10 @@ SQLite 版本：伺服器 3.37.2（支援 `ON CONFLICT ... DO UPDATE`），本�
 還沒處理、切換前要決定的：
 
 - 每個請求都重新連線，PostgreSQL 連線比開 SQLite 檔慢，切換前量一下要不要加連線池。
+
+### 步驟 4 做完了（2026-12-30）
+
+- `tests/test_sql_portable.py` 會讀 `server/app/` 的每個檔案，看到只有 SQLite 懂的寫法就失敗，訊息會寫是哪個檔案哪一行、該改用 `dbconn` 的哪個函式。
+- 擋的比規劃列的多：除了 `INSERT OR`、`PRAGMA`、`rowid`、`lastrowid`、`COLLATE NOCASE`，還有 `REPLACE INTO`、`sqlite_master`、`id INTEGER PRIMARY KEY`／`AUTOINCREMENT`、`julianday`、`IFNULL`、`GROUP_CONCAT`、`LIMIT -1`、`IS ?`、`sqlite3.connect`、`main.`／`temp.`、用「no such table」判斷表在不在。這些都是步驟 2、3 實際改掉過的。
+- 例外只有兩處：`dbconn.py`（這些寫法本來就該在這裡）和讀遊戲資料 `world.db` 的程式（`world.py` 整個檔案、`names.py` 裡用 `w.execute` 的那幾行）。之後如果別的檔案也要直接讀 `world.db`，在測試的 `WORLD_LINES` 加一筆。
+- 它只擋「寫法」。`GROUP BY` 少列欄位、型別不合這類問題掃不出來，要靠 `pytest --db=postgres`。
