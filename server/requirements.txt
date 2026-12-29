@@ -2,4 +2,5 @@ fastapi>=0.110
 uvicorn>=0.27
 httpx>=0.27
 edge-tts>=6.1    # 旁白後台: Microsoft Edge's online voices (free); everything else works without it
+psycopg[binary]>=3.1   # PostgreSQL (app/dbconn.py): only loaded when the server is told to use it (AH_DB=postgres)
 Pillow>=10       # drawing routes on maps (/world/route/image); everything else works without it

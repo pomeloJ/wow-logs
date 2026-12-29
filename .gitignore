@@ -3,6 +3,8 @@ __pycache__/
 .pytest_cache/
 agent/config.toml
 server/.env
+# PostgreSQL connection strings (AH_TEST_PG_URL here, AH_PG_URL on the server): hold a password, never committed
+pg.env
 server/data/
 *.db
 server/.dashboard-token

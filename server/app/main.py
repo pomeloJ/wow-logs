@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 
+from . import dbconn
 from . import gametext
 from . import navigate
 from . import sections as sections_mod
@@ -303,6 +304,7 @@ def create_app(
     notion_page=None,
     mira_client=None,
     mira_workspace=None,
+    db_url: Optional[str] = None,
 ) -> FastAPI:
     db_path = db_path or os.environ.get("AH_DB_PATH", "data/adventure.db")
     write_token = write_token or os.environ.get("AH_API_TOKEN", "")
@@ -311,12 +313,18 @@ def create_app(
         raise RuntimeError("AH_API_TOKEN is not set")
 
     os.makedirs(os.path.dirname(os.path.abspath(db_path)), exist_ok=True)
+    # Where the main database is: the SQLite file at db_path, unless the server is told to use
+    # PostgreSQL (AH_DB=postgres, its address in AH_PG_URL). The address being set switches nothing
+    # by itself. db_path stays the place of the data folder (maps, pictures, builds) either way.
+    if not db_url and os.environ.get("AH_DB", "sqlite") == "postgres":
+        db_url = os.environ.get("AH_PG_URL")
+        if not db_url:
+            raise RuntimeError("AH_DB=postgres but AH_PG_URL is not set")
+    db_url = db_url or db_path
 
     @contextmanager
     def db():
-        conn = sqlite3.connect(db_path, timeout=10)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys=ON")
+        conn = dbconn.connect(db_url)
         try:
             with conn:  # one transaction: commit on success, rollback on error
                 yield conn
@@ -324,16 +332,17 @@ def create_app(
             conn.close()
 
     with db() as conn:
-        conn.execute("PRAGMA journal_mode=WAL")
+        if conn.dialect == dbconn.SQLITE:
+            conn.execute("PRAGMA journal_mode=WAL")
         conn.executescript(SCHEMA)
-        if "full_name" not in [r["name"] for r in conn.execute("PRAGMA table_info(characters)")]:
+        if "full_name" not in dbconn.columns(conn, "characters"):
             # the name as the game shows it ("亞克 斯迪"); `name` stays the short one everything is keyed by
             conn.execute("ALTER TABLE characters ADD COLUMN full_name TEXT")
         # tokens used to belong to one character each: carry those over to the new table
         conn.execute("INSERT OR IGNORE INTO token_characters SELECT character_id, token, COALESCE(bound_at, created_at) "
                      "FROM upload_tokens WHERE character_id IS NOT NULL")
         conn.execute("UPDATE upload_tokens SET character_id=NULL, bound_at=NULL WHERE character_id IS NOT NULL")
-        if "uploaded_by" not in [r["name"] for r in conn.execute("PRAGMA table_info(map_images)")]:
+        if "uploaded_by" not in dbconn.columns(conn, "map_images"):
             # the player's token that sent a map's picture (NULL: the server's own token, or sent before this was kept)
             conn.execute("ALTER TABLE map_images ADD COLUMN uploaded_by TEXT")
 

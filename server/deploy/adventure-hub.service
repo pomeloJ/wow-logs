@@ -23,6 +23,10 @@ EnvironmentFile=-/etc/adventure-hub/notion.env
 # The self-hosted platform (AH_MIRA_URL, AH_MIRA_KEY, AH_MIRA_WORKSPACE): where the collaborator works with the
 # server's knowledge, both ways; once it is set, Notion is sent to only. Kept here for the same reason as google.env.
 EnvironmentFile=-/etc/adventure-hub/mira.env
+# PostgreSQL connection string (AH_PG_URL), for the move from SQLite (docs/postgres-migration-plan.md).
+# Setting it switches nothing by itself: the server stays on SQLite until it is told to use it.
+# Kept here for the same reason as google.env.
+EnvironmentFile=-/etc/adventure-hub/pg.env
 # On stopping, uvicorn waits for every open connection to end, and a whiteboard page's live stream
 # (server-sent events) never does: a restart hung until systemd killed it 90 seconds later, the site
 # down all that time. So it waits 3 seconds and then closes them (the page reconnects by itself);

@@ -8,6 +8,22 @@ sys.path.insert(0, str(ROOT / "server"))
 sys.path.insert(0, str(ROOT / "agent"))
 sys.path.insert(0, str(ROOT / "tests"))
 
+def _load_pg_env():
+    """The test PostgreSQL's address (AH_TEST_PG_URL) from pg.env beside the repo's README, a file
+    that is never committed; what the environment already sets wins. Its value is never printed."""
+    import os
+    path = ROOT / "pg.env"
+    if not path.exists():
+        return
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            key, value = line.split("=", 1)
+            os.environ.setdefault(key.strip(), value.strip())
+
+
+_load_pg_env()
+
 TOKEN = "test-write-token"
 READ_TOKEN = "test-read-token"
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
