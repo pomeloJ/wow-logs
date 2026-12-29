@@ -1,0 +1,140 @@
+# 伺服器資料庫從 SQLite 換到 PostgreSQL：實作規劃（2026-12-29）
+
+這份文件寫給**另一個對話來實作**。站長已經決定做法，照這裡做就好；有寫「問站長」的地方才停下來問。
+
+## 一、站長決定的做法
+
+1. 站長會在區網現有的 PostgreSQL 開好帳號和資料庫。
+2. **伺服器照舊用 SQLite**，同時讓**全部測試也能對 PostgreSQL 跑一遍**。
+3. 兩邊的測試都沒問題了，才把正式資料轉過去。
+4. **保險**：轉換時，先把資料完整存成檔案，確認檔案沒問題才開始塞進 PostgreSQL。塞入失敗時，原本的資料還在，可以重來。轉換期間伺服器收到的新資料，也另存一份成檔案。
+
+## 二、範圍
+
+- **要轉**：伺服器的主資料庫 `data/adventure.db`（約 615MB，2026-12-29）。
+- **不轉**：遊戲資料 `data/world.db`。它是匯入工具產生的唯讀檔案，每次重匯入都會整份重建，留在 SQLite 最簡單。程式裡 `world.py` 那一套不用動。
+- 同步程式（`agent/`）和插件（`addon/`）都不用動。同步程式本地有待送佇列，伺服器暫停時會自己重試，事件有 event_id，重送不會重複。
+
+## 三、現況盤點（2026-12-29，`server/app/`）
+
+| 項目 | 數量 | 處理方式 |
+| --- | --- | --- |
+| 開主資料庫連線的地方 | 1 處：`main.py` 的 `db()` | 從這裡換成可以選 SQLite 或 PostgreSQL 的連線 |
+| `conn.execute` 類呼叫 | 約 917 處，參數都是 `?` | 在連線包裝層把 `?` 轉成 `%s`，不用逐一改 |
+| `INSERT OR REPLACE` | 35 處，13 個檔 | 改成 `INSERT ... ON CONFLICT (...) DO UPDATE SET ...` |
+| `INSERT OR IGNORE` | 11 處，8 個檔 | 改成 `INSERT ... ON CONFLICT DO NOTHING` |
+| `ON CONFLICT` | 16 處 | 兩邊都通，檢查衝突欄位有寫清楚就好 |
+| `PRAGMA` | 24 處，13 個檔 | 多數是「檢查欄位在不在再 ALTER」，改成共用的 `columns(conn, table)` 小函式，兩邊各自實作 |
+| `executescript`（建表） | 16 處，14 個檔 | 建表語法調成兩邊都通（見下） |
+| `rowid` | 14 處，6 個檔 | 改用明確的主鍵，或加一個自己的排序欄位 |
+| `INTEGER PRIMARY KEY` | 8 處 | PostgreSQL 要用自動編號（`GENERATED ... AS IDENTITY` 或 `BIGSERIAL`）；`lastrowid` 有 2 處（`lore.py`、`studio.py`），改用 `RETURNING id` |
+| `COLLATE NOCASE` | 1 處 | 改成比較時兩邊都 `lower()` |
+| `sqlite3.Row`（用欄位名取值） | `main.py` 設定 | PostgreSQL 用 `psycopg` 的 dict_row，包裝成同樣「用名字和位置都能取」的列 |
+| SQL 裡的 `strftime(` | 先查清楚：大多數是 Python 的 `datetime.strftime`，不是 SQL | SQL 裡真的有用的，改在 Python 算好再傳進去 |
+
+SQLite 版本：伺服器 3.37.2（支援 `ON CONFLICT ... DO UPDATE`），本機 3.45.1。
+
+**看不到的風險**：SQLite 對型別很寬鬆，例如數字塞進文字欄位也會收，PostgreSQL 不會。測試對 PostgreSQL 跑的時候才會冒出來，冒出來就照實修，不要用轉型硬蓋掉。
+
+## 四、步驟
+
+### 步驟 0：連線資訊（站長提供）
+
+- 連線字串放在伺服器的 `/etc/adventure-hub/pg.env`（`AH_PG_URL=...`），測試用的放在開發機的環境變數 `AH_TEST_PG_URL`。
+- **不放進 git、不寫進程式、不印在畫面或對話裡**，跟現有的 API token、Mira key 一樣處理。
+- 測試用另一個資料庫（或另一組 schema），不要跟正式的混在一起。
+- 新增相依套件 `psycopg[binary]`（psycopg 3）到 `server/requirements.txt`。
+
+### 步驟 1：連線包裝層
+
+- 新增 `server/app/dbconn.py`：
+  - `connect(url)` 依網址選 SQLite 或 PostgreSQL，回傳介面一樣的連線。
+  - 提供 `execute`、`executemany`、`executescript`、`fetchone`、`fetchall`、交易（`with conn:`）。
+  - 參數 `?` 轉 `%s`，要避開字串裡的問號。
+  - 列可以用名字和位置取值。
+  - `columns(conn, table)`：回傳欄位名清單，取代 `PRAGMA table_info`。
+- `main.py` 的 `db()` 改用它。預設還是 SQLite，正式環境**這一步不切換**。
+- `PRAGMA journal_mode=WAL`、`foreign_keys=ON` 只在 SQLite 時做。
+
+### 步驟 2：把 SQL 改成兩邊都通
+
+- 逐檔改第三節表裡的項目。一個檔改完就跑一次那個檔的測試，再往下。
+- 建表語法統一：
+  - 型別只用 `TEXT`、`INTEGER`、`BIGINT`、`REAL`。
+  - 自動編號欄位依資料庫給不同寫法（在 `dbconn` 提供一個常數或小函式）。
+  - 不依賴 SQLite 的隱含 rowid。
+- 時間照舊存 ISO 文字（`2026-12-29T02:12:36Z`），不改成時間型別，免得兩邊行為不同。
+- JSON 照舊存文字。
+
+### 步驟 3：測試兩邊都跑
+
+- `tests/conftest.py` 加一個選項，例如 `--db=postgres` 或環境變數 `AH_TEST_DB=postgres`：
+  - 每個測試開一組新的 schema（`CREATE SCHEMA t_<隨機>`，設定 `search_path`），測完刪掉，彼此不干擾。
+  - 測試裡直接用 `sqlite3` 或讀 `.db` 檔的地方，改走同一個連線包裝。
+- 預設跑法不變（SQLite），平常的 `.venv/Scripts/python -m pytest -q` 照舊。
+- **完成標準**：同一份測試，SQLite 和 PostgreSQL 都全部通過。2026-12-29 時有 483 個。
+
+### 步驟 4：守門測試
+
+- 加一個測試掃 `server/app/*.py`，找 SQLite 專用語法：`INSERT OR`、`PRAGMA`（`dbconn.py` 裡的例外）、`rowid`、`COLLATE NOCASE`、`lastrowid`。
+- 找到就失敗。這樣步驟 2 改完之後，新程式不會再寫回去。
+
+### 步驟 5：轉換工具（先存檔，再塞入）
+
+新增 `scripts/sqlite_to_pg.py`，在伺服器上跑，分成三個指令。
+
+1. **`export`：只讀 SQLite，把每張表存成檔案**
+   - 用 SQLite 的備份 API 先複製一份快照，從快照讀，不碰正在用的檔案。
+   - 每張表一個 `<表>.jsonl.gz`，一列一行 JSON。
+   - 另外一個 `manifest.json`：每張表的列數、欄位、每個檔案的 SHA-256、匯出時間。
+   - 存到 `/root/pg-migrate/<時間>/`。**先 `df -h /` 確認空間**：資料庫約 615MB，壓縮後應該小很多，但要留足空間。
+2. **`load`：從檔案塞進 PostgreSQL**
+   - 只讀第 1 步的檔案，不讀 SQLite。先核對 SHA-256，不對就停。
+   - 一張表一個交易，失敗就那張表整個回滾，其他表不受影響。
+   - 可以只重跑失敗的表（`--table`）。
+   - 大表（戰鬥紀錄 combat_hits 約 465MB、events 約 85MB）分批送，用 `COPY` 或 `executemany`。
+   - 自動編號欄位塞完後，把序號調到最大值之後。
+3. **`verify`：核對**
+   - 每張表的列數要跟 manifest 一樣。
+   - 每張表抽樣比對內容：隨機 100 列，加上主鍵最小和最大的列。
+   - 全部對上才算成功。
+
+- 每個指令都有 `--dry-run`：只說會做什麼，不寫入。
+- 轉換失敗時，**SQLite 原檔和匯出的檔案都還在**，修好再從 `load` 重來。
+
+### 步驟 6：轉換期間收到的資料也存一份
+
+- 伺服器加一個開關（環境變數，例如 `AH_SPOOL_DIR`）。開著的時候，`/api/v1/events/batch` 和其他會寫入的上傳端點，收到的內容**先追加寫進一個 JSONL 檔**，再照常寫資料庫。
+- 再寫一個 `replay` 指令，把這些檔案依序重送進資料庫。事件有 event_id，重送不會重複；其他端點要確認也一樣能安全重送，不能的就列出來問站長。
+- 轉換前先打開這個開關，轉換完、確認穩定一週後再關掉，檔案保留到站長說可以刪。
+
+### 步驟 7：正式切換（先問站長時間）
+
+照現有的 Windows 部署規則做，不用 `scripts/deploy-server.sh`：
+
+1. 先確認沒有冒險動態正在寫：`feed_posts` 裡 `(state='writing' and caption is null) or redo=1` 要是 0。
+2. 確認協作平台同步沒在跑。
+3. 打開 spool 開關，停止伺服器。這段時間同步程式會排隊重試。
+4. `export` → `load` → `verify`。
+5. 伺服器設定改成連 PostgreSQL（`AH_DB_URL` 或同等設定），啟動，`curl /api/v1/health`。
+6. 看日誌和協作平台同步跑一兩輪，確認沒有錯誤。抽看網站幾頁：冒險動態、居民卡、背景知識。
+
+**退回**：SQLite 原檔一直不動。切回只要把設定改回 SQLite、重啟。
+
+退回後，切換之後收到的資料在 spool 檔裡，用 `replay` 補進 SQLite。
+
+## 五、規矩
+
+- 連線字串、密碼、token 不進 git、不寫進程式碼、不在對話裡印出來。
+- 不動 `.env` 和 `data/`，只透過 API 和備份讀它們。轉換工具只讀 SQLite 快照。
+- 硬碟：先看 `df -h /`。2026-12-28 硬碟被堆積的備份塞滿過。匯出檔和自己做的備份，確認不需要後只留最新兩三份，其他 `/root` 的東西不要碰。
+- 改完的程式照專案慣例：fetch 之後直接 commit、push 到 main，commit 訊息最後加 Co-Authored-By 那一行。部署照上面步驟 7 的規則。
+- 中途發現這份規劃有做不到或不對的地方，先問站長，不要自己改做法。
+
+## 六、完成的樣子
+
+- [ ] 測試在 SQLite 和 PostgreSQL 都全部通過。
+- [ ] 守門測試會擋下新的 SQLite 專用語法。
+- [ ] `export`、`load`、`verify`、`replay` 都可以用，在測試資料上演練過一次完整轉換和一次退回。
+- [ ] 站長同意時間後正式切換，`verify` 全部對上，網站和同步正常。
+- [ ] 切換後一週穩定，再跟站長確認要不要關 spool、刪掉舊的匯出檔。
