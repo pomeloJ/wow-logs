@@ -417,6 +417,15 @@ def register(app, db, told: Dict[str, Callable], maps_dir: str, shots, folder: s
                                 "AND group_id NOT LIKE ? ORDER BY started_at DESC LIMIT 1",
                                 (s["character_id"], s["started_at"], whole, whole.replace("%", "") + "~%")).fetchone()
             pick = choose(cands, prev["kind"] if prev else None, row["kind"] if row else None)
+            # who of the party kept their own record of this stretch too (for the 號外: each gets a different page)
+            me = (d.get("owner") or {}).get("name")
+            crew = [me] if me else []
+            for m in d.get("members") or []:
+                for c in conn.execute("SELECT id FROM characters WHERE name=? AND id<>?", (m["name"], s["character_id"])).fetchall():
+                    if conn.execute("SELECT 1 FROM events WHERE character_id=? AND timestamp>=? AND timestamp<=? LIMIT 1",
+                                    (c["id"], d["started_at"], d["ended_at"])).fetchone():
+                        crew.append(m["name"])
+                        break
             if pick and not s.get("ongoing") and (not row or row["kind"] != pick["kind"]):
                 conn.execute(dbconn.upsert("cover_picks", ("group_id", "character_id", "started_at", "kind"), ("group_id",)), (s["group_id"], s["character_id"], s["started_at"], pick["kind"]))
         link = f"{base}/party/{token}" + (f"?part={quote(part, safe=',-')}" if part else "")
@@ -436,7 +445,7 @@ def register(app, db, told: Dict[str, Callable], maps_dir: str, shots, folder: s
                "title": f"{f['title']}・{'・'.join(f['result'])}" if f["result"] else f["title"],
                "description": f"{f['when']} {f['hours']}・" + "、".join(p["name"] for p in f["party"]),
                # for the 號外 (news.py): the record itself, and the photo behind the cover
-               "d": d, "parts": parts, "group_id": s["group_id"],
+               "d": d, "parts": parts, "group_id": s["group_id"], "crew": crew,
                "photo": {**bg, "taken_at": shot["taken_at"], "moment": shot.get("moment")} if shot else bg}
         memo[mkey] = (time.time(), out)
         return out
@@ -468,7 +477,7 @@ def register(app, db, told: Dict[str, Callable], maps_dir: str, shots, folder: s
         photo = g["photo"]
         if photo and local_files:
             photo = {**photo, "url": Path(photo["file"]).as_uri()}
-        p = news.paper(g["d"], g["parts"], g["facts"], g["group_id"], g["url"], photo, tz)
+        p = news.paper(g["d"], g["parts"], g["facts"], g["group_id"], g["url"], photo, tz, crew=g.get("crew"))
         data = json.dumps(p, ensure_ascii=False).replace("</", "<\\/")
         with open(os.path.join(os.path.dirname(__file__), "news.html"), encoding="utf-8") as fh:
             return {**p, "_g": g}, fh.read().replace("/*NEWS*/null", data)

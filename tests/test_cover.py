@@ -203,6 +203,15 @@ def test_the_tabloid_tells_what_the_night_had():
     moods = [news.paper(d, parts, f, f"m{i}", "http://h/party/t") for i in range(12)]
     assert len({m["editorial"]["title"] for m in moods}) >= 2 and all(m["obit"]["empty"] for m in moods)
     assert p["figures"][0] == {"n": "3", "unit": "名", "label": "首領倒下"}
+    # one run kept by two (or three) of the party: their papers never share a layout or a masthead
+    for crew in (["亞克", "戴恩"], ["亞克", "霍克艾"], ["亞克", "戴恩", "霍克艾"]):
+        for seed in range(8):
+            pages = []
+            for who in crew:
+                dd = {**d, "owner": {**d["owner"], "name": who},
+                      "members": [{"name": n} for n in ["亞克", "戴恩", "霍克艾", "有事"] if n != who]}
+                pages.append(news.paper(dd, parts, f, f"{who}{seed}", "http://h/party/t", crew=crew))
+            assert len({x["layout"] for x in pages}) == len(crew) and len({x["mast"] for x in pages}) == len(crew), crew
     # alone: no 全隊 / 全員, the paper speaks of the one who went
     solo = news.paper({**d, "members": [], "meter": {"members": []}}, parts, f, "seed", "http://h/party/t")
     assert "全員" not in solo["obit"]["note"] and "全隊" not in solo["deck"] + "".join(solo["flash"])

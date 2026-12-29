@@ -50,7 +50,7 @@ def money(c: int) -> str:
 
 
 def paper(d: Dict[str, Any], parts: List[Dict[str, Any]], f: Dict[str, Any], seed: str, link: str,
-          photo: Optional[Dict[str, Any]] = None, tz: float = 8) -> Dict[str, Any]:
+          photo: Optional[Dict[str, Any]] = None, tz: float = 8, crew: Optional[List[str]] = None) -> Dict[str, Any]:
     """The front page's stories. `f` is the cover's facts (its title, highlight, party with roles)."""
     rng = random.Random(int(hashlib.sha1(seed.encode()).hexdigest()[:8], 16))
     look = random.Random(int(hashlib.sha1((seed + "/look").encode()).hexdigest()[:8], 16))   # the page's dress, apart from its words
@@ -503,8 +503,25 @@ def paper(d: Dict[str, Any], parts: List[Dict[str, Any]], f: Dict[str, Any], see
               "oneshot": ["號外", "快報"]}.get(kind, ["號外", "特刊"])
     if kind == "oneshot" and wipes:
         stamps = ["特刊", "號外"]
-    dress = {"layout": layout, "ink": look.choice(inks), "tone": look.choice(["cream", "cream", "grey", "salmon"]),
-             "mast": look.choice(["block", "classic", "bar"]), "stamp": look.choice(stamps), "flip": look.random() < 0.5,
+    ink, mast = look.choice(inks), look.choice(["block", "classic", "bar"])
+    crew = sorted(set(crew or [])) if crew and me in crew else []
+    if len(crew) > 1:
+        # one run kept by several of the party: each of their papers gets its own layout and masthead. All of them
+        # deal from the same shuffled deck (seeded by who kept it and where) and each takes the card at its place
+        deck_ = random.Random(int(hashlib.sha1(("/".join(crew) + "|" + place).encode()).hexdigest()[:8], 16))
+        order = ["tower", "banner", "photo", "wanted"]
+        deck_.shuffle(order)
+        i = crew.index(me)
+        layout = order[i % 4]
+        if layout not in layouts:                   # this paper can't take that one: tower or banner by its place
+            spare = [x for x in ("tower", "banner") if x not in order[:len(crew)] or order.index(x) == i]
+            layout = (spare or ["tower", "banner"])[i % len(spare or [1, 2])]
+        masts = ["block", "classic", "bar"]
+        deck_.shuffle(masts)
+        mast = masts[i % 3]
+        ink = ["red", "blue", "black", "green"][(deck_.randrange(4) + i) % 4]
+    dress = {"layout": layout, "ink": ink, "tone": look.choice(["cream", "cream", "grey", "salmon"]),
+             "mast": mast, "stamp": look.choice(stamps), "flip": look.random() < 0.5,
              "motto": look.choice([["全艾澤拉斯", "最愛管閒事的報紙"], ["不採訪、不杜撰", "只翻戰鬥紀錄"], ["你打的每一刀", "本報都看見了"],
                                    ["艾澤拉斯第一八卦", "專挖冒險者隱私"], ["今日事今日報", "昨夜的事也報"]]),
              "price": look.choice(["每份 1 銅", "每份 5 銅", "免費贈閱", "每份 1 銀（含稅）"])}
