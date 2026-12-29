@@ -6,8 +6,16 @@ transaction: commit on success, roll back on an error, the connection stays open
 are read by name or by position. SQL is written with `?` for its parameters, as SQLite takes it;
 for PostgreSQL they are turned into `%s` here.
 
-`conn.dialect` is "sqlite" or "postgres" where the two must be told apart, and `columns(conn, table)`
-lists a table's columns (in place of `PRAGMA table_info`).
+`conn.dialect` is "sqlite" or "postgres" where the two must be told apart. What the two write
+differently is asked of this file, so that no other file holds SQL only one of them takes:
+`columns(conn, table)`, `tables(conn)` and `has_table(conn, table)` (in place of `PRAGMA table_info`
+and `sqlite_master`), `upsert(...)` (in place of `INSERT OR REPLACE`), `add_seq(conn, table)` (the
+order rows were put in, in place of SQLite's hidden row number), and the word `AUTO_ID` in a
+`CREATE TABLE` (a key the database numbers by itself).
+
+For PostgreSQL the SQL is also read as SQLite means it: `INTEGER` is 64 bits and `REAL` a double
+(so they become BIGINT and DOUBLE PRECISION: a time in milliseconds does not fit PostgreSQL's
+INTEGER), and `LIKE` takes either case of a letter (ILIKE).
 
 The game data (world.db) is not opened here: it stays a SQLite file of its own (world.py).
 """
@@ -37,9 +45,28 @@ def connect(url: str, schema: str = None):
     return conn
 
 
+def prepare(conn) -> None:
+    """Set once what the database file keeps set: for SQLite, that readers and the one writer do not
+    wait for each other (WAL)."""
+    if not _is_postgres(conn):
+        conn.execute("PRAGMA journal_mode=WAL")
+
+
+def _is_postgres(conn) -> bool:
+    """Whether a connection is PostgreSQL's; one that does not say (sqlite3's own, in tests) is SQLite's."""
+    return getattr(conn, "dialect", SQLITE) == POSTGRES
+
+
+def _named(conn, table: str) -> str:
+    """The table's name as this connection has it: one that keeps its tables under other names
+    (mira.py's) says so with `table_name`."""
+    return getattr(conn, "table_name", lambda t: t)(table)
+
+
 def columns(conn, table: str) -> list:
     """The names of a table's columns, in their order; none for a table that is not there."""
-    if conn.dialect == POSTGRES:
+    table = _named(conn, table)
+    if _is_postgres(conn):
         return [r[0] for r in conn.execute(
             "SELECT column_name FROM information_schema.columns "
             "WHERE table_schema = current_schema() AND table_name = ? ORDER BY ordinal_position",
@@ -49,11 +76,74 @@ def columns(conn, table: str) -> list:
     return [r["name"] for r in conn.execute(f"PRAGMA table_info({table})")]
 
 
+def tables(conn) -> set:
+    """The names of the tables there are."""
+    if _is_postgres(conn):
+        return {r[0] for r in conn.execute("SELECT table_name FROM information_schema.tables "
+                                           "WHERE table_schema = current_schema() AND table_type = 'BASE TABLE'")}
+    return {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+
+
+def has_table(conn, table: str) -> bool:
+    """Whether a table is there. Asked before reading a table another part of the server makes:
+    PostgreSQL ends the whole transaction on a statement that fails, so trying and catching will not do."""
+    table = _named(conn, table)
+    if _is_postgres(conn):
+        return bool(conn.execute("SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() "
+                                 "AND table_name = ?", (table.lower(),)).fetchone())
+    return bool(conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone())
+
+
+def upsert(table: str, cols, keys, values: str = None, clear=()) -> str:
+    """The SQL that puts a row in, or writes it over the row with the same key (in place of INSERT
+    OR REPLACE). `cols`: the columns given, one `?` each in this order (or `values`, the text between
+    the brackets of VALUES, where some are written out). `keys`: the columns of the table's primary
+    key, or of the unique rule the row may meet. `clear`: columns not given, emptied in a row written
+    over, as INSERT OR REPLACE did to every column it was not given; any other column not in `cols`
+    keeps what the old row had."""
+    if isinstance(cols, str) or isinstance(keys, str) or isinstance(clear, str):
+        raise TypeError("cols, keys and clear are lists of column names, not one text")
+    cols, keys = list(cols), list(keys)
+    sets = [f"{c}=excluded.{c}" for c in cols if c not in keys] + [f"{c}=NULL" for c in clear]
+    return (f"INSERT INTO {table} ({', '.join(cols)}) VALUES ({values or ','.join('?' * len(cols))}) "
+            f"ON CONFLICT ({', '.join(keys)}) DO {'UPDATE SET ' + ', '.join(sets) if sets else 'NOTHING'}")
+
+
+def epoch_ms(conn, column: str) -> str:
+    """The SQL that turns a column holding a time as text (2026-12-29T02:12:36Z) into milliseconds
+    since 1970, a whole number."""
+    if _is_postgres(conn):
+        return f"CAST(ROUND(EXTRACT(EPOCH FROM CAST({column} AS TIMESTAMPTZ)) * 1000) AS BIGINT)"
+    return f"CAST(ROUND((julianday({column}) - 2440587.5) * 86400000) AS INTEGER)"
+
+
+def add_seq(conn, table: str) -> None:
+    """Give a table the column `seq`: a number that grows with each row put in, for the order they
+    came in (what SQLite's hidden row number was read for). The database fills it by itself, so
+    the statements that put rows in do not name it; a row written over keeps its number. Safe to
+    call again."""
+    table = _named(conn, table)
+    if not re.fullmatch(r"\w+", table):
+        raise ValueError(f"not a table name: {table!r}")
+    if _is_postgres(conn):
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS seq BIGINT GENERATED BY DEFAULT AS IDENTITY")
+    else:
+        if "seq" not in columns(conn, table):
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN seq INTEGER")
+            conn.execute(f"UPDATE {table} SET seq=rowid")               # the rows already there: in the order they came
+        conn.execute(f"CREATE TRIGGER IF NOT EXISTS {table}_seq AFTER INSERT ON {table} WHEN NEW.seq IS NULL BEGIN "
+                     f"UPDATE {table} SET seq=(SELECT COALESCE(MAX(seq), 0) + 1 FROM {table}) WHERE rowid=NEW.rowid; END")
+    conn.execute(f"CREATE INDEX IF NOT EXISTS ix_{table}_seq ON {table}(seq)")
+
+
 # --- SQLite ---------------------------------------------------------------------------------
 
 class SqliteConn(sqlite3.Connection):
-    """sqlite3's own connection, with nothing changed but the name of what it is."""
+    """sqlite3's own connection, with nothing changed but the name of what it is, and AUTO_ID."""
     dialect = SQLITE
+
+    def executescript(self, script):
+        return super().executescript(script.replace("AUTO_ID", "INTEGER PRIMARY KEY"))
 
 
 # --- PostgreSQL -----------------------------------------------------------------------------
@@ -106,37 +196,26 @@ def _row_factory(cursor):
     return lambda values: Row(names, index, values)
 
 
+_WORDS = re.compile(r"\b(AUTO_ID|INTEGER|REAL|LIKE)\b|\?")
+_AS_POSTGRES = {"?": "%s", "AUTO_ID": "BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY",
+                "INTEGER": "BIGINT", "REAL": "DOUBLE PRECISION", "LIKE": "ILIKE"}
+_QUOTED = re.compile(r"""'(?:[^']|'')*'|"(?:[^"]|"")*"|--[^\n]*|/\*.*?\*/""", re.S)
+
+
 @functools.lru_cache(maxsize=4096)
 def to_postgres(sql: str, with_params: bool) -> str:
-    """SQL written for SQLite's parameters, as psycopg takes it: each `?` outside of quotes and
-    comments becomes `%s`. When parameters are sent, psycopg reads every `%` in the text as the
-    start of one, quoted or not, so each is doubled."""
-    out = []
-    i, n = 0, len(sql)
-    end = None            # what closes the quote or comment we are in; None outside of them
-    while i < n:
-        ch = sql[i]
-        if end is None:
-            two = sql[i:i + 2]
-            if ch == "?":
-                out.append("%s")
-                i += 1
-                continue
-            if ch in "'\"":
-                end = ch
-            elif two == "--":
-                end = "\n"
-            elif two == "/*":
-                end = "*/"
-        elif sql.startswith(end, i):
-            if len(end) == 2:
-                out.append(end)
-                i += 2
-                end = None
-                continue
-            end = None    # a doubled quote ('' inside a string) closes and opens again at once
-        out.append("%%" if ch == "%" and with_params else ch)
-        i += 1
+    """SQL written for SQLite, as PostgreSQL (through psycopg) takes it. Outside of quotes and
+    comments: each `?` becomes `%s`, and the words SQLite and PostgreSQL mean differently are put
+    as PostgreSQL says them (see the top of this file). When parameters are sent, psycopg reads
+    every `%` in the text as the start of one, quoted or not, so each is doubled."""
+    pct = (lambda t: t.replace("%", "%%")) if with_params else (lambda t: t)
+    out, at = [], 0
+    for m in list(_QUOTED.finditer(sql)) + [None]:
+        code = sql[at:m.start() if m else len(sql)]
+        out.append(_WORDS.sub(lambda w: _AS_POSTGRES[w.group(0)], pct(code)))
+        if m:
+            out.append(pct(m.group(0)))
+            at = m.end()
     return "".join(out)
 
 
@@ -157,7 +236,7 @@ class PgConn:
 
     def executescript(self, script):
         """Several statements in one text, without parameters."""
-        return self.raw.execute(script)
+        return self.raw.execute(to_postgres(script, False))
 
     def commit(self):
         self.raw.commit()
@@ -181,9 +260,23 @@ class PgConn:
 
 def _connect_postgres(url, schema):
     import psycopg        # only a server that is told to use PostgreSQL needs it installed
+    from psycopg.adapt import Loader
+
+    class Number(Loader):
+        """PostgreSQL's NUMERIC (what SUM of whole numbers and AVG give) as SQLite gives a sum: a
+        whole number, or a float; never a Decimal, which the server's JSON cannot carry."""
+        def load(self, data):
+            text = bytes(data).decode()
+            try:
+                return int(text)
+            except ValueError:
+                return float(text)
+
     options = {}
     if schema is not None:
         if not re.fullmatch(r"[a-z_][a-z0-9_]*", schema):
             raise ValueError(f"not a schema name: {schema!r}")
         options["options"] = f"-c search_path={schema}"
-    return PgConn(psycopg.connect(url, row_factory=_row_factory, connect_timeout=10, **options))
+    raw = psycopg.connect(url, row_factory=_row_factory, connect_timeout=10, **options)
+    raw.adapters.register_loader("numeric", Number)
+    return PgConn(raw)

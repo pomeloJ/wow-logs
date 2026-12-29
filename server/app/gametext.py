@@ -10,14 +10,14 @@ each, as they arrive and, at start, for those not yet read. A player's own name 
 game writes it ($N), so no one's character is in it."""
 import json
 import re
-import sqlite3
 from typing import Any, Dict, Iterable, List, Optional
 
 from fastapi import Depends, Query
+from . import dbconn
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS game_texts (
-    id INTEGER PRIMARY KEY, kind TEXT NOT NULL, how TEXT, src TEXT NOT NULL, npc_id INTEGER, speaker TEXT,
+    id AUTO_ID, kind TEXT NOT NULL, how TEXT, src TEXT NOT NULL, npc_id INTEGER, speaker TEXT,
     quest_id INTEGER, quest_name TEXT, item TEXT, page INTEGER, text TEXT NOT NULL,
     map_id INTEGER, zone TEXT, subzone TEXT, first_at TEXT NOT NULL, last_at TEXT NOT NULL, times INTEGER NOT NULL DEFAULT 1,
     UNIQUE (kind, src, text));
@@ -138,10 +138,11 @@ def take(conn, ev_type: str, payload: Dict[str, Any], at: str, names: Optional[L
         hit = conn.execute("SELECT id, first_at, last_at, npc_id FROM game_texts WHERE kind=? AND src=? AND text=?",
                            (r["kind"], src, r["text"])).fetchone()
         if hit:
-            conn.execute("UPDATE game_texts SET times=times+1, first_at=MIN(first_at, ?), last_at=MAX(last_at, ?), "
+            conn.execute("UPDATE game_texts SET times=times+1, first_at=CASE WHEN first_at<? THEN first_at ELSE ? END, "
+                         "last_at=CASE WHEN last_at>? THEN last_at ELSE ? END, "
                          "npc_id=COALESCE(npc_id, ?), speaker=COALESCE(speaker, ?), subzone=COALESCE(subzone, ?), "
                          "zone=COALESCE(zone, ?), map_id=COALESCE(map_id, ?), quest_name=COALESCE(quest_name, ?) WHERE id=?",
-                         (at, at, r.get("npc_id"), r.get("speaker"), r.get("subzone"), r.get("zone"), r.get("map_id"),
+                         (at, at, at, at, r.get("npc_id"), r.get("speaker"), r.get("subzone"), r.get("zone"), r.get("map_id"),
                           r.get("quest_name"), hit[0]))
             continue
         conn.execute("INSERT INTO game_texts (kind, how, src, npc_id, speaker, quest_id, quest_name, item, page, text, map_id, "
@@ -153,17 +154,17 @@ def take(conn, ev_type: str, payload: Dict[str, Any], at: str, names: Optional[L
 
 
 def catch_up(conn, limit: Optional[int] = None) -> int:
-    """Read the events not read yet (by their row in the table); how many texts were new."""
+    """Read the events not read yet (by the order they came in, events.seq); how many texts were new."""
     row = conn.execute("SELECT value FROM game_text_state WHERE key='last_event'").fetchone()
     last = int(row[0]) if row else 0
-    sql = ("SELECT rowid, event_type, timestamp, payload_json FROM events WHERE rowid>? AND event_type IN (%s) ORDER BY rowid"
+    sql = ("SELECT seq, event_type, timestamp, payload_json FROM events WHERE seq>? AND event_type IN (%s) ORDER BY seq"
            % ",".join("?" * len(TYPES)))
     args: List[Any] = [last, *TYPES]
     if limit:
         sql += " LIMIT ?"
         args.append(limit)
     rows = conn.execute(sql, args).fetchall()
-    top = conn.execute("SELECT MAX(rowid) FROM events").fetchone()[0] or 0
+    top = conn.execute("SELECT MAX(seq) FROM events").fetchone()[0] or 0
     new, names = 0, None
     for r in rows:
         try:
@@ -191,11 +192,10 @@ def _out(r) -> Dict[str, Any]:
 def for_quest(conn, quest_id: int) -> Dict[str, Any]:
     """A quest's texts as players saw them: {kind: text}, the one seen most for each kind."""
     out: Dict[str, Any] = {}
-    try:
-        rows = conn.execute("SELECT kind, text FROM game_texts WHERE quest_id=? AND kind LIKE 'quest_%' "
-                            "ORDER BY times DESC, last_at DESC", (quest_id,)).fetchall()
-    except sqlite3.OperationalError:          # a database the store was never made in
+    if not dbconn.has_table(conn, "game_texts"):          # a database the store was never made in
         return out
+    rows = conn.execute("SELECT kind, text FROM game_texts WHERE quest_id=? AND kind LIKE 'quest_%' "
+                        "ORDER BY times DESC, last_at DESC", (quest_id,)).fetchall()
     for r in rows:
         out.setdefault(r[0], r[1])
     return out
@@ -203,13 +203,12 @@ def for_quest(conn, quest_id: int) -> Dict[str, Any]:
 
 def for_npc(conn, npc_id: int, limit: int = 50) -> Dict[str, Any]:
     """An NPC's title and what it says, as players saw them."""
-    try:
-        rows = conn.execute("SELECT * FROM game_texts WHERE npc_id=? AND kind!='title' ORDER BY times DESC, last_at DESC LIMIT ?",
-                            (npc_id, limit)).fetchall()
-        title = conn.execute("SELECT text FROM game_texts WHERE npc_id=? AND kind='title' ORDER BY times DESC, last_at DESC LIMIT 1",
-                             (npc_id,)).fetchone()
-    except sqlite3.OperationalError:
+    if not dbconn.has_table(conn, "game_texts"):
         return {"title": None, "said": []}
+    rows = conn.execute("SELECT * FROM game_texts WHERE npc_id=? AND kind!='title' ORDER BY times DESC, last_at DESC LIMIT ?",
+                        (npc_id, limit)).fetchall()
+    title = conn.execute("SELECT text FROM game_texts WHERE npc_id=? AND kind='title' ORDER BY times DESC, last_at DESC LIMIT 1",
+                         (npc_id,)).fetchone()
     return {"title": title[0] if title else None, "said": [_out(r) for r in rows]}
 
 

@@ -7,7 +7,6 @@ import hmac
 import io
 import json
 import os
-import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
@@ -332,15 +331,15 @@ def create_app(
             conn.close()
 
     with db() as conn:
-        if conn.dialect == dbconn.SQLITE:
-            conn.execute("PRAGMA journal_mode=WAL")
+        dbconn.prepare(conn)
         conn.executescript(SCHEMA)
+        dbconn.add_seq(conn, "events")       # the order they came in: game texts are read from where the last reading ended
         if "full_name" not in dbconn.columns(conn, "characters"):
             # the name as the game shows it ("亞克 斯迪"); `name` stays the short one everything is keyed by
             conn.execute("ALTER TABLE characters ADD COLUMN full_name TEXT")
         # tokens used to belong to one character each: carry those over to the new table
-        conn.execute("INSERT OR IGNORE INTO token_characters SELECT character_id, token, COALESCE(bound_at, created_at) "
-                     "FROM upload_tokens WHERE character_id IS NOT NULL")
+        conn.execute("INSERT INTO token_characters SELECT character_id, token, COALESCE(bound_at, created_at) "
+                     "FROM upload_tokens WHERE character_id IS NOT NULL ON CONFLICT DO NOTHING")
         conn.execute("UPDATE upload_tokens SET character_id=NULL, bound_at=NULL WHERE character_id IS NOT NULL")
         if "uploaded_by" not in dbconn.columns(conn, "map_images"):
             # the player's token that sent a map's picture (NULL: the server's own token, or sent before this was kept)
@@ -468,11 +467,9 @@ def create_app(
                             (character_id, character_id, character_id)).fetchone():
                 return True
             for table in ("screenshots", "combat_hits"):    # made by shots.py and combat.py
-                try:
-                    if conn.execute(f"SELECT 1 FROM {table} WHERE character_id=? LIMIT 1", (character_id,)).fetchone():
-                        return True
-                except sqlite3.OperationalError:
-                    pass
+                if dbconn.has_table(conn, table) and conn.execute(
+                        f"SELECT 1 FROM {table} WHERE character_id=? LIMIT 1", (character_id,)).fetchone():
+                    return True
         return False
 
     def can_read(request: Request, authorization: Optional[str] = Header(None)) -> Optional[Scope]:
@@ -684,7 +681,8 @@ def create_app(
             for e in batch.events:
                 map_id = e.payload.get("map_id")
                 cur = conn.execute(
-                    "INSERT OR IGNORE INTO events VALUES(?,?,?,?,?,?,?,?)",
+                    "INSERT INTO events (event_id, character_id, device_id, event_type, timestamp, map_id, payload_json, received_at) "
+                    "VALUES(?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
                     (
                         e.event_id, e.character_id, batch.device_id, e.event_type,
                         iso(e.timestamp), map_id if isinstance(map_id, int) else None,
@@ -725,7 +723,7 @@ def create_app(
             if row:
                 d = keep_newer_bank(d, row["payload_json"])
             conn.execute(
-                "INSERT OR REPLACE INTO character_snapshots VALUES(?,?,?,?,?)",
+                dbconn.upsert("character_snapshots", ("character_id", "captured_at", "device_id", "payload_json", "received_at"), ("character_id",)),
                 (character_id, captured, snap.device_id,
                  json.dumps(d, ensure_ascii=False), received),
             )
@@ -991,7 +989,7 @@ def create_app(
         updated = now_iso()
         with db() as conn:
             conn.execute(
-                "INSERT OR REPLACE INTO map_images (map_id, name, captured_at, updated_at, uploaded_by) VALUES(?,?,?,?,?)",
+                dbconn.upsert("map_images", ("map_id", "name", "captured_at", "updated_at", "uploaded_by"), ("map_id",)),
                 (map_id, name, iso(_aware_q(captured_at)) if captured_at else None, updated, writer))
         return {"success": True, "map_id": map_id, "kept": False, "updated_at": updated}
 

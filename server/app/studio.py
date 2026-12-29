@@ -59,6 +59,7 @@ from pydantic import BaseModel, Field
 
 from . import drafting, film, lore, narration
 from .admin import local_only
+from . import dbconn
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULTS = {"llm_base": "https://api.poe.com/v1", "llm_model": "", "tts_provider": "browser",
@@ -299,14 +300,14 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
     with db() as conn:
         conn.execute("CREATE TABLE IF NOT EXISTS narration_sounds (key TEXT PRIMARY KEY, prompt TEXT, seconds REAL, file TEXT, updated_at TEXT)")
         conn.execute("CREATE TABLE IF NOT EXISTS lore_misses (name TEXT PRIMARY KEY, why TEXT, tried_at TEXT)")
-        conn.execute("CREATE TABLE IF NOT EXISTS narration_music (id INTEGER PRIMARY KEY, name TEXT NOT NULL, file TEXT NOT NULL, moods TEXT NOT NULL, "
+        conn.executescript("CREATE TABLE IF NOT EXISTS narration_music (id AUTO_ID, name TEXT NOT NULL, file TEXT NOT NULL, moods TEXT NOT NULL, "
                      "volume REAL NOT NULL, size INTEGER, updated_at TEXT)")
         conn.execute("CREATE TABLE IF NOT EXISTS narration_music_on (character_id TEXT NOT NULL, group_id TEXT NOT NULL, PRIMARY KEY (character_id, group_id))")
         conn.execute("CREATE TABLE IF NOT EXISTS narration_cues (character_id TEXT NOT NULL, group_id TEXT NOT NULL, cues TEXT NOT NULL, author TEXT, "
                      "updated_at TEXT, PRIMARY KEY (character_id, group_id))")
         conn.execute("CREATE TABLE IF NOT EXISTS narration_film (character_id TEXT NOT NULL, group_id TEXT NOT NULL, total REAL NOT NULL, "
                      "points TEXT NOT NULL, updated_at TEXT, PRIMARY KEY (character_id, group_id))")
-        have = {r[1] for r in conn.execute("PRAGMA table_info(narration_music)")}
+        have = set(dbconn.columns(conn, "narration_music"))
         for col in ("tags", "about"):                # added after the first servers had the table
             if col not in have:
                 conn.execute(f"ALTER TABLE narration_music ADD COLUMN {col} TEXT")
@@ -416,7 +417,7 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
             missed.append(name)
             if remember:                             # not tried again by itself; an answer that could not be read is
                 with db() as conn:
-                    conn.execute("INSERT OR REPLACE INTO lore_misses VALUES (?,?,?)", (name, why[:200], now()))
+                    conn.execute(dbconn.upsert("lore_misses", ("name", "why", "tried_at"), ("name",)), (name, why[:200], now()))
         look = [x for x in want if not x["page"]]
         titles: Dict[str, str] = {}
         got: Optional[Dict[str, Any]] = None
@@ -573,7 +574,7 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
             raise HTTPException(422, str(e))
         with db() as conn:
             s = by_token(conn, token)
-            conn.execute("INSERT OR REPLACE INTO narration_film VALUES (?,?,?,?,?)",
+            conn.execute(dbconn.upsert("narration_film", ("character_id", "group_id", "total", "points", "updated_at"), ("character_id", "group_id")),
                          (s["character_id"], s["group_id"], movie.total, json.dumps(movie.points()), now()))
         return {"total": round(movie.total, 1), "points": len(movie.ms)}
 
@@ -647,7 +648,7 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
 
             def save(step: str, body: Any) -> None:
                 with db() as conn:
-                    conn.execute("INSERT OR REPLACE INTO narration_work VALUES (?,?,?,?,?,?)",
+                    conn.execute(dbconn.upsert("narration_work", ("character_id", "group_id", "style", "step", "body", "updated_at"), ("character_id", "group_id", "style", "step")),
                                  (s["character_id"], s["group_id"], "" if step == "understand" else style, step,
                                   json.dumps(body, ensure_ascii=False), now()))
             if start_at != "understand" and drafting.STEPS[drafting.STEPS.index(start_at) - 1] not in kept:
@@ -700,7 +701,7 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
             if not conn.execute("SELECT 1 FROM group_narrations WHERE character_id=? AND group_id=? AND style=?",
                                 (s["character_id"], s["group_id"], style)).fetchone():
                 raise HTTPException(409, "這一場在這個風格還沒有旁白稿")
-            conn.execute("INSERT OR REPLACE INTO narration_templates VALUES (?,?,?,?)", (style, s["character_id"], s["group_id"], now()))
+            conn.execute(dbconn.upsert("narration_templates", ("style", "character_id", "group_id", "updated_at"), ("style",)), (style, s["character_id"], s["group_id"], now()))
             return {"template": model_of(conn, style)}
 
     @app.delete("/api/v1/admin/narration/styles/{style}/template", include_in_schema=False, dependencies=only)
@@ -849,7 +850,7 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
         return at(s["started_at"]), at(s["ended_at"])
 
     def keep_cues(conn, s: Dict[str, Any], cues: List[Dict[str, Any]], author: str) -> None:
-        conn.execute("INSERT OR REPLACE INTO narration_cues VALUES (?,?,?,?,?)",
+        conn.execute(dbconn.upsert("narration_cues", ("character_id", "group_id", "cues", "author", "updated_at"), ("character_id", "group_id")),
                      (s["character_id"], s["group_id"], json.dumps(cues, ensure_ascii=False), author, now()))
 
     @app.get("/api/v1/admin/narration/sessions/{token}/score", include_in_schema=False, dependencies=only)
@@ -945,16 +946,17 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
         os.replace(path + ".part", path)
         with db() as conn:
             conn.execute("DELETE FROM narration_music WHERE file=?", (file,))        # the same file again: as it is told now
-            made = conn.execute("INSERT INTO narration_music (name, file, moods, volume, size, updated_at, tags, about) VALUES (?,?,?,?,?,?,?,?)",
+            made = conn.execute("INSERT INTO narration_music (name, file, moods, volume, size, updated_at, tags, about) VALUES (?,?,?,?,?,?,?,?) "
+                                "RETURNING id",
                                 (" ".join(name.split()), file, ",".join(wanted), volume, len(body), now(), tagged_as(tags.split(",")),
-                                 " ".join(about.split()))).lastrowid
+                                 " ".join(about.split()))).fetchone()[0]
             return next(t for t in tracks(conn) if t["id"] == made)
 
     @app.put("/api/v1/admin/narration/music/scope", include_in_schema=False, dependencies=only)
     def music_scope(every: bool = Query(alias="all")):
         """Music in every session's replay, or only in the ones it was switched on for."""
         with db() as conn:
-            conn.execute("INSERT OR REPLACE INTO narration_settings VALUES ('music_all', ?)", ("1" if every else "0",))
+            conn.execute(dbconn.upsert("narration_settings", ("key", "value"), ("key",), values="'music_all', ?"), ("1" if every else "0",))
         return {"all": every}
 
     @app.get("/api/v1/admin/narration/music/{track_id}/file", include_in_schema=False, dependencies=only)
@@ -998,7 +1000,7 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
             s = by_token(conn, token)
             key = (s["character_id"], s.get("whole_group_id") or s["group_id"])
             if body.note.strip():
-                conn.execute("INSERT OR REPLACE INTO narration_notes VALUES (?,?,?,?)", (*key, body.note.strip(), narration._z(datetime.now(timezone.utc))))
+                conn.execute(dbconn.upsert("narration_notes", ("character_id", "group_id", "note", "updated_at"), ("character_id", "group_id")), (*key, body.note.strip(), narration._z(datetime.now(timezone.utc))))
             else:
                 conn.execute("DELETE FROM narration_notes WHERE character_id=? AND group_id=?", key)
         return {"note": body.note.strip()}
@@ -1009,7 +1011,7 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
         with db() as conn:
             s = by_token(conn, token)
             if on:
-                conn.execute("INSERT OR IGNORE INTO narration_music_on VALUES (?,?)", (s["character_id"], s["group_id"]))
+                conn.execute("INSERT INTO narration_music_on VALUES (?,?) ON CONFLICT DO NOTHING", (s["character_id"], s["group_id"]))
             else:
                 conn.execute("DELETE FROM narration_music_on WHERE character_id=? AND group_id=?", (s["character_id"], s["group_id"]))
         return {"music": on}
@@ -1070,7 +1072,7 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
             f.write(data)
         os.replace(os.path.join(folder, "sounds", name + ".part"), os.path.join(folder, "sounds", name))
         with db() as conn:
-            conn.execute("INSERT OR REPLACE INTO narration_sounds VALUES (?,?,?,?,?)", (key, prompt, seconds, name, now()))
+            conn.execute(dbconn.upsert("narration_sounds", ("key", "prompt", "seconds", "file", "updated_at"), ("key",)), (key, prompt, seconds, name, now()))
             if old and old["file"] and old["file"] != name and SOUND_FILE.match(old["file"]):
                 try:
                     os.remove(os.path.join(folder, "sounds", old["file"]))
@@ -1129,7 +1131,7 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
     @app.put("/api/v1/admin/narration/rules", include_in_schema=False, dependencies=only)
     def save_rules(body: RulesIn):
         with db() as conn:
-            conn.execute("INSERT OR REPLACE INTO narration_settings VALUES ('rules', ?)", (body.rules.strip() or None,))
+            conn.execute(dbconn.upsert("narration_settings", ("key", "value"), ("key",), values="'rules', ?"), (body.rules.strip() or None,))
         return {"success": True}
 
     # ------------------------------------------------------------------ background: what every narration may talk about
@@ -1188,7 +1190,7 @@ def register(app, db, groups: Dict[str, Callable], world, folder: str, llm: Opti
         with db() as conn:
             for k, v in given.items():
                 v = ("1" if v else "0") if isinstance(v, bool) else str(v) if isinstance(v, (int, float)) else (v or "").strip()
-                conn.execute("INSERT OR REPLACE INTO narration_settings VALUES (?, ?)", (k, v or None))
+                conn.execute(dbconn.upsert("narration_settings", ("key", "value"), ("key",)), (k, v or None))
             return {"settings": shown(config(conn))}
 
     @app.get("/api/v1/admin/narration/models", include_in_schema=False, dependencies=only)

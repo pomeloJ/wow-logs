@@ -42,3 +42,25 @@ def make_client(tmp_path):
 @pytest.fixture
 def client(make_client):
     return make_client()
+
+
+@pytest.fixture
+def pg_url():
+    """The address of an empty PostgreSQL schema of this test's own (dropped afterwards); the test
+    is skipped where no test PostgreSQL is set (AH_TEST_PG_URL)."""
+    import os
+    import secrets
+    from app import dbconn
+    base = os.environ.get("AH_TEST_PG_URL", "")
+    if not base:
+        pytest.skip("AH_TEST_PG_URL is not set")
+    schema = "t_" + secrets.token_hex(6)
+    admin = dbconn.connect(base)
+    with admin:
+        admin.execute(f"CREATE SCHEMA {schema}")
+    try:
+        yield f"{base}{'&' if '?' in base else '?'}options=-csearch_path%3D{schema}"
+    finally:
+        with admin:
+            admin.execute(f"DROP SCHEMA {schema} CASCADE")
+        admin.close()

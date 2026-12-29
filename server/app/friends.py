@@ -27,6 +27,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from . import sections as parts
+from . import dbconn
 
 INVITE_DAYS = 7
 MAX_INVITES = 5                # links not used yet, per account
@@ -94,7 +95,7 @@ def register(app, db, account_of: Callable[[Request], Optional[Dict[str, Any]]])
         parts.add_part(conn, "friend_shares", "feed")   # friends already sharing show their 冒險動態 too
         # what the invite's maker will show whoever accepts: JSON {"sections", "characters"};
         # NULL for an invite made before this column (DEFAULT, every character)
-        if "shares" not in {r[1] for r in conn.execute("PRAGMA table_info(friend_invites)")}:
+        if "shares" not in set(dbconn.columns(conn, "friend_invites")):
             conn.execute("ALTER TABLE friend_invites ADD COLUMN shares TEXT")
 
     def link_of_sub(conn, sub: str) -> Optional[Dict[str, Any]]:
@@ -291,9 +292,9 @@ def register(app, db, account_of: Callable[[Request], Optional[Dict[str, Any]]])
                 raise HTTPException(409, f"at most {MAX_FRIENDS} friends")
             conn.execute("DELETE FROM friend_invites WHERE code=?", (body.code,))
             a, b = sorted((sub, other))
-            conn.execute("INSERT OR IGNORE INTO friendships VALUES (?,?,?)", (a, b, _now_iso()))
+            conn.execute("INSERT INTO friendships VALUES (?,?,?) ON CONFLICT DO NOTHING", (a, b, _now_iso()))
             for x, y, pick in ((sub, other, mine), (other, sub, stored(row))):
-                conn.execute("INSERT OR IGNORE INTO friend_shares VALUES (?,?,?,?)", (x, y, parts.dump(pick["sections"]),
+                conn.execute("INSERT INTO friend_shares VALUES (?,?,?,?) ON CONFLICT DO NOTHING", (x, y, parts.dump(pick["sections"]),
                              None if pick["characters"] is None else json.dumps(pick["characters"])))
         out = listing(sub)
         return out

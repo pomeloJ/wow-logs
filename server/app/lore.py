@@ -28,6 +28,7 @@ from typing import Any, Callable, Dict, List, Literal, Optional
 
 from fastapi import Depends, HTTPException, Query
 from pydantic import BaseModel, Field
+from . import dbconn
 
 SITES = {"warcraft-wiki": {"name": "Warcraft Wiki", "api": "https://warcraft.wiki.gg/api.php",
                            "license": "CC BY-SA 4.0", "license_url": "https://creativecommons.org/licenses/by-sa/4.0"}}
@@ -38,7 +39,7 @@ CUT = re.compile(r"\n=+\s*(References|External links|Patch changes|See also|Gall
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS lore_pages (
-    id INTEGER PRIMARY KEY, site TEXT NOT NULL, title TEXT NOT NULL, url TEXT, revision INTEGER, revised_at TEXT,
+    id AUTO_ID, site TEXT NOT NULL, title TEXT NOT NULL, url TEXT, revision INTEGER, revised_at TEXT,
     license TEXT, text TEXT NOT NULL, about TEXT NOT NULL, fetched_at TEXT NOT NULL, fetched_by TEXT,
     UNIQUE (site, title));
 CREATE TABLE IF NOT EXISTS lore_notes (
@@ -49,11 +50,11 @@ CREATE TABLE IF NOT EXISTS lore_note_versions (
     note_id TEXT NOT NULL, version INTEGER NOT NULL, title TEXT NOT NULL, text TEXT NOT NULL, about TEXT NOT NULL,
     sources TEXT NOT NULL, status TEXT NOT NULL, written_by TEXT, saved_at TEXT NOT NULL, PRIMARY KEY (note_id, version));
 CREATE TABLE IF NOT EXISTS lore_checks (
-    id INTEGER PRIMARY KEY, note_id TEXT NOT NULL, note_version INTEGER NOT NULL, result TEXT NOT NULL, note TEXT,
+    id AUTO_ID, note_id TEXT NOT NULL, note_version INTEGER NOT NULL, result TEXT NOT NULL, note TEXT,
     suggestion TEXT, basis TEXT, checker TEXT, checked_at TEXT NOT NULL, via TEXT);
 CREATE INDEX IF NOT EXISTS ix_lore_checks_note ON lore_checks(note_id, id);
 CREATE TABLE IF NOT EXISTS lore_meta_log (
-    id INTEGER PRIMARY KEY, note_id TEXT NOT NULL, field TEXT NOT NULL, old TEXT, new TEXT, by TEXT, at TEXT NOT NULL, via TEXT);
+    id AUTO_ID, note_id TEXT NOT NULL, field TEXT NOT NULL, old TEXT, new TEXT, by TEXT, at TEXT NOT NULL, via TEXT);
 CREATE INDEX IF NOT EXISTS ix_lore_meta_log_note ON lore_meta_log(note_id, id);
 """
 # what a check found (a fact-checker's answer, kept in lore_checks): right, to be changed, doubtful, could not be checked
@@ -279,7 +280,7 @@ def ensure(conn) -> None:
     """Columns added to lore_notes after it was first made: kind (basic, event), an event's day; who confirmed it
     (a JSON list of names: 站長, a fact-checker); what the last check found that holds it back (fix, doubt) and what it said;
     what it is filed under (META)."""
-    have = [r[1] for r in conn.execute("PRAGMA table_info(lore_notes)")]
+    have = dbconn.columns(conn, "lore_notes")
     if "confirmed_by" not in have and "status" in have:
         conn.execute("ALTER TABLE lore_notes ADD COLUMN confirmed_by TEXT")
         conn.execute("""UPDATE lore_notes SET confirmed_by='["站長"]' WHERE status='confirmed'""")
@@ -306,7 +307,7 @@ def register(app, db, can_read, can_write, owner_only, fetch: Optional[Callable]
     fetch = fetch or wiki_fetch
     with db() as conn:
         conn.executescript(SCHEMA)
-        if "owner" not in [r["name"] for r in conn.execute("PRAGMA table_info(lore_notes)")]:
+        if "owner" not in dbconn.columns(conn, "lore_notes"):
             # the player's token that wrote a note (NULL: the server's own, or the back office); never shown
             conn.execute("ALTER TABLE lore_notes ADD COLUMN owner TEXT")
             # written_by once fell back to the writer's token itself: that is moved here, and a name put in its place
@@ -357,7 +358,7 @@ def register(app, db, can_read, can_write, owner_only, fetch: Optional[Callable]
         if not TITLE.match(title):
             raise HTTPException(422, "not a page title")
         with db() as conn:
-            old = conn.execute("SELECT * FROM lore_pages WHERE site=? AND title=? COLLATE NOCASE", (body.site, title)).fetchone()
+            old = conn.execute("SELECT * FROM lore_pages WHERE site=? AND lower(title)=lower(?)", (body.site, title)).fetchone()
         names = _names((json.loads(old["about"]) if old else []) + body.about)
         if old and body.refresh and not owner:
             raise HTTPException(403, "only the server's own token may fetch a kept page again")
@@ -382,9 +383,9 @@ def register(app, db, can_read, can_write, owner_only, fetch: Optional[Callable]
                 pid = same["id"]
             else:
                 pid = conn.execute("INSERT INTO lore_pages (site, title, url, revision, revised_at, license, text, about, fetched_at, fetched_by) "
-                                   "VALUES (?,?,?,?,?,?,?,?,?,?)",
+                                   "VALUES (?,?,?,?,?,?,?,?,?,?) RETURNING id",
                                    (body.site, got["title"], got.get("url"), got.get("revision"), got.get("revised_at"),
-                                    SITES[body.site]["license"], text, json.dumps(names, ensure_ascii=False), _now(), writer)).lastrowid
+                                    SITES[body.site]["license"], text, json.dumps(names, ensure_ascii=False), _now(), writer)).fetchone()[0]
             return {**_page(conn.execute("SELECT * FROM lore_pages WHERE id=?", (pid,)).fetchone(), True), "cached": False}
 
     @app.delete("/api/v1/lore/pages/{page_id}", dependencies=[Depends(owner_only)])
@@ -449,7 +450,7 @@ def register(app, db, can_read, can_write, owner_only, fetch: Optional[Callable]
                 filing(conn, nid, meta, body.by or writer)
                 return _note(conn.execute("SELECT * FROM lore_notes WHERE id=?", (nid,)).fetchone())
             if old:
-                conn.execute("INSERT OR REPLACE INTO lore_note_versions VALUES (?,?,?,?,?,?,?,?,?)",
+                conn.execute(dbconn.upsert("lore_note_versions", ("note_id", "version", "title", "text", "about", "sources", "status", "written_by", "saved_at"), ("note_id", "version")),
                              (old["id"], old["version"], old["title"], old["text"], old["about"], old["sources"], old["status"],
                               old["written_by"], now))
                 conn.execute("UPDATE lore_notes SET title=?, text=?, about=?, sources=?, written_by=?, status='draft', confirmed_at=NULL, "
@@ -511,7 +512,7 @@ def register(app, db, can_read, can_write, owner_only, fetch: Optional[Callable]
             if not now or not was:
                 raise HTTPException(404, "no such note or version")
             stamp = _now()
-            conn.execute("INSERT OR REPLACE INTO lore_note_versions VALUES (?,?,?,?,?,?,?,?,?)",
+            conn.execute(dbconn.upsert("lore_note_versions", ("note_id", "version", "title", "text", "about", "sources", "status", "written_by", "saved_at"), ("note_id", "version")),
                          (now["id"], now["version"], now["title"], now["text"], now["about"], now["sources"], now["status"],
                           now["written_by"], stamp))
             conn.execute("UPDATE lore_notes SET title=?, text=?, about=?, sources=?, written_by=?, status=?, confirmed_at=?, "

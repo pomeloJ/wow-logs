@@ -34,6 +34,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
+from . import dbconn
 
 VERSION = "3"                                 # bump when cover.html changes how a cover looks
 SIZES = {"og": (1200, 630), "tall": (1080, 1350)}
@@ -417,8 +418,7 @@ def register(app, db, told: Dict[str, Callable], maps_dir: str, shots, folder: s
                                 (s["character_id"], s["started_at"], whole, whole.replace("%", "") + "~%")).fetchone()
             pick = choose(cands, prev["kind"] if prev else None, row["kind"] if row else None)
             if pick and not s.get("ongoing") and (not row or row["kind"] != pick["kind"]):
-                conn.execute("INSERT OR REPLACE INTO cover_picks (group_id, character_id, started_at, kind) "
-                             "VALUES (?,?,?,?)", (s["group_id"], s["character_id"], s["started_at"], pick["kind"]))
+                conn.execute(dbconn.upsert("cover_picks", ("group_id", "character_id", "started_at", "kind"), ("group_id",)), (s["group_id"], s["character_id"], s["started_at"], pick["kind"]))
         link = f"{base}/party/{token}" + (f"?part={quote(part, safe=',-')}" if part else "")
         f = facts(d, parts, pick or fallback(d), f"{base}/party/{token}", tz)
         shot = backdrop_shot(d, parts)

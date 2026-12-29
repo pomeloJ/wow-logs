@@ -55,6 +55,7 @@ from fastapi import Depends
 from . import entities as _ent
 from . import gametext as _gt
 from . import lore as _lore
+from . import dbconn
 
 VERSION = "2022-06-28"
 API = "https://api.notion.com/v1"
@@ -695,7 +696,7 @@ class Sync:
         self.one_way = one_way
         with db() as conn:
             conn.executescript(SCHEMA)
-            have = [r[1] for r in conn.execute("PRAGMA table_info(notion_sync)")]
+            have = dbconn.columns(conn, "notion_sync")
             # what the row's check columns were when last read, and the note's version then; what its shared columns were last sent as
             for col, kind in (("check_hash", "TEXT"), ("check_version", "INTEGER"), ("shared", "TEXT")):
                 if col not in have:
@@ -745,7 +746,7 @@ class Sync:
 
     def put(self, key: str, value: str) -> None:
         with self.db() as conn:
-            conn.execute("INSERT OR REPLACE INTO notion_state VALUES (?,?)", (key, value))
+            conn.execute(dbconn.upsert("notion_state", ("key", "value"), ("key",)), (key, value))
 
     # ------------------------------------------------------------------ pages and blocks
     def children(self, block: str) -> List[dict]:
@@ -899,7 +900,7 @@ class Sync:
                 if key == "sources":
                     self.renamed(conn, bare(r["id"]), row_values(r).get("名稱") or "")
                 if key in ("tasks", "sources", "submissions"):
-                    conn.execute("INSERT OR REPLACE INTO notion_rows VALUES (?,?,?,?,?)",
+                    conn.execute(dbconn.upsert("notion_rows", ("db", "notion_id", "data", "edited_at", "read_at"), ("db", "notion_id")),
                                  (key, bare(r["id"]), json.dumps(row_values(r), ensure_ascii=False), r.get("last_edited_time"), stamp))
         last = max([r.get("last_edited_time") or "" for r in rows] + [since or ""])
         if last:
@@ -1028,7 +1029,7 @@ class Sync:
                     why = str(e)[:300]
             stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
             with self.db() as conn:
-                conn.execute("INSERT OR REPLACE INTO lore_submissions VALUES (?,?,?,?)",
+                conn.execute(dbconn.upsert("lore_submissions", ("notion_id", "note_id", "data", "taken_at"), ("notion_id",)),
                              (nid, note["id"] if note else None, json.dumps(v, ensure_ascii=False), stamp))
             if note:
                 report["submissions"] += 1
@@ -1067,7 +1068,7 @@ class Sync:
                 "SELECT note_id, by FROM lore_meta_log WHERE field IN (%s) ORDER BY id" % ",".join("?" * len(_lore.FILED)), _lore.FILED)}
         with self.db() as conn:
             linked = conn.execute("SELECT local_id, notion_id FROM notion_sync WHERE kind='entity'").fetchall()
-            rows = _ent.all_rows(conn) if conn.execute("SELECT 1 FROM sqlite_master WHERE name='entities'").fetchone() else []
+            rows = _ent.all_rows(conn) if dbconn.has_table(conn, "entities") else []
         sources = self.sources()
         out: Dict[str, Dict[str, str]] = {"sources": {}, **{k: {} for k in _ent.NAMES}}
         back: Dict[str, Dict[str, str]] = {"sources": {}, **{k: {} for k in _ent.NAMES}}
@@ -1323,8 +1324,7 @@ class Sync:
                         if _ent.add(conn, kind, eid, v.get("名稱") or "", v.get("英文名"), None, "notion", {},
                                     (v.get("填寫者") or "協作者").strip()[:80]):
                             report["entities_added"] += 1
-                        conn.execute("INSERT OR REPLACE INTO notion_sync (kind, local_id, notion_id, props_hash, body_hash, synced_at, shared) "
-                                     "VALUES ('entity',?,?,'','',?,'{}')", (eid, nid, now_))
+                        conn.execute(dbconn.upsert("notion_sync", ("kind", "local_id", "notion_id", "props_hash", "body_hash", "synced_at", "shared"), ("kind", "local_id"), values="'entity',?,?,'','',?,'{}'", clear=("check_hash", "check_version")), (eid, nid, now_))
                 except ValueError:                   # no name yet: taken in once it has one
                     continue
                 kept[nid] = {"local_id": eid, "notion_id": nid, "shared": "{}", "props_hash": ""}
@@ -1427,8 +1427,7 @@ class Sync:
 
             def save(eid, nid, ph, shared):
                 with self.db() as conn:
-                    conn.execute("INSERT OR REPLACE INTO notion_sync (kind, local_id, notion_id, props_hash, body_hash, synced_at, shared) "
-                                 "VALUES ('entity',?,?,?,'',?,?)", (eid, bare(nid), ph, stamp, json.dumps(shared, ensure_ascii=False)))
+                    conn.execute(dbconn.upsert("notion_sync", ("kind", "local_id", "notion_id", "props_hash", "body_hash", "synced_at", "shared"), ("kind", "local_id"), values="'entity',?,?,?,'',?,?", clear=("check_hash", "check_version")), (eid, bare(nid), ph, stamp, json.dumps(shared, ensure_ascii=False)))
                 ctx["out"][_ent.kind_of(eid)][eid] = bare(nid)
                 ctx["back"][_ent.kind_of(eid)][bare(nid)] = eid
 
@@ -1554,8 +1553,7 @@ class Sync:
                     report["residents_created"] += 1
                     reset = True
                 with self.db() as conn:
-                    conn.execute("INSERT OR REPLACE INTO notion_sync (kind, local_id, notion_id, props_hash, body_hash, synced_at, check_hash, shared) "
-                                 "VALUES ('resident',?,?,?,?,?,?,?)", (r["id"], bare(nid), ph, bh, stamp,
+                    conn.execute(dbconn.upsert("notion_sync", ("kind", "local_id", "notion_id", "props_hash", "body_hash", "synced_at", "check_hash", "shared"), ("kind", "local_id"), values="'resident',?,?,?,?,?,?,?", clear=("check_version",)), (r["id"], bare(nid), ph, bh, stamp,
                                                                          _hash(CHECK_EMPTY) if reset else was["check_hash"],
                                                                          json.dumps({"v": r["version"]})))
             except NotionError as x:
@@ -1622,8 +1620,7 @@ class Sync:
                     nid = self.api("POST", "/pages", {"parent": {"database_id": dbid}, "properties": props(GAMETEXT_PROPS, v)})["id"]
                     made += 1
                 with self.db() as conn:
-                    conn.execute("INSERT OR REPLACE INTO notion_sync (kind, local_id, notion_id, props_hash, body_hash, synced_at) "
-                                 "VALUES ('gametext',?,?,?,'',?)", (str(r["id"]), bare(nid), ph, stamp))
+                    conn.execute(dbconn.upsert("notion_sync", ("kind", "local_id", "notion_id", "props_hash", "body_hash", "synced_at"), ("kind", "local_id"), values="'gametext',?,?,?,'',?", clear=("check_hash", "check_version", "shared")), (str(r["id"]), bare(nid), ph, stamp))
             except NotionError as x:
                 if x.status in (401, 403):
                     raise

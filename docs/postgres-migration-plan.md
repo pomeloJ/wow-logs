@@ -138,3 +138,29 @@ SQLite 版本：伺服器 3.37.2（支援 `ON CONFLICT ... DO UPDATE`），本�
 - [ ] `export`、`load`、`verify`、`replay` 都可以用，在測試資料上演練過一次完整轉換和一次退回。
 - [ ] 站長同意時間後正式切換，`verify` 全部對上，網站和同步正常。
 - [ ] 切換後一週穩定，再跟站長確認要不要關 spool、刪掉舊的匯出檔。
+
+## 七、實作紀錄
+
+### 步驟 1、2 做完了（2026-12-29）
+
+- `server/app/dbconn.py` 是唯一知道兩種資料庫差別的地方。其他檔案的 SQL 兩邊都通，照舊用 `?`。
+- 切換開關是 `AH_DB=postgres`（網址在 `AH_PG_URL`）。只設網址不會切換。
+- 伺服器已經可以在 PostgreSQL 上啟動、收事件（`tests/test_postgres_server.py`）。其他功能在 PostgreSQL 上還沒測，是步驟 3 的事。
+
+跟第二、四節寫的不一樣的地方：
+
+- **型別**：SQL 裡照舊寫 `INTEGER`、`REAL`，連 PostgreSQL 時 `dbconn` 會換成 `BIGINT`、`DOUBLE PRECISION`。原因：SQLite 的 `INTEGER` 是 64 位元、`REAL` 是雙精度；PostgreSQL 的 `INTEGER` 放不下毫秒時間（戰鬥紀錄的 `ts`），`REAL` 只有一半精度（座標、傷害數字會變）。
+- **`LIKE`**：連 PostgreSQL 時換成 `ILIKE`。SQLite 的 `LIKE` 不分英文大小寫，PostgreSQL 的會分。
+- **自動編號**：建表時寫 `id AUTO_ID`，`dbconn` 依資料庫換成各自的寫法。要拿新編號用 `INSERT ... RETURNING id`。
+- **`rowid`**：需要「放進來的順序」的表（`events`、`feed_comments`、`feed_rolls`、`knowledge`、`knowledge_images`）多一個 `seq` 欄位，用 `dbconn.add_seq(conn, 表)` 加。資料庫自己填，寫入的 SQL 不用管。現有的 SQLite 資料第一次啟動時會補上（等於原本的 rowid）。
+- **`INSERT OR REPLACE`**：改用 `dbconn.upsert(表, 欄位, 主鍵)`。沒列到的欄位會保留舊值；原本靠 REPLACE 清空的欄位用 `clear=` 寫明。
+- **表在不在**：原本「查了出錯就接住」的寫法，在 PostgreSQL 會讓整筆交易失效，改成先問 `dbconn.has_table(conn, 表)`。
+- **保留字**：`player_names` 的欄位 `full` 在 PostgreSQL 是保留字，SQL 裡加了雙引號。
+- 測試用的 PostgreSQL 資料庫排序規則是 `C.UTF-8`，文字排序跟 SQLite 一樣。**正式的資料庫也要是這個設定**，不然排序結果會不同。
+
+步驟 3 要注意：
+
+- 每個測試在 PostgreSQL 上啟動伺服器要 5 秒左右（建表一句一句送）。500 個測試會跑很久，要想辦法省，例如先建好一份 schema 再複製。
+- 預期還會冒出來的：Python 的 `True/False` 寫進整數欄位、`GROUP BY` 少列欄位、SQL 裡用雙引號包字串、整數欄位直接當條件用。
+- `events.seq` 在 PostgreSQL 是序號，兩筆同時寫入時先拿號的可能後寫完。`gametext.catch_up` 用它記「讀到哪」，極少數情況會漏讀一筆，切換前要決定怎麼處理。
+- 每個請求都重新連線，PostgreSQL 連線比開 SQLite 檔慢，切換前量一下要不要加連線池。

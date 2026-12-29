@@ -38,7 +38,6 @@ import random
 import re
 import secrets
 import shutil
-import sqlite3
 import threading
 import uuid
 from collections import Counter
@@ -51,6 +50,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from . import narration
 from .admin import local_only
+from . import dbconn
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GAP = 45 * 60                 # seconds with nothing recorded that end a stretch of play
@@ -1011,18 +1011,20 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
         conn.execute("CREATE TABLE IF NOT EXISTS feed_comments (id TEXT PRIMARY KEY, post_id TEXT NOT NULL, giver TEXT NOT NULL, name TEXT, "
                      "picture TEXT, text TEXT NOT NULL, created_at TEXT NOT NULL)")
         conn.execute("CREATE INDEX IF NOT EXISTS ix_feed_comments_post ON feed_comments(post_id, created_at)")
-        have = {r[1] for r in conn.execute("PRAGMA table_info(feed_posts)")}
+        for table in ("feed_rolls", "feed_comments"):        # the order they were left in, where two have one moment
+            dbconn.add_seq(conn, table)
+        have = set(dbconn.columns(conn, "feed_posts"))
         for col, kind in (("note", "TEXT"), ("hook", "TEXT"), ("threads", "TEXT"), ("redo", "INTEGER NOT NULL DEFAULT 0"), ("complex", "INTEGER"), ("angles", "TEXT"), ("shots", "TEXT"), ("ready_at", "TEXT"),
                           ("tone", "TEXT"), ("look", "TEXT")):
             if col not in have:                      # added after the first servers had the table
                 conn.execute(f"ALTER TABLE feed_posts ADD COLUMN {col} {kind}")
-        if "cast_at" not in {r[1] for r in conn.execute("PRAGMA table_info(feed_buffs)")}:
+        if "cast_at" not in set(dbconn.columns(conn, "feed_buffs")):
             conn.execute("ALTER TABLE feed_buffs ADD COLUMN cast_at TEXT")   # when last cast (given or changed); created_at: first given
         conn.execute("UPDATE feed_posts SET redo=0 WHERE redo!=0")       # a rewrite the server stopped in the middle of
         # ready_at: when a post first went up (what a friend is told of); the posts up before it was kept: their last change
         conn.execute("UPDATE feed_posts SET ready_at=updated_at WHERE ready_at IS NULL AND state='ready'")
         # 走了多遠 (addon 0.4.9): the posts made before it are given it once, from the position samples still kept
-        try:
+        if dbconn.has_table(conn, "events"):                 # not there for a feed on its own, in tests
             sizes(conn)
             for row in conn.execute("SELECT id, character_id, started_at, ended_at, facts FROM feed_posts WHERE kind!='level'").fetchall():
                 f = json.loads(row["facts"] or "{}")
@@ -1033,8 +1035,6 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                                   (row["character_id"], row["started_at"], row["ended_at"])).fetchall()
                 f["travel"] = travel([(_at(e["timestamp"]), e["event_type"], json.loads(e["payload_json"])) for e in ev])
                 conn.execute("UPDATE feed_posts SET facts=? WHERE id=?", (json.dumps(f, ensure_ascii=False), row["id"]))
-        except sqlite3.OperationalError:                 # no events table (a feed on its own, in tests)
-            pass
         # 通知: up to when a person (the Google account's key) has looked at theirs
         conn.execute("CREATE TABLE IF NOT EXISTS feed_seen (who TEXT PRIMARY KEY, seen_at TEXT NOT NULL)")
 
@@ -1087,12 +1087,11 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
 
     def kin_of(conn, cid: str) -> List[Dict[str, Any]]:
         """The player's other characters (the ones synced with the same token), highest level first."""
-        try:
-            rows = conn.execute("SELECT DISTINCT c.id, c.name, c.class, c.level FROM token_characters a JOIN token_characters b ON b.token=a.token "
-                                "JOIN characters c ON c.id=b.character_id WHERE a.character_id=? AND b.character_id!=? "
-                                "ORDER BY c.level DESC LIMIT 3", (cid, cid)).fetchall()
-        except sqlite3.OperationalError:     # no sync tokens in this database
+        if not dbconn.has_table(conn, "token_characters"):     # no sync tokens in this database
             return []
+        rows = conn.execute("SELECT DISTINCT c.id, c.name, c.class, c.level FROM token_characters a JOIN token_characters b ON b.token=a.token "
+                            "JOIN characters c ON c.id=b.character_id WHERE a.character_id=? AND b.character_id!=? "
+                            "ORDER BY c.level DESC LIMIT 3", (cid, cid)).fetchall()
         return [{"name": r["name"], "class": r["class"], "level": r["level"]} for r in rows if r["name"]]
 
     def untold(conn, cid: str, now: datetime, days: float, playing: bool = False) -> List[Dict[str, Any]]:
@@ -1130,8 +1129,8 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
 
     def note_down(conn, cid: str, p: Dict[str, Any], now: datetime, state: str = "pending") -> Optional[str]:
         post_id = uuid.uuid4().hex
-        n = conn.execute("INSERT OR IGNORE INTO feed_posts (id, character_id, kind, started_at, ended_at, title, facts, state, created_at, updated_at) "
-                         "VALUES (?,?,?,?,?,?,?,?,?,?)", (post_id, cid, p["kind"], p["started_at"], p["ended_at"], p["title"],
+        n = conn.execute("INSERT INTO feed_posts (id, character_id, kind, started_at, ended_at, title, facts, state, created_at, updated_at) "
+                         "VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING", (post_id, cid, p["kind"], p["started_at"], p["ended_at"], p["title"],
                                                           json.dumps(p["facts"], ensure_ascii=False), state, _z(now), _z(now))).rowcount
         return post_id if n else None
 
@@ -1380,7 +1379,7 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                                             "name": None if public else r["name"], "picture": None if public else r["picture"]})
         said: Dict[str, List[Dict[str, Any]]] = {p["id"]: [] for p in posts}
         if posts and not public:                     # 留言: not on a 個人頁 (who said what stays among friends)
-            for r in conn.execute(f"SELECT * FROM feed_comments WHERE post_id IN ({','.join('?' * len(said))}) ORDER BY created_at, rowid",
+            for r in conn.execute(f"SELECT * FROM feed_comments WHERE post_id IN ({','.join('?' * len(said))}) ORDER BY created_at, seq",
                                   list(said)).fetchall():
                 said[r["post_id"]].append({"id": r["id"], "name": r["name"] or "旅人", "picture": r["picture"], "text": r["text"],
                                            "at": r["created_at"], "mine": bool(me) and r["giver"] == me["sub"]})
@@ -1762,7 +1761,7 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                 if seen_by is not None and post["character_id"] not in seen_by:
                     continue                             # no longer one's to read (a friend no longer shares it)
                 best, my = 0, None
-                for x in conn.execute("SELECT giver, points, name, picture, created_at FROM feed_rolls WHERE post_id=? ORDER BY created_at, rowid",
+                for x in conn.execute("SELECT giver, points, name, picture, created_at FROM feed_rolls WHERE post_id=? ORDER BY created_at, seq",
                                       (post["id"],)).fetchall():
                     if x["giver"] == me["sub"]:
                         my = x["points"]
@@ -1781,9 +1780,9 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
                               "picture": r["picture"], "text": snip(r["text"])})
             seen_by = readable(mine, pals)
             for r in conn.execute(f"SELECT p.id, p.title, p.character_id, x.name, x.picture, x.text, x.created_at FROM feed_comments x "
-                                  f"JOIN feed_posts p ON p.id=x.post_id JOIN (SELECT post_id, MIN(rowid) AS first FROM feed_comments WHERE giver=? "
+                                  f"JOIN feed_posts p ON p.id=x.post_id JOIN (SELECT post_id, MIN(seq) AS first FROM feed_comments WHERE giver=? "
                                   f"GROUP BY post_id) m ON m.post_id=x.post_id WHERE p.state='ready' AND NOT ({own_where}) AND x.giver!=? "
-                                  f"AND x.rowid>m.first AND x.created_at>=? ORDER BY x.created_at DESC LIMIT ?",
+                                  f"AND x.seq>m.first AND x.created_at>=? ORDER BY x.created_at DESC LIMIT ?",
                                   (me["sub"], *own_args, me["sub"], since, NOTICE_MAX)).fetchall():
                 if seen_by is not None and r["character_id"] not in seen_by:
                     continue
@@ -1812,7 +1811,7 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
             raise HTTPException(401, "要用 Google 登入才能擲骰")
         with db() as conn:
             one(conn, post_id, readable(mine, pals))
-            conn.execute("INSERT OR IGNORE INTO feed_rolls (post_id, giver, points, name, picture, created_at) VALUES (?,?,?,?,?,?)",
+            conn.execute("INSERT INTO feed_rolls (post_id, giver, points, name, picture, created_at) VALUES (?,?,?,?,?,?) ON CONFLICT DO NOTHING",
                          (post_id, me["sub"], secrets.randbelow(100) + 1, me["name"], me.get("picture"), _z(datetime.now(timezone.utc))))
             out = shown(one(conn, post_id, readable(mine, pals)), pals)
             with_buffs(conn, [out], me)
@@ -2187,7 +2186,7 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
         with db() as conn:
             r = mine_post(conn, post_id, mine)
             start, end = _at(r["started_at"]), _at(r["ended_at"])
-            have = conn.execute("SELECT 1 FROM sqlite_master WHERE name='screenshots'").fetchone()
+            have = dbconn.has_table(conn, "screenshots")
             lo, hi = start - timedelta(minutes=15), end + timedelta(minutes=15)
             # off: how far a screenshot was taken from the play (0 while it was played)
             off = lambda x: max((lo - _at(x["taken_at"])).total_seconds(), (_at(x["taken_at"]) - hi).total_seconds(), 0)

@@ -16,6 +16,7 @@ from fastapi import Depends, HTTPException, Query
 from fastapi.responses import PlainTextResponse
 
 from .items import build as build_items, diff_text, stat_text
+from . import dbconn
 
 ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"   # no look-alikes (0/o, 1/l/i)
 TOKEN_LEN = 12
@@ -207,8 +208,7 @@ def register(app, db, can_write, activity: Callable, world=None, claim=lambda wr
             if row and not rotate:
                 return {"token": row["token"], "created": False}
             token = "".join(secrets.choice(ALPHABET) for _ in range(TOKEN_LEN))
-            conn.execute("INSERT OR REPLACE INTO voice_tokens(token, character_id, created_at) "
-                         "VALUES(?,?,?)", (token, character_id,
+            conn.execute(dbconn.upsert("voice_tokens", ("token", "character_id", "created_at"), ("character_id",)), (token, character_id,
                                            datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")))
         return {"token": token, "created": True}
 

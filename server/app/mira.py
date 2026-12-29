@@ -40,6 +40,7 @@ from . import gametext as _gt
 from . import lore as _lore
 from . import names as _names
 from . import notion as N
+from . import dbconn
 from . import residents as _res
 from .notion import (CHECK_EMPTY, CHECK_PROPS, GAMETEXT_PROPS, GUIDE, RESIDENT_PROPS, SECTIONS, SHARED, SHARED_PROPS, TAIPEI,
                      _blank, _hash, bare, entity_columns, entity_specs, props)
@@ -310,6 +311,9 @@ class _Conn:
     def executescript(self, sql):
         return self._c.executescript(self.NAMES.sub(r"mira_\1", sql))
 
+    def table_name(self, table):
+        return self.NAMES.sub(r"mira_\1", table)
+
     def __getattr__(self, name):
         return getattr(self._c, name)
 
@@ -549,7 +553,7 @@ class MiraSync(N.Sync):
                 if key == "sources":
                     self.renamed(conn, r["id"], N.row_values(r).get("名稱") or "")
                 if key in MOVED:
-                    conn.execute("INSERT OR REPLACE INTO notion_rows VALUES (?,?,?,?,?)",
+                    conn.execute(dbconn.upsert("notion_rows", ("db", "notion_id", "data", "edited_at", "read_at"), ("db", "notion_id")),
                                  (key, r["id"], json.dumps(N.row_values(r), ensure_ascii=False), r["last_edited_time"], stamp))
         if key in MOVED:                                # a row a collaborator added: its 伺服器ID filled in
             for r in rows:
@@ -644,20 +648,20 @@ class MiraSync(N.Sync):
                     new = bare(got["id"])
                     mapped[nid] = new
                     if key == "submissions":
-                        conn._c.execute("INSERT OR IGNORE INTO lore_submissions SELECT ?, note_id, data, taken_at FROM lore_submissions "
-                                        "WHERE notion_id=?", (new, nid))
+                        conn._c.execute("INSERT INTO lore_submissions SELECT ?, note_id, data, taken_at FROM lore_submissions "
+                                        "WHERE notion_id=? ON CONFLICT DO NOTHING", (new, nid))
                     report["moved"] = report.get("moved", 0) + 1
             self.put(f"moved:{key}", "1")
 
     def raw_rows(self, conn, key):
         """Notion's own copy of a table's rows (notion_rows itself, not this platform's); none where Notion never was."""
-        if not conn._c.execute("SELECT 1 FROM sqlite_master WHERE name='notion_rows'").fetchone():
+        if not dbconn.has_table(conn._c, "notion_rows"):
             return []
         return conn._c.execute("SELECT notion_id, data, edited_at FROM notion_rows WHERE db=? ORDER BY edited_at, notion_id", (key,)).fetchall()
 
     def raw_db_rows(self, sql, *a):
         with self.raw_db() as conn:
-            if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='notion_sync'").fetchone():
+            if not dbconn.has_table(conn, "notion_sync"):
                 return []
             return [dict(r) for r in conn.execute(sql, *a)]
 
@@ -714,8 +718,7 @@ class MiraSync(N.Sync):
 
     def save_entity(self, eid, nid, ph, shared, stamp, ctx) -> None:
         with self.db() as conn:
-            conn.execute("INSERT OR REPLACE INTO notion_sync (kind, local_id, notion_id, props_hash, body_hash, synced_at, shared) "
-                         "VALUES ('entity',?,?,?,'',?,?)", (eid, bare(nid), ph, stamp, json.dumps(shared, ensure_ascii=False)))
+            conn.execute(dbconn.upsert("notion_sync", ("kind", "local_id", "notion_id", "props_hash", "body_hash", "synced_at", "shared"), ("kind", "local_id"), values="'entity',?,?,?,'',?,?", clear=("check_hash", "check_version")), (eid, bare(nid), ph, stamp, json.dumps(shared, ensure_ascii=False)))
         ctx["out"][_ent.kind_of(eid)][eid] = bare(nid)
         ctx["back"][_ent.kind_of(eid)][bare(nid)] = eid
 
@@ -976,8 +979,7 @@ class MiraSync(N.Sync):
                 if not got.get("id"):
                     report["errors"].append(f"居民卡 {r['name']}：{got.get('error') or got.get('status')}")
                     continue
-                conn.execute("INSERT OR REPLACE INTO notion_sync (kind, local_id, notion_id, props_hash, body_hash, synced_at, check_hash, shared) "
-                             "VALUES ('resident',?,?,?,?,?,?,?)", (r["id"], bare(got["id"]), ph, bh, stamp,
+                conn.execute(dbconn.upsert("notion_sync", ("kind", "local_id", "notion_id", "props_hash", "body_hash", "synced_at", "check_hash", "shared"), ("kind", "local_id"), values="'resident',?,?,?,?,?,?,?", clear=("check_version",)), (r["id"], bare(got["id"]), ph, bh, stamp,
                                                                      _hash(CHECK_EMPTY) if reset else was["check_hash"],
                                                                      json.dumps({"v": r["version"], "race": r.get("race") or "",
                                                                                  "class": r.get("class_name") or "",
@@ -1053,8 +1055,7 @@ class MiraSync(N.Sync):
                     if not got.get("id"):
                         report["errors"].append(f"遊戲內文字 #{r['id']}：{got.get('error') or got.get('status')}")
                         continue
-                    conn.execute("INSERT OR REPLACE INTO notion_sync (kind, local_id, notion_id, props_hash, body_hash, synced_at) "
-                                 "VALUES ('gametext',?,?,?,'',?)", (str(r["id"]), bare(got["id"]), ph, stamp))
+                    conn.execute(dbconn.upsert("notion_sync", ("kind", "local_id", "notion_id", "props_hash", "body_hash", "synced_at"), ("kind", "local_id"), values="'gametext',?,?,?,'',?", clear=("check_hash", "check_version", "shared")), (str(r["id"]), bare(got["id"]), ph, stamp))
                     report["gametext_updated" if was else "gametext_created"] += 1
         with self.db() as conn:
             report["gametext"]["sent"] = conn.execute("SELECT COUNT(*) FROM notion_sync WHERE kind='gametext'").fetchone()[0]
@@ -1123,8 +1124,7 @@ class MiraSync(N.Sync):
                 if not got.get("id"):
                     report["errors"].append(f"譯名查證 {name}：{got.get('error') or got.get('status')}")
                     continue
-                conn.execute("INSERT OR REPLACE INTO notion_sync (kind, local_id, notion_id, props_hash, body_hash, synced_at) "
-                             "VALUES ('name',?,?,?,'',?)", (name, bare(got["id"]), ph, stamp))
+                conn.execute(dbconn.upsert("notion_sync", ("kind", "local_id", "notion_id", "props_hash", "body_hash", "synced_at"), ("kind", "local_id"), values="'name',?,?,?,'',?", clear=("check_hash", "check_version", "shared")), (name, bare(got["id"]), ph, stamp))
                 report["names_sent"] += 1
 
     # ------------------------------------------------------------------ the status page

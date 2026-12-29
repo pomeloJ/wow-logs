@@ -32,7 +32,7 @@ CREATE TABLE IF NOT EXISTS entities (
     fields TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS ix_entities_kind ON entities(kind, name);
 CREATE TABLE IF NOT EXISTS entity_log (
-    id INTEGER PRIMARY KEY, entity_id TEXT NOT NULL, field TEXT NOT NULL, old TEXT, new TEXT, by TEXT, at TEXT NOT NULL, via TEXT);
+    id AUTO_ID, entity_id TEXT NOT NULL, field TEXT NOT NULL, old TEXT, new TEXT, by TEXT, at TEXT NOT NULL, via TEXT);
 CREATE INDEX IF NOT EXISTS ix_entity_log_entity ON entity_log(entity_id, id);
 """
 

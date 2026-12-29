@@ -18,6 +18,7 @@ from fastapi import Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, Response
 
 from . import combat
+from . import dbconn
 
 log = logging.getLogger(__name__)
 
@@ -37,6 +38,15 @@ FIELD_GAP = 20 * 60 * 1000         # in a group session, a pause in the fighting
 SOLO_PART_GAP = 10 * 60 * 1000     # alone, a pause this long does
 ZONE_STAY = 10                     # minutes: alone, a part is cut where the character went on to another zone this long
 RANK_NAMES = {"elite": "精英", "rare_elite": "稀有精英", "boss": "首領", "rare": "稀有"}
+
+
+def _device_is(device: Any) -> str:
+    """The SQL for "from this computer" (device_id), None being the records that name none."""
+    return "device_id IS NULL" if device is None else "device_id=?"
+
+
+def _device(device: Any) -> tuple:
+    return () if device is None else (device,)
 
 
 def _dt(ts: str) -> datetime:
@@ -155,8 +165,8 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
 
         def played_before(device: Any, t: Optional[str]) -> Optional[str]:
             """The newest record from that computer before t (or at all): when it was last played."""
-            q = "SELECT MAX(timestamp) t FROM events WHERE character_id=? AND device_id IS ?" + (" AND timestamp<?" if t else "")
-            return conn.execute(q, (character_id, device) + ((t,) if t else ())).fetchone()["t"]
+            q = "SELECT MAX(timestamp) t FROM events WHERE character_id=? AND " + _device_is(device) + (" AND timestamp<?" if t else "")
+            return conn.execute(q, (character_id, *_device(device)) + ((t,) if t else ())).fetchone()["t"]
         for k, s in enumerate(out):
             nxt = out[k + 1]["started_at"] if k + 1 < len(out) else None
             device = s.pop("_device", None)
@@ -177,8 +187,8 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
 
     def login_of(conn, character_id: str, device: Any, left: str) -> str:
         """The log-in on that computer just before a group left was told."""
-        row = conn.execute("SELECT MAX(timestamp) t FROM events WHERE character_id=? AND device_id IS ? AND event_type='SESSION_START' "
-                           "AND timestamp<=?", (character_id, device, left)).fetchone()
+        row = conn.execute("SELECT MAX(timestamp) t FROM events WHERE character_id=? AND " + _device_is(device) +
+                           " AND event_type='SESSION_START' AND timestamp<=?", (character_id, *_device(device), left)).fetchone()
         return row["t"] or left
 
     def solo_sessions(conn, character_id: str, groups: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
@@ -201,7 +211,7 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
                     start = None
             return out
         edge = "WHERE prev IS NULL OR nxt IS NULL OR ts-prev>? OR nxt-ts>?"
-        ms = "CAST(ROUND((julianday(timestamp) - 2440587.5) * 86400000) AS INTEGER)"
+        ms = dbconn.epoch_ms(conn, "timestamp")
         found_spans = runs("SELECT ts, prev, nxt FROM (SELECT ts, LAG(ts) OVER (ORDER BY ts) prev, LEAD(ts) OVER (ORDER BY ts) nxt "
                            f"FROM combat_hits WHERE character_id=?) {edge}", (character_id, SOLO_GAP, SOLO_GAP))
         found_spans += runs(f"SELECT ts, prev, nxt FROM (SELECT {ms} ts, LAG({ms}) OVER (ORDER BY timestamp) prev, "
@@ -1297,11 +1307,10 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
         """The part a page opens on: the default one, unless it has no narration and something else of the
         session has, then that ("all" for the whole session first, else the part told that begins first)."""
         gid = s["group_id"]
-        try:
-            rows = conn.execute("SELECT group_id, lines_json FROM group_narrations WHERE character_id=? AND (group_id=? OR substr(group_id, 1, ?)=?)",
-                                (s["character_id"], gid, len(gid) + 1, gid + "~")).fetchall()
-        except sqlite3.OperationalError:                 # no narration kept on this server
+        if not dbconn.has_table(conn, "group_narrations"):                 # no narration kept on this server
             return default
+        rows = conn.execute("SELECT group_id, lines_json FROM group_narrations WHERE character_id=? AND (group_id=? OR substr(group_id, 1, ?)=?)",
+                            (s["character_id"], gid, len(gid) + 1, gid + "~")).fetchall()
         told = {r["group_id"].partition("~")[2] or "all" for r in rows if r["lines_json"] not in ("[]", "")}
         if not told or default in told:
             return default

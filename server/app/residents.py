@@ -18,6 +18,7 @@ from fastapi import Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from . import gametext, lore
+from . import dbconn
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS residents (
@@ -30,7 +31,7 @@ CREATE TABLE IF NOT EXISTS resident_versions (
     resident_id TEXT NOT NULL, version INTEGER NOT NULL, data TEXT NOT NULL, saved_at TEXT NOT NULL,
     PRIMARY KEY (resident_id, version));
 CREATE TABLE IF NOT EXISTS resident_checks (
-    id INTEGER PRIMARY KEY, resident_id TEXT NOT NULL, version INTEGER NOT NULL, result TEXT NOT NULL, note TEXT,
+    id AUTO_ID, resident_id TEXT NOT NULL, version INTEGER NOT NULL, result TEXT NOT NULL, note TEXT,
     suggestion TEXT, basis TEXT, checker TEXT, checked_at TEXT NOT NULL, via TEXT);
 """
 # what is written to play a resident by: a change of any of these is a new version, a draft again
@@ -78,11 +79,11 @@ def _now() -> str:
 
 def ensure(conn) -> None:
     conn.executescript(SCHEMA)
-    have = {r[1] for r in conn.execute("PRAGMA table_info(residents)")}
+    have = set(dbconn.columns(conn, "residents"))
     for col in ("race", "class_name", "gender", "guesses", "relations"):
         if col not in have:
             conn.execute(f"ALTER TABLE residents ADD COLUMN {col} TEXT")
-    if "auto" not in {r[1] for r in conn.execute("PRAGMA table_info(resident_checks)")}:
+    if "auto" not in set(dbconn.columns(conn, "resident_checks")):
         conn.execute("ALTER TABLE resident_checks ADD COLUMN auto TEXT")      # what the server's own look found
     for en, cls in CLASS_OF.items():                    # a trainer's class, where nobody has said one
         conn.execute("UPDATE residents SET class_name=? WHERE role_en=? AND COALESCE(class_name,'')=''", (cls, en))
@@ -357,7 +358,7 @@ def register(app, db, can_read, owner_only, world=None) -> Dict[str, Any]:
                 return out(conn.execute("SELECT * FROM residents WHERE id=?", (old["id"],)).fetchone())
             who = (body.by or by)[:80]
             if old:
-                conn.execute("INSERT OR REPLACE INTO resident_versions VALUES (?,?,?,?)",
+                conn.execute(dbconn.upsert("resident_versions", ("resident_id", "version", "data", "saved_at"), ("resident_id", "version")),
                              (old["id"], old["version"], json.dumps(dict(old), ensure_ascii=False), now))
                 conn.execute("UPDATE residents SET " + ", ".join(f"{k}=?" for k in (*frame, *vals)) +
                              ", written_by=?, status='draft', version=version+1, confirmed_by=NULL, confirmed_at=NULL, check_flag=NULL, "

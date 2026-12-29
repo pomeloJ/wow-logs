@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import Depends, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
+from . import dbconn
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"          # no look-alikes (0/o, 1/l/i)
@@ -107,7 +108,7 @@ def register(app, db) -> None:
         """What each person has set up, for the page to show one card per person: keyed by their
         upload token, and '*' for accounts bound to every character. Sharing and voice tokens are
         named, never shown; friends and invites are counted by the Google accounts bound."""
-        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        tables = dbconn.tables(conn)
         pictures = {r["sub"]: r["picture"] for r in conn.execute("SELECT sub, picture FROM google_accounts")}
         out: Dict[str, Any] = {}
         for owner in [t["token"] for t in tokens] + ["*"]:
@@ -150,7 +151,7 @@ def register(app, db) -> None:
             conn.execute("INSERT INTO upload_tokens VALUES (?,?,?,?,?,?)",
                          (token, (body.label or "").strip() or None, None, _now(), None, None))
             if body.character_id:
-                conn.execute("INSERT OR REPLACE INTO token_characters VALUES (?,?,?)", (body.character_id, token, _now()))
+                conn.execute(dbconn.upsert("token_characters", ("character_id", "token", "claimed_at"), ("character_id",)), (body.character_id, token, _now()))
         return {"token": token}
 
     @app.post("/api/v1/admin/characters/{character_id}/token", include_in_schema=False, dependencies=only)

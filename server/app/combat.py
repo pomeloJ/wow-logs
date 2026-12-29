@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import Depends, HTTPException
 from pydantic import BaseModel, Field
+from . import dbconn
 
 COLUMNS = ("pos", "ts", "way", "who", "pet", "unit", "enemy", "npc_id", "spell_id", "spell", "school", "kind",
            "amount", "raw", "overkill", "resisted", "blocked", "absorbed", "crit", "glancing", "crushing", "miss",
@@ -32,8 +33,8 @@ CREATE INDEX IF NOT EXISTS ix_hits_time ON combat_hits(character_id, ts);
 -- Full names of the players seen in a character's combat log ("亞克-斯迪-PvP-KR" -> "亞克 斯迪"),
 -- under the short name everything else is keyed by. Only for showing: nothing is matched on it.
 CREATE TABLE IF NOT EXISTS player_names (
-    character_id TEXT NOT NULL, full TEXT NOT NULL, short TEXT NOT NULL,
-    PRIMARY KEY (character_id, full));
+    character_id TEXT NOT NULL, "full" TEXT NOT NULL, short TEXT NOT NULL,
+    PRIMARY KEY (character_id, "full"));
 """
 DOSE = ("APPLIED_DOSE", "REMOVED_DOSE")           # an aura's stacks changing (count in `amount`), not a new one
 UNIT = COLUMNS.index("unit") + 2                  # where the unit sits in a stored row (source, pos, character_id, ...)
@@ -64,7 +65,7 @@ def mark_feigned(conn, character_id: Optional[str] = None, start: Optional[int] 
         args.append(end)
     marks = ",".join("?" * len(RAISE))
     rows = conn.execute(
-        f"""SELECT d.rowid, d.way,
+        f"""SELECT d.character_id, d.source, d.pos, d.way,
             (NOT EXISTS (SELECT 1 FROM combat_hits k WHERE k.character_id=d.character_id AND k.ts>=d.ts-2000
                             AND k.ts<=d.ts AND k.who=d.who AND k.pet=0 AND k.way='in' AND k.overkill>=0)
             AND EXISTS (SELECT 1 FROM combat_hits a WHERE a.character_id=d.character_id AND a.ts>d.ts+500 AND a.ts<=d.ts+?
@@ -74,8 +75,9 @@ def mark_feigned(conn, character_id: Optional[str] = None, start: Optional[int] 
                             AND r.way='cast' AND r.spell IN ({marks}))) AS sham
             FROM combat_hits d WHERE {" AND ".join(where)}""",
         (FEIGN_WITHIN, FEIGN_WITHIN, *RAISE, *args)).fetchall()
-    change = [("feign" if r[2] else "death", r[0]) for r in rows if (r[1] == "feign") != bool(r[2])]
-    conn.executemany("UPDATE combat_hits SET way=? WHERE rowid=?", change)
+    change = [("feign" if r["sham"] else "death", r[0], r[1], r[2]) for r in rows if (r["way"] == "feign") != bool(r["sham"])]
+    if change:
+        conn.executemany("UPDATE combat_hits SET way=? WHERE character_id=? AND source=? AND pos=?", change)
     return len(change)
 
 
@@ -88,21 +90,21 @@ def full_of(unit: Any) -> Optional[str]:
 
 def note_names(conn, character_id: str, units) -> None:
     rows = {(character_id, f, f.split(" ")[0]) for f in map(full_of, units) if f}
-    conn.executemany("INSERT OR IGNORE INTO player_names VALUES (?,?,?)", rows)
+    conn.executemany("INSERT INTO player_names VALUES (?,?,?) ON CONFLICT DO NOTHING", rows)
 
 
 def names(conn, character_id: str) -> Dict[str, str]:
     """{short name: full name} for the players a character's log has seen. A short name two
     players share is left out: it is better shown short than as the wrong person."""
     found: Dict[str, Optional[str]] = {}
-    for r in conn.execute("SELECT short, full FROM player_names WHERE character_id=?", (character_id,)):
+    for r in conn.execute("SELECT short, \"full\" FROM player_names WHERE character_id=?", (character_id,)):
         found[r["short"]] = r["full"] if r["short"] not in found else None
     return {k: v for k, v in found.items() if v}
 
 
 def fill_full_names(conn) -> None:
     """A character's own full name, from its own log, for those whose addon did not send one."""
-    conn.execute("UPDATE characters SET full_name=(SELECT MIN(p.full) FROM player_names p WHERE p.character_id=characters.id "
+    conn.execute("UPDATE characters SET full_name=(SELECT MIN(p.\"full\") FROM player_names p WHERE p.character_id=characters.id "
                  "AND p.short=characters.name GROUP BY p.short HAVING COUNT(*)=1) WHERE full_name IS NULL")
 MISS_NAMES = {"MISS": "未擊中", "DODGE": "閃躲", "PARRY": "招架", "BLOCK": "格擋", "RESIST": "抵抗", "IMMUNE": "免疫",
               "ABSORB": "吸收", "EVADE": "閃避", "DEFLECT": "偏轉", "REFLECT": "反射"}
@@ -776,7 +778,7 @@ def heal_seconds(conn, character_id: str, start_ms: int, end_ms: int) -> List[in
 def register(app, db, can_write, claim=lambda writer, character_id: None) -> None:
     with db() as conn:
         conn.executescript(SCHEMA)
-        have = [r["name"] for r in conn.execute("PRAGMA table_info(combat_hits)")]
+        have = dbconn.columns(conn, "combat_hits")
         for col, kind in (("guid", "TEXT"), ("p_guid", "TEXT"), ("x", "REAL"), ("y", "REAL"), ("facing", "REAL"),
                           ("map_id", "INTEGER"), ("inst", "INTEGER")):
             if col not in have:
@@ -801,10 +803,8 @@ def register(app, db, can_write, claim=lambda writer, character_id: None) -> Non
                 raise HTTPException(422, "bad row")
             clean.append((batch.source, row[0], batch.character_id, *row[1:]))
         with db() as conn:
-            before = conn.total_changes
-            conn.executemany("INSERT OR REPLACE INTO combat_hits (source, pos, character_id, %s) VALUES (%s)"
-                             % (", ".join(COLUMNS[1:]), ",".join("?" * (len(COLUMNS) + 2))), clean)
-            changes = conn.total_changes - before
+            changes = conn.executemany(dbconn.upsert("combat_hits", ("source", "pos", "character_id", *COLUMNS[1:]),
+                                                     ("character_id", "source", "pos")), clean).rowcount if clean else 0
             if clean:                 # from a sync program that does not read the mark yet; a death just
                 ts = [row[3] for row in clean]                 # before this batch is checked against it too
                 mark_feigned(conn, batch.character_id, min(ts) - FEIGN_WITHIN, max(ts))

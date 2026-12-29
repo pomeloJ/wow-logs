@@ -30,6 +30,7 @@ from pydantic import BaseModel, Field
 
 from . import gametext, lore
 from .film import filmed
+from . import dbconn
 
 MAX_LINES, MAX_TEXT = 160, 300
 GAME = "魔獸世界：永恆"                 # what is kept about the game itself is background to every session
@@ -347,12 +348,12 @@ TAG_RULES = """## 語氣標記（給語音用）
 def setup(conn) -> None:
     """The tables, and the styles the server starts with (kept if they were changed since)."""
     conn.executescript(SCHEMA)
-    have = {r[1] for r in conn.execute("PRAGMA table_info(narration_styles)")}
+    have = set(dbconn.columns(conn, "narration_styles"))
     for col, kind in (("delivery", "TEXT"), ("stability", "REAL")):       # added after the first servers had the table
         if col not in have:
             conn.execute(f"ALTER TABLE narration_styles ADD COLUMN {col} {kind}")
     for n, (key, (label, prompt)) in enumerate(STYLES.items()):
-        conn.execute("INSERT OR IGNORE INTO narration_styles (style, label, prompt, enabled, position) VALUES (?,?,?,1,?)",
+        conn.execute("INSERT INTO narration_styles (style, label, prompt, enabled, position) VALUES (?,?,?,1,?) ON CONFLICT DO NOTHING",
                      (key, label, prompt, n))
         for was in BEFORE.get(key, ()):              # still as an earlier server had it: as this one has it
             conn.execute("UPDATE narration_styles SET prompt=? WHERE style=? AND prompt=?", (prompt, key, was[1]))
@@ -422,7 +423,7 @@ def checked(s: Dict[str, Any], given: List[Any]) -> List[Dict[str, Any]]:
 
 def keep(conn, s: Dict[str, Any], style: str, lines: List[Dict[str, Any]], overview: Optional[str], author: Optional[str]) -> str:
     now = _z(datetime.now(timezone.utc))
-    conn.execute("INSERT OR REPLACE INTO group_narrations VALUES (?,?,?,?,?,?,?)",
+    conn.execute(dbconn.upsert("group_narrations", ("character_id", "group_id", "style", "lines_json", "overview", "author", "updated_at"), ("character_id", "group_id", "style")),
                  (s["character_id"], s["group_id"], style, json.dumps(lines, ensure_ascii=False),
                   (overview or "").strip() or None, author, now))
     return now

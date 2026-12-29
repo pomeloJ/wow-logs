@@ -15,6 +15,7 @@ import re
 import sqlite3
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
+from . import dbconn
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS lore_names (
@@ -75,7 +76,7 @@ class Game:
                         self.en.setdefault(" ".join(str(r[1]).lower().split()), zh)
                 if t == "world_quests" and "text_zh" in cols:
                     texts += [norm(r[0]) for r in w.execute("SELECT text_zh FROM world_quests WHERE text_zh IS NOT NULL")]
-        if conn is not None and conn.execute("SELECT 1 FROM sqlite_master WHERE name='game_texts'").fetchone():
+        if conn is not None and dbconn.has_table(conn, "game_texts"):
             texts += [norm(r[0]) for r in conn.execute("SELECT text FROM game_texts WHERE text IS NOT NULL")]
         self.text = "\n".join(texts)
         self.listed = sorted(self.names)
@@ -141,7 +142,7 @@ class Names:
 
     @staticmethod
     def _has(conn, table: str) -> bool:
-        return bool(conn.execute("SELECT 1 FROM sqlite_master WHERE name=?", (table,)).fetchone())
+        return dbconn.has_table(conn, table)
 
     def unknown(self, conn, names: List[str]) -> Tuple[List[str], Dict[str, str]]:
         known, wrong = self.here(conn)

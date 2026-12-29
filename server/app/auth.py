@@ -36,6 +36,7 @@ from fastapi import HTTPException, Request
 from . import sections as parts
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
+from . import dbconn
 
 AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
@@ -201,18 +202,18 @@ def register(app, db, settings: Optional[Dict[str, str]] = None,
         conn.executescript(SCHEMA)
         # which of the maker's characters a sharing token shows: a JSON list, or NULL for all of
         # them, those added later included (what every token made before this column means)
-        if "characters" not in {r[1] for r in conn.execute("PRAGMA table_info(view_tokens)")}:
+        if "characters" not in set(dbconn.columns(conn, "view_tokens")):
             conn.execute("ALTER TABLE view_tokens ADD COLUMN characters TEXT")
         # 'voice': an account's token for voice assistants (the /voice page and the API), which
         # shows every part; NULL: a sharing token (every token made before this column)
-        if "kind" not in {r[1] for r in conn.execute("PRAGMA table_info(view_tokens)")}:
+        if "kind" not in set(dbconn.columns(conn, "view_tokens")):
             conn.execute("ALTER TABLE view_tokens ADD COLUMN kind TEXT")
         parts.split_items(conn, "view_tokens")       # trades and the bank became parts of their own
         # a voice token whose maker lets the AI write in the notebook (knowledge.py); off at first
-        if "notes" not in {r[1] for r in conn.execute("PRAGMA table_info(view_tokens)")}:
+        if "notes" not in set(dbconn.columns(conn, "view_tokens")):
             conn.execute("ALTER TABLE view_tokens ADD COLUMN notes INTEGER NOT NULL DEFAULT 0")
         # a voice token whose maker lets the AI write on the whiteboard (board.py); off at first
-        if "board" not in {r[1] for r in conn.execute("PRAGMA table_info(view_tokens)")}:
+        if "board" not in set(dbconn.columns(conn, "view_tokens")):
             conn.execute("ALTER TABLE view_tokens ADD COLUMN board INTEGER NOT NULL DEFAULT 0")
 
     def account_of(request: Request) -> Optional[Dict[str, Any]]:

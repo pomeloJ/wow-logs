@@ -22,6 +22,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import Depends, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel, Field
+from . import dbconn
 
 ID = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 MAX_BYTES = 8 * 1024 * 1024
@@ -79,7 +80,7 @@ class Shots:
                          "taken_at TEXT NOT NULL, width INTEGER, height INTEGER, uploaded_at TEXT NOT NULL)")
             conn.execute("CREATE INDEX IF NOT EXISTS ix_shots_char ON screenshots(character_id, taken_at)")
             # where the picture itself says it was taken (the addon's AI screenshot codes it in)
-            have = {r[1] for r in conn.execute("PRAGMA table_info(screenshots)")}
+            have = set(dbconn.columns(conn, "screenshots"))
             # starred: the player's own choice in the album, kept and not counted in the newest N
             # share_token: the picture's own public address (/s/<token>) while the player shares it
             for col, kind in (("map_id", "INTEGER"), ("x", "REAL"), ("y", "REAL"), ("facing", "INTEGER"),
@@ -95,8 +96,8 @@ class Shots:
                          "frame TEXT NOT NULL, created_at TEXT NOT NULL)")
             conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ix_shot_shares ON shot_shares(shot_id, frame)")
             # the one share a picture had before (screenshots.share_token): kept at its address, in its frame
-            conn.execute("INSERT OR IGNORE INTO shot_shares SELECT share_token, id, COALESCE(share_frame, 'none'), uploaded_at "
-                         "FROM screenshots WHERE share_token IS NOT NULL")
+            conn.execute("INSERT INTO shot_shares SELECT share_token, id, COALESCE(share_frame, 'none'), uploaded_at "
+                         "FROM screenshots WHERE share_token IS NOT NULL ON CONFLICT DO NOTHING")
             conn.execute("UPDATE screenshots SET share_token=NULL, share_frame=NULL WHERE share_token IS NOT NULL")
             # a person's page of everything they share (/u/<token>): owner is their token ("owner" for the server's own)
             conn.execute("CREATE TABLE IF NOT EXISTS shot_galleries (owner TEXT PRIMARY KEY, token TEXT NOT NULL UNIQUE)")
@@ -104,7 +105,7 @@ class Shots:
             # for every character and computer that uploads with it
             conn.execute("CREATE TABLE IF NOT EXISTS sync_settings (token TEXT PRIMARY KEY, "
                          "upload_screenshots INTEGER NOT NULL, updated_at TEXT NOT NULL)")
-            if "keep_screenshots" not in {r[1] for r in conn.execute("PRAGMA table_info(sync_settings)")}:
+            if "keep_screenshots" not in set(dbconn.columns(conn, "sync_settings")):
                 conn.execute(f"ALTER TABLE sync_settings ADD COLUMN keep_screenshots INTEGER NOT NULL DEFAULT {KEEP_DEFAULT}")
 
     geo = None            # navigate.Geometry and the maps folder, set by main once the map routes exist
@@ -424,10 +425,8 @@ def register(app, db, can_read, can_write, claim, folder: str, keeper) -> Shots:
         with db() as conn:
             # a screenshot the AI notebook uses (knowledge.py), or one the player starred, is kept and not counted
             # a shared one too: its link would stop working
-            kept = " AND COALESCE(starred, 0)=0 AND NOT EXISTS (SELECT 1 FROM shot_shares h WHERE h.shot_id=screenshots.id)" + (" AND COALESCE(kept, 0)=0" if "kept" in {
-                r[1] for r in conn.execute("PRAGMA table_info(screenshots)")} else "")
-            gone = [r["id"] for r in conn.execute(f"SELECT id FROM screenshots WHERE {where}{kept} ORDER BY taken_at DESC "
-                                                  "LIMIT -1 OFFSET ?", (*args, keep))]
+            kept = " AND COALESCE(starred, 0)=0 AND NOT EXISTS (SELECT 1 FROM shot_shares h WHERE h.shot_id=screenshots.id)" + (" AND COALESCE(kept, 0)=0" if "kept" in set(dbconn.columns(conn, "screenshots")) else "")
+            gone = [r["id"] for r in conn.execute(f"SELECT id FROM screenshots WHERE {where}{kept} ORDER BY taken_at DESC", args)][keep:]
             conn.executemany("DELETE FROM screenshots WHERE id=?", [(i,) for i in gone])
             conn.executemany("DELETE FROM shot_shares WHERE shot_id=?", [(i,) for i in gone])
         for shot_id in gone:
@@ -451,8 +450,7 @@ def register(app, db, can_read, can_write, claim, folder: str, keeper) -> Shots:
         on = held["upload_screenshots"] if body.upload_screenshots is None else body.upload_screenshots
         keep = held["keep_screenshots"] if body.keep_screenshots is None else body.keep_screenshots
         with db() as conn:
-            conn.execute("INSERT OR REPLACE INTO sync_settings (token, upload_screenshots, keep_screenshots, updated_at) "
-                         "VALUES (?,?,?,?)", (writer or "owner", int(on), keep, _fmt(datetime.now(timezone.utc))))
+            conn.execute(dbconn.upsert("sync_settings", ("token", "upload_screenshots", "keep_screenshots", "updated_at"), ("token",)), (writer or "owner", int(on), keep, _fmt(datetime.now(timezone.utc))))
         prune(writer)
         return settings_of(writer)
 

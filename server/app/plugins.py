@@ -20,6 +20,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from fastapi import Depends, HTTPException, Request
 from pydantic import BaseModel, Field
+from . import dbconn
 
 SCHEMA = """CREATE TABLE IF NOT EXISTS client_addons (token TEXT NOT NULL, device_id TEXT NOT NULL, games TEXT NOT NULL,
             program TEXT, updated_at TEXT NOT NULL, PRIMARY KEY (token, device_id))"""
@@ -227,7 +228,7 @@ def register(app, db, can_write, owner_of=None, fetch: Optional[Callable[[str], 
         games = [{"flavor": g.flavor, "addons": [{k: v for k, v in a.model_dump().items() if v is not None or k in ("version", "tag")} for a in g.addons],
                   "others": [o[:80] for o in g.others]} for g in body.games]
         with db() as conn:
-            conn.execute("INSERT OR REPLACE INTO client_addons (token, device_id, games, program, updated_at) VALUES (?,?,?,?,?)",
+            conn.execute(dbconn.upsert("client_addons", ("token", "device_id", "games", "program", "updated_at"), ("token", "device_id")),
                          (writer or "owner", body.device_id, json.dumps(games, ensure_ascii=False), body.program,
                           datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")))
         out = held(writer)
@@ -263,7 +264,7 @@ def register(app, db, can_write, owner_of=None, fetch: Optional[Callable[[str], 
                 if body.follow == "default" or (body.device_id == DEFAULT and body.follow == "self"):
                     conn.execute("DELETE FROM client_addon_plans WHERE token=? AND device_id=?", (owner, body.device_id))
                 else:
-                    conn.execute("INSERT OR REPLACE INTO client_addon_plans (token, device_id, follow, updated_at) VALUES (?,?,?,?)",
+                    conn.execute(dbconn.upsert("client_addon_plans", ("token", "device_id", "follow", "updated_at"), ("token", "device_id")),
                                  (owner, body.device_id, body.follow, datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")))
             state = held(owner)
             return {**state, "can_change": True, "catalog": [{"id": e["id"], "name": e["name"], "about": e["about"],

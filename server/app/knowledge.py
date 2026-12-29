@@ -34,6 +34,7 @@ from typing import Any, Callable, Dict, List, Literal, Optional, Tuple
 from fastapi import Depends, HTTPException, Query
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field, field_validator, model_validator
+from . import dbconn
 
 KINDS_HINT = "note, preference, experience, landmark, route, guide, plan, correction, research"
 STATUSES = ("game_data", "confirmed", "experience", "inference", "unverified", "refuted")
@@ -302,6 +303,7 @@ def _encode(img, prefer: str) -> Tuple[bytes, str]:
 
 def _row(r) -> Dict[str, Any]:
     d = dict(r)
+    d.pop("seq", None)
     for k in ("tags", "refs", "image_ids"):
         d[k] = json.loads(d[k]) if d.get(k) else []
     for k in ("place", "extra"):
@@ -313,6 +315,7 @@ def _row(r) -> Dict[str, Any]:
 
 def _image(r) -> Dict[str, Any]:
     d = dict(r)
+    d.pop("seq", None)
     d["tags"] = json.loads(d["tags"]) if d["tags"] else []
     d["recipe"] = json.loads(d["recipe"]) if d.get("recipe") else None
     d.pop("owner", None)
@@ -325,12 +328,11 @@ def register(app, db, access: Callable[..., Access], shot_path: Callable[[str], 
     os.makedirs(folder, exist_ok=True)
     with db() as conn:
         conn.executescript(SCHEMA)
+        for table in ("knowledge", "knowledge_images"):      # the order they were put in, where two have one moment
+            dbconn.add_seq(conn, table)
         # a screenshot something here uses is kept whatever the sync program's "newest N" says
-        try:
-            if "kept" not in {r[1] for r in conn.execute("PRAGMA table_info(screenshots)")}:
-                conn.execute("ALTER TABLE screenshots ADD COLUMN kept INTEGER NOT NULL DEFAULT 0")
-        except Exception:
-            pass
+        if dbconn.has_table(conn, "screenshots") and "kept" not in dbconn.columns(conn, "screenshots"):
+            conn.execute("ALTER TABLE screenshots ADD COLUMN kept INTEGER NOT NULL DEFAULT 0")
 
     def reader(a: Access = Depends(access)) -> Access:
         return a
@@ -477,7 +479,7 @@ def register(app, db, access: Callable[..., Access], shot_path: Callable[[str], 
         order = {"updated": "updated_at DESC", "created": "created_at DESC", "title": "title"}[sort]
         with db() as conn:
             total = conn.execute(f"SELECT COUNT(*) FROM knowledge WHERE {' AND '.join(where)}", args).fetchone()[0]
-            rows = conn.execute(f"SELECT * FROM knowledge WHERE {' AND '.join(where)} ORDER BY {order}, rowid DESC LIMIT ? OFFSET ?",
+            rows = conn.execute(f"SELECT * FROM knowledge WHERE {' AND '.join(where)} ORDER BY {order}, seq DESC LIMIT ? OFFSET ?",
                                 (*args, limit, offset)).fetchall()
         items = []
         first = (q or "").split()[0] if (q or "").split() else None
@@ -649,7 +651,7 @@ def register(app, db, access: Callable[..., Access], shot_path: Callable[[str], 
                 where.append(f"id IN ({','.join('?' * len(ids)) or 'NULL'})")
                 args += ids
             total = conn.execute(f"SELECT COUNT(*) FROM knowledge_images WHERE {' AND '.join(where)}", args).fetchone()[0]
-            rows = conn.execute(f"SELECT * FROM knowledge_images WHERE {' AND '.join(where)} ORDER BY created_at DESC, rowid DESC "
+            rows = conn.execute(f"SELECT * FROM knowledge_images WHERE {' AND '.join(where)} ORDER BY created_at DESC, seq DESC "
                                 "LIMIT ? OFFSET ?", (*args, limit, offset)).fetchall()
         return {"total": total, "offset": offset, "items": [_image(r) for r in rows]}
 
