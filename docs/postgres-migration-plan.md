@@ -191,3 +191,33 @@ SQLite 版本：伺服器 3.37.2（支援 `ON CONFLICT ... DO UPDATE`），本�
 - 擋的比規劃列的多：除了 `INSERT OR`、`PRAGMA`、`rowid`、`lastrowid`、`COLLATE NOCASE`，還有 `REPLACE INTO`、`sqlite_master`、`id INTEGER PRIMARY KEY`／`AUTOINCREMENT`、`julianday`、`IFNULL`、`GROUP_CONCAT`、`LIMIT -1`、`IS ?`、`sqlite3.connect`、`main.`／`temp.`、用「no such table」判斷表在不在。這些都是步驟 2、3 實際改掉過的。
 - 例外只有兩處：`dbconn.py`（這些寫法本來就該在這裡）和讀遊戲資料 `world.db` 的程式（`world.py` 整個檔案、`names.py` 裡用 `w.execute` 的那幾行）。之後如果別的檔案也要直接讀 `world.db`，在測試的 `WORLD_LINES` 加一筆。
 - 它只擋「寫法」。`GROUP BY` 少列欄位、型別不合這類問題掃不出來，要靠 `pytest --db=postgres`。
+
+### 步驟 5 做完了（2026-12-30）
+
+`scripts/sqlite_to_pg.py`，三個指令，每個都有 `--dry-run`：
+
+```
+cd /opt/adventure-hub
+.venv/bin/python sqlite_to_pg.py export --db data/adventure.db          # 存到 /root/pg-migrate/<時間>/
+.venv/bin/python sqlite_to_pg.py load   --dir /root/pg-migrate/<時間>
+.venv/bin/python sqlite_to_pg.py verify --dir /root/pg-migrate/<時間>
+```
+
+- 這支工具不在平常部署的範圍裡（部署只送 `server/`），切換那天要另外把它複製到伺服器的 `/opt/adventure-hub/`。它會在自己旁邊找 `app/`，找不到再用 `--server-dir` 指定。
+- PostgreSQL 的網址讀環境變數 `AH_PG_URL`，沒有就讀 `/etc/adventure-hub/pg.env`（`--env-file` 可以換），畫面上只印主機和資料庫名稱。
+- `--schema <名字>`：放到另一個 schema，不碰正式的位置。**用正式資料演練時用這個**，演練完 `DROP SCHEMA <名字> CASCADE` 就乾淨了。
+
+跟規劃寫的不一樣、或規劃沒寫到的：
+
+- **`export` 開始前自己檢查硬碟**：要有「資料庫大小的兩倍 + 1GB」的空間，不夠就停，什麼都不寫。快照（`snapshot.db`）放在同一個資料夾，匯出完就刪。`manifest.json` 最後才寫，資料夾裡沒有它就代表沒匯出完。
+- **`manifest.json` 多記了每個欄位實際存了哪些種類的值**（整數、小數、文字、空值各幾筆）。`load` 在塞之前先拿它跟 PostgreSQL 的欄位型別比，對不上的表不塞，並說是哪個欄位、幾筆。這就是 `lore_notes.year_sure` 那種情形：照實報出來，不硬轉。文字裡有零位元組（PostgreSQL 存不了）也在這裡擋。
+- **PostgreSQL 的表由伺服器自己的程式建**，不是照 SQLite 的宣告建：`load` 一開始先讓伺服器程式建表（跟第一次啟動一樣），連「設定了協作平台才會建」的那幾張也建。這時不讀伺服器的任何設定，不會觸發同步。測試會擋：之後程式新增的表如果這裡沒建到，測試就失敗。
+- **伺服器第一次啟動自己放的資料會被換掉**（`entities`、`entity_log`、`narration_styles`、`section_upgrades`），以 SQLite 匯出的為準。
+- **不會蓋掉已經有資料的表**：目標是空的（還沒有任何表）才直接塞。目標已經有表時，有資料的表要加 `--replace` 才會清掉重塞。這是防止切換後不小心再跑一次 `load`，把新收到的資料洗掉。重跑失敗的表：`load --dir ... --table <表> --replace`。
+- SQLite 有、PostgreSQL 沒有的表或欄位（程式已經不建的舊東西）：那張表不塞、報出來，由站長決定要不要留。
+- 分批：用 `COPY` 一路串流送，一張表一個交易。
+- `verify` 比的是 PostgreSQL 和**匯出檔**（不是 SQLite，SQLite 之後可能又變了）。除了列數和抽樣，還檢查自動編號的下一號有沒有超過現有最大值。
+
+量過的時間（開發機 → 區網 PostgreSQL，假資料 1.1GB：戰鬥紀錄 300 萬列、事件 40 萬列）：`export` 130 秒、`load` 100 秒、`verify` 39 秒，匯出檔 249MB。正式資料約 615MB，三步加起來抓五分鐘以內；伺服器的機器比較慢的話會久一點。
+
+還沒做的：**用正式資料演練一次**（在伺服器上 `export`，`load --schema rehearsal`，`verify`）。假資料測不出正式資料裡有沒有型別不合的值、有沒有舊欄位，這要實際跑才知道，而且應該在切換那天之前先知道。

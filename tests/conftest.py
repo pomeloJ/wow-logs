@@ -114,6 +114,13 @@ def open_db(path, **options):
     return sqlite3.connect(path, **options)
 
 
+class _Address(str):
+    """A database address that a failing test does not show: pytest prints what a test was given,
+    and the address holds the password."""
+    def __repr__(self):
+        return "<the test PostgreSQL's address>"
+
+
 @pytest.fixture
 def pg_url():
     """The address of an empty PostgreSQL schema of this test's own (dropped afterwards); the test
@@ -129,7 +136,7 @@ def pg_url():
     with admin:
         admin.execute(f"CREATE SCHEMA {schema}")
     try:
-        yield f"{base}{'&' if '?' in base else '?'}options=-csearch_path%3D{schema}"
+        yield _Address(f"{base}{'&' if '?' in base else '?'}options=-csearch_path%3D{schema}")
     finally:
         with admin:
             admin.execute(f"DROP SCHEMA {schema} CASCADE")
