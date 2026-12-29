@@ -6,7 +6,7 @@ import re
 
 from fastapi.testclient import TestClient
 
-from conftest import AUTH, READ_TOKEN, TOKEN
+from conftest import AUTH, READ_TOKEN, TOKEN, open_db
 
 ROOT = "44058956d3fe80858879dd4a52c1cb24"
 BOT = "b0" * 16
@@ -331,7 +331,7 @@ def test_a_held_back_note_is_not_told(tmp_path):
     client, notion = make(tmp_path, fake)
     n = client.put("/api/v1/lore/notes", json={"title": "x", "text": "錯的內容", "about": ["艾爾文森林"]}, headers=AUTH).json()
     import sqlite3
-    conn = sqlite3.connect(str(tmp_path / "n.db"))
+    conn = open_db(str(tmp_path / "n.db"))
     conn.row_factory = sqlite3.Row
     with conn:
         lore.check(conn, n["id"], "有疑問", "不確定", checker="某 AI")
@@ -364,7 +364,7 @@ def test_a_submission_becomes_a_draft_or_is_turned_back(tmp_path):
     fake.edit(bare, 來源說明="遊戲內任務文字", 處理狀態="待處理")
     assert notion["once"]()["submissions"] == 1
     import sqlite3
-    kept = sqlite3.connect(str(tmp_path / "n.db")).execute("SELECT COUNT(*) FROM notion_rows WHERE db='submissions'").fetchone()[0]
+    kept = open_db(str(tmp_path / "n.db")).execute("SELECT COUNT(*) FROM notion_rows WHERE db='submissions'").fetchone()[0]
     assert kept == 3
 
 
@@ -500,7 +500,7 @@ def test_filing_is_read_back_kept_with_who_and_never_written_over(tmp_path):
     bad = client.put("/api/v1/lore/notes", json={"id": note["id"], "title": "奧妮克希亞", "text": "黑龍公主，死亡之翼的女兒。",
                                                  "about": ["奧妮克希亞"], "known_by": "大概"}, headers=AUTH)
     assert bad.status_code == 422
-    kept = sqlite3.connect(str(tmp_path / "n.db")).execute("SELECT COUNT(*) FROM lore_meta_log WHERE note_id=?", (note["id"],)).fetchone()[0]
+    kept = open_db(str(tmp_path / "n.db")).execute("SELECT COUNT(*) FROM lore_meta_log WHERE note_id=?", (note["id"],)).fetchone()[0]
     assert kept >= 12
 
 
@@ -527,7 +527,7 @@ def test_notes_taken_in_before_are_filed_from_their_submission(tmp_path):
     fake = FakeNotion()
     client, notion = make(tmp_path, fake)
     n = client.put("/api/v1/lore/notes", json={"title": "x", "text": "y", "about": ["z"]}, headers=AUTH).json()
-    conn = sqlite3.connect(str(tmp_path / "n.db"))
+    conn = open_db(str(tmp_path / "n.db"))
     conn.row_factory = sqlite3.Row
     with conn:
         conn.execute("INSERT INTO lore_submissions VALUES (?,?,?,?)", ("abc", n["id"], json.dumps(
@@ -564,7 +564,7 @@ def test_the_ages_are_fixed_choices(tmp_path):
     assert prop(row, "時代") == "永恆第一年"
 
     # an age kept in words before: as the list has it, the change kept
-    conn = sqlite3.connect(str(tmp_path / "n.db"))
+    conn = open_db(str(tmp_path / "n.db"))
     conn.row_factory = sqlite3.Row
     with conn:
         conn.execute("UPDATE lore_notes SET era='永恆第一年（25年）' WHERE id=?", (n["id"],))
@@ -731,7 +731,7 @@ def test_rows_added_in_notion_that_fell_together_are_taken_apart(tmp_path):
     nid = {id(fake.blocks[k]): k for k in fake.db("地區")["rows"]}
     one_id, two_id = nid[id(one)], nid[id(two)]
     fake.edit(by_title(fake)["聖物守護者"], 相關地區=[one_id])     # linked in Notion by the collaborator
-    conn = sqlite3.connect(str(tmp_path / "n.db"))
+    conn = open_db(str(tmp_path / "n.db"))
     with conn:                                                  # as the old way left it
         conn.execute("DELETE FROM notion_state WHERE key IN ('repair:ids', 'read:region', 'read:lore')")
         conn.execute("INSERT INTO entities VALUES ('region:n000000000000', 'region', '沉沒之城', NULL, NULL, 'notion', '{}', 'x', 'x')")
@@ -757,7 +757,7 @@ def test_game_texts_go_to_a_table_of_their_own_slowly_and_read_only(tmp_path):
     from app import gametext, notion as n
     fake = FakeNotion()
     client, notion = make(tmp_path, fake)
-    with sqlite3.connect(tmp_path / "n.db") as c:
+    with open_db(tmp_path / "n.db") as c:
         c.row_factory = sqlite3.Row
         c.execute("INSERT INTO characters (id, name, created_at, updated_at) VALUES ('c1', '測試德魯伊', 'x', 'x')")
         for i in range(5):
@@ -791,11 +791,11 @@ def test_game_texts_go_to_a_table_of_their_own_slowly_and_read_only(tmp_path):
     assert "遊戲內文字 #" in fake.text(guide)
 
     # seen again: sent again only once the count doubles
-    with sqlite3.connect(tmp_path / "n.db") as c:
+    with open_db(tmp_path / "n.db") as c:
         c.row_factory = sqlite3.Row
         gametext.take(c, "NPC_SPEECH", {"kind": "say", "speaker": "衛兵", "npc_id": 68, "text": "第 0 句話。"}, "2026-12-26T10:00:00Z")
     assert notion["once"]()["gametext_updated"] == 1 and prop(guard, "看到次數") == 2
-    with sqlite3.connect(tmp_path / "n.db") as c:
+    with open_db(tmp_path / "n.db") as c:
         c.row_factory = sqlite3.Row
         gametext.take(c, "NPC_SPEECH", {"kind": "say", "speaker": "衛兵", "npc_id": 68, "text": "第 0 句話。"}, "2026-12-27T10:00:00Z")
     fake.log.clear()
@@ -804,7 +804,7 @@ def test_game_texts_go_to_a_table_of_their_own_slowly_and_read_only(tmp_path):
 
     # thrown away in Notion: made again when it is next sent
     guard["archived"] = True
-    with sqlite3.connect(tmp_path / "n.db") as c:
+    with open_db(tmp_path / "n.db") as c:
         c.row_factory = sqlite3.Row
         gametext.take(c, "NPC_SPEECH", {"kind": "say", "speaker": "衛兵", "npc_id": 68, "text": "第 0 句話。"}, "2026-12-28T10:00:00Z")
     assert notion["once"]()["gametext_created"] == 1

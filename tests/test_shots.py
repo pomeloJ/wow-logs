@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta, timezone
 
-from conftest import AUTH, READ_TOKEN
+from conftest import AUTH, READ_TOKEN, open_db
 
 READ = {"Authorization": f"Bearer {READ_TOKEN}"}
 JPEG = b"\xff\xd8\xff\xe0" + b"1" * 200
@@ -112,7 +112,7 @@ def test_latest_screenshot_is_what_the_player_sees_now(make_client, tmp_path):
     assert client.get("/api/v1/characters/c1/screenshots/latest?max_age=5", headers=READ).status_code == 404
     assert client.get("/api/v1/characters/c1/screenshots/latest/image?max_age=120", headers=READ).status_code == 200
     # another person's token never sees it, even asking by the character's id
-    db = sqlite3.connect(tmp_path / "server.db")
+    db = open_db(tmp_path / "server.db")
     with db:
         db.execute("INSERT INTO upload_tokens VALUES ('person2', 'p2', NULL, '2026-11-26T00:00:00Z', NULL, NULL)")
         db.execute("INSERT INTO token_characters VALUES ('c2', 'person2', '2026-11-26T00:00:00Z')")
@@ -131,7 +131,7 @@ def test_screenshot_upload_setting_is_one_per_token(make_client, tmp_path):
     assert client.put("/api/v1/sync-settings", headers=AUTH, json={"upload_screenshots": True}).json()["upload_screenshots"] is True
     assert client.get("/api/v1/sync-settings", headers=AUTH).json()["upload_screenshots"] is True
     # a person's token has a choice of its own
-    db = sqlite3.connect(tmp_path / "server.db")
+    db = open_db(tmp_path / "server.db")
     with db:
         db.execute("INSERT INTO upload_tokens VALUES ('person1', 'p', NULL, '2026-11-26T00:00:00Z', NULL, NULL)")
     mine = {"Authorization": "Bearer person1"}
@@ -146,7 +146,7 @@ def test_the_server_keeps_the_newest_screenshots_only(make_client, tmp_path):
     import os
     import sqlite3
     client = make_client()
-    db = sqlite3.connect(tmp_path / "server.db")
+    db = open_db(tmp_path / "server.db")
     with db:
         db.execute("INSERT INTO upload_tokens VALUES ('person1', 'p', NULL, '2026-11-26T00:00:00Z', NULL, NULL)")
     mine = {"Authorization": "Bearer person1"}
@@ -173,7 +173,7 @@ def test_the_server_keeps_the_newest_screenshots_only(make_client, tmp_path):
 def test_a_starred_screenshot_is_kept_and_not_counted_in_the_newest_n(make_client, tmp_path):
     import sqlite3
     client = make_client()
-    db = sqlite3.connect(tmp_path / "server.db")
+    db = open_db(tmp_path / "server.db")
     with db:
         db.execute("INSERT INTO upload_tokens VALUES ('person1', 'p', NULL, '2026-11-26T00:00:00Z', NULL, NULL)")
         db.execute("INSERT INTO upload_tokens VALUES ('person2', 'q', NULL, '2026-11-26T00:00:00Z', NULL, NULL)")
@@ -244,7 +244,7 @@ def test_a_clean_screenshot_carries_its_notes_to_the_players_own_album(client):
 def test_a_picture_shared_has_its_own_page_and_shows_no_private_notes(make_client, tmp_path):
     import sqlite3
     client = make_client()
-    db = sqlite3.connect(tmp_path / "server.db")
+    db = open_db(tmp_path / "server.db")
     with db:
         db.execute("INSERT INTO upload_tokens VALUES ('person1', 'p', NULL, '2026-11-26T00:00:00Z', NULL, NULL)")
     mine = {"Authorization": "Bearer person1"}
@@ -315,7 +315,7 @@ def test_a_picture_shared_the_old_way_keeps_its_address_and_frame(make_client, t
     client = make_client()
     events(client, "c1", [(5.02, "CLEAN_SCREENSHOT", {"map_id": 1439, "x": 42.0, "y": 51.0, "zone_name": "黑海岸"})])
     assert put(client, "old", minutes=5).status_code == 200
-    db = sqlite3.connect(tmp_path / "server.db")
+    db = open_db(tmp_path / "server.db")
     with db:
         db.execute("DELETE FROM shot_shares")
         db.execute("UPDATE screenshots SET share_token='oldtoken123', share_frame='news:4' WHERE id='old'")

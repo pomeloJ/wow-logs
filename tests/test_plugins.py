@@ -10,6 +10,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent"))
 from adventuresync import addons  # noqa: E402
+from conftest import open_db
 
 QUESTIE = next(e for e in addons.CATALOG if e["id"] == "questie")
 ZPERL = next(e for e in addons.CATALOG if e["id"] == "zperl")
@@ -167,7 +168,7 @@ def test_the_server_keeps_each_computers_addons_per_token(make_client, tmp_path)
     assert sorted(d["device_id"] for d in devices) == ["desk", "laptop"]
     assert next(d for d in devices if d["device_id"] == "desk")["games"][0]["addons"] == []
     # a person's token sees only its own computers; a read token none
-    db = sqlite3.connect(tmp_path / "server.db")
+    db = open_db(tmp_path / "server.db")
     with db:
         db.execute("INSERT INTO upload_tokens VALUES ('person1', 'p', NULL, '2026-11-26T00:00:00Z', NULL, NULL)")
     assert client.get("/api/v1/client/addons", headers={"Authorization": "Bearer person1"}).json()["devices"] == []
@@ -204,7 +205,7 @@ def test_the_website_shows_ones_computers_addons_with_the_newest_releases(make_c
     assert len(asked) == 7                                                      # kept, not asked again
     # the server's read token is the owner's too; a person's token its own computers; no one else
     assert client.get("/api/v1/client/addons/mine", headers={"Authorization": f"Bearer {READ_TOKEN}"}).json()["devices"]
-    db = sqlite3.connect(tmp_path / "server.db")
+    db = open_db(tmp_path / "server.db")
     with db:
         db.execute("INSERT INTO upload_tokens VALUES ('person1', 'p', NULL, '2026-11-26T00:00:00Z', NULL, NULL)")
     assert client.get("/api/v1/client/addons/mine", headers={"Authorization": "Bearer person1"}).json()["devices"] == []

@@ -4,7 +4,7 @@ import sqlite3
 from contextlib import contextmanager
 from datetime import date
 
-from conftest import AUTH, READ_TOKEN, TOKEN
+from conftest import AUTH, READ_TOKEN, TOKEN, open_db
 from test_notion import ROOT, FakeNotion, by_title, prop
 from test_world import importer_main, source  # noqa: F401  (the world data fixture)
 
@@ -141,7 +141,7 @@ def test_race_and_class_go_to_the_platform_and_what_a_collaborator_fills_is_kept
     assert fake.value("residents", row, "race") == "人類" and fake.value("residents", row, "check_result") == "正確"
     assert client.get("/api/v1/residents/npc:235", headers=READ).json()["race"] == "人類"
 
-    with sqlite3.connect(tmp_path / "r.db") as c:                         # a trainer, its class not said: the game's
+    with open_db(tmp_path / "r.db") as c:                         # a trainer, its class not said: the game's
         c.row_factory = sqlite3.Row
         c.execute("UPDATE residents SET role_en='Priest Trainer', class_name=NULL")
         R.ensure(c)
@@ -239,7 +239,7 @@ class _World:
 def test_the_server_s_own_look_at_a_card_finds_only_what_has_one_answer(tmp_path):
     from app import residents
     world = _World(str(tmp_path / "w.db"))
-    db = sqlite3.connect(str(tmp_path / "r.db"))
+    db = open_db(str(tmp_path / "r.db"))
     db.row_factory = sqlite3.Row
     residents.ensure(db)
     good = {"npc_id": 235, "quests": [10], "gender": "女", "personality": "熱心，愛操心。", "speech": "講話直。",

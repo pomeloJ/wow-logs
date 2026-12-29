@@ -287,9 +287,11 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
                                   "AND timestamp>=? AND timestamp<=?", (cid, iso_s(a // 1000), iso_s(b // 1000))):
                 p = json.loads(r["payload_json"])
                 recorded.append([_ms(r["timestamp"]) / 1000, p.get("monster_id"), p.get("monster_guid")])
-        rows = conn.execute("SELECT guid, npc_id, enemy, who, MIN(ts) ts FROM combat_hits WHERE character_id=? AND ts>=? AND ts<=? "
-                            "AND way='out' AND overkill>0 AND guid LIKE 'Creature-%' GROUP BY guid ORDER BY ts",
-                            (cid, a, b)).fetchall()
+        first = {}                                   # each creature's first killing blow
+        for r in conn.execute("SELECT guid, npc_id, enemy, who, ts FROM combat_hits WHERE character_id=? AND ts>=? AND ts<=? "
+                              "AND way='out' AND overkill>0 AND guid LIKE 'Creature-%' ORDER BY ts, source, pos", (cid, a, b)):
+            first.setdefault(r["guid"], r)
+        rows = list(first.values())
         if not rows:
             return []
         guids = {k[2] for k in recorded if k[2]}
@@ -1295,13 +1297,12 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
 
     def narrow(conn, windows: List[List[int]]) -> None:
         """For the rest of this connection, the session's records outside these stretches (epoch seconds)
-        are not there: temporary views of the same names stand in front of the tables (SQLite looks in
-        the temporary schema first), so every question asked on it sees the chosen parts alone."""
+        are not there (dbconn.show_only), so every question asked on it sees the chosen parts alone."""
         ms = " OR ".join(f"(ts>={a * 1000} AND ts<={b * 1000 + 999})" for a, b in windows)
         at = lambda col: " OR ".join(f"({col}>='{iso_s(a)}' AND {col}<='{iso_s(b)}')" for a, b in windows)   # noqa: E731
-        conn.execute(f"CREATE TEMP VIEW combat_hits AS SELECT * FROM main.combat_hits WHERE {ms}")
-        conn.execute(f"CREATE TEMP VIEW events AS SELECT * FROM main.events WHERE {at('timestamp')}")
-        conn.execute(f"CREATE TEMP VIEW screenshots AS SELECT * FROM main.screenshots WHERE {at('taken_at')}")
+        dbconn.show_only(conn, "combat_hits", ms)
+        dbconn.show_only(conn, "events", at("timestamp"))
+        dbconn.show_only(conn, "screenshots", at("taken_at"))
 
     def opening(conn, s: Dict[str, Any], default: Optional[str]) -> Optional[str]:
         """The part a page opens on: the default one, unless it has no narration and something else of the
@@ -1326,7 +1327,7 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
         parts is left out of every answer on this connection."""
         base, _, want = token.partition("~")
         for name in ("combat_hits", "events", "screenshots"):    # asked again on the same connection: start whole
-            conn.execute(f"DROP VIEW IF EXISTS temp.{name}")
+            dbconn.show_all(conn, name)
         s = by_token(conn, base)
         info = parts_of(conn, s)
         if want in ("", "all"):
@@ -1385,7 +1386,7 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
     def told_detail(conn, s: Dict[str, Any]) -> Dict[str, Any]:
         """detail() of what told_by() gave, on a connection of its own: several parts leave out what lies between."""
         for name in ("combat_hits", "events", "screenshots"):
-            conn.execute(f"DROP VIEW IF EXISTS temp.{name}")
+            dbconn.show_all(conn, name)
         if len(s.get("windows") or []) > 1:
             narrow(conn, s["windows"])
         return detail(conn, s)

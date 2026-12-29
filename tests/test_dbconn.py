@@ -11,6 +11,12 @@ from app.dbconn import to_postgres
 PG_URL = os.environ.get("AH_TEST_PG_URL", "")
 
 
+@pytest.fixture(autouse=True)
+def _both_as_they_are(monkeypatch):
+    """This file opens each database itself: a SQLite path is a SQLite file here, also under --db=postgres."""
+    monkeypatch.setattr(dbconn, "REDIRECT", None)
+
+
 # --- ? to %s --------------------------------------------------------------------------------
 
 def test_question_marks_become_placeholders():
@@ -172,6 +178,18 @@ def test_numbers_and_letters_as_sqlite_has_them(conn):
     assert total["s"] == 1798510356123 + 1798510356124 and type(total["s"]) is int and total["n"] == 2 and total["sec"] == 1798510356
     ms = dbconn.epoch_ms(conn, "at")
     assert [r[0] for r in conn.execute(f"SELECT {ms} FROM t ORDER BY 1")] == [1798510356000, 1798510356500]
+
+
+def test_show_only_some_rows_for_the_rest_of_a_connection(conn):
+    with conn:
+        conn.execute("CREATE TABLE t (id INTEGER PRIMARY KEY, at TEXT)")
+        conn.executemany("INSERT INTO t VALUES (?, ?)", [(1, "2026-12-01"), (2, "2026-12-02"), (3, "2026-12-03")])
+    dbconn.show_all(conn, "t")                                   # nothing in front of it yet: nothing happens
+    dbconn.show_only(conn, "t", "(at>='2026-12-02' AND at<='2026-12-03')")
+    assert [r["id"] for r in conn.execute("SELECT id FROM t ORDER BY id")] == [2, 3]
+    assert dbconn.has_table(conn, "t")
+    dbconn.show_all(conn, "t")
+    assert conn.execute("SELECT COUNT(*) FROM t").fetchone()[0] == 3
 
 
 def test_sqlite_url_form(tmp_path):

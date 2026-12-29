@@ -27,6 +27,11 @@ SQLITE = "sqlite"
 POSTGRES = "postgres"
 
 
+# For the tests only (tests/conftest.py, --db=postgres): given a SQLite file's path, the PostgreSQL address
+# and schema to open in its place, so that the tests written for a file of their own run on PostgreSQL.
+REDIRECT = None
+
+
 def is_postgres(url: str) -> bool:
     return url.startswith(("postgresql://", "postgres://"))
 
@@ -35,6 +40,8 @@ def connect(url: str, schema: str = None):
     """A connection to `url`: a PostgreSQL address (postgresql://...), or else a SQLite file's path
     (as it is, or after sqlite:///). `schema` (PostgreSQL only) is where its tables are looked for
     and made, in place of the account's usual one: each test has one of its own."""
+    if REDIRECT is not None and not is_postgres(url):
+        url, schema = REDIRECT(url)
     if is_postgres(url):
         return _connect_postgres(url, schema)
     if url.startswith("sqlite:///"):
@@ -107,6 +114,29 @@ def upsert(table: str, cols, keys, values: str = None, clear=()) -> str:
     sets = [f"{c}=excluded.{c}" for c in cols if c not in keys] + [f"{c}=NULL" for c in clear]
     return (f"INSERT INTO {table} ({', '.join(cols)}) VALUES ({values or ','.join('?' * len(cols))}) "
             f"ON CONFLICT ({', '.join(keys)}) DO {'UPDATE SET ' + ', '.join(sets) if sets else 'NOTHING'}")
+
+
+def show_only(conn, table: str, where: str) -> None:
+    """For the rest of this connection, only the table's rows that `where` holds for are there:
+    a temporary view of the same name stands in front of the table (both databases look among the
+    temporary ones first), so every question asked on the connection sees those rows alone. The
+    view goes when the connection is closed: a connection so narrowed must not be handed to
+    another request."""
+    table = _named(conn, table)
+    if not re.fullmatch(r"\w+", table):
+        raise ValueError(f"not a table name: {table!r}")
+    behind = "main"
+    if _is_postgres(conn):
+        behind = '"%s"' % conn.execute("SELECT current_schema()").fetchone()[0]
+    conn.execute(f"CREATE TEMP VIEW {table} AS SELECT * FROM {behind}.{table} WHERE {where}")
+
+
+def show_all(conn, table: str) -> None:
+    """Take away what show_only put in front of a table, if anything: all of its rows are there again."""
+    table = _named(conn, table)
+    if not re.fullmatch(r"\w+", table):
+        raise ValueError(f"not a table name: {table!r}")
+    conn.execute(f"DROP VIEW IF EXISTS {'pg_temp' if _is_postgres(conn) else 'temp'}.{table}")
 
 
 def one_at_a_time(conn, what: str) -> None:
@@ -188,10 +218,12 @@ class Row:
         return len(self._values)
 
     def __eq__(self, other):
-        return isinstance(other, Row) and self._names == other._names and tuple(self._values) == tuple(other._values)
+        if isinstance(other, Row):
+            return self._names == other._names and tuple(self._values) == tuple(other._values)
+        return isinstance(other, tuple) and tuple(self._values) == other
 
     def __hash__(self):
-        return hash((tuple(self._names), tuple(self._values)))
+        return hash(tuple(self._values))
 
     def __repr__(self):
         return f"Row({dict(zip(self._names, self._values))!r})"

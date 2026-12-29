@@ -1,7 +1,7 @@
 """遊戲內文字 (gametext.py): what the game's people say and write, each text kept once, from the events players' addons send."""
 import sqlite3
 
-from conftest import AUTH, READ_TOKEN
+from conftest import AUTH, READ_TOKEN, open_db
 from test_world import importer_main, source  # noqa: F401  (the world data fixture)
 
 READ = {"Authorization": f"Bearer {READ_TOKEN}"}
@@ -24,7 +24,7 @@ def test_texts_are_kept_once_with_who_said_them_and_where(tmp_path, source):  # 
     assert importer_main(["import", "--source", "norgannondb", "--path", str(source), "--out", str(world)]) == 0
     db = tmp_path / "server.db"
     client = TestClient(create_app(str(db), AUTH["Authorization"][7:], READ_TOKEN, str(world)))
-    with sqlite3.connect(db) as c:                       # a player's character, whose name is not to be kept
+    with open_db(db) as c:                       # a player's character, whose name is not to be kept
         c.execute("INSERT INTO characters (id, name, created_at, updated_at) VALUES ('char-1', '測試德魯伊', 'x', 'x')")
     send(client, [
         ev(1, "GAME_TEXT", {"kind": "gossip", "text": "你好，測試德魯伊。要來點派嗎？", "npc_id": 235, "npc_name": "薩爾瑪·薩丁",
@@ -62,7 +62,7 @@ def test_texts_are_kept_once_with_who_said_them_and_where(tmp_path, source):  # 
     assert npc["title"] == "野豬肉商" and npc["said"][0]["text"] == "讓開，你這個$N！"
     assert "game_text" not in client.get("/api/v1/world/quests/10", headers=READ).json()
     # events already kept when the store is made are read once, at start
-    with sqlite3.connect(db) as c:
+    with open_db(db) as c:
         c.execute("DELETE FROM game_texts")
         c.execute("DELETE FROM game_text_state")
     client = TestClient(create_app(str(db), AUTH["Authorization"][7:], READ_TOKEN, str(world)))

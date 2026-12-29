@@ -19,6 +19,8 @@ a reading is only taken when the game says the list changed (the rate between tw
 taken as even).
 """
 import json
+
+from . import dbconn
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
@@ -205,15 +207,14 @@ def guess(conn, character_id: str, started: Any, seen_from: float, seen_seconds:
         return {}
     a = int((started + seen_from - MARGIN) * 1000)
     b = int((started + seen_from + seen_seconds + MARGIN) * 1000)
-    try:
-        rows = conn.execute(
-            "SELECT guid, MAX(enemy) AS enemy, COUNT(*) AS n, "
-            "SUM(CASE WHEN way='out' AND COALESCE(who,'')='' AND COALESCE(pet,0)=0 THEN 1 ELSE 0 END) AS mine "
-            "FROM combat_hits WHERE character_id=? AND ts>=? AND ts<=? AND way IN ('out','in') "
-            "AND guid IS NOT NULL AND guid NOT LIKE 'Player-%' AND enemy IS NOT NULL "
-            "GROUP BY guid ORDER BY mine DESC, n DESC LIMIT 2", (character_id, a, b)).fetchall()
-    except Exception:          # no combat log table on this server
+    if not dbconn.has_table(conn, "combat_hits"):          # no combat log table on this server
         return {}
+    rows = conn.execute(
+        "SELECT guid, MAX(enemy) AS enemy, COUNT(*) AS n, "
+        "SUM(CASE WHEN way='out' AND COALESCE(who,'')='' AND COALESCE(pet,0)=0 THEN 1 ELSE 0 END) AS mine "
+        "FROM combat_hits WHERE character_id=? AND ts>=? AND ts<=? AND way IN ('out','in') "
+        "AND guid IS NOT NULL AND guid NOT LIKE 'Player-%' AND enemy IS NOT NULL "
+        "GROUP BY guid ORDER BY mine DESC, n DESC LIMIT 2", (character_id, a, b)).fetchall()
     if not rows:
         return {}
     top = rows[0]

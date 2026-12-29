@@ -158,9 +158,29 @@ SQLite 版本：伺服器 3.37.2（支援 `ON CONFLICT ... DO UPDATE`），本�
 - **保留字**：`player_names` 的欄位 `full` 在 PostgreSQL 是保留字，SQL 裡加了雙引號。
 - 測試用的 PostgreSQL 資料庫排序規則是 `C.UTF-8`，文字排序跟 SQLite 一樣。**正式的資料庫也要是這個設定**，不然排序結果會不同。
 
-步驟 3 要注意：
+### 步驟 3 做完了（2026-12-29）
 
-- 每個測試在 PostgreSQL 上啟動伺服器要 5 秒左右（建表一句一句送），500 個測試要四十分鐘以上。站長說這是偶爾跑一次的，久一點沒關係，不用特別去省。
-- 預期還會冒出來的：Python 的 `True/False` 寫進整數欄位、`GROUP BY` 少列欄位、SQL 裡用雙引號包字串、整數欄位直接當條件用。
+怎麼跑：
+
+- SQLite（平常）：`.venv/Scripts/python -m pytest -q`
+- PostgreSQL：`.venv/Scripts/python -m pytest -q --db=postgres`（或設 `AH_TEST_DB=postgres`）。連線從 `pg.env` 的 `AH_TEST_PG_URL` 讀。
+- 加 `-n 8` 可以八個一起跑（要裝 `pytest-xdist`，開發機已裝）。PostgreSQL 全部跑完約 6 分鐘，SQLite 約 1 分半。
+
+做法：
+
+- PostgreSQL 模式下，測試原本會建的每個 SQLite 檔（`tmp_path / "x.db"`）都對應到 PostgreSQL 裡一個自己的 schema（`t_` 開頭），測完刪掉。伺服器程式和測試都不用知道。
+- 測試裡直接開主資料庫的地方改用 `conftest.open_db(路徑)`：SQLite 時就是 `sqlite3.connect`，PostgreSQL 時連到對應的 schema。**遊戲資料 world.db 不要用它**，照舊 `sqlite3.connect`。
+- 測試中斷（被停掉、當機）時，`t_` 開頭的 schema 可能留在資料庫裡，可以直接刪。
+
+對 PostgreSQL 跑才冒出來、已經修掉的：
+
+- 三句 `GROUP BY` 少列欄位（`feed.py` 兩句、`groups.py` 一句）。
+- `lore_notes.year_sure` 存的是文字（確定、大約），卻宣告成整數。改成文字。**正式的 SQLite 裡這個欄位還是宣告成整數**（SQLite 不能改欄位型別，也不影響它運作），步驟 5 搬資料時 PostgreSQL 這邊的表要用程式建的（文字），不要照 SQLite 的宣告建。
+- 隊伍頁「只看某幾段」用的暫存 view（`main.`、`temp.` 是 SQLite 的寫法），改成 `dbconn.show_only`、`dbconn.show_all`。**之後如果加連線池，用過 `show_only` 的連線不能還回池子給別人用**，要關掉或先 `show_all`。
+- `threat.py` 一處「查了出錯就接住」，改成先問表在不在。
+- 白板清單：兩塊白板同一秒更新時，順序沒寫明。SQLite 剛好照建立順序，PostgreSQL 不一定。`boards` 也加了 `seq`，排序多比一欄。**其他只照時間排序的清單可能也有同樣情形**（時間只記到秒），測試沒測到的不會冒出來；切換後如果看到清單順序偶爾跳動，就是這個。
 - `events.seq` 的漏讀問題已經處理：上傳事件時先 `dbconn.one_at_a_time(conn, "events")`，在 PostgreSQL 上一次只讓一批寫入，跟 SQLite 一直以來的行為一樣。之後如果有別的地方也寫 `events`，要照做。
+
+還沒處理、切換前要決定的：
+
 - 每個請求都重新連線，PostgreSQL 連線比開 SQLite 檔慢，切換前量一下要不要加連線池。

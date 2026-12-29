@@ -35,6 +35,7 @@ from typing import Any, Callable, Dict, List, Literal, Optional
 from fastapi import Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
+from . import dbconn
 
 MAX_BOARDS = 20
 MAX_BLOCKS = 20
@@ -173,6 +174,7 @@ class ImageIn(BaseModel):
 def _block(r) -> Dict[str, Any]:
     d = dict(r)
     d.pop("owner", None)
+    d.pop("seq", None)
     d["pinned"] = bool(d["pinned"])
     c = json.loads(d.pop("content"))
     d.update(c)
@@ -184,6 +186,7 @@ def _block(r) -> Dict[str, Any]:
 def _board(r, blocks: Optional[List[Dict[str, Any]]] = None, shown: Optional[str] = None) -> Dict[str, Any]:
     d = dict(r)
     d.pop("owner", None)
+    d.pop("seq", None)
     d["pinned"] = bool(d["pinned"])
     d["on_show"] = d["id"] == shown
     if blocks is not None:
@@ -211,6 +214,7 @@ def register(app, db, access: Callable[..., Access], folder: str) -> None:
     os.makedirs(folder, exist_ok=True)
     with db() as conn:
         conn.executescript(SCHEMA)
+        dbconn.add_seq(conn, "boards")       # the order they were made in, where two were last changed in one second
 
     def reader(a: Access = Depends(access)) -> Access:
         return a
@@ -242,7 +246,7 @@ def register(app, db, access: Callable[..., Access], folder: str) -> None:
                     pass
         st = state(conn, owner)
         if st["current_board_id"] and not conn.execute("SELECT 1 FROM boards WHERE id=?", (st["current_board_id"],)).fetchone():
-            newest = conn.execute("SELECT id FROM boards WHERE owner=? ORDER BY updated_at DESC LIMIT 1", (owner,)).fetchone()
+            newest = conn.execute("SELECT id FROM boards WHERE owner=? ORDER BY updated_at DESC, seq DESC LIMIT 1", (owner,)).fetchone()
             conn.execute("UPDATE board_state SET current_board_id=?, focus_block_id=NULL, fullscreen=0, version=version+1 "
                          "WHERE owner=?", (newest["id"] if newest else None, owner))
 
@@ -349,7 +353,7 @@ def register(app, db, access: Callable[..., Access], folder: str) -> None:
             sweep(conn, a.owner)
             st = state(conn, a.owner)
             rows = conn.execute("SELECT b.*, (SELECT COUNT(*) FROM board_blocks k WHERE k.board_id=b.id) AS blocks "
-                                "FROM boards b WHERE owner=? ORDER BY updated_at DESC", (a.owner,)).fetchall()
+                                "FROM boards b WHERE owner=? ORDER BY updated_at DESC, seq DESC", (a.owner,)).fetchall()
             return {**st, "boards": [_board(r, None, st["current_board_id"]) for r in rows],
                     "limits": {"boards": MAX_BOARDS, "blocks": MAX_BLOCKS, "keep_days": KEEP_DAYS}, "can_write": a.write,
                     "can_pin": a.player}
@@ -469,7 +473,7 @@ def register(app, db, access: Callable[..., Access], folder: str) -> None:
             sweep(conn, a.owner)
             removed = None
             if conn.execute("SELECT COUNT(*) FROM boards WHERE owner=?", (a.owner,)).fetchone()[0] >= MAX_BOARDS:
-                old = conn.execute("SELECT id, title FROM boards WHERE owner=? AND pinned=0 ORDER BY updated_at LIMIT 1",
+                old = conn.execute("SELECT id, title FROM boards WHERE owner=? AND pinned=0 ORDER BY updated_at, seq LIMIT 1",
                                    (a.owner,)).fetchone()
                 if old is None:
                     raise HTTPException(409, {"error": "too_many_boards", "message": f"{MAX_BOARDS} boards, all pinned"})
@@ -477,7 +481,7 @@ def register(app, db, access: Callable[..., Access], folder: str) -> None:
                 conn.execute("DELETE FROM boards WHERE id=?", (old["id"],))
                 removed = {"id": old["id"], "title": old["title"]}
             bid, t = _new_id("bd"), now()
-            conn.execute("INSERT INTO boards VALUES (?,?,?,0,?,?,?,?)", (bid, a.owner, body.title.strip(), t, a.by, t, a.by))
+            conn.execute("INSERT INTO boards (id, owner, title, pinned, created_at, created_by, updated_at, updated_by) VALUES (?,?,?,0,?,?,?,?)", (bid, a.owner, body.title.strip(), t, a.by, t, a.by))
             st = state(conn, a.owner)
             if body.show or not st["current_board_id"] or (removed and st["current_board_id"] == removed["id"]):
                 bump(conn, a, current_board_id=bid, focus_block_id=None, fullscreen=0)
@@ -512,7 +516,7 @@ def register(app, db, access: Callable[..., Access], folder: str) -> None:
             conn.execute("DELETE FROM boards WHERE id=?", (r["id"],))
             st = state(conn, a.owner)
             if st["current_board_id"] == r["id"]:
-                nxt = conn.execute("SELECT id FROM boards WHERE owner=? ORDER BY updated_at DESC LIMIT 1", (a.owner,)).fetchone()
+                nxt = conn.execute("SELECT id FROM boards WHERE owner=? ORDER BY updated_at DESC, seq DESC LIMIT 1", (a.owner,)).fetchone()
                 bump(conn, a, current_board_id=nxt["id"] if nxt else None, focus_block_id=None, fullscreen=0)
             else:
                 bump(conn, a)

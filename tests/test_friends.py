@@ -1,7 +1,7 @@
 """Friends: two Google accounts see each other's characters, each side choosing what it shows."""
 from datetime import datetime, timedelta, timezone
 
-from conftest import READ_TOKEN, TOKEN
+from conftest import READ_TOKEN, TOKEN, open_db
 from test_auth import GOOGLE, FakeGoogle, begin, full_record, good_claims, seen, upload
 
 
@@ -164,7 +164,7 @@ def test_what_each_side_shows_is_chosen_before_becoming_friends(tmp_path):
 
     # an invite made before choices existed still gives what it always did
     old = ming.post("/api/v1/me/friends/invite").json()["made"]
-    db = sqlite3.connect(tmp_path / "f.db")
+    db = open_db(tmp_path / "f.db")
     db.execute("UPDATE friend_invites SET shares=NULL WHERE code=?", (old,))
     db.commit()
     zz, _ = person(lan, browser, "s-zz", "路人", ["z1"])
@@ -194,7 +194,7 @@ def posts_for(tmp_path, *chars):
     import json, sqlite3
     from datetime import datetime, timezone
     from app import feed as F
-    conn = sqlite3.connect(tmp_path / "f.db")
+    conn = open_db(tmp_path / "f.db")
     for i, c in enumerate(chars):
         t = datetime(2026, 12, 1, 10 + i, tzinfo=timezone.utc)
         f = F.facts([(t, "MOB_KILLED", {"monster_name": "狼", "zone_name": "艾爾文森林", "player_level": 5})], {"name": c})
@@ -207,7 +207,7 @@ def posts_for(tmp_path, *chars):
 def noted(tmp_path, post_id, text):
     """A 本人補充 on a post, straight into the database (no rewrite)."""
     import sqlite3
-    conn = sqlite3.connect(tmp_path / "f.db")
+    conn = open_db(tmp_path / "f.db")
     conn.execute("UPDATE feed_posts SET note=? WHERE id=?", (text, post_id))
     conn.commit()
 
@@ -245,7 +245,7 @@ def test_friends_read_each_others_posts_in_one_feed_without_what_is_private(tmp_
 def test_friends_already_sharing_show_their_feed_once_it_is_a_part():
     import sqlite3
     from app import sections
-    conn = sqlite3.connect(":memory:")
+    conn = open_db(":memory:")
     conn.execute("CREATE TABLE friend_shares (sub TEXT, friend TEXT, sections TEXT, characters TEXT)")
     conn.executemany("INSERT INTO friend_shares VALUES (?,?,?,NULL)", [("a", "b", "location,quests"), ("b", "a", None), ("c", "a", "")])
     sections.add_part(conn, "friend_shares", "feed")
@@ -324,7 +324,7 @@ def test_a_buff_fades_a_day_after_it_was_cast_and_is_lit_again_when_cast_again(t
     got = ming.put("/api/v1/feed/posts/p-m1/buff", json={"buff": "sheep"}).json()["buffs"]
     assert [(b["buff"], b["debuff"], b["faded"]) for b in got] == [("sheep", True, False)]
     import sqlite3
-    conn = sqlite3.connect(tmp_path / "f.db")
+    conn = open_db(tmp_path / "f.db")
     conn.execute("UPDATE feed_buffs SET created_at='2020-01-01T00:00:00Z', cast_at='2020-01-01T00:00:00Z'")
     conn.commit()
     mine = next(p for p in ming.get("/api/v1/feed").json()["posts"] if p["id"] == "p-m1")
@@ -360,7 +360,7 @@ def test_notices_tell_of_a_friends_new_post_and_of_rolls_and_buffs_on_ones_own(t
     ming.get("/feed")
     posts_for(tmp_path, "m1", "h1")
     now = datetime.now(timezone.utc)
-    conn = sqlite3.connect(tmp_path / "f.db")                       # put up just now (posts_for writes them straight in)
+    conn = open_db(tmp_path / "f.db")                       # put up just now (posts_for writes them straight in)
     conn.execute("UPDATE feed_posts SET ready_at=?", ((now - timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ"),))
     conn.commit()
     assert hua.get("/api/v1/feed/notices").json() == {"signed_in": True, "items": [], "seen_at": None, "unread": 0}   # no friends: nothing
@@ -405,7 +405,7 @@ def test_one_whose_roll_is_passed_by_a_new_highest_is_told(tmp_path):
     befriend(ming, kai)
     now = datetime.now(timezone.utc)
     at = lambda m: (now - timedelta(minutes=m)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    conn = sqlite3.connect(tmp_path / "f.db")                      # the throws, as the server would have kept them
+    conn = open_db(tmp_path / "f.db")                      # the throws, as the server would have kept them
     for giver, name, points, m in (("s-ming", "小明", 50, 30), ("s-hua", "小華", 80, 20), ("s-kai", "阿凱", 70, 10)):
         conn.execute("INSERT INTO feed_rolls (post_id, giver, points, name, picture, created_at) VALUES (?,?,?,?,?,?)", ("p-m1", giver, points, name, None, at(m)))
     conn.commit()
@@ -486,7 +486,7 @@ def test_a_night_comes_as_one_and_what_was_got_has_its_quality(tmp_path):
         "equipment": [{"item_id": 5614, "name": "大天使之擊", "quality": 3}], "bags": {"items": [{"item_id": 1, "name": "亞麻布", "quality": 1}]}}})
     assert r.status_code == 200
     ming.get("/feed")
-    conn = sqlite3.connect(tmp_path / "f.db")
+    conn = open_db(tmp_path / "f.db")
     t = lambda h: datetime(2026, 12, 1, h, tzinfo=timezone.utc).isoformat().replace("+00:00", "Z")     # noqa: E731
     f = F.facts([(datetime(2026, 12, 1, 10, tzinfo=timezone.utc), "MOB_KILLED", {"monster_name": "狼", "zone_name": "梣谷", "player_level": 33})], {"name": "m1"})
     f["loot"] = [{"name": "大天使之擊", "price": 6147, "for": "奧薩拉克斯之塔"}, {"name": "怪東西", "price": 1200}]
@@ -512,7 +512,7 @@ def test_a_post_gives_the_way_walked_in_its_main_zone_over_the_map(tmp_path):
     ming, token = person(lan, browser, "s-ming", "小明", ["m1"])
     stranger, _ = person(lan, browser, "s-zz", "路人", ["z1"])
     ming.get("/feed")
-    conn = sqlite3.connect(tmp_path / "f.db")
+    conn = open_db(tmp_path / "f.db")
     conn.execute("INSERT INTO feed_posts (id, character_id, kind, started_at, ended_at, title, facts, caption, tags, state, created_at, updated_at) "
                  "VALUES ('d','m1','diary','2026-12-01T10:00:00Z','2026-12-01T12:00:00Z','梣谷','{}','…','[]','ready','x','x')")
     pts = [(1440, 20 + i, 30 + i / 2) for i in range(400)] + [(1439, 50, 50)] * 5 + [(1440, 90, 90)]
@@ -570,7 +570,7 @@ def test_a_person_edits_only_their_own_posts_even_a_friends_they_can_read(tmp_pa
     S = "/api/v1/feed/studio"
     assert ming.get(S).status_code == 200 and hua.get(S).status_code == 200      # both start 手動產生
     posts_for(tmp_path, "m1", "h1")
-    conn = sqlite3.connect(tmp_path / "f.db")                       # each has a draft and a dropped one too
+    conn = open_db(tmp_path / "f.db")                       # each has a draft and a dropped one too
     for c in ("m1", "h1"):
         for state in ("draft", "dropped"):
             conn.execute("INSERT INTO feed_posts (id, character_id, kind, started_at, ended_at, title, facts, caption, tags, state, created_at, updated_at) "
@@ -691,7 +691,7 @@ def test_posts_put_up_late_are_given_as_fresh_since_the_last_look(tmp_path):
     first = ming.get("/api/v1/feed/fresh").json()
     assert first["posts"] == [] and first["now"]                           # a first look: nothing, only where to start
     z = lambda h: (datetime.now(timezone.utc) - timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    conn = sqlite3.connect(tmp_path / "f.db")
+    conn = open_db(tmp_path / "f.db")
     for pid, played, up in (("old", 30, 29), ("late", 8, 0.01), ("long-ago", 300, 290)):
         conn.execute("INSERT INTO feed_posts (id, character_id, kind, started_at, ended_at, title, facts, caption, tags, state, created_at, updated_at, ready_at) "
                      "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", (pid, "m1", "diary", z(played), z(played - 1), pid, "{}", "…", "[]", "ready", z(up), z(up), z(up)))

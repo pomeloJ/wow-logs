@@ -5,7 +5,7 @@ import time
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from conftest import READ_TOKEN, TOKEN
+from conftest import READ_TOKEN, TOKEN, open_db
 
 GOOGLE = {"client_id": "cid.apps.googleusercontent.com", "client_secret": "GOCSPX-test", "public_url": "http://testserver"}
 
@@ -84,7 +84,7 @@ def test_only_the_session_hash_is_stored(site, tmp_path):
     google.claims = good_claims(asked)
     web.get("/auth/google/callback", params={"state": asked["state"], "code": "c"})
     sid = web.cookies.get("ah_session")
-    stored = [r[0] for r in sqlite3.connect(tmp_path / "s.db").execute("SELECT id_hash FROM web_sessions")]
+    stored = [r[0] for r in open_db(tmp_path / "s.db").execute("SELECT id_hash FROM web_sessions")]
     assert sid and stored and sid not in stored
 
 
@@ -199,7 +199,7 @@ def test_bound_to_the_servers_own_token_sees_everything(tmp_path):
         assert r.json()["link"] == {"kind": "all", "characters": []}
         assert seen(web) == ["char-a"]
     import sqlite3                                      # the server's own tokens are never stored
-    stored = [r[0] for r in sqlite3.connect(tmp_path / "b.db").execute("SELECT token FROM google_links")]
+    stored = [r[0] for r in open_db(tmp_path / "b.db").execute("SELECT token FROM google_links")]
     assert stored == [None]
     assert web.post("/api/v1/me/unlink").json()["link"] is None and seen(web) == 401
 
@@ -218,7 +218,7 @@ def test_what_cannot_be_bound(tmp_path):
     import sqlite3
     web = signed_in(tmp_path)
     upload(web, TOKEN, "char-a")
-    db = sqlite3.connect(tmp_path / "b.db")
+    db = open_db(tmp_path / "b.db")
     with db:
         db.execute("INSERT INTO voice_tokens VALUES ('voicecode1', 'char-a', '2026-11-26T00:00:00Z')")
     assert web.post("/api/v1/me/link", json={"token": "voicecode1"}).status_code == 400     # the voice page's code
@@ -268,7 +268,7 @@ def test_existing_tokens_work_exactly_as_before_alongside_sharing_tokens(tmp_pat
     mine = web.post("/api/v1/admin/tokens", json={"label": "小明"}).json()["token"]
     upload(web, mine, "char-mine")
     upload(web, TOKEN, "char-other")
-    db = sqlite3.connect(tmp_path / "b.db")
+    db = open_db(tmp_path / "b.db")
     with db:
         db.execute("INSERT INTO voice_tokens VALUES ('voicecode1', 'char-mine', '2026-11-26T00:00:00Z')")
     before = {name: seen(web, Authorization=f"Bearer {t}") for name, t in
@@ -354,7 +354,7 @@ def test_regenerating_a_sync_token_stops_only_that_one_and_keeps_everything(tmp_
     assert seen(web, Authorization=f"Bearer {share}") == 403
     assert seen(web, Authorization=f"Bearer {new_share['made']}") == ["char-mine"] and new_share["view"][0]["label"] == "朋友"
     # nothing of the old first token is left anywhere
-    db = sqlite3.connect(tmp_path / "b.db")
+    db = open_db(tmp_path / "b.db")
     for table, column in (("upload_tokens", "token"), ("token_characters", "token"), ("google_links", "token"),
                           ("view_tokens", "owner"), ("sync_aliases", "owner"), ("sync_settings", "token")):
         assert not db.execute(f"SELECT 1 FROM {table} WHERE {column}=?", (first,)).fetchone(), table
@@ -363,7 +363,7 @@ def test_regenerating_a_sync_token_stops_only_that_one_and_keeps_everything(tmp_
 def test_tokens_made_before_keep_working_and_short_ones_are_still_accepted(tmp_path):
     import sqlite3
     web = signed_in(tmp_path)
-    db = sqlite3.connect(tmp_path / "b.db")
+    db = open_db(tmp_path / "b.db")
     with db:                                             # a 16-character token from before
         db.execute("INSERT INTO upload_tokens VALUES ('abcdefghjkmnpqrs', 'old', NULL, '2026-11-21T00:00:00Z', NULL, NULL)")
     upload(web, "abcdefghjkmnpqrs", "char-old")
@@ -448,7 +448,7 @@ def test_a_sharing_token_with_every_part_or_none_chosen_shows_everything(tmp_pat
     assert "sections" not in web.get("/api/v1/token", headers=h).json()
     # choosing every part stores no limit at all, the same as a token made before parts existed
     web.post("/api/v1/me/tokens/sections", json={"id": made["view"][0]["id"], "sections": every})
-    assert sqlite3.connect(tmp_path / "b.db").execute("SELECT sections FROM view_tokens").fetchone()[0] is None
+    assert open_db(tmp_path / "b.db").execute("SELECT sections FROM view_tokens").fetchone()[0] is None
 
 
 def test_trades_are_a_part_of_their_own(tmp_path):
@@ -477,7 +477,7 @@ def test_trades_are_a_part_of_their_own(tmp_path):
 
     # a choice stored before trades were apart keeps showing them where it showed items, once:
     # taking them off afterwards stays off when the server starts again
-    db = sqlite3.connect(tmp_path / "b.db")
+    db = open_db(tmp_path / "b.db")
     db.execute("UPDATE view_tokens SET sections='activity,items'")
     db.execute("DELETE FROM section_upgrades")
     db.commit()

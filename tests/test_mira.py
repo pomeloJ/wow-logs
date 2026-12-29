@@ -6,7 +6,7 @@ import uuid
 
 from fastapi.testclient import TestClient
 
-from conftest import AUTH, READ_TOKEN, TOKEN
+from conftest import AUTH, READ_TOKEN, TOKEN, open_db
 
 WS = "01a2abf5-6abc-774b-a88f-d1262073e208"
 
@@ -193,7 +193,7 @@ def test_the_first_round_builds_the_parts_and_moves_what_notion_held(tmp_path):
     fake = FakeMira()
     client, mira, app = make(tmp_path, fake)
     a = note(client, title="閃金鎮的旅店", text="獅王之傲旅店在鎮中心。", about=["閃金鎮", "旅店老闆法雷"])
-    conn = sqlite3.connect(str(tmp_path / "m.db"))
+    conn = open_db(str(tmp_path / "m.db"))
     with conn:                                          # what the server kept of Notion's own tables
         from app.notion import SCHEMA
         conn.executescript(SCHEMA)
@@ -264,7 +264,7 @@ def test_the_owners_word_on_a_check_goes_into_the_check_columns(tmp_path):
     mira["once"]()
     assert fake.value("lore", row, "check_result") == "需要修改"
     from app import lore
-    with sqlite3.connect(str(tmp_path / "m.db")) as conn:   # the owner keeps the text as it is: it is right
+    with open_db(str(tmp_path / "m.db")) as conn:   # the owner keeps the text as it is: it is right
         conn.row_factory = sqlite3.Row
         lore.check(conn, a["id"], "正確", "專家級＝Artisan", "", "", "站長", via="owner")
     got = mira["once"]()

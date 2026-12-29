@@ -1,7 +1,7 @@
 import io
 from datetime import datetime, timedelta, timezone
 
-from conftest import AUTH, READ_TOKEN
+from conftest import AUTH, READ_TOKEN, open_db
 
 READ = {"Authorization": f"Bearer {READ_TOKEN}"}
 T0 = datetime(2026, 11, 22, 12, 0, tzinfo=timezone.utc)
@@ -800,7 +800,7 @@ def test_a_voice_that_takes_direction_is_told_how_each_style_is_spoken(tmp_path)
         spoken.append((cfg["eleven_model"], cfg["eleven_voice"], cfg["eleven_stability"], text))
         return b"ID3" + text.encode()
     # a server from before styles said how they are spoken: the table gains what it lacks
-    old = sqlite3.connect(str(tmp_path / "v.db"))
+    old = open_db(str(tmp_path / "v.db"))
     old.execute("CREATE TABLE narration_styles (style TEXT PRIMARY KEY, label TEXT NOT NULL, prompt TEXT NOT NULL, "
                 "enabled INTEGER NOT NULL DEFAULT 1, position INTEGER NOT NULL DEFAULT 0, updated_at TEXT)")
     old.execute("INSERT INTO narration_styles (style, label, prompt) VALUES ('story', '我的旁白', '我的提詞')")
@@ -862,7 +862,7 @@ def test_asides_fill_the_silence_and_the_game_itself_is_background_to_every_sess
     from app import narration
     from conftest import TOKEN
     # a server from before: its 播報 as it was then, never changed by the owner, becomes the one of now and comes first
-    old = sqlite3.connect(str(tmp_path / "a.db"))
+    old = open_db(str(tmp_path / "a.db"))
     old.executescript(narration.SCHEMA)
     old.execute("INSERT INTO narration_styles (style, label, prompt, position) VALUES ('cast', '播報', ?, 1)", (narration.BEFORE["cast"][0][1],))
     old.execute("INSERT INTO narration_styles (style, label, prompt, position, updated_at) VALUES ('story', '旁白', '我改過的', 0, '2026-11-29T00:00:00Z')")
@@ -1016,7 +1016,7 @@ def test_a_session_is_written_in_steps_after_the_template_of_its_style(tmp_path)
     assert lan.get(f"{A}/sessions/{tok}").json()["narrations"][0]["template"]
     assert {x["style"]: (x["template"] or {}).get("token") for x in lan.get(A + "/styles").json()["styles"]} == {"cast": tok, "story": None, "hype": None}
     assert "## 範本" not in lan.get(f"{A}/sessions/{tok}/brief", params={"style": "cast"}).text
-    conn = sqlite3.connect(str(tmp_path / "steps.db"))
+    conn = open_db(str(tmp_path / "steps.db"))
     conn.row_factory = sqlite3.Row
     shown = narration.example(conn, "cast", {"character_id": "someone", "group_id": "else"})
     assert "共 4 句，其中閒聊句 2 句" in shown and "- （事件）波波帶著火球加入隊伍，三個人到齊。" in shown and "- （閒聊）這一趟小德拿了三百點經驗" in shown
@@ -1120,7 +1120,7 @@ def test_a_replay_has_the_music_the_owner_put_there_in_the_sessions_it_is_on_for
 def test_a_feign_death_is_not_kept_as_a_death():
     import sqlite3
     from app import combat
-    conn = sqlite3.connect(":memory:")
+    conn = open_db(":memory:")
     conn.row_factory = sqlite3.Row
     conn.executescript(combat.SCHEMA)
     cols = ("source", "pos", "character_id", "ts", "way", "who", "pet", "kind", "spell", "overkill")
@@ -1240,7 +1240,7 @@ def test_the_games_basic_notes_told_in_the_last_videos_are_not_told_again():
     import json
     import sqlite3
     from app import narration
-    conn = sqlite3.connect(":memory:")
+    conn = open_db(":memory:")
     conn.row_factory = sqlite3.Row
     conn.executescript(narration.SCHEMA)
     notes = [{"id": "cap60xx", "title": "等級上限", "text": "等級上限固定在 60 級，不會再往上加。"},
@@ -1462,7 +1462,7 @@ def test_a_party_is_cut_into_dungeon_runs_and_the_fighting_outside(client):
 def test_fights_split_on_pauses():
     import sqlite3
     from app import combat
-    conn = sqlite3.connect(":memory:")
+    conn = open_db(":memory:")
     conn.row_factory = sqlite3.Row
     conn.executescript(combat.SCHEMA)
     rows = [(0, "狼", 10), (2000, "狼", 20), (9000, "狼", 5),        # one fight: no pause over eight seconds
@@ -1584,13 +1584,13 @@ def test_a_players_token_writes_its_own_lore_drafts_only(tmp_path):
 def test_a_character_is_shown_at_the_level_it_was_then():
     import sqlite3
     from app.groups import level_at
-    c = sqlite3.connect(":memory:")
+    c = open_db(":memory:")
     c.row_factory = sqlite3.Row
     c.execute("CREATE TABLE events (event_id INTEGER PRIMARY KEY, character_id TEXT, event_type TEXT, timestamp TEXT, payload_json TEXT)")
-    for t, kind, lv in [("2026-12-01T10:00:00Z", "SESSION_START", 30), ("2026-12-01T12:00:00Z", "LEVEL_UP", 31),
-                        ("2026-12-05T10:00:00Z", "LEVEL_UP", 32), ("2026-12-09T10:00:00Z", "SESSION_START", 33)]:
-        c.execute("INSERT INTO events (character_id, event_type, timestamp, payload_json) VALUES ('c', ?, ?, ?)",
-                  (kind, t, f'{{"level": {lv}}}'))
+    for n, (t, kind, lv) in enumerate([("2026-12-01T10:00:00Z", "SESSION_START", 30), ("2026-12-01T12:00:00Z", "LEVEL_UP", 31),
+                                       ("2026-12-05T10:00:00Z", "LEVEL_UP", 32), ("2026-12-09T10:00:00Z", "SESSION_START", 33)]):
+        c.execute("INSERT INTO events (event_id, character_id, event_type, timestamp, payload_json) VALUES (?, 'c', ?, ?, ?)",
+                  (n + 1, kind, t, f'{{"level": {lv}}}'))
     assert level_at(c, "c", "2026-12-01T11:00:00Z", 39) == 30          # logged in at 30, not yet up
     assert level_at(c, "c", "2026-12-03T00:00:00Z", 39) == 31          # after the first level-up
     assert level_at(c, "c", "2026-11-20T00:00:00Z", 39) == 30          # before anything: what the next login found

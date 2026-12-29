@@ -1,4 +1,4 @@
-from conftest import AUTH, READ_TOKEN
+from conftest import AUTH, READ_TOKEN, open_db
 
 READ = {"Authorization": f"Bearer {READ_TOKEN}"}
 
@@ -367,7 +367,7 @@ def test_tokens_from_the_one_character_days_are_carried_over(tmp_path):
     from fastapi.testclient import TestClient
     from app.main import create_app
     TestClient(create_app(db_path=str(tmp_path / "s.db"), write_token="w", read_token="r"))
-    with sqlite3.connect(tmp_path / "s.db") as conn:
+    with open_db(tmp_path / "s.db") as conn:
         conn.execute("INSERT INTO upload_tokens VALUES ('oldtoken','阿強','A','2026-11-01T00:00:00Z','2026-11-02T00:00:00Z',NULL)")
     web = TestClient(create_app(db_path=str(tmp_path / "s.db"), write_token="w", read_token="r"), client=("192.168.1.5", 1))
     tok, = web.get("/api/v1/admin/overview").json()["tokens"]

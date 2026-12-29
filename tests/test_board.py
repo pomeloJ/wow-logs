@@ -2,7 +2,7 @@
 import base64
 import io
 
-from conftest import READ_TOKEN, TOKEN
+from conftest import READ_TOKEN, TOKEN, open_db
 from test_knowledge import account, bearer, picture
 
 B = "/api/v1/boards"
@@ -123,7 +123,7 @@ def test_old_boards_go_after_thirty_days(tmp_path):
     web.post(f"{B}/current/blocks", headers=S, json={"type": "image", "image_id": up["id"]})
     new = web.post(B, headers=S, json={"title": "新"}).json()
     import sqlite3
-    db = sqlite3.connect(str(tmp_path / "b.db"))
+    db = open_db(str(tmp_path / "b.db"))
     db.execute("UPDATE boards SET updated_at='2020-01-01T00:00:00Z' WHERE id=?", (old["id"],))
     db.execute("UPDATE board_images SET created_at='2020-01-01T00:00:00Z'")
     db.commit()
@@ -164,7 +164,7 @@ def test_the_boards_memory_is_kept_apart_and_lasts(tmp_path):
     # not on the board, not gone with old boards, not in the notebook
     web.post(B, headers=V, json={"title": "板"})
     import sqlite3
-    db = sqlite3.connect(str(tmp_path / "b.db"))
+    db = open_db(str(tmp_path / "b.db"))
     db.execute("UPDATE boards SET updated_at='2020-01-01T00:00:00Z'")
     db.execute("UPDATE board_memory SET updated_at='2020-01-01T00:00:00Z'")
     db.commit()

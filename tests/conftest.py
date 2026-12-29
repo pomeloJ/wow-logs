@@ -44,6 +44,76 @@ def client(make_client):
     return make_client()
 
 
+# --- the same tests on PostgreSQL --------------------------------------------------------------
+# `pytest --db=postgres` (or AH_TEST_DB=postgres) runs every test with the server's main database in
+# PostgreSQL (AH_TEST_PG_URL, pg.env) in place of a SQLite file: each file a test would have made
+# (tmp_path / "x.db") is a schema of its own there, dropped when the test ends. The game data
+# (world.db) stays a SQLite file either way.
+
+def pytest_addoption(parser):
+    parser.addoption("--db", choices=("sqlite", "postgres"), default=None,
+                     help="where the server's main database is kept for the tests (default: sqlite, or AH_TEST_DB)")
+
+
+def _on_postgres(config) -> bool:
+    import os
+    return (config.getoption("--db") or os.environ.get("AH_TEST_DB") or "sqlite") == "postgres"
+
+
+def pytest_report_header(config):
+    return "main database: " + ("PostgreSQL (a schema per test)" if _on_postgres(config) else "SQLite")
+
+
+POSTGRES = False            # set for the run by the fixture below
+
+
+@pytest.fixture(autouse=True)
+def _database(request):
+    """On PostgreSQL: every SQLite path the server or a test opens through dbconn stands for a schema."""
+    global POSTGRES
+    if not _on_postgres(request.config):
+        yield
+        return
+    import hashlib
+    import os
+    import secrets
+    from app import dbconn
+    base = os.environ.get("AH_TEST_PG_URL", "")
+    if not base:
+        pytest.fail("--db=postgres needs AH_TEST_PG_URL (pg.env)")
+    admin = dbconn.connect(base)
+    made = {}
+
+    def redirect(path):
+        memory = path == ":memory:" or "mode=memory" in path
+        key = secrets.token_hex(8) if memory else os.path.normcase(os.path.abspath(path))
+        if key not in made:
+            made[key] = "t_" + hashlib.sha1((key + secrets.token_hex(4)).encode()).hexdigest()[:20]
+            with admin:
+                admin.execute(f"CREATE SCHEMA {made[key]}")
+        return base, made[key]
+
+    dbconn.REDIRECT, POSTGRES = redirect, True
+    try:
+        yield
+    finally:
+        dbconn.REDIRECT, POSTGRES = None, False
+        with admin:
+            for schema in made.values():
+                admin.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
+        admin.close()
+
+
+def open_db(path, **options):
+    """The main database a test looks into or writes to behind the server's back: the SQLite file
+    as sqlite3 opens it, or on PostgreSQL the schema that stands for it."""
+    if POSTGRES:
+        from app import dbconn
+        return dbconn.connect(str(path))
+    import sqlite3
+    return sqlite3.connect(path, **options)
+
+
 @pytest.fixture
 def pg_url():
     """The address of an empty PostgreSQL schema of this test's own (dropped afterwards); the test

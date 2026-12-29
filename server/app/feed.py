@@ -1466,7 +1466,7 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
             # for the buttons that show one character: everyone with a post, the most recently played first
             who = conn.execute("SELECT p.character_id, COALESCE(c.full_name, c.name) AS name, MAX(p.started_at) AS last FROM feed_posts p "
                                "LEFT JOIN characters c ON c.id=p.character_id WHERE " + " AND ".join(whole)
-                               + " GROUP BY p.character_id ORDER BY last DESC", whole_args).fetchall()
+                               + " GROUP BY p.character_id, c.full_name, c.name ORDER BY last DESC", whole_args).fetchall()
             nights = night_of(conn, rows)
             # a page does not end inside a night: the diary a dungeon or a level of its stretch goes with comes along
             cut = min(limit, len(rows))
@@ -1556,7 +1556,7 @@ def register(app, db, reader: Callable, folder: str, llm: Optional[Callable] = N
             chars = []
             for r in conn.execute("SELECT p.character_id AS id, COUNT(*) AS posts, MAX(p.started_at) AS last, c.name, c.full_name, c.class, c.race, "
                                   "c.level FROM feed_posts p LEFT JOIN characters c ON c.id=p.character_id WHERE " + " AND ".join(where)
-                                  + " GROUP BY p.character_id ORDER BY last DESC", args).fetchall():
+                                  + " GROUP BY p.character_id, c.name, c.full_name, c.class, c.race, c.level ORDER BY last DESC", args).fetchall():
                 s = conn.execute("SELECT payload_json, captured_at FROM character_snapshots WHERE character_id=? ORDER BY captured_at DESC LIMIT 1",
                                  (r["id"],)).fetchone()
                 d = json.loads(s["payload_json"]) if s else {}

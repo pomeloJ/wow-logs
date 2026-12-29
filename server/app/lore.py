@@ -287,7 +287,7 @@ def ensure(conn) -> None:
         have.append("confirmed_by")
     for col in ("kind", "on_date", "confirmed_by", "check_flag", "check_note", *META):
         if col not in have:
-            conn.execute(f"ALTER TABLE lore_notes ADD COLUMN {col} {'INTEGER' if col.startswith('year_') else 'TEXT'}")
+            conn.execute(f"ALTER TABLE lore_notes ADD COLUMN {col} {'INTEGER' if col in ('year_from', 'year_to') else 'TEXT'}")
     # an age written in words before the ages were fixed: as the list has it (kept in the log), or none where it is not one of them
     for r in conn.execute(f"SELECT id, era FROM lore_notes WHERE era IS NOT NULL AND era NOT IN ({','.join('?' * len(ERAS))})", ERAS).fetchall():
         set_meta(conn, r["id"], {"era": ERA_SAID.get(" ".join(r["era"].split()))}, "伺服器", "eras")
