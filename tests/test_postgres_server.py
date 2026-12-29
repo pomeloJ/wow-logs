@@ -24,3 +24,49 @@ def test_events_are_kept_once_on_postgres(tmp_path, pg_url):
     assert again.json()["accepted"] == 1 and again.json()["duplicates"] == 1, again.text
     items = client.get("/api/v1/events", headers=AUTH).json()["items"]
     assert len(items) == 3 and items[0]["timestamp"] == "2026-11-21T02:00:00Z" and items[0]["payload"]["x"] == 53.8
+
+
+def test_numbers_keep_all_of_their_size_on_postgres(tmp_path, pg_url):
+    """Every whole-number column is 64 bits and every other number a double, as SQLite keeps them: a time
+    in milliseconds fits, a coordinate or an amount of damage is not rounded. None is made any smaller."""
+    from app import dbconn
+    _client(tmp_path, pg_url)
+    conn = dbconn.connect(pg_url)
+    kinds = {}
+    for r in conn.execute("SELECT table_name, column_name, data_type FROM information_schema.columns "
+                          "WHERE table_schema = current_schema()"):
+        kinds.setdefault(r["data_type"], []).append(f"{r['table_name']}.{r['column_name']}")
+    conn.close()
+    assert set(kinds) == {"text", "bigint", "double precision"}, {k: v[:5] for k, v in kinds.items()
+                                                                  if k not in ("text", "bigint", "double precision")}
+    assert "combat_hits.ts" in kinds["bigint"] and "combat_hits.x" in kinds["double precision"]
+
+
+def test_event_batches_are_taken_one_at_a_time_on_postgres(tmp_path, pg_url):
+    """Two batches at once: the second waits for the first to be committed, so the order events are
+    numbered in (events.seq) is the order they can be read in, and no reading passes over a row."""
+    import threading
+    from app import dbconn
+    _client(tmp_path, pg_url)
+    insert = ("INSERT INTO events (event_id, character_id, event_type, timestamp, payload_json, received_at) "
+              "VALUES (?, 'c', 'T', '2026-12-29T00:00:00Z', '{}', '2026-12-29T00:00:00Z')")
+    first, second = dbconn.connect(pg_url), dbconn.connect(pg_url)
+    done = threading.Event()
+
+    def later():
+        with second:
+            dbconn.one_at_a_time(second, "events")
+            second.execute(insert, ("b",))
+        done.set()
+
+    dbconn.one_at_a_time(first, "events")
+    first.execute(insert, ("a",))
+    thread = threading.Thread(target=later)
+    thread.start()
+    assert not done.wait(1.0)                    # still waiting: the first is not committed yet
+    first.commit()
+    assert done.wait(10.0)
+    thread.join()
+    assert [r["event_id"] for r in first.execute("SELECT event_id FROM events ORDER BY seq")] == ["a", "b"]
+    first.close()
+    second.close()

@@ -149,7 +149,7 @@ SQLite 版本：伺服器 3.37.2（支援 `ON CONFLICT ... DO UPDATE`），本�
 
 跟第二、四節寫的不一樣的地方：
 
-- **型別**：SQL 裡照舊寫 `INTEGER`、`REAL`，連 PostgreSQL 時 `dbconn` 會換成 `BIGINT`、`DOUBLE PRECISION`。原因：SQLite 的 `INTEGER` 是 64 位元、`REAL` 是雙精度；PostgreSQL 的 `INTEGER` 放不下毫秒時間（戰鬥紀錄的 `ts`），`REAL` 只有一半精度（座標、傷害數字會變）。
+- **型別**：SQL 裡照舊寫 `INTEGER`、`REAL`，連 PostgreSQL 時 `dbconn` 會換成 `BIGINT`、`DOUBLE PRECISION`。原因：SQLite 的 `INTEGER` 是 64 位元、`REAL` 是雙精度；PostgreSQL 的 `INTEGER` 放不下毫秒時間（戰鬥紀錄的 `ts`），`REAL` 只有一半精度（座標、傷害數字會變）。有測試守著：PostgreSQL 上所有欄位只能是 `text`、`bigint`、`double precision` 三種。
 - **`LIKE`**：連 PostgreSQL 時換成 `ILIKE`。SQLite 的 `LIKE` 不分英文大小寫，PostgreSQL 的會分。
 - **自動編號**：建表時寫 `id AUTO_ID`，`dbconn` 依資料庫換成各自的寫法。要拿新編號用 `INSERT ... RETURNING id`。
 - **`rowid`**：需要「放進來的順序」的表（`events`、`feed_comments`、`feed_rolls`、`knowledge`、`knowledge_images`）多一個 `seq` 欄位，用 `dbconn.add_seq(conn, 表)` 加。資料庫自己填，寫入的 SQL 不用管。現有的 SQLite 資料第一次啟動時會補上（等於原本的 rowid）。
@@ -160,7 +160,7 @@ SQLite 版本：伺服器 3.37.2（支援 `ON CONFLICT ... DO UPDATE`），本�
 
 步驟 3 要注意：
 
-- 每個測試在 PostgreSQL 上啟動伺服器要 5 秒左右（建表一句一句送）。500 個測試會跑很久，要想辦法省，例如先建好一份 schema 再複製。
+- 每個測試在 PostgreSQL 上啟動伺服器要 5 秒左右（建表一句一句送），500 個測試要四十分鐘以上。站長說這是偶爾跑一次的，久一點沒關係，不用特別去省。
 - 預期還會冒出來的：Python 的 `True/False` 寫進整數欄位、`GROUP BY` 少列欄位、SQL 裡用雙引號包字串、整數欄位直接當條件用。
-- `events.seq` 在 PostgreSQL 是序號，兩筆同時寫入時先拿號的可能後寫完。`gametext.catch_up` 用它記「讀到哪」，極少數情況會漏讀一筆，切換前要決定怎麼處理。
+- `events.seq` 的漏讀問題已經處理：上傳事件時先 `dbconn.one_at_a_time(conn, "events")`，在 PostgreSQL 上一次只讓一批寫入，跟 SQLite 一直以來的行為一樣。之後如果有別的地方也寫 `events`，要照做。
 - 每個請求都重新連線，PostgreSQL 連線比開 SQLite 檔慢，切換前量一下要不要加連線池。

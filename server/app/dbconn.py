@@ -109,6 +109,16 @@ def upsert(table: str, cols, keys, values: str = None, clear=()) -> str:
             f"ON CONFLICT ({', '.join(keys)}) DO {'UPDATE SET ' + ', '.join(sets) if sets else 'NOTHING'}")
 
 
+def one_at_a_time(conn, what: str) -> None:
+    """From here to the end of this transaction, nobody else does `what`: another who asks waits
+    until this one is committed. SQLite lets one writer in at a time anyway, so only PostgreSQL is
+    asked. For rows that are numbered as they come (seq) and then read "from where the last reading
+    ended": without it, two writers at once could be committed in the other order than they were
+    numbered, and the later-numbered one's reading would pass over the earlier one's rows."""
+    if _is_postgres(conn):
+        conn.execute("SELECT pg_advisory_xact_lock(hashtext(current_schema() || ?))", ("." + what,))
+
+
 def epoch_ms(conn, column: str) -> str:
     """The SQL that turns a column holding a time as text (2026-12-29T02:12:36Z) into milliseconds
     since 1970, a whole number."""

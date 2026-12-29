@@ -677,6 +677,9 @@ def create_app(
         received = now_iso()
         accepted = 0
         with db() as conn:
+            # events are numbered as they come and the game texts read from where the last reading ended:
+            # one batch at a time, so that none is passed over (as SQLite has always taken them)
+            dbconn.one_at_a_time(conn, "events")
             touch_device(conn, batch.device_id)
             for e in batch.events:
                 map_id = e.payload.get("map_id")
