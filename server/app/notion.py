@@ -1516,7 +1516,7 @@ class Sync:
                     continue                          # a check of a version since rewritten: set back when the new one goes
                 if h != (was["check_hash"] or _hash(CHECK_EMPTY)):
                     if got["查核結果"] != "未查核":
-                        _res.check(conn, was["local_id"], got["查核結果"], got["查核說明"], got["建議改法"], got["查核依據"],
+                        (self.people.get("check") or _res.check)(conn, was["local_id"], got["查核結果"], got["查核說明"], got["建議改法"], got["查核依據"],
                                    got["查核者"], via=self.VIA)
                         report["resident_checks"] += 1
                     conn.execute("UPDATE notion_sync SET check_hash=? WHERE kind='resident' AND local_id=?", (h, was["local_id"]))

@@ -131,6 +131,17 @@ RESIDENT_GUIDE = [
     "- 「人際關係」一行一個人，寫成「對象｜關係｜依據」，例如「法雷｜同事｜任務 quest:10」。"
     "關係選一個：" + "、".join(_res.TIES) + "。依據以" + "、".join(_res.BASES) + "開頭，後面可以寫是哪個任務或哪段文字。"
     "對象要用遊戲裡的譯名，跟「關於」一樣。舊的「人際」欄照舊可以寫一段說明。",
+    "",
+    "## 居民卡怎麼算通過",
+    "- 伺服器會先自己檢查每一版，只查有標準答案的：有沒有連續 " + str(_res.SAME_RUN) + " 個字以上跟任務原文一樣；"
+    "有沒有 $N 這類代號或「譯名未確認」「Wowhead」這類編輯用字；人際關係依據寫「任務」或「遊戲內文字」的，對象要是遊戲資料或居民卡裡的名字，"
+    "寫了 quest:N 的話要是這個 NPC 或對象給的、收的任務（依據是「推想」的不查）；性別是「不明」的，個性、說話方式、作息、心事不要用「他」「她」。"
+    "沒過的話原因寫在「查核紀錄」，卡留在草稿，改好就是新的一版。",
+    "- 查核標「正確」時一定要寫「查核依據」（看了什麼：哪個任務、哪段遊戲內文字、哪個資料站）。沒寫依據或自動檢查沒過，就不算通過，查核紀錄會寫原因。",
+    "- 通過的卡狀態是「已確認」。查核紀錄會寫是哪一版、誰查的、過了哪幾項檢查；之後回頭看得到當初為什麼通過。",
+    "- 已確認的卡，只要有人在查核欄標「需要修改」或「有疑問」，就會改回草稿，可以直接在列上改。居民只用已確認的卡。",
+    "- " + _res.GUESS_VOICE + "所以推想可以寫得生動一點，不用查證，但要放在「推想」欄。",
+    "- 站長每週會抽 5 張已確認的卡看讀起來像不像這個人（工作單〈居民卡抽查〉），標了需要修改的就照上面改回草稿。",
 ]
 
 # 譯名查證: the platform's own table of names not known yet (names.py). The server adds a row for each and says where
@@ -900,7 +911,7 @@ class MiraSync(N.Sync):
                     continue
                 if h != (was["check_hash"] or _hash(CHECK_EMPTY)):
                     if got["查核結果"] != "未查核":
-                        _res.check(conn, was["local_id"], got["查核結果"], got["查核說明"], got["建議改法"], got["查核依據"],
+                        (self.people.get("check") or _res.check)(conn, was["local_id"], got["查核結果"], got["查核說明"], got["建議改法"], got["查核依據"],
                                    got["查核者"], via=self.VIA)
                         report["resident_checks"] += 1
                     conn.execute("UPDATE notion_sync SET check_hash=? WHERE kind='resident' AND local_id=?", (h, was["local_id"]))
@@ -972,6 +983,44 @@ class MiraSync(N.Sync):
                                                                                  "class": r.get("class_name") or "",
                                                                                  "gender": r.get("gender") or ""})))
                 report["residents_created" if not was else "residents_updated"] += 1
+
+    SAMPLE_DAYS, SAMPLE_SIZE = 7, 5
+
+    def sample_residents(self, report: dict) -> None:
+        """Once a week, a 工作單 for the owner: a few cards that passed, picked at random (those that passed since the
+        last one first), to read for whether each sounds like who it is; one marked 需要修改 is a draft again."""
+        import random
+        from datetime import timedelta
+        last = self.get("resident_sample")
+        now = datetime.now(timezone.utc)
+        if last and now - datetime.strptime(last, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc) < timedelta(days=self.SAMPLE_DAYS):
+            return
+        with self.db() as conn:
+            cards = [dict(r) for r in conn.execute("SELECT id, name, role, town, confirmed_at FROM residents WHERE status='confirmed'")]
+            towns = {r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM entities WHERE kind='region'")}
+        if not cards:
+            return
+        fresh = [c for c in cards if (c["confirmed_at"] or "") > (last or "")]
+        pick = random.sample(fresh, min(self.SAMPLE_SIZE, len(fresh)))
+        rest = [c for c in cards if c not in pick]
+        pick += random.sample(rest, min(self.SAMPLE_SIZE - len(pick), len(rest)))
+        day = datetime.now(TAIPEI).strftime("%Y-%m-%d")
+        values = {"標題": f"居民卡抽查（{day}）", "狀態": "待處理", "類型": "查核", "派給": "站長", "發起者": "Claude", "優先": "低",
+                  "範圍": f"{len(pick)} 張已確認的居民卡",
+                  "說明": "這幾張已經通過（伺服器自動檢查加協作者查核）。不用查事實，只看讀起來順不順、像不像這個人。\n"
+                          + "\n".join(f"- {c['name']}（{towns.get(c['town'], '')}{'、' + c['role'] if c['role'] else ''}，伺服器ID {c['id']}）"
+                                      for c in pick)
+                          + "\n覺得哪張不對：在「居民卡」那一列的查核欄標「需要修改」，查核者寫「站長」，說明寫哪裡怪，那張會改回草稿讓協作者改。"
+                          "看完把這張工作單改成「完成」。"}
+        try:
+            self.options("tasks", values)
+            got = self.batch("tasks", [(self.to_fields("tasks", values), None)])
+        except MiraError as x:
+            report["errors"].append(f"居民卡抽查：{x}")
+            return
+        if got and got[0].get("id"):
+            self.put("resident_sample", now.strftime("%Y-%m-%dT%H:%M:%SZ"))
+            report["resident_sample"] = len(pick)
 
     # ------------------------------------------------------------------ 遊戲內文字, the server's alone
     def sync_gametext(self, dbid: str, report: dict) -> None:
@@ -1132,6 +1181,7 @@ class MiraSync(N.Sync):
         self.read_submissions(report)
         self.read_checks(self.read("lore", ids["lore"]), report)
         self.sync_residents(ids["residents"], report)
+        self.sample_residents(report)
         self.sync_lore(ids["lore"], report)
         self.sync_gametext(ids["gametext"], report)
         self.send_names(report)

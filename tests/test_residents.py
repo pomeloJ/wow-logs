@@ -1,4 +1,7 @@
 """虛擬居民 (residents.py): a card for each of the world's people, built on the game data, checked in Notion's 居民卡."""
+import json
+import sqlite3
+from contextlib import contextmanager
 from datetime import date
 
 from conftest import AUTH, READ_TOKEN, TOKEN
@@ -76,10 +79,22 @@ def test_cards_go_to_notion_and_a_check_there_confirms_or_holds_back(tmp_path, s
     notion["once"]()
     assert (prop(row, "查核結果"), prop(row, "版本"), prop(row, "口頭禪")) == ("未查核", 2, "湯要趁熱喝。")
     assert notion["once"]()["resident_checks"] == 0                   # its own reset is not read as a check
-    fake.edit(row, 查核結果="正確", 查核者="阿黑欸")
+    fake.edit(row, 查核結果="正確", 查核者="阿黑欸")                     # 正確 with nothing it rests on: not passed
     notion["once"]()
-    assert client.get("/api/v1/residents/npc:235", headers=READ).json()["confirmed_by"] == ["阿黑欸"]
+    card = client.get("/api/v1/residents/npc:235", headers=READ).json()
+    assert card["status"] == "draft" and "查核依據" in card["check_note"]
+    fake.edit(row, 查核結果="正確", 查核依據="quest:10 的任務文字", 查核者="阿黑欸")
+    notion["once"]()
+    card = client.get("/api/v1/residents/npc:235", headers=READ).json()
+    assert card["confirmed_by"] == ["阿黑欸"] and "通過自動檢查" in card["check_note"]
     assert prop(row, "狀態") == "已確認"
+    assert json.loads(card["checks"][0]["auto"])["problems"] == []      # what let it pass, kept
+
+    fake.edit(row, 查核結果="需要修改", 查核說明="不像他", 查核者="站長")   # found wrong after it passed: a draft again
+    notion["once"]()
+    card = client.get("/api/v1/residents/npc:235", headers=READ).json()
+    assert (card["status"], card["check"], card["confirmed_by"]) == ("draft", "fix", [])
+    assert "改回草稿" in card["check_note"] and prop(row, "狀態") == "草稿"
 
     fake.edit(row, 名字="亂改")                                        # a server column: put back
     notion["once"]()
@@ -117,7 +132,7 @@ def test_race_and_class_go_to_the_platform_and_what_a_collaborator_fills_is_kept
     assert report and not report["errors"], report["errors"]
     row = fake.find("residents", server_id="npc:235")
     assert fake.value("residents", row, "race") in ("", None) and fake.value("residents", row, "class_name") in ("", None)
-    fake.edit("residents", row, race="人類", class_name="沒有職業", check_result="正確", checker="阿黑欸")
+    fake.edit("residents", row, race="人類", class_name="沒有職業", check_result="正確", check_basis="任務 quest:10", checker="阿黑欸")
     report = mira["once"]()
     assert report.get("resident_kin") == 1 and report["resident_checks"] == 1
     got = client.get("/api/v1/residents/npc:235", headers=READ).json()
@@ -192,3 +207,71 @@ def test_a_collaborator_adds_a_card_and_changes_a_draft_on_the_platform(tmp_path
     mira["once"]()
     got = client.get("/api/v1/residents/npc:235", headers=READ).json()
     assert (got["gender"], got["version"], got["status"]) == ("女", 1, "confirmed")
+
+
+class _World:
+    """A world database of a few rows, for lint."""
+    def __init__(self, path):
+        self.path = path
+        with self.conn() as c:
+            c.execute("CREATE TABLE world_quests (quest_id INTEGER, name_zh TEXT, text_zh TEXT)")
+            c.execute("CREATE TABLE world_npcs (npc_id INTEGER, name_zh TEXT, quest_starts TEXT, quest_ends TEXT)")
+            c.execute("INSERT INTO world_quests VALUES (10, '野豬肝餡餅', ?)",
+                      (json.dumps({"description": "我丈夫最愛吃野豬肝餡餅了，可是我們家的肝早就用完了，請幫我帶八個肝來。"}),))
+            c.execute("INSERT INTO world_quests VALUES (11, '別人的事', '{}')")
+            c.executemany("INSERT INTO world_npcs VALUES (?,?,?,?)",
+                          [(235, "薩爾瑪·薩丁", "[10]", "[]"), (236, "法默·薩丁", "[]", "[10]"), (300, "路人", "[11]", "[]")])
+
+    def available(self):
+        return True
+
+    @contextmanager
+    def conn(self):
+        c = sqlite3.connect(self.path)
+        c.row_factory = sqlite3.Row
+        try:
+            yield c
+            c.commit()
+        finally:
+            c.close()
+
+
+def test_the_server_s_own_look_at_a_card_finds_only_what_has_one_answer(tmp_path):
+    from app import residents
+    world = _World(str(tmp_path / "w.db"))
+    db = sqlite3.connect(str(tmp_path / "r.db"))
+    db.row_factory = sqlite3.Row
+    residents.ensure(db)
+    good = {"npc_id": 235, "quests": [10], "gender": "女", "personality": "熱心，愛操心。", "speech": "講話直。",
+            "phrases": ["先吃飽再說。"], "relations": "法默·薩丁｜家人｜任務 quest:10\n路過的旅人｜客人｜推想：常來"}
+    got = residents.lint(db, world, good)
+    assert got["problems"] == [] and len(got["passed"]) == 3
+
+    bad = {**good, "phrases": ["我們家的肝早就用完了，請幫我帶八個肝來！"], "speech": "叫 $N 過來。",
+           "worries": "譯名未確認的事", "gender": "不明", "personality": "她很熱心，其他人都喜歡。",
+           "relations": "法莫｜家人｜任務\n路人｜鄰居｜任務 quest:12\n冒險者｜客人｜遊戲內文字"}
+    found = "\n".join(residents.lint(db, world, bad)["problems"])
+    assert "口頭禪跟〈野豬肝餡餅〉的原文" in found and "說話方式" in found and "譯名未確認" in found
+    assert "「法莫｜家人｜任務」的對象" in found and "quest:12" in found and "「冒險者｜" not in found
+    assert "個性" in found and "不要用「他」「她」" in found
+    assert residents.lint(db, world, {**good, "gender": "不明", "personality": "其他人都喜歡薩爾瑪。"})["problems"] == []
+
+
+def test_a_week_s_sample_of_passed_cards_is_a_work_order_for_the_owner(tmp_path, source):  # noqa: F811
+    from fastapi.testclient import TestClient
+    from app.main import create_app
+    from test_mira import WS, FakeMira
+    world = tmp_path / "world.db"
+    assert importer_main(["import", "--source", "norgannondb", "--path", str(source), "--out", str(world)]) == 0
+    fake = FakeMira()
+    app = create_app(str(tmp_path / "r.db"), TOKEN, READ_TOKEN, str(world), mira_client=fake, mira_workspace=WS)
+    client, mira = TestClient(app), app.state.mira
+    client.put("/api/v1/residents", json=CARD, headers=AUTH)
+    assert mira["once"]().get("resident_sample") is None                 # nothing passed yet: none
+    client.post("/api/v1/residents/npc:235/confirm", headers=AUTH)
+    report = mira["once"]()
+    assert not report["errors"], report["errors"] and report["resident_sample"] == 1
+    task = next(r for r in fake.rows("tasks") if fake.value("tasks", r, "title").startswith("居民卡抽查"))
+    assert "薩爾瑪·薩丁" in fake.value("tasks", task, "detail")
+    assert mira["once"]().get("resident_sample") is None                 # once a week
+    assert client.get("/api/v1/residents/npc:235", headers=READ).json()["guess_voice"].startswith("「推想」")

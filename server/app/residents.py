@@ -2,7 +2,9 @@
 (an NPC by game ID: name, what they do, where they live, their side, the quests they give and so their own words),
 and what is written about them to play them by: what they are like, how they talk, what they say often, their day,
 who they get on with or not, what weighs on them, what they would talk about. That second part is a draft until a
-checker (in Notion's 居民卡, as with 背景知識) or the owner confirms it; changing it makes it a draft again.
+checker (on the platform's 居民卡, as with 背景知識) or the owner confirms it, once the server's own look at it (lint:
+what has one answer, such as words recited from its quests) finds nothing; changing it makes it a draft again, and so
+does a checker who finds it wrong after it passed. What let a card pass is kept with its checks.
 
 The game's part is filled from the world database when a card is written, never by hand, so a card's name is the
 game's. What the NPC says in its quests (and, as an aid, what players' addons saw it say: 遊戲內文字) is shown with
@@ -59,6 +61,14 @@ GENDERS = ("男", "女", "不明")
 # 人際關係: one line for each person, 「對象｜關係｜依據」, the kind of tie from a fixed list and what shows it
 TIES = ("家人", "伴侶", "朋友", "同事", "上司", "部下", "師徒", "鄰居", "客人", "對手", "仇人", "認識")
 BASES = ("任務", "遊戲內文字", "推想")
+# what a card's 推想 is, said to whoever plays the resident by it: a guess, not a fact of the world
+GUESS_VOICE = "「推想」是寫卡的人猜的，遊戲裡看不出來。居民講到這些時要用「我猜」「聽說」「大概」的口氣，不要當成事實講。"
+# what the server tells by itself is wrong in a card (lint): no fact checked, only what has one answer
+SAME_RUN = 15                                           # this many characters in a row as in its quests: recited
+SELF = ("personality", "speech", "routine", "worries")  # about the resident itself: no 他 or 她 when its gender is 不明
+LABELS = {"personality": "個性", "speech": "說話方式", "phrases": "口頭禪", "routine": "作息", "people": "人際",
+          "worries": "心事", "guesses": "推想", "relations": "人際關係"}
+EDITORIAL = ("譯名未確認", "wowhead")
 RACES = ("人類", "矮人", "地精", "夜精靈", "獸人", "牛頭人", "不死族", "食人妖", "天裔精靈", "哥布林", "高等精靈", "其他")
 
 
@@ -72,6 +82,8 @@ def ensure(conn) -> None:
     for col in ("race", "class_name", "gender", "guesses", "relations"):
         if col not in have:
             conn.execute(f"ALTER TABLE residents ADD COLUMN {col} TEXT")
+    if "auto" not in {r[1] for r in conn.execute("PRAGMA table_info(resident_checks)")}:
+        conn.execute("ALTER TABLE resident_checks ADD COLUMN auto TEXT")      # what the server's own look found
     for en, cls in CLASS_OF.items():                    # a trainer's class, where nobody has said one
         conn.execute("UPDATE residents SET class_name=? WHERE role_en=? AND COALESCE(class_name,'')=''", (cls, en))
 
@@ -104,6 +116,81 @@ def tie_problems(text: str) -> List[str]:
         elif not any(parts[2].startswith(b) for b in BASES):
             bad.append(f"「{line}」的依據要以 {'、'.join(BASES)} 開頭（例如「任務 quest:10」）")
     return bad
+
+
+def _plain(text: str) -> str:
+    return re.sub(r"[\s，。！？、「」『』《》〈〉：；…—,.!?:;'\"（）()]+", "", text or "")
+
+
+def lint(conn, world, card: Dict[str, Any]) -> Dict[str, List[str]]:
+    """What the server can tell by itself about a card as it is now (out()), with no fact checked: {passed, problems},
+    each said so the writer can put it right. Its words are not its quests' (SAME_RUN in a row); no $N, no editor's
+    words; who 人際關係 names on the strength of a quest or the game's text is someone the game or a card has, and a
+    quest:N it gives is one this NPC or that person gives or ends; no 他 or 她 about itself when its gender is 不明."""
+    fields = {k: ("\n".join(card.get(k) or []) if k == "phrases" else card.get(k) or "") for k in LABELS}
+    problems, passed = [], []
+
+    bad = [LABELS[k] for k, v in fields.items() if re.search(r"\$[A-Za-z]", v)]
+    bad += [f"{LABELS[k]}有「{w}」" for k, v in fields.items() for w in EDITORIAL if w in v.lower()]
+    if bad:
+        problems.append("不要寫 $N 這類代號（寫「冒險者」）、也不要寫編輯用的字（譯名未確認、Wowhead）：" + "、".join(bad))
+    else:
+        passed.append("沒有代號和編輯用字")
+
+    texts = []
+    if world is not None and world.available() and card.get("quests"):
+        with world.conn() as c:
+            for q in card["quests"]:
+                r = c.execute("SELECT name_zh, text_zh FROM world_quests WHERE quest_id=?", (q,)).fetchone()
+                t = json.loads(r["text_zh"]) if r and r["text_zh"] else {}
+                texts += [(r["name_zh"], _plain(v)) for v in t.values() if isinstance(v, str)]
+    said = []
+    for k, v in fields.items():
+        if k == "relations":
+            continue
+        mine = _plain(v)
+        for quest, text in texts:
+            runs = {text[i:i + SAME_RUN] for i in range(len(text) - SAME_RUN + 1)}
+            if any(mine[i:i + SAME_RUN] in runs for i in range(len(mine) - SAME_RUN + 1)):
+                said.append(f"{LABELS[k]}跟〈{quest}〉的原文")
+                break
+    if said:
+        problems.append(f"有連續 {SAME_RUN} 個字以上跟任務原文一樣，請用自己的話寫：" + "、".join(said))
+    else:
+        passed.append("沒有照抄任務原文")
+
+    bad = []
+    lines = [x.strip() for x in (card.get("relations") or "").splitlines() if x.strip()]
+    if lines and world is not None and world.available():
+        known = {r[0] for r in conn.execute("SELECT name FROM residents")}
+        with world.conn() as c:
+            def npc(name):
+                return c.execute("SELECT quest_starts, quest_ends FROM world_npcs WHERE name_zh=?", (name,)).fetchall()
+            own = c.execute("SELECT quest_starts, quest_ends FROM world_npcs WHERE npc_id=?", (card["npc_id"],)).fetchall()
+            for line in lines:
+                parts = [x.strip() for x in re.split(r"[｜|]", line)]
+                if len(parts) != 3 or parts[2].startswith("推想") or parts[0] == "冒險者":
+                    continue
+                theirs = npc(parts[0])
+                if not theirs and parts[0] not in known:
+                    bad.append(f"「{line}」的對象在遊戲資料和居民卡裡都找不到這個名字（要用遊戲的譯名；是推想的話依據寫「推想」）")
+                    continue
+                gives = {q for r in own + theirs for col in ("quest_starts", "quest_ends") for q in json.loads(r[col] or "[]")}
+                for q in re.findall(r"quest[:：]\s*(\d+)", parts[2]):
+                    if int(q) not in gives:
+                        bad.append(f"「{line}」的 quest:{q} 不是這個 NPC 或{parts[0]}給的、收的任務")
+    if bad:
+        problems.append("人際關係：" + "；".join(bad))
+    else:
+        passed.append("人際關係的對象和任務對得上")
+
+    if (card.get("gender") or "") == "不明":
+        bad = [LABELS[k] for k in SELF if re.search("[他她]", re.sub("他們|她們|其他|他人|其它", "", fields.get(k) or card.get(k) or ""))]
+        if bad:
+            problems.append("性別是「不明」，" + "、".join(bad) + "裡不要用「他」「她」，用名字或職稱")
+        else:
+            passed.append("性別不明時沒有用他／她")
+    return {"passed": passed, "problems": problems}
 
 
 def out(r) -> Dict[str, Any]:
@@ -153,27 +240,39 @@ class ResidentIn(BaseModel):
 
 
 def check(conn, rid: str, result: str, note: str = "", suggestion: str = "", basis: str = "", checker: str = "",
-          via: str = "") -> Optional[Dict[str, Any]]:
-    """A checker's answer about a card as it is now, kept and acted on as for 背景知識 (lore.check): 正確 confirms it,
-    需要修改 and 有疑問 hold it back until it is put right, 無法查證 is only kept."""
+          via: str = "", world=None) -> Optional[Dict[str, Any]]:
+    """A checker's answer about a card as it is now, kept and acted on as for 背景知識 (lore.check). 正確 lets it pass
+    only with what the check rests on (basis; the owner's needs none) and once the server's own look (lint) finds
+    nothing wrong; what that look found is kept with the check, so what let a card pass can be seen later. 需要修改
+    and 有疑問 hold it back, and a card that had passed is a draft again (its checks kept). 無法查證 is only kept."""
     r = conn.execute("SELECT * FROM residents WHERE id=?", (rid,)).fetchone()
     if not r or result not in lore.RESULTS:
         return None
     checker = " ".join((checker or "查核者").split())[:80]
     stamp = _now()
-    conn.execute("INSERT INTO resident_checks (resident_id, version, result, note, suggestion, basis, checker, checked_at, via) "
-                 "VALUES (?,?,?,?,?,?,?,?,?)", (rid, r["version"], result, note[:4000], suggestion[:4000], basis[:2000], checker, stamp, via))
-    said = f"第 {r['version']} 版：{result}（{checker}，{stamp[:10]}）" + (f"：{note[:200]}" if note else "")
     kind = lore.RESULTS[result]
-    if kind == "right":
+    auto = lint(conn, world, out(r)) if kind == "right" else None
+    conn.execute("INSERT INTO resident_checks (resident_id, version, result, note, suggestion, basis, checker, checked_at, via, auto) "
+                 "VALUES (?,?,?,?,?,?,?,?,?,?)", (rid, r["version"], result, note[:4000], suggestion[:4000], basis[:2000], checker,
+                                                 stamp, via, json.dumps(auto, ensure_ascii=False) if auto else None))
+    said = f"第 {r['version']} 版：{result}（{checker}，{stamp[:10]}）" + (f"：{note[:200]}" if note else "")
+    if kind == "right" and auto["problems"]:
+        conn.execute("UPDATE residents SET check_flag='fix', check_note=? WHERE id=?",
+                     (said + "\n沒有通過，自動檢查找到：" + "；".join(auto["problems"]), rid))
+    elif kind == "right" and not basis.strip() and via != "owner":
+        conn.execute("UPDATE residents SET check_note=? WHERE id=?", (said + "\n沒有通過：標「正確」要寫查核依據（看了什麼）", rid))
+    elif kind == "right":
         who = json.loads(r["confirmed_by"] or "[]")
         if checker not in who:
             who.append(checker)
         conn.execute("UPDATE residents SET status='confirmed', confirmed_at=COALESCE(confirmed_at, ?), confirmed_by=?, check_flag=NULL, "
-                     "check_note=? WHERE id=?", (stamp, json.dumps(who, ensure_ascii=False), said, rid))
+                     "check_note=? WHERE id=?", (stamp, json.dumps(who, ensure_ascii=False),
+                                                said + f"\n通過自動檢查：{'、'.join(auto['passed'])}", rid))
+    elif kind in ("fix", "doubt"):
+        conn.execute("UPDATE residents SET status='draft', confirmed_at=NULL, confirmed_by=NULL, check_flag=?, check_note=? WHERE id=?",
+                     (kind, said + ("（原本已確認，改回草稿）" if r["status"] == "confirmed" else ""), rid))
     else:
-        flag = kind if kind in ("fix", "doubt") else r["check_flag"]
-        conn.execute("UPDATE residents SET check_flag=?, check_note=? WHERE id=?", (flag, said, rid))
+        conn.execute("UPDATE residents SET check_note=? WHERE id=?", (said, rid))
     return out(conn.execute("SELECT * FROM residents WHERE id=?", (rid,)).fetchone())
 
 
@@ -228,6 +327,7 @@ def register(app, db, can_read, owner_only, world=None) -> Dict[str, Any]:
                              for n in lore.about(conn, [card["name"]])["notes"]][:30]
             card["checks"] = [dict(c) for c in conn.execute("SELECT * FROM resident_checks WHERE resident_id=? ORDER BY id DESC", (rid,))]
         card["quotes"] = quotes(world, card["npc_id"], card["quests"])
+        card["guess_voice"] = GUESS_VOICE
         return card
 
     def write(body: ResidentIn, by: str = "站長") -> Dict[str, Any]:
@@ -267,7 +367,13 @@ def register(app, db, can_read, owner_only, world=None) -> Dict[str, Any]:
                 rid = f"npc:{body.npc_id}"
                 cols = {"id": rid, "npc_id": body.npc_id, **frame, **vals, "written_by": who, "created_at": now}
                 conn.execute(f"INSERT INTO residents ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})", tuple(cols.values()))
-            return out(conn.execute("SELECT * FROM residents WHERE id=?", (rid,)).fetchone())
+            card = out(conn.execute("SELECT * FROM residents WHERE id=?", (rid,)).fetchone())
+            found = lint(conn, world, card)["problems"]
+            if found:                                    # a draft that cannot pass as it is: why, for its writer
+                conn.execute("UPDATE residents SET check_flag='fix', check_note=? WHERE id=?",
+                             (f"第 {card['version']} 版：自動檢查找到：" + "；".join(found), rid))
+                card = out(conn.execute("SELECT * FROM residents WHERE id=?", (rid,)).fetchone())
+            return card
 
     @app.put("/api/v1/residents", dependencies=[Depends(owner_only)])
     def write_route(body: ResidentIn):
@@ -278,10 +384,11 @@ def register(app, db, can_read, owner_only, world=None) -> Dict[str, Any]:
     @app.post("/api/v1/residents/{rid}/confirm", dependencies=[Depends(owner_only)])
     def confirm(rid: str):
         with db() as conn:
-            got = check(conn, rid, "正確", checker="站長", via="owner")
+            got = check(conn, rid, "正確", checker="站長", via="owner", world=world)
         if not got:
             raise HTTPException(404, "no such resident")
         return got
 
-    return {"write": write, "game": game, "quotes": lambda npc_id, quests: quotes(world, npc_id, quests)}
+    return {"write": write, "game": game, "quotes": lambda npc_id, quests: quotes(world, npc_id, quests),
+            "check": lambda conn, *a, **k: check(conn, *a, world=world, **k), "lint": lambda conn, card: lint(conn, world, card)}
 
