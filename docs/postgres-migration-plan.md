@@ -133,9 +133,9 @@ SQLite 版本：伺服器 3.37.2（支援 `ON CONFLICT ... DO UPDATE`），本�
 
 ## 六、完成的樣子
 
-- [ ] 測試在 SQLite 和 PostgreSQL 都全部通過。
+- [x] 測試在 SQLite 和 PostgreSQL 都全部通過。
 - [x] 守門測試會擋下新的 SQLite 專用語法。
-- [ ] `export`、`load`、`verify`、`replay` 都可以用，在測試資料上演練過一次完整轉換和一次退回。
+- [x] `export`、`load`、`verify`、`replay` 都可以用，在測試資料上演練過一次完整轉換和一次退回。（還沒用正式資料演練過）
 - [ ] 站長同意時間後正式切換，`verify` 全部對上，網站和同步正常。
 - [ ] 切換後一週穩定，再跟站長確認要不要關 spool、刪掉舊的匯出檔。
 
@@ -221,3 +221,32 @@ cd /opt/adventure-hub
 量過的時間（開發機 → 區網 PostgreSQL，假資料 1.1GB：戰鬥紀錄 300 萬列、事件 40 萬列）：`export` 130 秒、`load` 100 秒、`verify` 39 秒，匯出檔 249MB。正式資料約 615MB，三步加起來抓五分鐘以內；伺服器的機器比較慢的話會久一點。
 
 還沒做的：**用正式資料演練一次**（在伺服器上 `export`，`load --schema rehearsal`，`verify`）。假資料測不出正式資料裡有沒有型別不合的值、有沒有舊欄位，這要實際跑才知道，而且應該在切換那天之前先知道。
+
+### 步驟 6 做完了（2026-12-30）
+
+- 開關：環境變數 `AH_SPOOL_DIR=<資料夾>`。設了之後，伺服器收到會寫入的請求，**先整筆追加到那個資料夾當天的檔案**（`uploads-YYYYMMDD.jsonl`，一行一筆，寫進硬碟才往下），再照常處理。沒設就完全不動。程式在 `server/app/spool.py`。
+- 切換那天把它加在 `/etc/adventure-hub/pg.env`（服務本來就會讀這個檔），資料夾建議用 `/root/pg-migrate/spool`。
+- **存哪些**：`/api/v1/` 底下所有 POST、PUT、PATCH、DELETE。**不存**後台和個人 token 管理（`/api/v1/admin/`、`/api/v1/me/`），那些帶的是金鑰和設定，不是資料。
+- 每一行存了請求帶的 token（資料庫裡本來也有），所以資料夾只開給伺服器自己的帳號讀。
+- **存不進去就拒收**（回 503）：例如硬碟滿了。同步程式遇到會留著之後重送，不會有「進了資料庫卻沒有備份」的情形。代價是硬碟滿的時候上傳會全部卡住，所以開著的期間要看硬碟。
+- 截圖是整張圖存進去的，檔案會長得比較快。開著的那一週每天看一下 `du -sh` 和 `df -h /`。
+
+重送：`sqlite_to_pg.py replay --spool <資料夾> --to http://127.0.0.1:8080`，有 `--dry-run` 和 `--since <時間>`。
+
+- 照收到的順序送。**只送可以安全重送的**，就是同步程式上傳的這幾種，每一種都帶著自己的編號，重送只會蓋掉同一筆：
+
+  | 請求 | 為什麼可以重送 |
+  | --- | --- |
+  | `POST /api/v1/events/batch` | 事件有 event_id，重複的不收 |
+  | `POST /api/v1/combat/hits` | 以紀錄檔裡的位置為準，重送蓋掉同一列 |
+  | `PUT /api/v1/characters/{id}/snapshot` | 比存檔時間，新的才蓋舊的 |
+  | `PUT /api/v1/maps/{id}/image` | 同一張地圖蓋掉 |
+  | `PUT /api/v1/screenshots/{id}`、`.../thumb`、`DELETE /api/v1/screenshots/{id}` | 以截圖編號為準 |
+  | `PUT /api/v1/sync-settings`、`PUT /api/v1/client/addons` | 整份設定蓋掉 |
+
+- **其他的只存不送**，`replay` 結束時會列出各有幾筆：白板、冒險動態的留言和編輯、知識庫、背景知識、居民卡這些。它們多半每送一次就多建一筆，重送會重複。**退回時這些要不要補、怎麼補，要問站長**；內容都在檔案裡，可以照著手動補。
+- 伺服器回 5xx 或連不上就停，並說停在哪一筆、之後用 `--since` 從那裡接著送。伺服器拒收的（4xx）會列出來，繼續送下一筆。
+- `replay` 送出的請求不會再被存一次。
+- 退回的演練在 `tests/test_spool.py`：切換後收到事件、角色存檔、截圖（含一張後來刪掉的）和一塊白板，再把這些重送到切換前的資料庫，事件、存檔、截圖兩邊一樣，白板沒送並列在報告裡；重送第二次結果不變。
+
+還沒查清楚的一件事：步驟 6 做完後 PostgreSQL 整套跑了一次，536 個裡 `tests/test_auth.py::test_a_voice_token_reads_the_characters_chosen_on_the_voice_page_and_the_api` 失敗一次，之後單獨跑 3 次、連同整個檔案跑 4 次都通過，沒抓到是哪一行。這次改動沒開 spool 時不影響任何請求，所以推測是步驟 3 記的那種「同一秒的兩筆順序不固定」，但**沒有證實**。之後跑 PostgreSQL 測試如果再看到它失敗，把錯誤訊息留下來。

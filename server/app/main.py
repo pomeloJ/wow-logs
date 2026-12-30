@@ -304,6 +304,7 @@ def create_app(
     mira_client=None,
     mira_workspace=None,
     db_url: Optional[str] = None,
+    spool_dir: Optional[str] = None,
 ) -> FastAPI:
     db_path = db_path or os.environ.get("AH_DB_PATH", "data/adventure.db")
     write_token = write_token or os.environ.get("AH_API_TOKEN", "")
@@ -593,6 +594,12 @@ def create_app(
     app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=6, exclude_content_types=(
         *DEFAULT_EXCLUDED_CONTENT_TYPES, "application/octet-stream", "application/x-msdownload", "model/*",
         "application/x-7z-compressed"))
+    # While the main database is being moved (docs/postgres-migration-plan.md): every request that writes is
+    # kept in a file as well, before it is handled, so that it can be sent again if the move is undone.
+    spool_dir = spool_dir or os.environ.get("AH_SPOOL_DIR")
+    if spool_dir:
+        from .spool import Spool
+        app.add_middleware(Spool, folder=spool_dir)
 
     def described() -> Dict[str, Any]:
         """The API description, with every endpoint filed under what it is for."""

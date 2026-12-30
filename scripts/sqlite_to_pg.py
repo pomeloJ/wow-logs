@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Move the server's main database from its SQLite file to PostgreSQL, in three steps that can
-each be looked at and done again (docs/postgres-migration-plan.md, step 5):
+each be looked at and done again (docs/postgres-migration-plan.md, step 5), and a fourth for
+going back (step 6):
 
   export   read the SQLite file (a snapshot of it, taken with SQLite's own backup) and write each
            table to a file of its own, <table>.jsonl.gz, with manifest.json: rows, columns, what
@@ -10,6 +11,9 @@ each be looked at and done again (docs/postgres-migration-plan.md, step 5):
            transaction of its own, so one that fails is left as it was and the others stand.
   verify   compare PostgreSQL with the files: every table's number of rows, and the content of
            100 rows taken at random plus the rows with the smallest and the largest key.
+
+  replay   send again, to a running server, what the server kept in files while it was being
+           moved (AH_SPOOL_DIR): after going back to SQLite, what came in since the move.
 
 Nothing here writes to the SQLite file, and a load that fails leaves the files as they are: put
 right what was wrong and load again (all of it, or `--table` for the ones that failed).
@@ -463,6 +467,70 @@ def verify(folder, url, code=None, only=None, dry_run=False, rng=None):
     return True
 
 
+# --- replay -----------------------------------------------------------------------------------
+
+def http_sender(base):
+    """Sends a kept request to a running server at `base` (http://127.0.0.1:8080) -> the answer's status."""
+    import urllib.error
+    import urllib.request
+
+    def send(line, body):
+        url = base.rstrip("/") + line["path"] + ("?" + line["query"] if line.get("query") else "")
+        request = urllib.request.Request(url, data=body, method=line["method"], headers={**line.get("headers", {}), "X-AH-Replay": "1"})
+        try:
+            with urllib.request.urlopen(request, timeout=300) as answer:
+                return answer.status
+        except urllib.error.HTTPError as e:
+            return e.code
+        except OSError as e:
+            raise Stop(f"the server at {base} cannot be reached: {e}")
+    return send
+
+
+def replay(folder, send, code=None, since=None, dry_run=False):
+    """Send again, in the order they came, the requests the server kept while its database was being
+    moved (AH_SPOOL_DIR; app/spool.py): only those that may be sent twice without harm. True when
+    every one of them was taken."""
+    if not os.path.isdir(folder):
+        raise Stop(f"no such folder: {folder}")
+    code = server_dir(code)
+    if code not in sys.path:
+        sys.path.insert(0, code)
+    from app import spool
+    sent, refused, left = {}, [], {}
+    shape = lambda line: spool.shape(line["method"], line["path"])       # noqa: E731
+    for path, n, line in spool.lines(folder):
+        if since and line["at"] < since:
+            continue
+        if not spool.replayed(line["method"], line["path"]):
+            left[shape(line)] = left.get(shape(line), 0) + 1
+            continue
+        if not dry_run:
+            status = send(line, spool.body_of(line))
+            if status >= 500:
+                raise Stop(f"{os.path.basename(path)} line {n} ({line['at']} {line['method']} {line['path']}): the server answered {status}. "
+                           f"Stopped there; those before it were sent. Once it is put right, go on with --since {line['at']}")
+            if status >= 400:
+                refused.append(f"{os.path.basename(path)} line {n}: {line['at']} {line['method']} {line['path']} -> {status}")
+                continue
+        sent[shape(line)] = sent.get(shape(line), 0) + 1
+    for what, n in sorted(sent.items()):
+        say(f"  {'would send' if dry_run else 'sent'} {n}: {what}")
+    if refused:
+        say(f"{len(refused)} were refused by the server (not taken):")
+        for r in refused[:20]:
+            say(f"  {r}")
+        if len(refused) > 20:
+            say(f"  ... and {len(refused) - 20} more")
+    if left:
+        say("kept in the files but never sent again (each would make something new, or was a person's deed on the website):")
+        for what, n in sorted(left.items()):
+            say(f"  {n}: {what}")
+    say(("dry run: nothing was sent; " if dry_run else "") + f"{sum(sent.values())} requests {'to send' if dry_run else 'sent again'}, "
+        f"{len(refused)} refused, {sum(left.values())} left in the files")
+    return not refused
+
+
 # --- the command ------------------------------------------------------------------------------
 
 def main(argv=None):
@@ -480,6 +548,11 @@ def main(argv=None):
         s.add_argument("--server-dir", help="the folder that holds the server's app/")
         if name == "load":
             s.add_argument("--replace", action="store_true", help="empty a table that already holds rows before filling it")
+    r = sub.add_parser("replay", help="send again what the server kept in files while its database was being moved")
+    r.add_argument("--spool", required=True, help="the folder the server kept requests in (AH_SPOOL_DIR)")
+    r.add_argument("--to", default="http://127.0.0.1:8080", help="the running server to send them to")
+    r.add_argument("--since", help="only requests from this time on (2026-12-30T05:00:00Z)")
+    r.add_argument("--server-dir", help="the folder that holds the server's app/")
     for s in sub.choices.values():
         s.add_argument("--dry-run", action="store_true", help="say what would be done; write nothing")
     a = p.parse_args(argv)
@@ -488,6 +561,8 @@ def main(argv=None):
             out = a.out or os.path.join("/root/pg-migrate", datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ"))
             export(a.db, out, a.dry_run)
             return 0
+        if a.step == "replay":
+            return 0 if replay(a.spool, http_sender(a.to), a.server_dir, a.since, a.dry_run) else 1
         url = in_schema(pg_address(a.env_file), a.schema)
         if a.schema and not a.dry_run:
             conn = open_pg(pg_address(a.env_file), server_dir(a.server_dir))
