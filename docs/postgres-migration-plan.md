@@ -136,7 +136,7 @@ SQLite 版本：伺服器 3.37.2（支援 `ON CONFLICT ... DO UPDATE`），本�
 - [x] 測試在 SQLite 和 PostgreSQL 都全部通過。
 - [x] 守門測試會擋下新的 SQLite 專用語法。
 - [x] `export`、`load`、`verify`、`replay` 都可以用，在測試資料上演練過一次完整轉換和一次退回。（2026-12-30 用正式資料演練過轉換，見實作紀錄；退回只在測試資料上演練過）
-- [ ] 站長同意時間後正式切換，`verify` 全部對上，網站和同步正常。
+- [x] 站長同意時間後正式切換，`verify` 全部對上，網站和同步正常。（2026-12-30 切換；切換後還沒看到同步程式上傳，見實作紀錄）
 - [ ] 切換後一週穩定，再跟站長確認要不要關 spool、刪掉舊的匯出檔。
 
 ## 七、實作紀錄
@@ -271,3 +271,29 @@ cd /opt/adventure-hub
   - 伺服器上現在的程式是步驟 6 之前的版本（沒有 `app/spool.py`）。
   - `/api/v1/boards/events` 是不會結束的串流，檢查頁面時要跳過它。
 - 這次沒演練的：用正式資料退回（`replay`），以及寫入的頁面。
+
+### 步驟 7 做完了：正式切換（2026-12-30）
+
+站長說現在做。伺服器現在的主資料庫是 PostgreSQL。
+
+做的順序：
+
+1. 備份：程式 `/root/adventure-hub-code-before-609d816.tgz`、SQLite `/root/adventure-before-pg-switch.db`、原本的 systemd 設定 `/root/adventure-hub.service.before-pg-switch`。
+2. 部署 609d816 的 `server/`，`pip install -r requirements.txt`（裝了 psycopg），`scripts/sqlite_to_pg.py` 放在 `/opt/adventure-hub/sqlite_to_pg.py`，systemd 設定換成 repo 裡的（多讀 `/etc/adventure-hub/pg.env`）。
+3. `/etc/adventure-hub/pg.env` 加 `AH_SPOOL_DIR=/opt/adventure-hub/data/spool`，用新程式在 SQLite 上重啟一次（這次啟動把 `seq` 欄位加進 SQLite）。spool 放在 `data/` 底下，是因為服務的帳號只能寫那個資料夾（`ReadWritePaths`），`/root` 它進不去。
+4. 確認沒有冒險動態正在寫（0 筆），停伺服器，`export` → `load` → `verify`：75 張表、1,723,024 筆，全部對上。匯出檔在 `/root/pg-migrate/switch-1230`（44MB）。
+5. `pg.env` 加 `AH_DB=postgres`，啟動。停機 3 分 38 秒。
+
+切換後看到的：
+
+- 健康檢查正常，日誌沒有錯誤，首頁、冒險動態、白板頁面都開得起來。
+- 伺服器程序不再開著 `data/adventure.db`。
+- 協作平台和 Notion 的同步在 PostgreSQL 上跑了第一輪，有寫入（`notion_state`、`notion_sync`、`mira_sync`、`entities`），沒有錯誤。
+- **還沒看到的**：切換後幾分鐘內沒有人上傳，所以同步程式的上傳和 spool 檔還沒實際出現過一筆。下次有人玩的時候要看 `data/spool/` 有沒有長出 `uploads-日期.jsonl`、日誌有沒有 5xx。
+
+現在要記得的：
+
+- **`data/adventure.db` 停在切換那一刻，不會再更新。** 直接用 `sqlite3` 讀它的東西（查資料、部署前的備份）讀到的都是舊的。部署前的備份要改成備份 PostgreSQL，這件事還沒做。
+- **退回**：把 `/etc/adventure-hub/pg.env` 的 `AH_DB=postgres` 那行前面加 `#`，`systemctl restart adventure-hub`，再 `python sqlite_to_pg.py replay --spool /opt/adventure-hub/data/spool` 把切換後的上傳補回 SQLite。不重送的那幾種（白板、留言、知識庫、背景知識、居民卡）要問站長。協作平台同步在 PostgreSQL 上記下的進度不會回到 SQLite。
+- spool 開著，`data/spool/` 會一直長（截圖是整張存的），要看硬碟。一週後跟站長確認要不要關、匯出檔和備份要不要刪。
+- 還沒決定的：連線池、資料庫密碼要不要換、PostgreSQL 的定期備份。
