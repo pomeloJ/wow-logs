@@ -42,6 +42,9 @@ CATALOG = [
      "about": "3D 導航箭頭、任務／NPC／物品搜尋"},
     {"id": "shortestpath", "name": "Shortest Path Forever", "repo": "cjber/shortest-path-forever",
      "about": "最短路線規劃（含飛行點、船、傳送）"},
+    {"id": "dbmvanilla", "name": "DBM-Vanilla", "repo": "DeadlyBossMods/DBM-Vanilla", "about": "DBM 首領計時：永恆的團隊副本與野外首領"},
+    {"id": "decursive", "name": "Decursive", "repo": "2072/Decursive", "about": "驅散助手：隊友的詛咒、毒、疾病一鍵解"},
+    {"id": "threatclassic2", "name": "ThreatClassic2", "repo": "dfherr/ThreatClassic2", "about": "仇恨表"},
 ]
 KEEP_FOR, KEEP_FAILED = 3600, 600
 _latest: Dict[str, Tuple[float, Optional[Dict[str, Any]]]] = {}

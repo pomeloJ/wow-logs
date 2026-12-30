@@ -56,6 +56,15 @@ CATALOG: List[Dict[str, Any]] = [
     {"id": "shortestpath", "name": "Shortest Path Forever", "repo": "cjber/shortest-path-forever",
      "asset": r"^ShortestPathForever-v.+-forever\.zip$", "folders": ["ShortestPathForever"],
      "about": "最短路線規劃（含飛行點、船、傳送）"},
+    # Released on GitHub with a zip of Forever's own. DBM-Vanilla's are the boss timers of this game's dungeons and
+    # raids (DBM-Raids-Forever among them); they need DBM-Core, from its own repo. Decursive's -nolib zips leave out
+    # the libraries it uses: the whole one is taken.
+    {"id": "dbmvanilla", "name": "DBM-Vanilla", "repo": "DeadlyBossMods/DBM-Vanilla", "asset": r"^DBM-Vanilla_Forever-.+\.zip$",
+     "folders": ["DBM-Raids-Vanilla", "DBM-Raids-Forever", "DBM-Azeroth"], "about": "DBM 首領計時：永恆的團隊副本與野外首領"},
+    {"id": "decursive", "name": "Decursive", "repo": "2072/Decursive", "asset": r"^Decursive-(?!.*nolib).+-forever\.zip$",
+     "folders": ["Decursive"], "about": "驅散助手：隊友的詛咒、毒、疾病一鍵解"},
+    {"id": "threatclassic2", "name": "ThreatClassic2", "repo": "dfherr/ThreatClassic2", "asset": r"^ThreatClassic2-.+-forever\.zip$",
+     "folders": ["ThreatClassic2"], "about": "仇恨表"},
 ]
 
 # The game's folder -> the word its addons' .toc files are named with (Questie_Forever.toc, QuestieTrace-Forever.toc)

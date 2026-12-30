@@ -200,9 +200,9 @@ def test_the_website_shows_ones_computers_addons_with_the_newest_releases(make_c
     assert [d["device_id"] for d in got["devices"]] == ["desk"]
     cat = {c["id"]: c for c in got["catalog"]}
     assert cat["questie"]["latest"]["name"] == "12.20.0" and cat["zperl"]["latest"] is None
-    assert cat["offhand"]["page"] == "https://github.com/N4UX-GIT/Offhand-DualMonitor" and len(asked) == 7
+    assert cat["offhand"]["page"] == "https://github.com/N4UX-GIT/Offhand-DualMonitor" and len(asked) == len(plugins.CATALOG)
     client.get("/api/v1/client/addons/mine", headers=AUTH)
-    assert len(asked) == 7                                                      # kept, not asked again
+    assert len(asked) == len(plugins.CATALOG)                                                     # kept, not asked again
     # the server's read token is the owner's too; a person's token its own computers; no one else
     assert client.get("/api/v1/client/addons/mine", headers={"Authorization": f"Bearer {READ_TOKEN}"}).json()["devices"]
     db = open_db(tmp_path / "server.db")
@@ -312,7 +312,7 @@ def test_a_computer_can_be_told_to_follow_another_or_all_of_them_merged(make_cli
     assert lap["follow"] == "desk"
     assert lap["plan"]["games"] == [{"flavor": "Forever", "install": [{"id": "questie", "name": "Questie"}, {"id": "zperl", "name": "Z-Perl"}],
                                      "manual": ["Bagnon"], "extra": ["Offhand", "WeakAuras"]}]
-    assert lap["plan"]["in_step"] is False and len(got["catalog"]) == 7
+    assert lap["plan"]["in_step"] is False and len(got["catalog"]) == len(plugins.CATALOG)
     # the laptop's sync program hears its plan when it tells its addons
     told = client.put("/api/v1/client/addons", headers=AUTH, json={"device_id": "laptop", "program": "0.2.25", "games": [
         {"flavor": "Forever", "addons": [q, z], "others": ["Details", "Bagnon", "WeakAuras"]}]}).json()
@@ -600,3 +600,22 @@ def test_the_versions_list_is_kept_too_and_shown_old_while_github_refuses(tmp_pa
     replies.append(httpx.Response(403, text="API rate limit exceeded", headers={"x-ratelimit-remaining": "0"}))
     got = addons.releases(QUESTIE, "Forever", home=home)
     assert got["releases"] and got["old"] >= addons.RECENT_FOR
+
+
+def test_the_three_with_a_forever_zip_take_that_zip_and_the_website_lists_them():
+    """DBM-Vanilla, Decursive and ThreatClassic2 release a zip of Forever's own beside the other games' (names as
+    on GitHub, 2026-12-31); that one is taken, Decursive's whole one rather than -nolib. The server's list, for
+    the website, has every addon the sync program looks after."""
+    from app import plugins
+    released = {"dbmvanilla": ["DBM-Vanilla_Vanilla-r847.zip", "DBM-Vanilla_Forever-r847.zip", "DBM-Vanilla_Mists-r847.zip"],
+                "decursive": ["Decursive-2.9.0-RC6-nolib-forever.zip", "Decursive-2.9.0-RC6-forever.zip",
+                              "Decursive-2.9.0-RC6-nolib.zip", "Decursive-2.9.0-RC6.zip", "Decursive-2.9.0-RC6-titan.zip"],
+                "threatclassic2": ["ThreatClassic2-2.81-bcc.zip", "ThreatClassic2-2.81-classic.zip", "ThreatClassic2-2.81-forever.zip",
+                                   "ThreatClassic2-2.81-retail.zip"]}
+    want = {"dbmvanilla": "DBM-Vanilla_Forever-r847.zip", "decursive": "Decursive-2.9.0-RC6-forever.zip",
+            "threatclassic2": "ThreatClassic2-2.81-forever.zip"}
+    for aid, names in released.items():
+        entry = next(e for e in addons.CATALOG if e["id"] == aid)
+        rel = {"tag_name": "x", "assets": [{"name": n, "browser_download_url": "https://example.invalid/" + n} for n in names]}
+        assert addons._release_out(rel, entry, "Forever")["url"].endswith("/" + want[aid])
+    assert {e["id"] for e in addons.CATALOG if not e.get("found")} == {e["id"] for e in plugins.CATALOG}
