@@ -260,6 +260,13 @@ class Worker(threading.Thread):
             self._say(message="已不再自動更新（插件本身還在）" if ok else "清單裡沒有這個", ok=ok)
         self._plugins_look(ask=True)
 
+    def _plugins_lock(self, todo: Dict[str, Any]) -> None:
+        """鎖定 an addon at its version ({"folder", "id", "name", "on": True}) or 解除鎖定 (on False); looked at again."""
+        ok = addons.lock(Path(todo["folder"]), HOME, todo["id"], bool(todo["on"]))
+        self._say(message=(f"已鎖定 {todo['name']} 的版本：不會再更新，直到解除鎖定" if todo["on"] else
+                           f"已解除 {todo['name']} 的鎖定") if ok else "沒改到（插件不在了，或已經是這樣）", ok=ok)
+        self._plugins_look(ask=False)
+
     def _plugins_cloud(self, follow: Optional[str]) -> None:
         """The other computers' lists and the default as the server holds them now (follow None), or this
         computer's choice of list saved there first."""
@@ -293,6 +300,8 @@ class Worker(threading.Thread):
                     said.append("已更新：" + "、".join(res["done"]))
                 if res["failed"]:
                     said.append("沒更新成：" + "、".join(f"{n}（{why}）" for n, why in res["failed"]))
+                if res.get("locked") and ids is not None:
+                    said.append("鎖定了版本、沒更新：" + "、".join(res["locked"]))
                 if not said:
                     said.append("插件都已是最新")
                 self._say(message="；".join(said) + ("。遊戲開著的話，輸入 /reload 才會用新版。" if res["done"] else "。"),
@@ -553,6 +562,9 @@ class Worker(threading.Thread):
                     continue
             if what == "plugins_discover":
                 self._plugins_discover()
+                continue
+            if what == "plugins_lock":                          # cfg: {"folder", "id", "name", "on"}
+                threading.Thread(target=self._plugins_lock, args=(cfg,), name="plugins-lock", daemon=True).start()
                 continue
             if what == "plugins_source":                        # cfg: {"add": entry} or {"forget": id}
                 threading.Thread(target=self._plugins_source, args=(cfg,), name="plugins-source", daemon=True).start()
@@ -1225,6 +1237,10 @@ def main(config: Optional[str] = None) -> int:
     style.map("Stash.TButton", background=[("active", "#e8edfb"), ("disabled", "#f7f8fa")], bordercolor=[("active", ACCENT)],
               foreground=[("disabled", "#a3a9b5")])
 
+    style.configure("Lock.TButton", padding=(px(10), px(5)), background="#ece9f7", bordercolor="#c9c0ea",
+                    lightcolor="#ece9f7", darkcolor="#ece9f7")
+    style.map("Lock.TButton", background=[("active", "#e0dbf3"), ("disabled", "#f3f5fa")], bordercolor=[("active", "#5b4b9a")])
+
     style.configure("Tool.TButton", padding=(px(10), px(5)), background="#eef1fb", foreground=ACCENT_DARK,
                     bordercolor="#d3dbf5", lightcolor="#eef1fb", darkcolor="#eef1fb", font=font(9, "bold"))
     style.map("Tool.TButton", background=[("active", "#e1e7fa"), ("disabled", "#f3f5fa")], bordercolor=[("active", ACCENT)],
@@ -1269,6 +1285,24 @@ def main(config: Optional[str] = None) -> int:
             for x, c in enumerate(row):
                 if c:
                     img.put(c, to=(x, y, x + 1, y + 1))
+        return img
+
+    def lock_icon(colour: str, closed: bool) -> Any:
+        """A small padlock, drawn: the body, and the shackle over it, closed, or open (lifted off on the right)."""
+        n = px(16)
+        img = tk.PhotoImage(width=n, height=n)
+        k = 16 / n
+        for y in range(n):
+            for x in range(n):
+                cx, cy = (x + 0.5) * k, (y + 0.5) * k
+                body = 3 <= cx <= 13 and 7.5 <= cy <= 14.5 and not (7.2 <= cx <= 8.8 and 9.5 <= cy <= 12.5)  # keyhole
+                lift = 0 if closed else -2.2
+                ox, oy = 8, 7.5 + lift
+                r = ((cx - ox) ** 2 + (cy - oy) ** 2) ** 0.5
+                arc = 2.8 <= r <= 4.4 and cy <= oy
+                legs = cy > oy and cy < 7.5 and (3.6 <= cx <= 5.2 or (closed and 10.8 <= cx <= 12.4))
+                if body or arc or legs:
+                    img.put(colour, to=(x, y, x + 1, y + 1))
         return img
 
     def card(parent: Any, title: Optional[str] = None, padding: int = 14) -> Any:
@@ -2700,6 +2734,7 @@ def main(config: Optional[str] = None) -> int:
 
     ui_icon = archive_icon(ACCENT_DARK)
     versions_icon = clock_icon(ACCENT_DARK)           # 版本 on each addon's row: a tool, told apart from 更新 / 安裝
+    lock_icons = {False: lock_icon("#9aa1b0", False), True: lock_icon("#5b4b9a", True)}   # 鎖定 on each row: open / closed
     tk.Frame(plugins_head, bg=LINE, width=1).pack(side="right", fill="y", padx=px(12), pady=px(4))
     ui_button = ttk.Button(plugins_head, text="UI 設定備份", image=ui_icon, compound="left", style="Tool.TButton",
                            command=ui_backups_window)
@@ -2775,7 +2810,7 @@ def main(config: Optional[str] = None) -> int:
     wheel_areas.append((plug_scroller, plugins_list))
     PILLS = {"ok": ("最新", "#e6f4ea", OK), "behind": ("有新版", "#fff1d6", WARN), "missing": ("未安裝", "#eef0f4", MUTED),
              "problem": ("無法檢查", "#fde2e1", BAD), "unknown": ("—", "#eef0f4", MUTED),
-             "pinned": ("固定版本", "#e8edfb", ACCENT)}
+             "pinned": ("固定版本", "#e8edfb", ACCENT), "locked": ("鎖定版本", "#ece9f7", "#5b4b9a")}
     plugins_seen: Dict[str, Any] = {"games": None, "at": None, "busy": False, "cloud": None, "cloud_at": None,
                                     "cloud_error": None, "device": None, "default": "self", "asking": False,
                                     "pick": None, "custom": None,
@@ -2784,6 +2819,8 @@ def main(config: Optional[str] = None) -> int:
     def plugin_state(a: Dict[str, Any]) -> str:
         if not a["present"]:
             return "missing"
+        if a.get("locked"):
+            return "locked"
         if a.get("pinned"):
             return "pinned"
         if a["problem"]:
@@ -2911,7 +2948,9 @@ def main(config: Optional[str] = None) -> int:
                     row=0, column=1, sticky="e", padx=px(12))
                 right_ = tk.Frame(row_, bg=CARD)
                 right_.grid(row=0, column=2, sticky="e")
-                if kind in ("behind", "missing") and a["latest"] or kind == "pinned" and a["latest"] and a["tag"] != a["latest"]["tag"]:
+                if kind == "locked":                        # 更新 shown greyed: nothing moves it until unlocked
+                    ttk.Button(right_, text="更新", width=6, state="disabled").pack(side="left")
+                elif kind in ("behind", "missing") and a["latest"] or kind == "pinned" and a["latest"] and a["tag"] != a["latest"]["tag"]:
                     b_ = ttk.Button(right_, text={"behind": "更新", "missing": "安裝"}.get(kind, "更新到最新"),
                                     width=10 if kind == "pinned" else 6, command=lambda i=a["id"]: plugins_update([i]))
                     b_.pack(side="left")
@@ -2920,8 +2959,16 @@ def main(config: Optional[str] = None) -> int:
                 v_ = ttk.Button(right_, text="版本", image=versions_icon, compound="left", style="Tool.TButton", width=0,
                                 command=lambda a_=a, g_=g: pick_version(a_, g_))
                 v_.pack(side="left", padx=(px(6), 0))
-                if busy:
+                if busy or kind == "locked":
                     v_.configure(state="disabled")
+                if a["present"]:                            # 鎖定: the lock, closed when locked; opening it asks first
+                    locked_ = kind == "locked"
+                    k_ = ttk.Button(right_, image=lock_icons[locked_], style="Lock.TButton" if locked_ else "Tool.TButton", width=0,
+                                    command=lambda a_=a, g_=g, on=not locked_: plugin_lock(a_, g_, on))
+                    k_.pack(side="left", padx=(px(6), 0))
+                    tip(k_, "解除鎖定" if locked_ else "鎖定這個版本：不會被更新（更新全部、更新、版本都不會動它）")
+                    if busy:
+                        k_.configure(state="disabled")
                 if a.get("found"):
                     stop_ = tk.Label(right_, text="不再自動更新", bg=CARD, fg=MUTED, cursor="hand2", font=font(8))
                     stop_.pack(side="left", padx=(px(10), 0))
@@ -2932,18 +2979,6 @@ def main(config: Optional[str] = None) -> int:
                 link_.bind("<Button-1>", lambda _, u=(a["latest"] or {}).get("page") or a["page"]: webbrowser.open(u))
                 if a["problem"]:
                     tk.Label(row_, text=a["problem"], bg=CARD, fg=BAD, font=font(8)).grid(row=2, column=0, columnspan=3, sticky="w")
-            if spare:
-                draw_spare(box, spare, busy, searching, g["flavor"])
-            extra = []
-            for pc in others_pcs:
-                theirs = next((x for x in pc["games"] if x.get("flavor") == g["flavor"]), None)
-                more = [o for o in (theirs or {}).get("others") or [] if o not in g["others"]]
-                if more:
-                    extra.append(f"{pc['device_id']} 另外有：" + "、".join(more))
-            if extra and not searching:
-                tk.Frame(box, bg=LINE, height=1).pack(fill="x")
-                tk.Label(box, text="\n".join(extra) + "（不在這裡管理，要自己裝）", bg=CARD, fg=WARN, font=font(9),
-                         wraplength=px(660), justify="left", padx=px(16), pady=px(9)).pack(anchor="w")
             if shown_others:
                 tk.Frame(box, bg=LINE, height=1).pack(fill="x")
                 other_row = tk.Frame(box, bg=CARD, padx=px(16), pady=px(9))
@@ -2967,6 +3002,19 @@ def main(config: Optional[str] = None) -> int:
                         where = f"github.com/{r['repo']} — " if r.get("repo") else ""
                         tk.Label(fr, text=f"✕ {'、'.join(r['folders'])}：{where}{r.get('why') or '不能用'}",
                                  bg=CARD, fg=MUTED, font=font(9), wraplength=px(640), justify="left").pack(side="left")
+            extra = []
+            for pc in others_pcs:
+                theirs = next((x for x in pc["games"] if x.get("flavor") == g["flavor"]), None)
+                more = [o for o in (theirs or {}).get("others") or [] if o not in g["others"]]
+                if more:
+                    extra.append(f"{pc['device_id']} 另外有：" + "、".join(more))
+            if extra and not searching:
+                tk.Frame(box, bg=LINE, height=1).pack(fill="x")
+                tk.Label(box, text="\n".join(extra) + "（不在這裡管理，要自己裝）", bg=CARD, fg=WARN, font=font(9),
+                         wraplength=px(660), justify="left", padx=px(16), pady=px(9)).pack(anchor="w")
+            # this computer's own first, then what the other computers have more, then the list's addons none has
+            if spare:
+                draw_spare(box, spare, busy, searching, g["flavor"])
         plug_count.configure(text=f"符合 {found_n} 個" if searching else "")
         if searching and not found_n:
             tk.Label(plugins_list, text=f"沒有符合「{plug_query.get().strip()}」的插件。", bg=BG, fg=MUTED, font=font(10)).pack(
@@ -3302,6 +3350,12 @@ def main(config: Optional[str] = None) -> int:
             plugins_seen["pick"] = None
         draw_plugins()
         worker.ask("plugins_cloud", follow)
+
+    def plugin_lock(a: Dict[str, Any], g: Dict[str, Any], on: bool) -> None:
+        """The lock on an addon's row: locking is at once; unlocking asks first."""
+        if not on and not messagebox.askyesno("解除鎖定", f"確定要解除 {a['name']} 的版本鎖定嗎？\n解除後，更新全部和更新按鈕就會把它換成新版。"):
+            return
+        worker.ask("plugins_lock", {"folder": g["folder"], "id": a["id"], "name": a["name"], "on": on})
 
     def plugin_shown(a: Dict[str, Any]) -> str:
         """An installed addon's version as compared between computers: the release put in, else its .toc's."""

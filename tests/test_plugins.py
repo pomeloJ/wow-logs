@@ -136,7 +136,7 @@ def test_only_asked_ones_are_installed_when_missing(tmp_path):
     asked = []
     c = github({}, {}, asked)
     res = addons.update([d], tmp_path / "home", client=c)       # nothing installed, nothing named: nothing done
-    assert res == {"done": [], "failed": [], "same": [], "pinned": []} and asked == []
+    assert res == {"done": [], "failed": [], "same": [], "pinned": [], "locked": []} and asked == []
 
 
 def test_folders_not_in_the_catalog_are_listed_as_others(tmp_path):
@@ -722,3 +722,23 @@ def test_an_addon_naming_no_home_is_searched_for_by_name_and_taken_only_with_the
     assert addons.search_words("WaypointTracker", "Forever") == ["Waypoint Tracker Forever", "WaypointTracker in:name"]
     assert addons.search_words("ShortestPathForever", "Forever") == ["Shortest Path Forever", "ShortestPathForever in:name"]
     assert addons.search_words("Questie-v12.15.0") == ["Questie in:name"]
+
+
+def test_a_locked_addon_is_never_updated_until_unlocked(tmp_path):
+    """鎖定: an installed addon locked at its version is left by 更新全部, by its own button and by 版本; unlocked, it
+    is updated again. Only one that is there can be locked."""
+    d, home, c = game(tmp_path), tmp_path / "home", questie_github()
+    put(d, "Questie", "12.18.0")
+    assert addons.lock(d, home, "questie", True) and not addons.lock(d, home, "questie", True)
+    [g] = addons.look([d], home, client=c)
+    assert next(a for a in g["addons"] if a["id"] == "questie")["locked"]
+    assert addons.update([d], home, client=c)["locked"] == ["Questie"]
+    res = addons.update([d], home, ids=["questie"], client=c)
+    assert res["locked"] == ["Questie"] and res["done"] == []
+    newest = next(r for r in addons.releases(QUESTIE, "Forever", client=c)["releases"] if r["name"] == "12.19.1")
+    with pytest.raises(RuntimeError, match="鎖定"):
+        addons.install_release(d, home, "questie", newest, newest="v12.19.1", client=c)
+    assert (d / "Questie" / "Questie.toc").read_text().find("12.18.0") >= 0
+    assert addons.lock(d, home, "questie", False)
+    assert addons.update([d], home, ids=["questie"], client=c)["done"] == ["Questie"]
+    assert not addons.lock(d, home, "zperl", True)                                       # not there: nothing to lock

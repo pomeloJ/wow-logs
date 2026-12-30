@@ -155,7 +155,25 @@ def installed(addons_dir: Path, entry: Dict[str, Any], state: Dict[str, Any]) ->
     kept = (state.get(str(addons_dir)) or {}).get(entry["id"]) or {}
     return {"present": here, "partly": first.is_dir() and not here, "version": toc_version(text),
             "tag": kept.get("tag") if here else None, "installed_at": kept.get("at") if here else None,
-            "pinned": bool(kept.get("pinned")) if here else False}
+            "pinned": bool(kept.get("pinned")) if here else False, "locked": bool(kept.get("locked")) if here else False}
+
+
+def lock(addons_dir: Path, home: Path, addon_id: str, on: bool) -> bool:
+    """Lock an installed addon at the version it has (on), or unlock it: a locked one is never updated, not by
+    更新全部, not by its own button, not to a version chosen in 版本, until unlocked. -> whether it changed."""
+    entry = entry_of(home, addon_id)
+    if entry is None or not installed(addons_dir, entry, {})["present"]:
+        return False
+    state = read_state(home)
+    kept = state.setdefault(str(addons_dir), {}).setdefault(addon_id, {})
+    if bool(kept.get("locked")) == on:
+        return False
+    if on:
+        kept["locked"] = True
+    else:
+        kept.pop("locked", None)
+    write_state(home, state)
+    return True
 
 
 def toc_version(text: Optional[str]) -> Optional[str]:
@@ -365,6 +383,8 @@ def install_release(addons_dir: Path, home: Path, addon_id: str, release: Dict[s
     entry = entry_of(home, addon_id)
     if entry is None:
         raise RuntimeError("清單裡沒有這個插件")
+    if installed(addons_dir, entry, read_state(home))["locked"]:
+        raise RuntimeError(f"{entry['name']} 鎖定了版本，先解除鎖定")
     install(addons_dir, entry, release, _client(client))
     state = read_state(home)
     state.setdefault(str(addons_dir), {})[addon_id] = {"tag": release["tag"], "at": time.strftime("%Y-%m-%dT%H:%M:%S"),
@@ -612,11 +632,12 @@ def update(addons_dirs: List[Path], home: Path, ids: Optional[List[str]] = None,
            progress: Optional[Callable[[str], None]] = None, install_missing: bool = False) -> Dict[str, Any]:
     """Bring addons up to date: those named in `ids` (installed or not), or every installed one that is behind.
     An addon kept at a chosen version (install_release) is left alone unless named in `ids`; named, it is brought to the
-    newest and no longer kept. -> {"done": [names], "failed": [(name, why)], "same": [names], "pinned": [names]}."""
+    newest and no longer kept. A locked one (lock()) is never touched, named or not.
+    -> {"done": [names], "failed": [(name, why)], "same": [names], "pinned": [names], "locked": [names]}."""
     load_found(home)
     c = _client(client)
     state = read_state(home)
-    done, failed, same, pinned = [], [], [], []
+    done, failed, same, pinned, locked = [], [], [], [], []
     for d in addons_dirs:
         flavor = flavor_of(d)
         for e in CATALOG:
@@ -624,6 +645,9 @@ def update(addons_dirs: List[Path], home: Path, ids: Optional[List[str]] = None,
                 continue
             have = installed(d, e, state)
             if not have["present"] and not (install_missing or ids is not None):
+                continue
+            if have["locked"]:
+                locked.append(e["name"])
                 continue
             if have["pinned"] and ids is None:
                 pinned.append(e["name"])
@@ -642,7 +666,7 @@ def update(addons_dirs: List[Path], home: Path, ids: Optional[List[str]] = None,
             except (RuntimeError, httpx.HTTPError, OSError, zipfile.BadZipFile) as err:
                 log.warning("could not update %s: %s", e["name"], err)
                 failed.append((e["name"], str(err)))
-    return {"done": done, "failed": failed, "same": same, "pinned": pinned}
+    return {"done": done, "failed": failed, "same": same, "pinned": pinned, "locked": locked}
 
 
 # ------------------------------------------------------------------ taking addons out (跨電腦同步 · 自訂)
