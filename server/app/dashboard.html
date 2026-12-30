@@ -750,8 +750,9 @@ const SLOT = { 1: "頭部", 2: "頸部", 3: "肩部", 4: "襯衣", 5: "胸部", 
 const list = v => Array.isArray(v) ? v : [];
 const CLASS_COLOR = { WARRIOR: "#C69B6D", PALADIN: "#F48CBA", HUNTER: "#AAD372", ROGUE: "#E6D94C", PRIEST: "#C9CED6",
   SHAMAN: "#2E8BE6", MAGE: "#3FC7EB", WARLOCK: "#8788EE", DRUID: "#FF7C0A" };
-// The album (screenshots) has a tab only for one's own characters, signed in: not through a sharing
-// link, a link's token visited, or a friend's characters (see ownView).
+// The album (screenshots) has a tab for one's own characters, signed in, and for a friend's whose
+// owner ticked 截圖 for that friend (read only: no keeping, no sharing); never through a sharing
+// link or a link's token visited (see albumView).
 const TABS = [["home", "總覽"], ["map", "地圖"], ["quests", "任務"], ["items", "物品"], ["char", "角色"], ["album", "相簿"], ["plugins", "插件"], ["data", "資料"]];
 const TAB_KEY = "adventure-hub-tab";
 const CHAR_KEY = "adventure-hub-character";      // the character last looked at, per browser
@@ -825,6 +826,7 @@ const app = document.getElementById("app");
 // The parts a sharing token shows (null: everything); the page leaves out the rest.
 const has = part => !state.parts || state.parts.has(part);
 const ownView = () => !SHARED && !visiting && !state.friend;
+const albumView = () => ownView() || (!!state.friend && !!state.parts && state.parts.has("screenshots"));
 const state = { friend: null, mine: null, parts: null, charId: null, mapId: null, locs: [], maps: {}, filter: "activity", range: "today", tab: "home", pins: [], redraw: null };
 try { const t = localStorage.getItem(TAB_KEY); if (TABS.some(x => x[0] === t)) state.tab = t; } catch (e) { /* default tab */ }
 { // ?tab=plugins (the sync program opens the page there): taken once, then dropped from the address
@@ -2812,7 +2814,7 @@ async function load(quiet) {
       want("activity", () => get(`/stats/activity?character_id=${cid}` + rangeQ), NO_ACTIVITY),
       world,
       // screenshots are only fetched while the album has a tab: hidden means not loaded either
-      ownView() && has("screenshots") ? optional(get(`/screenshots?character_id=${cid}&limit=300`), { total: 0, items: [] }) : { total: 0, items: [] },
+      albumView() && has("screenshots") ? optional(get(`/screenshots?character_id=${cid}&limit=300`), { total: 0, items: [] }) : { total: 0, items: [] },
       fromSnapshot,
       want("trades", () => optional(get(`/characters/${encodeURIComponent(cid)}/trades?limit=100`).then(r => r.trades), []), []),
       // the equipment manager with where each piece is now and the sets lately put on (the snapshot's sets without it)
@@ -3524,6 +3526,7 @@ async function load(quiet) {
 
     // ---- album: screenshots taken in the game, with where and when
     const albumGrid = el("div", { class: "album" });
+    const ownAlbum = ownView();                    // a friend's album is read only: no keeping, no sharing
     const starNote = el("span");
     const paintStars = () => {
       const n = shots.items.filter(x => x.starred).length;
@@ -3533,7 +3536,7 @@ async function load(quiet) {
       const img = el("img", { alt: shotCaption(sh), loading: "lazy" });
       picture(`/screenshots/${sh.id}/thumb`).then(src => { if (src) img.src = src; });
       const star = el("button", { type: "button", class: "star" });
-      const fig = el("figure", { tabindex: "0", role: "button" }, img, star, el("figcaption", null,
+      const fig = el("figure", { tabindex: "0", role: "button" }, img, ...(ownAlbum ? [star] : []), el("figcaption", null,
         el("b", { text: sh.place && sh.place.zone ? sh.place.zone : "地點未知" }),
         new Date(sh.taken_at).toLocaleString("zh-TW", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }) + (sh.moment ? "　" + sh.moment : "")));
       fig.shot = sh;
@@ -3590,7 +3593,7 @@ async function load(quiet) {
                 si.setFrameMode(m);                                  // a share already made keeps its own frame
                 again();
               } },
-            share: si.shareControl(x, () => si.frameValue(x, si.frameMode()), (on, frame) => setShare(x, on, frame)) });
+            share: ownAlbum && si.shareControl(x, () => si.frameValue(x, si.frameMode()), (on, frame) => setShare(x, on, frame)) });
         } catch (e) { /* the picture alone */ }
         // the big picture framed as chosen (drawn here, once per picture and frame)
         const src = async x => {
@@ -3629,9 +3632,10 @@ async function load(quiet) {
     const shotMap = el("div", { class: "shotmap" }), shotZones = el("div", { class: "shotzones" });
     const albumCard = el("section", { class: "card c-full" },
       el("div", { class: "cardhead" }, el("h2", { text: "相簿" }), el("span", { class: "small", text: shots.total ? `${shots.total} 張` + (shots.total > shots.items.length ? `，顯示最新 ${shots.items.length} 張` : "") : "" })),
-      ...(shots.items.length ? [shotMap, shotZones, el("div", { class: "albumbar" }, el("span", { text: "排序" }), sortSel, el("label", null, keptOnly, "只看已保留"), starNote), albumGrid]
-        : [el("div", { class: "detail", text: "還沒有截圖。在遊戲裡按截圖鍵，同步程式會自動上傳，並配上當時的地點與發生的事。" })]),
-      el("div", { class: "small", text: "截圖會拍到畫面上的所有東西，包含聊天視窗。相簿只有你自己登入時看得到，但組隊頁面會顯示那段時間的截圖。" }));
+      ...(shots.items.length ? [shotMap, shotZones, el("div", { class: "albumbar" }, el("span", { text: "排序" }), sortSel, ...(ownAlbum ? [el("label", null, keptOnly, "只看已保留"), starNote] : [])), albumGrid]
+        : [el("div", { class: "detail", text: ownAlbum ? "還沒有截圖。在遊戲裡按截圖鍵，同步程式會自動上傳，並配上當時的地點與發生的事。" : "這個角色還沒有截圖。" })]),
+      ownAlbum ? el("div", { class: "small", text: "截圖會拍到畫面上的所有東西，包含聊天視窗。相簿只有你自己，和你在好友設定裡勾了「截圖」的好友看得到；組隊頁面也會顯示那段時間的截圖。" })
+        : el("div", { class: "small", text: "好友分享給你看的截圖，只能看，不能保留或分享出去。" }));
     if (shots.items.length) albumOverview(shots.items, shotMap, shotZones, albumGrid).then(sortAlbum);   // zones named by then
 
     // ---- group sessions: each has its own page that can be shared with the party
@@ -3734,7 +3738,7 @@ async function load(quiet) {
     const layout = { home: [...only("activity", summaryCard, evCard), ...only("location", nearCard), ...only("activity", monsterCard), ...(has("items") ? only("activity", itemCard) : []),
       ...only("groups", groupCard, soloCard)], map: only("location", mapCard, fpCard), quests: only("quests", questCard, zonesCard, zoneCard),
       items: [...only("items", equipCard, ...(setCard ? [setCard] : []), bagCard, ...(upgradeCard ? [upgradeCard] : [])), ...only("bank", bankCard), ...only("trades", tradeCard)], char: [charCard, ...only("character", attrCard, profCard, spellCard, repCard)],
-      album: ownView() ? only("screenshots", albumCard) : [], plugins: plugCards, data: [W.ok ? searchCard() : null, ...only("activity", statCard), foot] };
+      album: albumView() ? only("screenshots", albumCard) : [], plugins: plugCards, data: [W.ok ? searchCard() : null, ...only("activity", statCard), foot] };
     const cards = [];
     for (const [name, nodes] of Object.entries(layout)) for (const n of nodes) if (n) { n.dataset.tab = name; cards.push(n); }
     const bar = el("nav", { class: "tabs", role: "tablist", "aria-label": "區塊" });

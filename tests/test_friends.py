@@ -68,6 +68,27 @@ def test_an_invite_makes_two_accounts_friends_who_see_each_others_characters(tmp
     assert stranger.post("/api/v1/me/friends/accept", json={"code": "nope-nope"}).status_code == 404
 
 
+def test_a_friend_shown_screenshots_reads_the_album_but_cannot_keep_or_share(tmp_path):
+    lan, browser = site(tmp_path)
+    ming, ming_token = person(lan, browser, "s-ming", "小明", ["m1"])
+    hua, _ = person(lan, browser, "s-hua", "小華", ["h1"])
+    befriend(ming, hua)
+    jpeg = b"\xff\xd8\xff\xe0" + b"1" * 200
+    h = {"Authorization": f"Bearer {ming_token}"}
+    assert lan.put("/api/v1/screenshots/m-a", content=jpeg, headers=h,
+                   params={"character_id": "m1", "taken_at": "2026-12-01T11:05:00+00:00"}).status_code == 200
+    to_hua, = ming.get("/api/v1/me/friends").json()["friends"]
+    fid = hua.get("/api/v1/me/friends").json()["friends"][0]["id"]
+    assert hua.get("/api/v1/screenshots?character_id=m1", headers={"X-Friend": fid}).status_code == 403   # not ticked yet
+    ming.post("/api/v1/me/friends/share", json={"id": to_hua["id"], "sections": ["screenshots"], "characters": None})
+    got = hua.get("/api/v1/screenshots?character_id=m1", headers={"X-Friend": fid})
+    assert got.status_code == 200 and [s["id"] for s in got.json()["items"]] == ["m-a"]
+    assert got.json()["items"][0]["place"] is None                                   # where it was: only with 所在地 shown too
+    assert hua.get("/api/v1/screenshots/m-a/image", headers={"X-Friend": fid}).content == jpeg
+    assert hua.put("/api/v1/screenshots/m-a/star", json={"starred": True}, headers={"X-Friend": fid}).status_code == 403
+    assert hua.put("/api/v1/screenshots/m-a/share", json={"shared": True}, headers={"X-Friend": fid}).status_code == 403
+
+
 def test_each_side_chooses_what_it_shows_and_removing_cuts_both_ways(tmp_path):
     lan, browser = site(tmp_path)
     ming, _ = person(lan, browser, "s-ming", "小明", ["m1", "m2"])
