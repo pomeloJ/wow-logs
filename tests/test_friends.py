@@ -89,6 +89,13 @@ def test_a_friend_shown_screenshots_reads_the_album_but_cannot_keep_or_share(tmp
     assert hua.get("/api/v1/screenshots/m-a/image", headers={"X-Friend": fid}).content == jpeg
     assert hua.put("/api/v1/screenshots/m-a/star", json={"starred": True}, headers={"X-Friend": fid}).status_code == 403
     assert hua.put("/api/v1/screenshots/m-a/share", json={"shared": True}, headers={"X-Friend": fid}).status_code == 403
+    # 作者選的: the frame the player looks at it in, told by their album; the friend reads it, never sets it
+    assert item["frame"] is None
+    assert ming.put("/api/v1/screenshots/m-a/frame", json={"frame": "movie:3"}).json() == {"id": "m-a", "frame": "movie:3"}
+    assert ming.put("/api/v1/screenshots/m-a/frame", json={"frame": "<script>"}).status_code == 422
+    assert hua.put("/api/v1/screenshots/m-a/frame", json={"frame": "none"}, headers={"X-Friend": fid}).status_code == 403
+    assert hua.put("/api/v1/screenshots/m-a/frame", json={"frame": "none"}).status_code == 404       # not hers
+    assert hua.get("/api/v1/screenshots?character_id=m1", headers={"X-Friend": fid}).json()["items"][0]["frame"] == "movie:3"
 
 
 def test_each_side_chooses_what_it_shows_and_removing_cuts_both_ways(tmp_path):

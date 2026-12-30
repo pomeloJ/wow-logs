@@ -49,13 +49,21 @@ MOMENTS = {"MOB_KILLED": lambda p: f"擊殺 {p.get('monster_name') or '怪物'}"
 KEEP_DEFAULT, KEEP_MAX = 50, 500
 
 
+# a watermark frame as the page names it (shotinfo.js FRAMES), and its style: "movie:3"
+FRAME = "^(none|light|dark|polaroid|poem|film|news|wuxia|hotblood|drama|chill|grumpy|brag|postcard|quest|wanted|manga|magazine|pixel|movie|weather|passport|gfx|vhs|camera)(:[0-9]{1,4})?$"
+
+
 class ShareIn(BaseModel):
     shared: bool
-    frame: Optional[str] = Field(None, pattern="^(none|light|dark|polaroid|poem|film|news|wuxia|hotblood|drama|chill|grumpy|brag|postcard|quest|wanted|manga|magazine|pixel|movie|weather|passport|gfx|vhs|camera)(:[0-9]{1,4})?$")   # the watermark frame the page shows
+    frame: Optional[str] = Field(None, pattern=FRAME)   # the watermark frame the page shows
 
 
 class StarIn(BaseModel):
     starred: bool
+
+
+class FrameIn(BaseModel):
+    frame: Optional[str] = Field(None, pattern=FRAME)
 
 
 class AutoShotIn(BaseModel):
@@ -93,9 +101,10 @@ class Shots:
             have = set(dbconn.columns(conn, "screenshots"))
             # starred: the player's own choice in the album, kept and not counted in the newest N
             # share_token: the picture's own public address (/s/<token>) while the player shares it
+            # frame: the frame the player last looked at it in, in the album (作者選的): shown to a friend
             for col, kind in (("map_id", "INTEGER"), ("x", "REAL"), ("y", "REAL"), ("facing", "INTEGER"),
                               ("starred", "INTEGER NOT NULL DEFAULT 0"), ("share_token", "TEXT"),
-                              ("share_frame", "TEXT")):
+                              ("share_frame", "TEXT"), ("frame", "TEXT")):
                 if col not in have:
                     conn.execute(f"ALTER TABLE screenshots ADD COLUMN {col} {kind}")
             conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ix_shots_share ON screenshots(share_token)")
@@ -237,7 +246,8 @@ class Shots:
             place = {"map_id": row["map_id"], "zone": zones.get(row["map_id"]), "x": row["x"], "y": row["y"],
                      "facing": row["facing"], "source": "screenshot", "seconds_off": 0}
         out = {"id": row["id"], "taken_at": row["taken_at"], "width": row["width"], "height": row["height"],
-               "place": place, "moment": moment, "starred": bool("starred" in keys and row["starred"])}
+               "place": place, "moment": moment, "starred": bool("starred" in keys and row["starred"]),
+               "frame": row["frame"] if "frame" in keys else None}
         if clean and detail:
             out["clean"] = clean
         if detail:
@@ -517,6 +527,18 @@ def register(app, db, can_read, can_write, claim, folder: str, keeper) -> Shots:
         with db() as conn:
             still = conn.execute("SELECT 1 FROM screenshots WHERE id=?", (shot_id,)).fetchone() is not None
         return {"id": shot_id, "starred": body.starred and still, "deleted": not still, "pruned": gone}
+
+    @app.put("/api/v1/screenshots/{shot_id}/frame", include_in_schema=False)
+    def frame_screenshot(shot_id: str, body: FrameIn, mine: Optional[frozenset] = Depends(keeper)):
+        """The frame the player looks at a picture in, in the album: what a friend's page says the author chose
+        (作者選的). The player's own only."""
+        check_id(shot_id)
+        with db() as conn:
+            row = conn.execute("SELECT character_id FROM screenshots WHERE id=?", (shot_id,)).fetchone()
+            if row is None or (mine is not None and row["character_id"] not in mine):
+                raise HTTPException(404, "no such screenshot")
+            conn.execute("UPDATE screenshots SET frame=? WHERE id=?", (body.frame, shot_id))
+        return {"id": shot_id, "frame": body.frame}
 
     def owner_of(conn, character_id: str) -> str:
         row = conn.execute("SELECT token FROM token_characters WHERE character_id=?", (character_id,)).fetchone()

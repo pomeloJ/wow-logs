@@ -79,6 +79,8 @@ const CSS = `
 .si button.si-btn { background: #2b3440; color: #e6e9ed; } .si button.si-btn.on { background: #1f5c3a; color: #fff; }
 .si .si-gap { flex: 1; }
 .si-frames { flex-basis: 100%; display: flex; align-items: center; gap: 6px; padding-top: 6px; margin-top: 2px; border-top: 1px solid #22272e; order: 1; }
+.si-author { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-top: 6px; margin-top: 2px; border-top: 1px solid #22272e; order: 1; font-size: 12px; }
+.si-author small { color: #8b949e; } .si-author .si-hint { flex-basis: 100%; }
 .si-frames { flex-wrap: wrap; } .si-frames button { white-space: nowrap; flex: none; }
 .si select.si-pick { font: inherit; font-size: 12px; min-width: 96px; width: auto; margin: 0; padding: 3px 26px 3px 10px; border-radius: 99px; cursor: pointer;
   border: 1px solid #2f3640; background: #232830 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%238a94a1' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 10px center;
@@ -247,14 +249,29 @@ export function infoPanel(sh, opts = {}) {
     });
     row.append(pickFrame);
     if (STYLES[opts.frame.mode]) {
-      const kind = opts.frame.mode, n = variantOf(sh, kind);
+      const kind = opts.frame.mode, n = opts.frame.variant ?? variantOf(sh, kind);
       const again = el("button", { type: "button", class: "si-tog", text: `${styleName(kind, n)} ↻`, title: "換一款：同一種框架的另一種樣式和文字" });
-      again.addEventListener("click", () => { setVariant(sh, kind, n + 1); opts.frame.set(kind); });
+      // opts.frame.again: someone else's picture, the next style kept for this look only (not in this browser)
+      again.addEventListener("click", () => { if (opts.frame.again) opts.frame.again(kind, n + 1); else { setVariant(sh, kind, n + 1); opts.frame.set(kind); } });
       row.append(again);
     }
     const dl = el("button", { type: "button", class: "si-btn", text: "下載" });
     dl.addEventListener("click", async () => { dl.disabled = true; try { await opts.frame.download(); } finally { dl.disabled = false; } });
     row.append(el("span", { class: "si-gap" }), dl);
+    // someone else's picture: the frame its author chose, and a button to see it so; one's own pick lasts
+    // while the big picture is open, and is gone once it is closed
+    if ("author" in opts.frame) {
+      const mine = opts.frame.current, theirs = opts.frame.author;
+      const line = el("div", { class: "si-author" }, el("span", { class: "si-lab", text: "作者選的" }),
+        el("b", { text: theirs ? frameLabel(theirs) : "沒有選框架" }));
+      if (theirs && mine !== theirs) {
+        const look = el("button", { type: "button", class: "si-tog", text: "看作者選的" });
+        look.addEventListener("click", () => opts.frame.useAuthor());
+        line.append(look);
+      } else if (theirs) line.append(el("small", { text: "（現在就是）" }));
+      line.append(el("small", { class: "si-hint", text: "你換的框架只在這次看圖有效，關掉就恢復。" }));
+      foot.append(line);
+    }
     foot.append(row);
   }
   if (opts.share) foot.append(el("span", { class: "si-gap" }), opts.share);

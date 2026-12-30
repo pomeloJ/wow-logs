@@ -3584,22 +3584,37 @@ async function load(quiet) {
           if (f) f.classList.toggle("shared", (j.shares || []).length > 0);
           return j;
         };
+        // Each picture has its own frame (its `frame`, kept on the server): one's own set here and kept, and told to a
+        // friend as 作者選的; changing one picture's leaves every other as it was. A friend's picture starts in its
+        // author's frame; another picked is kept only while the big picture is open (`picks`), never in this browser.
+        const picks = {};
+        const current = x => (!ownAlbum && picks[x.id]) || x.frame || "none";
+        const valueOf = (x, m) => si.STYLES[m] ? `${m}:${si.variantOf(x, m)}` : m;
+        const keep = (x, v) => {
+          x.frame = v;
+          fetch(API + `/screenshots/${x.id}/frame`, { method: "PUT", headers: { ...auth(), "Content-Type": "application/json" },
+            body: JSON.stringify({ frame: v }) }).catch(() => { /* this look only */ });
+        };
+        const choose = (x, v) => { if (ownAlbum) keep(x, v); else picks[x.id] = v; };
         try {
           si = await import("/assets/shotinfo.js");
           // the camera-style card: map, place, graphics and character, the watermark frame, sharing
-          side = (x, again) => si.infoPanel(x, { mapSrc: id => picture(`/maps/${id}/image`),
-            frame: { mode: si.frameMode(), download: async () => si.download(x, await raw(x), si.frameValue(x, si.frameMode()), who),
-              set: m => {                                           // a frame, or the same frame in its next style (換一款)
-                si.setFrameMode(m);                                  // a share already made keeps its own frame
-                again();
-              } },
-            share: ownAlbum && si.shareControl(x, () => si.frameValue(x, si.frameMode()), (on, frame) => setShare(x, on, frame)) });
+          side = (x, again) => {
+            const now = current(x), [kind, n] = si.parseFrame(now);
+            const frame = { mode: kind, variant: n ?? undefined, current: now,
+              download: async () => si.download(x, await raw(x), current(x), who),
+              set: m => { choose(x, valueOf(x, m)); again(); },      // a share already made keeps its own frame
+              again: (k, m) => { choose(x, `${k}:${m}`); again(); },   // the same frame in its next style (換一款)
+              ...(ownAlbum ? {} : { author: x.frame || null, useAuthor: () => { delete picks[x.id]; again(); } }) };
+            return si.infoPanel(x, { mapSrc: id => picture(`/maps/${id}/image`), frame,
+              share: ownAlbum && si.shareControl(x, () => current(x), (on, f) => setShare(x, on, f)) });
+          };
         } catch (e) { /* the picture alone */ }
         // the big picture framed as chosen (drawn here, once per picture and frame)
         const src = async x => {
-          const url = await raw(x), mode = si ? si.frameMode() : "none";
-          if (mode === "none" || !url) return url;
-          const value = si.frameValue(x, mode), key = x.id + ":" + value;
+          const url = await raw(x), value = si ? current(x) : "none";
+          if (!si || si.parseFrame(value)[0] === "none" || !url) return url;
+          const key = x.id + ":" + value;
           if (!framedCache.has(key)) framedCache.set(key, si.framed(x, url, value, who).catch(() => url));
           return framedCache.get(key);
         };
