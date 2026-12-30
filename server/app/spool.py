@@ -28,7 +28,8 @@ from datetime import datetime, timezone
 log = logging.getLogger("adventure-hub.spool")
 
 WRITES = {"POST", "PUT", "PATCH", "DELETE"}
-NOT_KEPT = ("/api/v1/admin/", "/api/v1/me/")
+NOT_KEPT = ("/api/v1/admin/", "/api/v1/me/",
+            "/api/v1/client/ui-backups/")         # UI 設定備份: megabytes each, kept as files, and still on the computer
 REPLAY_MARK = "x-ah-replay"                  # a request sent by `replay`: not kept a second time
 
 # (method, the path as a pattern): safe to send again, in the order they came.

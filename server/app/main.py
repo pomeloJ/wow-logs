@@ -1273,6 +1273,8 @@ def create_app(
 
     shots = shots_api.register(app, db, can_read, can_write, claim,
                                os.path.join(os.path.dirname(os.path.abspath(db_path)), "shots"), shot_keeper)
+    from . import uibackups               # UI 設定備份: each computer's newest few, to put back on another
+    uibackups.register(app, db, can_write, os.path.join(os.path.dirname(os.path.abspath(db_path)), "ui-backups"))
     from . import lore
     kept = lore.register(app, db, can_read, can_write, owner_only, lore_fetch)       # 背景知識, shared by the whole server
     from . import notion                 # a one-way copy to the owner's Notion (a place to read it, a backup)

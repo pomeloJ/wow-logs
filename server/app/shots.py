@@ -27,7 +27,7 @@ from . import dbconn
 ID = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 MAX_BYTES = 8 * 1024 * 1024
 # the addon's own record of a screenshot key press, and what place.source then says
-EXACT = {"AI_SCREENSHOT": "ai_screenshot", "CLEAN_SCREENSHOT": "clean_screenshot"}
+EXACT = {"AI_SCREENSHOT": "ai_screenshot", "CLEAN_SCREENSHOT": "clean_screenshot", "AUTO_SCREENSHOT": "auto_screenshot"}
 # what a clean screenshot's record keeps for the album
 CLEAN_KEYS = ("graphics", "character", "target", "group", "zone_name", "subzone", "indoors", "instance_name",
               "game_time", "weather", "weather_intensity", "camera_zoom")
@@ -58,9 +58,19 @@ class StarIn(BaseModel):
     starred: bool
 
 
+class AutoShotIn(BaseModel):
+    """The addon's 自動截圖 (BETA), as chosen in the game, the sync program or here: on, how many, the
+    interface on the picture, and when it was chosen (epoch seconds: the newest choice wins)."""
+    on: bool
+    level: str = Field("some", pattern="^(big|some|often)$")
+    clean: str = Field("auto", pattern="^(auto|ui|clean)$")
+    at: int = Field(..., ge=0)
+
+
 class SyncSettingsIn(BaseModel):
     upload_screenshots: Optional[bool] = None                       # left out: unchanged
     keep_screenshots: Optional[int] = Field(None, ge=1, le=KEEP_MAX)
+    auto_shot: Optional[AutoShotIn] = None
 
 
 def _fmt(dt: datetime) -> str:
@@ -107,6 +117,9 @@ class Shots:
                          "upload_screenshots INTEGER NOT NULL, updated_at TEXT NOT NULL)")
             if "keep_screenshots" not in set(dbconn.columns(conn, "sync_settings")):
                 conn.execute(f"ALTER TABLE sync_settings ADD COLUMN keep_screenshots INTEGER NOT NULL DEFAULT {KEEP_DEFAULT}")
+            # the addon's 自動截圖 choice (AutoShotIn as JSON), carried to every computer by the sync program
+            if "auto_shot" not in set(dbconn.columns(conn, "sync_settings")):
+                conn.execute("ALTER TABLE sync_settings ADD COLUMN auto_shot TEXT")
 
     geo = None            # navigate.Geometry and the maps folder, set by main once the map routes exist
     maps_dir: Optional[str] = None
@@ -197,7 +210,11 @@ class Shots:
                 place = {"map_id": p["map_id"], "zone": p.get("zone_name"), "x": p["x"], "y": p.get("y"),
                          "facing": p.get("facing") if exact else None, "source": EXACT[e["event_type"]] if exact else "events",
                          "seconds_off": round(gap)}
-            if e["event_type"] in MOMENTS and gap <= 90 and (best_moment is None or gap < best_moment):
+            # a picture the addon took by itself (自動截圖, 0.4.20 on) says why: that is its moment
+            if exact and e["event_type"] == "AUTO_SCREENSHOT" and isinstance(p.get("reasons"), list) and p["reasons"]:
+                best_moment = -1
+                moment = "、".join(str(r) for r in p["reasons"][:5])
+            if e["event_type"] in MOMENTS and gap <= 90 and best_moment != -1 and (best_moment is None or gap < best_moment):
                 best_moment = gap
                 moment = MOMENTS[e["event_type"]](p).strip()
         keys = row.keys()
@@ -411,10 +428,14 @@ def register(app, db, can_read, can_write, claim, folder: str, keeper) -> Shots:
     def settings_of(writer: Optional[str]) -> Dict[str, Any]:
         where, args = scope_of(writer)
         with db() as conn:
-            row = conn.execute("SELECT upload_screenshots, keep_screenshots, updated_at FROM sync_settings WHERE token=?",
+            row = conn.execute("SELECT upload_screenshots, keep_screenshots, updated_at, auto_shot FROM sync_settings WHERE token=?",
                                (writer or "owner",)).fetchone()
             stored = conn.execute(f"SELECT COUNT(*) FROM screenshots WHERE {where}", args).fetchone()[0]
-        return {"upload_screenshots": bool(row and row["upload_screenshots"]),
+        try:
+            auto = json.loads(row["auto_shot"]) if row and row["auto_shot"] else None
+        except ValueError:
+            auto = None
+        return {"upload_screenshots": bool(row and row["upload_screenshots"]), "auto_shot": auto,
                 "keep_screenshots": row["keep_screenshots"] if row else KEEP_DEFAULT,
                 "screenshots_stored": stored, "updated_at": row["updated_at"] if row else None}
 
@@ -444,13 +465,18 @@ def register(app, db, can_read, can_write, claim, folder: str, keeper) -> Shots:
 
     @app.put("/api/v1/sync-settings", include_in_schema=False)
     def put_sync_settings(body: SyncSettingsIn, writer: Optional[str] = Depends(can_write)):
-        """Change one choice or both; one left out stays as it was. Keeping fewer screenshots
-        deletes the oldest at once."""
+        """Change one choice or more; one left out stays as it was. Keeping fewer screenshots
+        deletes the oldest at once. `auto_shot` (the addon's 自動截圖) is taken only when it was
+        chosen later than the one held (`at`), so the newest choice wins on every computer."""
         held = settings_of(writer)
         on = held["upload_screenshots"] if body.upload_screenshots is None else body.upload_screenshots
         keep = held["keep_screenshots"] if body.keep_screenshots is None else body.keep_screenshots
         with db() as conn:
             conn.execute(dbconn.upsert("sync_settings", ("token", "upload_screenshots", "keep_screenshots", "updated_at"), ("token",)), (writer or "owner", int(on), keep, _fmt(datetime.now(timezone.utc))))
+            held_auto = held.get("auto_shot") or {}
+            if body.auto_shot is not None and body.auto_shot.at > (held_auto.get("at") or 0):
+                conn.execute("UPDATE sync_settings SET auto_shot=? WHERE token=?",
+                             (json.dumps(body.auto_shot.model_dump() if hasattr(body.auto_shot, "model_dump") else body.auto_shot.dict()), writer or "owner"))
         prune(writer)
         return settings_of(writer)
 
