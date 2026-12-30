@@ -172,6 +172,13 @@ def test_the_server_keeps_each_computers_addons_per_token(make_client, tmp_path)
     with db:
         db.execute("INSERT INTO upload_tokens VALUES ('person1', 'p', NULL, '2026-11-26T00:00:00Z', NULL, NULL)")
     assert client.get("/api/v1/client/addons", headers={"Authorization": "Bearer person1"}).json()["devices"] == []
+    # other people's computers are told only as counts: how many have each addon, never whose or their names
+    theirs = {"device_id": "Someones Name", "program": "0.2.38", "games": [{"flavor": "Forever", "others": [], "addons": [
+        {"id": "decursive", "name": "Decursive", "version": "2.9", "tag": "2.9"}]}]}
+    seen = client.put("/api/v1/client/addons", headers={"Authorization": "Bearer person1"}, json=theirs).json()
+    assert seen["elsewhere"] == {"Forever": {}}                                   # not counting its own
+    mine = client.get("/api/v1/client/addons", headers=AUTH).json()
+    assert mine["elsewhere"] == {"Forever": {"decursive": 1}} and "Someones Name" not in str(mine)
     assert client.get("/api/v1/client/addons", headers={"Authorization": f"Bearer {READ_TOKEN}"}).status_code == 403
     assert client.put("/api/v1/client/addons", headers=AUTH, json={"device_id": "", "games": []}).status_code == 422
 
@@ -459,8 +466,11 @@ def test_an_addon_whose_toc_names_its_github_is_found_checked_and_added_only_whe
                     {"name": "Pathy-v2.0-forever.zip", "browser_download_url": "https://dl/f.zip"}]},
                 "other/wrongy": {"tag_name": "v1", "assets": [{"name": "Wrongy-v1.zip", "browser_download_url": "https://dl/w.zip"}]}},
                {"https://dl/f.zip": good, "https://dl/r.zip": retail, "https://dl/w.zip": wrong})
-    found = {r["repo"]: r for r in addons.discover(d, home, client=c)}
-    assert set(found) == {"someone/pathy-forever", "other/wrongy"}                       # Plain names no home
+    rows = addons.discover(d, home, client=c)
+    found = {r["repo"]: r for r in rows if r["repo"]}
+    assert set(found) == {"someone/pathy-forever", "other/wrongy"}
+    [plain] = [r for r in rows if not r["repo"]]                                          # Plain names no home: searched, none
+    assert plain["folders"] == ["Plain"] and plain["searched"] and not plain["ok"]
     p = found["someone/pathy-forever"]
     assert p["ok"] and p["folders"] == ["Pathy", "Pathy_Data"] and p["asset"] == "Pathy-v2.0-forever.zip"
     assert p["entry"]["folders"] == ["Pathy", "Pathy_Data"] and p["entry"]["asset"] == r"^Pathy\-v.+\-forever\.zip$"
@@ -676,3 +686,39 @@ def test_the_server_keeps_what_each_other_folder_says(make_client, monkeypatch):
                                            "curse": "13501", "title": "Bartender4", "deps": []}]
     older = {"device_id": "old", "games": [{"flavor": "Forever", "others": ["X"], "addons": []}]}     # 0.2.38 and before
     assert client.put("/api/v1/client/addons", headers=AUTH, json=older).status_code == 200
+
+
+def test_an_addon_naming_no_home_is_searched_for_by_name_and_taken_only_with_the_same_title(tmp_path):
+    """尋找下載來源 for an addon whose files name no GitHub: GitHub is searched for its folder's name; a repo is
+    taken only when its release holds that folder with the same .toc title, for this game (a same-named other
+    addon is not); its parts (Charty_Options) go with it."""
+    d, home = game(tmp_path), tmp_path / "home"
+    for f, title in (("Charty", "Charty"), ("Charty_Options", "Charty Options")):
+        (d / f).mkdir()
+        (d / f / f"{f}.toc").write_text(f"## Interface: 16001\n## Title: |cff33ff99{title}|r\n## Version: 1.0\n", encoding="utf-8")
+    other = zipped({"Charty/Charty.toc": "## Interface: 16001\n## Title: Charty Retail Fork\n"})
+    good = zipped({"Charty/Charty.toc": "## Interface: 16001\n## Title: Charty\n", "Charty_Options/Charty_Options.toc": "## Interface: 16001\n"})
+    asked = []
+    releases = {"zed/charty": {"tag_name": "v9", "assets": [{"name": "Charty-v9.zip", "browser_download_url": "https://dl/o.zip"}]},
+                "maker/Charty": {"tag_name": "v1.8.0", "assets": [{"name": "Charty-1.8.0.zip", "browser_download_url": "https://dl/g.zip"}]}}
+    downloads = {"https://dl/o.zip": other, "https://dl/g.zip": good}
+
+    def answer(request):
+        url = str(request.url)
+        asked.append(url)
+        if "/search/repositories" in url:
+            assert request.url.params["q"].startswith("Charty")
+            return httpx.Response(200, json={"items": [{"full_name": "zed/charty"}, {"full_name": "maker/Charty"}]})
+        for repo, rel in releases.items():
+            if url.endswith(f"/repos/{repo}/releases/latest"):
+                return httpx.Response(200, json=rel)
+        if url in downloads:
+            return httpx.Response(200, content=b"" if request.method == "HEAD" else downloads[url])
+        return httpx.Response(404)
+    [row] = addons.discover(d, home, client=httpx.Client(transport=httpx.MockTransport(answer)))
+    assert row["ok"] and row["searched"] and row["repo"] == "maker/Charty"
+    assert row["folders"] == ["Charty", "Charty_Options"] and row["entry"]["folders"] == ["Charty", "Charty_Options"]
+    assert sum("/search/repositories" in u for u in asked) == 2                          # the addon and its part looked for together
+    assert addons.search_words("WaypointTracker", "Forever") == ["Waypoint Tracker Forever", "WaypointTracker in:name"]
+    assert addons.search_words("ShortestPathForever", "Forever") == ["Shortest Path Forever", "ShortestPathForever in:name"]
+    assert addons.search_words("Questie-v12.15.0") == ["Questie in:name"]

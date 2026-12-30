@@ -232,19 +232,20 @@ class Worker(threading.Thread):
         try:                                                # kept on the server too, beside the other computers'
             state = up.client_addons_state(addons.for_cloud(games), __version__)
             self._cloud_devices = state.get("devices") or []
-            self._say(plugins_cloud=state.get("devices") or [], plugins_default=state.get("default") or "self",
+            self._say(plugins_cloud=state.get("devices") or [], plugins_default=state.get("default") or "self", plugins_elsewhere=state.get("elsewhere") or {},
                       plugins_device=up.cfg.device_id, plugins_cloud_at=time.time())
         except Exception as e:
             self._say(plugins_cloud_error=str(e))
 
     def _plugins_discover(self) -> None:
-        """尋找下載來源: for the addons not looked after, the GitHub home their .toc names, checked (nothing added)."""
+        """尋找下載來源: for the addons not looked after, the GitHub home their .toc names, or one searched for by
+        their name, checked (nothing added)."""
         def work() -> None:
             try:
                 found = {str(d): addons.discover(d, HOME) for d in game_folders(self._wow)}
                 n = sum(1 for rows in found.values() for r in rows if r["ok"])
                 self._say(plugins_found=found, message=f"找到 {n} 個可以自動更新的插件，按「加入自動更新」才會加入。" if n else
-                          "沒有找到新的下載來源（插件的 .toc 沒寫 GitHub，或 GitHub 上沒有這個遊戲版本用的檔案）。", ok=True)
+                          "沒有找到新的下載來源（插件的檔案沒寫 GitHub、用名字也搜不到，或 GitHub 上沒有這個遊戲版本用的檔案）。", ok=True)
             except Exception as e:
                 self._say(plugins_found={}, message=f"尋找下載來源失敗：{e}", ok=False)
         threading.Thread(target=work, name="plugins-discover", daemon=True).start()
@@ -269,7 +270,7 @@ class Worker(threading.Thread):
         try:
             state = up.client_addon_plan(follow) if follow else up.client_addons_state()
             self._cloud_devices = state.get("devices") or []
-            self._say(plugins_cloud=state.get("devices") or [], plugins_default=state.get("default") or "self",
+            self._say(plugins_cloud=state.get("devices") or [], plugins_default=state.get("default") or "self", plugins_elsewhere=state.get("elsewhere") or {},
                       plugins_device=up.cfg.device_id, plugins_cloud_at=time.time(),
                       **({"message": "已改好這台要用的清單。", "ok": True} if follow else {}))
         except Exception as e:
@@ -2791,6 +2792,50 @@ def main(config: Optional[str] = None) -> int:
             return "unknown"
         return "behind" if a["behind"] else "ok"
 
+    SPARE_BG = "#f6f7f9"
+
+    def draw_spare(box: tk.Frame, spare: List[Dict[str, Any]], busy: bool, searching: bool, flavor: Optional[str]) -> None:
+        """清單裡還有的插件: the list's addons none of one's computers has, apart and plainer, folded until opened
+        (open while searching): each its name, what it is, how many of other people's computers have it (a count
+        from the server, never whose), the newest and 安裝."""
+        tk.Frame(box, bg=LINE, height=1).pack(fill="x")
+        is_open = searching or plugins_seen.get("spare_open", False)
+        head = tk.Frame(box, bg=SPARE_BG, padx=px(16), pady=px(8), cursor="hand2")
+        head.pack(fill="x")
+        title = tk.Label(head, text=("▾ " if is_open else "▸ ") + f"清單裡還有、你的電腦都沒裝的插件（{len(spare)} 個）",
+                         bg=SPARE_BG, fg=MUTED, font=font(9, "bold"), cursor="hand2")
+        title.pack(side="left")
+        tk.Label(head, text="別人用的也在這份清單裡；想裝再按「安裝」", bg=SPARE_BG, fg="#a0a6b2", font=font(8)).pack(side="right")
+
+        def flip(_=None) -> None:
+            plugins_seen["spare_open"] = not plugins_seen.get("spare_open", False)
+            draw_plugins()
+        for w in (head, title):
+            w.bind("<Button-1>", flip)
+        if not is_open:
+            return
+        for a in spare:
+            row_ = tk.Frame(box, bg=SPARE_BG, padx=px(28), pady=px(5))
+            row_.pack(fill="x")
+            row_.columnconfigure(0, weight=1)
+            tk.Label(row_, text=f"{a['name']}　{a['about']}", bg=SPARE_BG, fg=MUTED, font=font(9), anchor="w",
+                     wraplength=px(480), justify="left").grid(row=0, column=0, sticky="w")
+            newest = addons.release_name(a["latest"]["tag"]) if a["latest"] else None
+            n = ((plugins_seen.get("elsewhere") or {}).get(str(flavor or "")) or {}).get(a["id"], 0)
+            tk.Label(row_, text=f"其他人有 {n} 台電腦裝了" if n else "其他人還沒有電腦裝", bg=SPARE_BG,
+                     fg=OK if n else "#a0a6b2", font=font(8)).grid(row=1, column=0, sticky="w")
+            if newest:
+                tk.Label(row_, text=f"最新 {newest}", bg=SPARE_BG, fg="#a0a6b2", font=font(8)).grid(row=0, column=1, padx=px(10))
+            if a["latest"]:
+                b_ = ttk.Button(row_, text="安裝", width=6, command=lambda i=a["id"]: plugins_update([i]))
+                b_.grid(row=0, column=2)
+                if busy:
+                    b_.configure(state="disabled")
+            link_ = tk.Label(row_, text="GitHub ↗", bg=SPARE_BG, fg=ACCENT, cursor="hand2", font=font(8))
+            link_.grid(row=0, column=3, padx=(px(10), 0))
+            link_.bind("<Button-1>", lambda _, u=(a["latest"] or {}).get("page") or a["page"]: webbrowser.open(u))
+        tk.Frame(box, bg=SPARE_BG, height=px(4)).pack(fill="x")
+
     def draw_plugins() -> None:
         for child in plugins_list.winfo_children():
             child.destroy()
@@ -2829,7 +2874,10 @@ def main(config: Optional[str] = None) -> int:
             top_.pack(fill="x")
             tk.Label(top_, text=f"{g['flavor'] or g['game']} 的插件", bg=CARD, fg=INK, font=font(11, "bold")).pack(anchor="w")
             tk.Label(top_, text=g["folder"], bg=CARD, fg="#a0a6b2", font=font(8)).pack(anchor="w")
-            for a in shown_addons:
+            # the list's addons none of one's computers has (put in the list for someone else, say): apart, below
+            spare = [a for a in shown_addons if not a["present"] and not a.get("found")
+                     and not any(plugin_on(pc, g["flavor"], a["id"]) for pc in others_pcs)]
+            for a in [a for a in shown_addons if a not in spare]:
                 tk.Frame(box, bg=LINE, height=1).pack(fill="x")
                 row_ = tk.Frame(box, bg=CARD, padx=px(16), pady=px(9))
                 row_.pack(fill="x")
@@ -2884,6 +2932,8 @@ def main(config: Optional[str] = None) -> int:
                 link_.bind("<Button-1>", lambda _, u=(a["latest"] or {}).get("page") or a["page"]: webbrowser.open(u))
                 if a["problem"]:
                     tk.Label(row_, text=a["problem"], bg=CARD, fg=BAD, font=font(8)).grid(row=2, column=0, columnspan=3, sticky="w")
+            if spare:
+                draw_spare(box, spare, busy, searching, g["flavor"])
             extra = []
             for pc in others_pcs:
                 theirs = next((x for x in pc["games"] if x.get("flavor") == g["flavor"]), None)
@@ -2908,12 +2958,14 @@ def main(config: Optional[str] = None) -> int:
                     fr = tk.Frame(box, bg=CARD, padx=px(16))
                     fr.pack(fill="x", pady=(0, px(6)))
                     if r["ok"]:
-                        tk.Label(fr, text=f"✓ {'、'.join(r['folders'])}：github.com/{r['repo']}（最新 {addons.release_name(r['tag'])}）",
+                        tk.Label(fr, text=f"✓ {'、'.join(r['folders'])}：github.com/{r['repo']}（最新 {addons.release_name(r['tag'])}"
+                                 + ("，用名字找到" if r.get("searched") else "") + "）",
                                  bg=CARD, fg=OK, font=font(9)).pack(side="left")
                         ttk.Button(fr, text="加入自動更新", style="Accent.TButton",
                                    command=lambda e=r["entry"]: worker.ask("plugins_source", {"add": e})).pack(side="right")
                     else:
-                        tk.Label(fr, text=f"✕ {'、'.join(r['folders'])}：github.com/{r['repo']} — {r.get('why') or '不能用'}",
+                        where = f"github.com/{r['repo']} — " if r.get("repo") else ""
+                        tk.Label(fr, text=f"✕ {'、'.join(r['folders'])}：{where}{r.get('why') or '不能用'}",
                                  bg=CARD, fg=MUTED, font=font(9), wraplength=px(640), justify="left").pack(side="left")
         plug_count.configure(text=f"符合 {found_n} 個" if searching else "")
         if searching and not found_n:
@@ -3368,6 +3420,7 @@ def main(config: Optional[str] = None) -> int:
                 want["came"](got)
             return
         if "plugins_cloud" in r:
+            plugins_seen["elsewhere"] = r.get("plugins_elsewhere") or {}
             plugins_seen.update(cloud=r["plugins_cloud"], cloud_at=r["plugins_cloud_at"], cloud_error=None,
                                 device=r["plugins_device"], default=r.get("plugins_default") or "self", asking=False)
         if "plugins_found" in r:

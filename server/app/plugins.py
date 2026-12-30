@@ -240,7 +240,25 @@ def register(app, db, can_write, owner_of=None, fetch: Optional[Callable[[str], 
             if d["follow"] == d["device_id"]:
                 d["follow"] = "self"                                     # the default's own computer keeps its own list
             d["plan"] = plan_for(devices, d["device_id"], d["follow"])
-        return {"devices": devices, "default": default}
+        return {"devices": devices, "default": default, "elsewhere": elsewhere(writer)}
+
+    def elsewhere(writer: Optional[str]) -> Dict[str, Dict[str, int]]:
+        """How many of other people's computers (other tokens) have each addon, by game: {flavor: {addon id: n}}.
+        Counts only: never whose, nor the computers' names."""
+        out: Dict[str, Dict[str, int]] = {}
+        with db() as conn:
+            rows = conn.execute("SELECT games FROM client_addons WHERE token<>?", (writer or "owner",)).fetchall()
+        for r in rows:
+            try:
+                games = json.loads(r["games"])
+            except (TypeError, ValueError):
+                continue
+            for g in games if isinstance(games, list) else []:
+                ids = {a.get("id") for a in g.get("addons") or [] if isinstance(a, dict) and isinstance(a.get("id"), str)}
+                per = out.setdefault(str(g.get("flavor") or ""), {})
+                for i in ids:
+                    per[i] = per.get(i, 0) + 1
+        return out
 
     @app.get("/api/v1/client/addons", include_in_schema=False)
     def get_client_addons(writer: Optional[str] = Depends(can_write)):

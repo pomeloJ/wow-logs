@@ -793,58 +793,133 @@ def toc_home(addons_dir: Path, folder: str, flavor: Optional[str]) -> Optional[s
     return None
 
 
+SEARCH_MAX = 4                                       # addons looked for by name in one 尋找下載來源 (up to two searches each;
+                                                     # GitHub allows 10 a minute)
+
+
+def search_words(name: str, flavor: Optional[str] = None) -> List[str]:
+    """What to search GitHub for, for a folder, a version left off (Foo-v1.2 -> Foo): its words and the game's
+    flavour anywhere in a repo (WaypointTracker -> "Waypoint Tracker Forever", as wowforever-waypoint-tracker is
+    found by), then its name in a repo's name."""
+    name = re.sub(r"[-_ ]v?\d+(\.\d+)+.*$", "", name)
+    words = " ".join(re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])|[_\-.]+", " ", name).split())
+    out = [f"{words} {flavor}"] if flavor and flavor.lower() not in words.lower().split() else [words] if flavor else []
+    return out + [f"{name} in:name"]
+
+
+def _title(files: Dict[str, bytes], folder: str, flavor: Optional[str]) -> Optional[str]:
+    """The ## Title of a folder's .toc among a zip's files (its flavour's first)."""
+    names = ([f"{folder}/{folder}_{flavor}.toc", f"{folder}/{folder}-{flavor}.toc"] if flavor else []) + [f"{folder}/{folder}.toc"]
+    for n in names:
+        v = next((v for k, v in files.items() if k.lower() == n.lower()), None)
+        if v:
+            return toc_field(v.decode("utf-8", "replace"), "Title")
+    return None
+
+
+def _check(c: httpx.Client, repo: str, here: List[str], flavor: Optional[str], interface: Optional[int],
+           title: Optional[str] = None) -> Dict[str, Any]:
+    """Whether a repo's newest release holds the addon folders `here` for this game. With `title` (an addon looked
+    for by name) only the first of `here` must be in it, and its .toc's title must be the same as the one here,
+    so another addon of the same name is not taken; the others of `here` count when in it too."""
+    row: Dict[str, Any] = {"folders": list(here), "repo": repo, "ok": False}
+    try:
+        r = c.get(f"{API}/repos/{repo}/releases/latest")
+        if r.status_code in (403, 429):
+            raise RuntimeError("GitHub 暫時不讓再問，等一下再試")
+        if r.status_code != 200:
+            raise RuntimeError("GitHub 上沒有發布的版本" if r.status_code == 404 else f"GitHub 回 HTTP {r.status_code}")
+        rel = r.json()
+        tag = rel.get("tag_name") or ""
+        zips = [a for a in rel.get("assets") or [] if str(a.get("name", "")).lower().endswith(".zip")]
+
+        def rank(a: Dict[str, Any]) -> int:
+            n = a["name"].lower()
+            return (2 if flavor and flavor.lower() in n else 0) - (1 if any(w in re.split(r"[^a-z]+", n) for w in OTHER_GAMES) else 0)
+        zips.sort(key=rank, reverse=True)
+        why = "最新版沒有附 zip 檔" if not zips else "壓縮檔裡沒有這個插件的資料夾"
+        need = here[:1] if title is not None else here
+        for a in zips[:3]:
+            z = _open_zip(c, a["browser_download_url"], whole=False)
+            tops: Dict[str, Dict[str, bytes]] = {}
+            for info in z.infolist():
+                parts = info.filename.replace("\\", "/").split("/")
+                if len(parts) == 2 and parts[1].lower().endswith(".toc"):
+                    tops.setdefault(parts[0], {})[info.filename] = z.read(info) if info.file_size < 64 * 1024 else b""
+            if not all(f in tops for f in need):
+                continue
+            if not made_for(tops[here[0]], here[0], flavor, interface):
+                why = "最新版不是這個遊戲版本用的"
+                continue
+            if title and (_title(tops[here[0]], here[0], flavor) or "").strip().lower() != title.strip().lower():
+                why = "同名的別的插件（標題不一樣）"
+                continue
+            folders = sorted(tops)
+            entry = {"id": found_id(repo), "name": here[0], "repo": repo, "folders": folders,
+                     "asset": asset_pattern(a["name"], tag), "about": "從 GitHub 找到"}
+            if not good_entry(entry):
+                why = "壓縮檔裡有這裡已經管理的資料夾"
+                continue
+            row.update(ok=True, entry=entry, tag=tag, asset=a["name"], folders=[f for f in here if f in tops])
+            break
+        else:
+            row["why"] = why
+    except (RuntimeError, httpx.HTTPError, zipfile.BadZipFile, ValueError, OSError) as e:
+        row["why"] = str(e)
+    return row
+
+
 def discover(addons_dir: Path, home: Path, client: Optional[httpx.Client] = None) -> List[Dict[str, Any]]:
-    """For the addons here not looked after: where each comes from, as its .toc says, checked against the newest
-    release. -> [{"folders": [the ones here], "repo", "ok": bool, "entry" (when ok), "tag", "why" (when not)}]."""
+    """For the addons here not looked after: where each comes from, checked against the newest release.
+    -> [{"folders": [the ones here], "repo", "ok": bool, "entry" (when ok), "tag", "why" (when not), "searched"}].
+    Where its .toc names its GitHub home, that; else (at most SEARCH_MAX addons a time) GitHub is searched for a
+    repo of its folder's name, and one whose release holds a folder of that name and .toc title is taken
+    ("searched": True; "repo" None when none was)."""
     load_found(home)
     flavor, interface = flavor_of(addons_dir), game_interface(addons_dir)
     by_repo: Dict[str, List[str]] = {}
+    plain: List[str] = []
     for folder in others(addons_dir):
         repo = toc_home(addons_dir, folder, flavor)
         if repo:
             by_repo.setdefault(repo, []).append(folder)
+        else:
+            plain.append(folder)
     c = _client(client)
-    out = []
-    for repo, here in by_repo.items():
-        row: Dict[str, Any] = {"folders": here, "repo": repo, "ok": False}
+    out = [_check(c, repo, here, flavor, interface) for repo, here in by_repo.items()]
+    # the ones naming no home, by name: an addon with its parts (Foo, Foo_Options) as one
+    mains = [f for f in plain if not any(f != m and f.lower().startswith((m + "_").lower()) or
+                                         f != m and f.lower().startswith((m + "-").lower()) for m in plain)]
+    refused = False
+    for main in mains[:SEARCH_MAX]:
+        here = [main] + [f for f in plain if f != main and f.lower().startswith((main.lower() + "_", main.lower() + "-"))]
+        row: Dict[str, Any] = {"folders": here, "repo": None, "ok": False, "searched": True}
+        title = toc_field(_toc_text(addons_dir / main, main, flavor), "Title") or main
+        if refused:
+            row["why"] = "GitHub 暫時不讓再搜尋，等一下再試"
+            out.append(row)
+            continue
         try:
-            r = c.get(f"{API}/repos/{repo}/releases/latest")
-            if r.status_code in (403, 429):
-                raise RuntimeError("GitHub 暫時不讓再問，等一下再試")
-            if r.status_code != 200:
-                raise RuntimeError("GitHub 上沒有發布的版本" if r.status_code == 404 else f"GitHub 回 HTTP {r.status_code}")
-            rel = r.json()
-            tag = rel.get("tag_name") or ""
-            zips = [a for a in rel.get("assets") or [] if str(a.get("name", "")).lower().endswith(".zip")]
-
-            def rank(a: Dict[str, Any]) -> int:
-                n = a["name"].lower()
-                return (2 if flavor and flavor.lower() in n else 0) - (1 if any(w in re.split(r"[^a-z]+", n) for w in OTHER_GAMES) else 0)
-            zips.sort(key=rank, reverse=True)
-            why = "最新版沒有附 zip 檔" if not zips else "壓縮檔裡沒有這個插件的資料夾"
-            for a in zips[:3]:
-                z = _open_zip(c, a["browser_download_url"], whole=False)
-                tops: Dict[str, Dict[str, bytes]] = {}
-                for info in z.infolist():
-                    parts = info.filename.replace("\\", "/").split("/")
-                    if len(parts) == 2 and parts[1].lower().endswith(".toc"):
-                        tops.setdefault(parts[0], {})[info.filename] = z.read(info) if info.file_size < 64 * 1024 else b""
-                if not all(f in tops for f in here):
-                    continue
-                if not made_for(tops[here[0]], here[0], flavor, interface):
-                    why = "最新版不是這個遊戲版本用的"
-                    continue
-                folders = sorted(tops)
-                entry = {"id": found_id(repo), "name": here[0], "repo": repo, "folders": folders,
-                         "asset": asset_pattern(a["name"], tag), "about": "從 GitHub 找到"}
-                if not good_entry(entry):
-                    why = "壓縮檔裡有這裡已經管理的資料夾"
-                    continue
-                row.update(ok=True, entry=entry, tag=tag, asset=a["name"])
-                break
-            else:
-                row["why"] = why
-        except (RuntimeError, httpx.HTTPError, zipfile.BadZipFile, ValueError, OSError) as e:
+            repos: List[str] = []
+            for q in search_words(main, flavor):
+                r = c.get(f"{API}/search/repositories", params={"q": f"{q} fork:false", "per_page": 5})
+                if r.status_code in (403, 429):
+                    refused = True
+                    raise RuntimeError("GitHub 暫時不讓再搜尋，等一下再試")
+                items = r.json().get("items") if r.status_code == 200 else None
+                repos += [i["full_name"] for i in items or [] if isinstance(i, dict) and REPO.match(str(i.get("full_name") or ""))
+                          and i["full_name"] not in repos]
+            row["why"] = "插件的檔案沒寫 GitHub，用名字也搜不到"
+            for repo in repos[:6]:
+                got = _check(c, repo, here, flavor, interface, title=title)
+                if got["ok"]:
+                    row = {**got, "searched": True}
+                    break
+                row.update(repo=repo, why=got.get("why"))
+        except (RuntimeError, httpx.HTTPError, ValueError) as e:
             row["why"] = str(e)
         out.append(row)
+    if len(mains) > SEARCH_MAX:
+        out.append({"folders": mains[SEARCH_MAX:], "repo": None, "ok": False, "searched": True,
+                    "why": f"一次只用名字找 {SEARCH_MAX} 個，等一分鐘再按一次「尋找下載來源」找其餘的"})
     return out
