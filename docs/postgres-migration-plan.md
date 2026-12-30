@@ -135,7 +135,7 @@ SQLite 版本：伺服器 3.37.2（支援 `ON CONFLICT ... DO UPDATE`），本�
 
 - [x] 測試在 SQLite 和 PostgreSQL 都全部通過。
 - [x] 守門測試會擋下新的 SQLite 專用語法。
-- [x] `export`、`load`、`verify`、`replay` 都可以用，在測試資料上演練過一次完整轉換和一次退回。（還沒用正式資料演練過）
+- [x] `export`、`load`、`verify`、`replay` 都可以用，在測試資料上演練過一次完整轉換和一次退回。（2026-12-30 用正式資料演練過轉換，見實作紀錄；退回只在測試資料上演練過）
 - [ ] 站長同意時間後正式切換，`verify` 全部對上，網站和同步正常。
 - [ ] 切換後一週穩定，再跟站長確認要不要關 spool、刪掉舊的匯出檔。
 
@@ -250,3 +250,24 @@ cd /opt/adventure-hub
 - 退回的演練在 `tests/test_spool.py`：切換後收到事件、角色存檔、截圖（含一張後來刪掉的）和一塊白板，再把這些重送到切換前的資料庫，事件、存檔、截圖兩邊一樣，白板沒送並列在報告裡；重送第二次結果不變。
 
 還沒查清楚的一件事：步驟 6 做完後 PostgreSQL 整套跑了一次，536 個裡 `tests/test_auth.py::test_a_voice_token_reads_the_characters_chosen_on_the_voice_page_and_the_api` 失敗一次，之後單獨跑 3 次、連同整個檔案跑 4 次都通過，沒抓到是哪一行。這次改動沒開 spool 時不影響任何請求，所以推測是步驟 3 記的那種「同一秒的兩筆順序不固定」，但**沒有證實**。之後跑 PostgreSQL 測試如果再看到它失敗，把錯誤訊息留下來。
+
+### 用正式資料演練轉換（2026-12-30）
+
+站長同意後做的。伺服器沒有停、沒有重啟，正在跑的程式和 `data/` 沒動；演練用的東西都放在伺服器的 `/root/pg-migrate`，做完整個刪掉，PostgreSQL 裡演練用的 schema `rehearsal` 也刪了（現在只有 `public`，0 張表）。
+
+| | 結果 |
+| --- | --- |
+| 正式資料 | `adventure.db` 654MB，75 張表，1,722,991 筆（`combat_hits` 143 萬、`events` 18.7 萬） |
+| `export`（在伺服器上，伺服器照常服務） | 1 分 59 秒，匯出檔 45MB |
+| `load`（從伺服器連 PostgreSQL） | 46 秒，75 張表全部載入，沒有一張因為型別不合被擋 |
+| `verify` | 39 秒，75 張表筆數相同、抽樣內容相同 |
+| 載入後在 PostgreSQL 佔的空間 | 約 1000MB |
+
+- 載入後用新程式接這份資料、把 180 個讀取頁面讀一遍（不帶參數的 GET，加上每個角色的頁面），沒有一個出錯。同一批頁面在伺服器上用同一份資料的 SQLite 複本讀是 26.7 秒，PostgreSQL 是 36.7 秒。
+- 最慢的幾頁兩邊都慢，不是換資料庫造成的：`/api/v1/stats/activity`（SQLite 6.0 秒、PostgreSQL 6.3 秒）、角色的 `groups` 和 `solo`（兩邊都是 2 到 4 秒）、`combat/analysis`（1.5 到 2.2 秒）。
+- 演練時發現、正式切換前要處理的：
+  - 伺服器的 `/etc/adventure-hub/pg.env` 裡密碼還是 `PASSWORD_HERE`，要站長去貼。演練時位址是從開發機經 SSH 只傳給那一個指令，沒有存到伺服器上。
+  - 伺服器的 `.venv` 還沒裝 `psycopg`（演練時裝在 `/root/pg-migrate` 裡，已刪）。正式部署時 `pip install -r requirements.txt` 會裝。
+  - 伺服器上現在的程式是步驟 6 之前的版本（沒有 `app/spool.py`）。
+  - `/api/v1/boards/events` 是不會結束的串流，檢查頁面時要跳過它。
+- 這次沒演練的：用正式資料退回（`replay`），以及寫入的頁面。
