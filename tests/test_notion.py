@@ -808,3 +808,36 @@ def test_game_texts_go_to_a_table_of_their_own_slowly_and_read_only(tmp_path):
         c.row_factory = sqlite3.Row
         gametext.take(c, "NPC_SPEECH", {"kind": "say", "speaker": "衛兵", "npc_id": 68, "text": "第 0 句話。"}, "2026-12-28T10:00:00Z")
     assert notion["once"]()["gametext_created"] == 1
+
+
+def test_a_zone_the_game_data_names_in_english_only_takes_the_name_players_saw(tmp_path):
+    from app.main import create_app
+    path = tmp_path / "world.db"
+    world_db(path)
+    import sqlite3
+    w = sqlite3.connect(str(path))
+    w.execute("INSERT INTO world_maps VALUES (16591, 2548, NULL, 'Riverglades', NULL, 1), (16593, 2521, NULL, 'Zephras Isle', NULL, 1)")
+    w.commit()
+    w.close()
+    client = TestClient(create_app(str(tmp_path / "n.db"), TOKEN, READ_TOKEN, world_db=str(path)))
+    name = lambda eid: client.get(f"/api/v1/entities/{eid}", headers=AUTH).json()["name"]   # noqa: E731
+    assert name("region:16591") == "Riverglades"             # no one has been there yet
+    seen = [{"event_id": f"c1:{i}", "character_id": "c1", "event_type": "ZONE_CHANGED", "timestamp": f"2026-12-30T01:0{i}:00+00:00",
+             "payload": {"map_id": 2548 if i < 4 else 2521, "zone_name": "大河林地" if i < 4 else ("澤弗拉斯島" if i == 4 else "別處")}}
+            for i in range(6)]
+    client.post("/api/v1/events/batch", headers=AUTH, json={"schema_version": 1, "device_id": "mac", "events": seen})
+    client.close()
+    client = TestClient(create_app(str(tmp_path / "n.db"), TOKEN, READ_TOKEN, world_db=str(path)))   # the next start
+    name = lambda eid: client.get(f"/api/v1/entities/{eid}", headers=AUTH).json()  # noqa: E731
+    r = name("region:16591")
+    assert r["name"] == "大河林地" and r["name_en"] == "Riverglades"
+    assert name("region:16593")["name"] == "Zephras Isle"    # two sightings that do not agree: not enough to go on
+
+
+def test_a_name_is_taken_only_when_the_sightings_agree():
+    from app.entities import _agreed
+    assert _agreed(["大河林地"] * 3) == "大河林地"
+    assert _agreed(["大河林地"] * 2) is None
+    assert _agreed(["大河林地"] * 4 + ["黑澗深淵"] * 2) is None
+    assert _agreed(["大河林地"] * 8 + ["黑澗深淵"] * 2) == "大河林地"
+    assert _agreed([]) is None

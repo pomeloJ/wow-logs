@@ -195,6 +195,32 @@ def add(conn, kind: str, eid: str, name: str, name_en: Optional[str], game_id: O
     return True
 
 
+def _agreed(names) -> Optional[str]:
+    """The name most of the sightings give, if at least three do and four in five agree on it."""
+    count: Dict[str, int] = {}
+    for n in names:
+        count[n] = count.get(n, 0) + 1
+    if not count:
+        return None
+    best = max(count, key=count.get)
+    return best if count[best] >= 3 and count[best] * 5 >= sum(count.values()) * 4 else None
+
+
+def seen_name(conn, ui_map_id: int) -> Optional[str]:
+    """A map's name as the players' game shows it, from the zone changes the addon sent (the newest 200 on that map):
+    for a 永恆 zone the game data names in English only."""
+    names = []
+    for (p,) in conn.execute("SELECT payload_json FROM events WHERE event_type='ZONE_CHANGED' AND map_id=? "
+                             "ORDER BY timestamp DESC LIMIT 200", (ui_map_id,)):
+        try:
+            n = (json.loads(p or "{}").get("zone_name") or "").strip()
+        except (ValueError, AttributeError):
+            continue
+        if n:
+            names.append(n)
+    return _agreed(names)
+
+
 def seed(conn, world: Optional[Callable] = None) -> int:
     """The rows the game data and the fixed lists give, where they are not here yet; the English name and the name of a
     row from the game kept as the game has them now. world: the world database's connection (None: none installed).
@@ -215,7 +241,7 @@ def seed(conn, world: Optional[Callable] = None) -> int:
             parent, typ = UIMAP.get(ui, (None, None))
             level = ("世界" if typ == 1 else "大陸" if typ == 2 else "主城" if ui in CITIES else "戰場" if ui in BATTLEGROUNDS
                      else "區域" if typ in (3, 6) else "團隊副本" if ui in RAIDS else "副本")
-            name = a["name_zh"] or TOP_ZH.get(ui) or a["name"]
+            name = a["name_zh"] or TOP_ZH.get(ui) or seen_name(conn, ui) or a["name"]
             eid = f"region:{a['area_id']}"
             up = by_map.get(parent)
             fields = {"level": level, **({"parent": [f"region:{up['area_id']}"]} if up else {}),
