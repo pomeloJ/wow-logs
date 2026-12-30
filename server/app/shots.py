@@ -179,6 +179,20 @@ class Shots:
             out["clean"] = pub
         return out
 
+    def shown(self, conn, row) -> Dict[str, Any]:
+        """A screenshot for someone allowed to see it who is not its player (a friend shown 截圖, a sharing link):
+        as describe, with the small map's spot, the character and the public part of the clean notes, as a shared
+        picture's page shows them; never the shares, health, guild, target or group."""
+        d = self.describe(conn, row, True)
+        clean = d.pop("clean", None) or {}
+        for k in ("shares", "share", "gallery"):
+            d.pop(k, None)
+        pub = {k: clean[k] for k in PUBLIC_CLEAN if k in clean}
+        if pub:
+            d["clean"] = pub
+        d["character"] = self.public_who(conn, row, clean)
+        return d
+
     def describe(self, conn, row, detail: bool = False) -> Dict[str, Any]:
         """A screenshot with the place and the moment it belongs to. With detail (the player's own
         album), a clean screenshot also carries what the addon noted with it (`clean`): the
@@ -353,7 +367,14 @@ def register(app, db, can_read, can_write, claim, folder: str, keeper) -> Shots:
                 mine = keeper(request, authorization)
             except HTTPException:
                 mine = frozenset()
-            out = [shots.describe(conn, r, mine is None or r["character_id"] in mine) for r in rows]
+            out = []
+            for r in rows:
+                if mine is None or r["character_id"] in mine:
+                    d = shots.describe(conn, r, True)
+                    d["character"] = shots.public_who(conn, r, d.get("clean") or {})   # a plain screenshot too
+                else:
+                    d = shots.shown(conn, r)
+                out.append(d)
         if getattr(scope, "sections", None) is not None and "location" not in scope.sections:
             for s in out:                       # a sharing token that hides where the character goes
                 s["place"] = None

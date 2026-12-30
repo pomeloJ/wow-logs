@@ -34,7 +34,7 @@ def test_upload_list_and_place_on_the_timeline(client):
     assert r["total"] == 2 and [s["id"] for s in r["items"]] == ["later", "WoWScrnShot_112226_200500"]   # newest first
     shot = r["items"][1]
     assert shot["place"] == {"map_id": 1439, "zone": "黑海岸", "x": 41.0, "y": 50.5, "facing": None,
-                             "source": "events", "seconds_off": 30}               # the nearest recorded position
+                             "source": "events", "seconds_off": 30, "spot": None}   # the nearest recorded position (no map picture here)
     assert shot["moment"] == "擊殺 雷鱗巫師" and (shot["width"], shot["height"]) == (1920, 1080)
     assert r["items"][0]["place"] is None and r["items"][0]["moment"] is None          # nothing recorded around it
     assert "秘密" not in str(r)
@@ -236,8 +236,13 @@ def test_a_clean_screenshot_carries_its_notes_to_the_players_own_album(client):
     assert item["clean"] == {"graphics": {"graphicsQuality": "7", "screen_w": 2560, "screen_h": 1440},
                              "character": {"name": "亞克", "level": 24, "health": 900, "health_max": 1000},
                              "zone_name": "黑海岸", "game_time": "21:05"}       # empty ones and local_ts left out
-    # a read-only token (and so a friend or a sharing link) sees the picture, not the notes
-    assert "clean" not in client.get("/api/v1/screenshots?character_id=c1", headers=READ).json()["items"][0]
+    # a read-only token (and so a friend or a sharing link) sees what a shared picture's page shows of the notes:
+    # the graphics, the place, the character's name and level; never health, guild, target or group
+    other = client.get("/api/v1/screenshots?character_id=c1", headers=READ).json()["items"][0]
+    assert other["clean"] == {"graphics": {"graphicsQuality": "7", "screen_w": 2560, "screen_h": 1440},
+                              "zone_name": "黑海岸", "game_time": "21:05"}
+    assert other["character"]["name"] == "亞克" and other["character"]["level"] == 24 and "health" not in other["character"]
+    assert "shares" not in other
     assert "clean" not in client.get("/api/v1/characters/c1/screenshots/latest", headers=AUTH).json()
 
 

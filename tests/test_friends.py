@@ -83,7 +83,9 @@ def test_a_friend_shown_screenshots_reads_the_album_but_cannot_keep_or_share(tmp
     ming.post("/api/v1/me/friends/share", json={"id": to_hua["id"], "sections": ["screenshots"], "characters": None})
     got = hua.get("/api/v1/screenshots?character_id=m1", headers={"X-Friend": fid})
     assert got.status_code == 200 and [s["id"] for s in got.json()["items"]] == ["m-a"]
-    assert got.json()["items"][0]["place"] is None                                   # where it was: only with 所在地 shown too
+    item = got.json()["items"][0]
+    assert item["place"] is None                                                     # where it was: only with 所在地 shown too
+    assert item["character"].get("name") and "shares" not in item                    # who took it, as a shared picture says
     assert hua.get("/api/v1/screenshots/m-a/image", headers={"X-Friend": fid}).content == jpeg
     assert hua.put("/api/v1/screenshots/m-a/star", json={"starred": True}, headers={"X-Friend": fid}).status_code == 403
     assert hua.put("/api/v1/screenshots/m-a/share", json={"shared": True}, headers={"X-Friend": fid}).status_code == 403
