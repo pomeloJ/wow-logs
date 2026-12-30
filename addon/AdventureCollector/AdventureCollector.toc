@@ -1,8 +1,9 @@
 ## Interface: 16001
 ## Title: AdventureCollector
 ## Notes: Records character status and location for the personal Adventure Hub.
-## Version: 0.4.19
+## Version: 0.4.20
 ## SavedVariables: AdventureCollectorDB
 
+Settings.lua
 Core.lua
 ThreatPanel.lua
