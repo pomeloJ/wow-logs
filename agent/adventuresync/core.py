@@ -594,6 +594,38 @@ class Uploader:
             raise RuntimeError(_outcome(r)[1])
         return r.json()
 
+    # ---- UI 設定備份 in the cloud: each computer's newest few, with this computer's own token (the first one)
+    def _ui_headers(self) -> Dict[str, str]:
+        tokens = self._tokens()
+        if not tokens:
+            raise RuntimeError("沒有權杖")
+        return {"Authorization": f"Bearer {tokens[0]}"}
+
+    def _ui_call(self, method: str, path: str, **kw: Any) -> httpx.Response:
+        try:
+            r = self.client.request(method, path, headers=self._ui_headers(), **kw)
+        except httpx.HTTPError as e:
+            raise RuntimeError(f"連不上伺服器（{type(e).__name__}）")
+        one = not path.endswith("/ui-backups")             # one backup's address, not the list
+        if r.status_code == 405 or r.status_code == 404 and (method == "PUT" or not one):
+            raise RuntimeError("伺服器還不支援雲端備份（要更新伺服器）")
+        if r.status_code != 200:
+            raise RuntimeError("雲端沒有這份備份" if r.status_code == 404 else _outcome(r)[1])
+        return r
+
+    def ui_backup_put(self, backup_id: str, game: str, data: bytes) -> Dict[str, Any]:
+        """Send one backup (the zip's bytes) under this computer's name. -> the server's answer."""
+        return self._ui_call("PUT", f"/api/v1/client/ui-backups/{backup_id}", content=data, timeout=120,
+                             params={"device": self.cfg.device_id, "game": game},
+                             ).json()
+
+    def ui_backups_cloud(self) -> List[Dict[str, Any]]:
+        """Every computer's backups kept in the cloud for this token: [{id, device, game, taken_at, size, manifest}]."""
+        return self._ui_call("GET", "/api/v1/client/ui-backups").json().get("backups") or []
+
+    def ui_backup_get(self, backup_id: str) -> bytes:
+        return self._ui_call("GET", f"/api/v1/client/ui-backups/{backup_id}", timeout=120).content
+
     def feed_notices(self) -> Dict[str, Any]:
         """The 通知 of the Google account each token is bound to, newest first (the same ones twice told once):
         {"signed_in": any account bound, "items": [...]}. Raises RuntimeError when no token could be asked."""
