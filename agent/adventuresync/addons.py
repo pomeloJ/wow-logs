@@ -59,6 +59,10 @@ CATALOG: List[Dict[str, Any]] = [
     # Released on GitHub with a zip of Forever's own. DBM-Vanilla's are the boss timers of this game's dungeons and
     # raids (DBM-Raids-Forever among them); they need DBM-Core, from its own repo. Decursive's -nolib zips leave out
     # the libraries it uses: the whole one is taken.
+    # DBM-Core's one zip is for every game: of its folders only these list Forever's interface (16001); the others
+    # in it (DBM-Midnight, DBM-Brawlers …) are the newest expansion's and are left where they are.
+    {"id": "dbmcore", "name": "DBM-Core", "repo": "DeadlyBossMods/DeadlyBossMods", "asset": r"^DBM-Core-.+\.zip$",
+     "folders": ["DBM-Core", "DBM-GUI", "DBM-StatusBarTimers", "DBM-VPVEM"], "about": "DBM 首領計時的主程式（DBM-Vanilla 要用）"},
     {"id": "dbmvanilla", "name": "DBM-Vanilla", "repo": "DeadlyBossMods/DBM-Vanilla", "asset": r"^DBM-Vanilla_Forever-.+\.zip$",
      "folders": ["DBM-Raids-Vanilla", "DBM-Raids-Forever", "DBM-Azeroth"], "about": "DBM 首領計時：永恆的團隊副本與野外首領"},
     {"id": "decursive", "name": "Decursive", "repo": "2072/Decursive", "asset": r"^Decursive-(?!.*nolib).+-forever\.zip$",
@@ -532,14 +536,73 @@ def look(addons_dirs: List[Path], home: Path, client: Optional[httpx.Client] = N
                          "folders": e["folders"], **({"asset": e["asset"]} if e.get("asset") else {}),
                          "page": f"https://github.com/{e['repo']}", **have, "latest": rel, "problem": problem,
                          "behind": behind(have, rel)})
-        out.append({"folder": str(d), "game": d.parent.parent.name, "flavor": flavor, "addons": rows, "others": others(d)})
+        out.append({"folder": str(d), "game": d.parent.parent.name, "flavor": flavor, "addons": rows, "others": others(d),
+                    "details": details(d)})
+    return out
+
+
+# What an addon's .toc says of itself, told to the server for the folders not looked after here, so where each comes
+# from can be found there (and added to the catalog) without the computer at hand. Only the .toc's own words: no
+# file is read beyond it, no path, nothing of the player's.
+DETAIL_FIELDS = {"title": "Title", "version": "Version", "author": "Author", "website": "X-Website",
+                 "curse": "X-Curse-Project-ID", "wago": "X-Wago-ID", "wowi": "X-WoWI-ID", "category": "X-Category"}
+DETAILS_MAX = 400
+
+
+def detail(addons_dir: Path, folder: str, flavor: Optional[str], interface: Optional[int]) -> Dict[str, Any]:
+    """One folder not looked after, as its .toc tells it: {"folder", "toc" (which .toc the game reads, None when
+    there is none: a folder left behind), "loads" (made for this game: a .toc of its flavour or its interface listed),
+    "interface" (the numbers listed), title, version, author, notes, website, curse / wago / wowi (the ids of those
+    sites), category, "github" (owner/repo, from any ## line), "deps" (the addons it needs), "lod" (loaded on
+    demand, as a part of another), "modified" (the folder's newest file, YYYY-MM-DD)}."""
+    d = addons_dir / folder
+    out: Dict[str, Any] = {"folder": folder[:80]}
+    names = ([f"{folder}_{flavor}.toc", f"{folder}-{flavor}.toc"] if flavor else []) + [f"{folder}.toc"]
+    toc = next((n for n in names if (d / n).is_file()), None)
+    out["toc"] = toc
+    try:
+        newest = max((p.stat().st_mtime for p in d.iterdir()), default=None)
+        out["modified"] = time.strftime("%Y-%m-%d", time.localtime(newest)) if newest else None
+    except OSError:
+        out["modified"] = None
+    if not toc:
+        out["loads"] = False
+        return out
+    text = _toc_text(d, folder, flavor) or ""
+    listed = [int(n) for n in re.findall(r"\d+", toc_field(text, "Interface") or "")][:12]
+    out["interface"] = listed
+    out["loads"] = toc != f"{folder}.toc" or interface is None or interface in listed
+    for key, field in DETAIL_FIELDS.items():
+        v = toc_field(text, field)
+        if v and not v.startswith("@"):                  # @project-version@: a packager's word never filled in
+            out[key] = v[:200]
+    notes = toc_field(text, "Notes-zhTW") or toc_field(text, "Notes")
+    if notes:
+        out["notes"] = notes[:200]
+    out["github"] = toc_home(addons_dir, folder, flavor)
+    deps = toc_field(text, "RequiredDeps") or toc_field(text, "Dependencies") or toc_field(text, "Dep")
+    out["deps"] = [x.strip()[:80] for x in (deps or "").split(",") if x.strip()][:10]
+    out["lod"] = (toc_field(text, "LoadOnDemand") or "").strip() == "1"
+    return {k: v for k, v in out.items() if v not in (None, [], "") or k in ("toc", "loads")}
+
+
+def details(addons_dir: Path) -> List[Dict[str, Any]]:
+    """Every folder not looked after, as detail() tells it."""
+    flavor, interface = flavor_of(addons_dir), game_interface(addons_dir)
+    out = []
+    for folder in others(addons_dir)[:DETAILS_MAX]:
+        try:
+            out.append(detail(addons_dir, folder, flavor, interface))
+        except (OSError, ValueError) as e:
+            out.append({"folder": folder[:80], "toc": None, "loads": False, "error": str(e)[:120]})
     return out
 
 
 def for_cloud(games: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """What look() found, as the server keeps it for this computer: per game, the catalog's addons installed
-    (version and the release put in) and the other folders' names; not where the game is."""
-    return [{"flavor": g["flavor"], "others": g["others"],
+    (version and the release put in), the other folders' names and what each one's .toc says (details);
+    not where the game is."""
+    return [{"flavor": g["flavor"], "others": g["others"], "details": g.get("details") or [],
              "addons": [{"id": a["id"], "name": a["name"], "version": a["version"], "tag": a["tag"],
                          **({"repo": a["repo"], "folders": a["folders"], "asset": a.get("asset")} if a.get("found") else {})}
                         for a in g["addons"] if a["present"]]} for g in games]

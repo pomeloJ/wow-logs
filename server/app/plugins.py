@@ -42,6 +42,7 @@ CATALOG = [
      "about": "3D 導航箭頭、任務／NPC／物品搜尋"},
     {"id": "shortestpath", "name": "Shortest Path Forever", "repo": "cjber/shortest-path-forever",
      "about": "最短路線規劃（含飛行點、船、傳送）"},
+    {"id": "dbmcore", "name": "DBM-Core", "repo": "DeadlyBossMods/DeadlyBossMods", "about": "DBM 首領計時的主程式（DBM-Vanilla 要用）"},
     {"id": "dbmvanilla", "name": "DBM-Vanilla", "repo": "DeadlyBossMods/DBM-Vanilla", "about": "DBM 首領計時：永恆的團隊副本與野外首領"},
     {"id": "decursive", "name": "Decursive", "repo": "2072/Decursive", "about": "驅散助手：隊友的詛咒、毒、疾病一鍵解"},
     {"id": "threatclassic2", "name": "ThreatClassic2", "repo": "dfherr/ThreatClassic2", "about": "仇恨表"},
@@ -169,10 +170,33 @@ class AddonIn(BaseModel):
     asset: Optional[str] = Field(None, max_length=200)
 
 
+class DetailIn(BaseModel):
+    """What a folder not looked after says of itself in its .toc (sync program 0.2.39 on), to find where it comes from."""
+    folder: str = Field(..., min_length=1, max_length=80)
+    toc: Optional[str] = Field(None, max_length=120)             # the .toc the game reads; none: a folder left behind
+    loads: Optional[bool] = None                                 # made for this game
+    interface: Optional[List[int]] = Field(None, max_length=12)
+    title: Optional[str] = Field(None, max_length=200)
+    version: Optional[str] = Field(None, max_length=200)
+    author: Optional[str] = Field(None, max_length=200)
+    notes: Optional[str] = Field(None, max_length=200)
+    website: Optional[str] = Field(None, max_length=200)
+    curse: Optional[str] = Field(None, max_length=200)           # CurseForge's project id
+    wago: Optional[str] = Field(None, max_length=200)            # Wago's id
+    wowi: Optional[str] = Field(None, max_length=200)            # WoWInterface's id
+    category: Optional[str] = Field(None, max_length=200)
+    github: Optional[str] = Field(None, max_length=140)          # owner/repo, named in the .toc
+    deps: Optional[List[str]] = Field(None, max_length=10)       # the addons it needs
+    lod: Optional[bool] = None                                   # loaded on demand: a part of another
+    modified: Optional[str] = Field(None, max_length=10)         # its newest file, YYYY-MM-DD
+    error: Optional[str] = Field(None, max_length=120)
+
+
 class GameIn(BaseModel):
     flavor: Optional[str] = Field(None, max_length=20)           # Forever, Classic …
     addons: List[AddonIn] = Field(default_factory=list, max_length=60)
     others: List[str] = Field(default_factory=list, max_length=400)
+    details: List[DetailIn] = Field(default_factory=list, max_length=400)
 
 
 OWN = {"AdventureCollector"}                                      # updated its own way, never in a plan
@@ -229,7 +253,8 @@ def register(app, db, can_write, owner_of=None, fetch: Optional[Callable[[str], 
         if body.device_id == DEFAULT:
             raise HTTPException(422, "這個名稱留給預設設定")
         games = [{"flavor": g.flavor, "addons": [{k: v for k, v in a.model_dump().items() if v is not None or k in ("version", "tag")} for a in g.addons],
-                  "others": [o[:80] for o in g.others]} for g in body.games]
+                  "others": [o[:80] for o in g.others],
+                  "details": [{k: v for k, v in x.model_dump().items() if v is not None} for x in g.details]} for g in body.games]
         with db() as conn:
             conn.execute(dbconn.upsert("client_addons", ("token", "device_id", "games", "program", "updated_at"), ("token", "device_id")),
                          (writer or "owner", body.device_id, json.dumps(games, ensure_ascii=False), body.program,

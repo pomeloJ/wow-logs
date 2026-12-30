@@ -226,7 +226,8 @@ def test_the_sync_program_tells_the_server_its_addons_and_hears_the_other_comput
     put(d, "Details", "1.0")
     games = addons.look([d], tmp_path / "home", ask=False)
     told = addons.for_cloud(games)
-    assert told == [{"flavor": "Forever", "others": ["Details"],
+    assert [x["folder"] for x in told[0]["details"]] == ["Details"]             # what its .toc says (sync program 0.2.39)
+    assert [{k: v for k, v in g.items() if k != "details"} for g in told] == [{"flavor": "Forever", "others": ["Details"],
                      "addons": [{"id": "questie", "name": "Questie", "version": "12.14.0", "tag": None}]}]
     desk = Uploader(Config(url="http://testserver", api_token=ming, device_id="desk", db_path=str(tmp_path / "a.db")),
                     Queue(str(tmp_path / "a.db")), web)
@@ -619,3 +620,59 @@ def test_the_three_with_a_forever_zip_take_that_zip_and_the_website_lists_them()
         rel = {"tag_name": "x", "assets": [{"name": n, "browser_download_url": "https://example.invalid/" + n} for n in names]}
         assert addons._release_out(rel, entry, "Forever")["url"].endswith("/" + want[aid])
     assert {e["id"] for e in addons.CATALOG if not e.get("found")} == {e["id"] for e in plugins.CATALOG}
+
+
+def test_dbm_core_takes_only_its_folders_made_for_forever():
+    """DBM-Core's one zip is for every game; only the folders listing Forever's interface are looked after."""
+    entry = next(e for e in addons.CATALOG if e["id"] == "dbmcore")
+    assert entry["folders"] == ["DBM-Core", "DBM-GUI", "DBM-StatusBarTimers", "DBM-VPVEM"]
+    rel = {"tag_name": "12.1.30", "assets": [{"name": "DBM-Core-12.1.30.zip", "browser_download_url": "https://example.invalid/z"}]}
+    assert addons._release_out(rel, entry, "Forever")["url"] == "https://example.invalid/z"
+
+
+def test_what_each_other_folder_says_of_itself_is_told_to_the_server(tmp_path):
+    """The folders not looked after are told with what their .toc says: a known addon's ids and home, one made for
+    another game (does not load), one with its own flavour's .toc, a part needing another, and a folder left behind."""
+    d = game(tmp_path)
+    (d / "Bartender4").mkdir()
+    (d / "Bartender4" / "Bartender4.toc").write_text(
+        "## Interface: 11508, 16001, 120000\n## Title: |cff33ff99Bartender4|r\n## Version: 4.19.3\n## Author: Nevcairiel\n"
+        "## X-Website: https://www.wowace.com/projects/bartender4/\n## X-Curse-Project-ID: 13501\n## X-WoWI-ID: 11190\n"
+        "## Notes: Action bars\n## Notes-zhTW: 快捷列\n", encoding="utf-8")
+    (d / "DBM-Midnight").mkdir()
+    (d / "DBM-Midnight" / "DBM-Midnight.toc").write_text("## Interface: 120107, 120200\n## Version: @project-version@\n"
+                                                         "## RequiredDeps: DBM-Core\n## LoadOnDemand: 1\n", encoding="utf-8")
+    (d / "Dominos").mkdir()
+    (d / "Dominos" / "Dominos_Forever.toc").write_text("## Interface: 16001\n## X-Website: https://github.com/tullamods/Dominos\n",
+                                                      encoding="utf-8")
+    (d / "ZPerl_Party").mkdir()
+    (d / "ZPerl_Party" / "ZPerl_Party.lua").write_text("--", encoding="utf-8")
+    [g] = addons.look([d], tmp_path / "home", ask=False)
+    told = {x["folder"]: x for x in addons.for_cloud([g])[0]["details"]}
+    bt = told["Bartender4"]
+    assert (bt["loads"], bt["title"], bt["version"], bt["author"], bt["curse"], bt["wowi"], bt["notes"]) == \
+        (True, "Bartender4", "4.19.3", "Nevcairiel", "13501", "11190", "快捷列")
+    assert bt["interface"] == [11508, 16001, 120000] and "github" not in bt
+    mid = told["DBM-Midnight"]
+    assert mid["loads"] is False and mid["deps"] == ["DBM-Core"] and mid["lod"] is True and "version" not in mid
+    assert told["Dominos"]["toc"] == "Dominos_Forever.toc" and told["Dominos"]["loads"] is True
+    assert told["Dominos"]["github"] == "tullamods/Dominos"
+    assert told["ZPerl_Party"]["toc"] is None and told["ZPerl_Party"]["loads"] is False
+    assert all("\\" not in str(v) and "World of Warcraft" not in str(v) for x in told.values() for v in x.values())
+
+
+def test_the_server_keeps_what_each_other_folder_says(make_client, monkeypatch):
+    from app import plugins
+    from conftest import AUTH
+    monkeypatch.setattr(plugins, "github_latest", lambda repo: None)
+    monkeypatch.setattr(plugins, "_latest", {})
+    client = make_client()
+    body = {"device_id": "desk", "program": "0.2.39", "games": [{"flavor": "Forever", "others": ["Bartender4"], "addons": [],
+            "details": [{"folder": "Bartender4", "toc": "Bartender4.toc", "loads": True, "interface": [16001],
+                         "curse": "13501", "title": "Bartender4", "deps": []}]}]}
+    assert client.put("/api/v1/client/addons", headers=AUTH, json=body).status_code == 200
+    [dev] = client.get("/api/v1/client/addons", headers=AUTH).json()["devices"]
+    assert dev["games"][0]["details"] == [{"folder": "Bartender4", "toc": "Bartender4.toc", "loads": True, "interface": [16001],
+                                           "curse": "13501", "title": "Bartender4", "deps": []}]
+    older = {"device_id": "old", "games": [{"flavor": "Forever", "others": ["X"], "addons": []}]}     # 0.2.38 and before
+    assert client.put("/api/v1/client/addons", headers=AUTH, json=older).status_code == 200
