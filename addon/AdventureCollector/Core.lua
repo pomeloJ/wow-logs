@@ -4,7 +4,7 @@ local ADDON_NAME, ns = ...
 ADDON_NAME = ADDON_NAME or "AdventureCollector"
 ns = ns or {}
 
-local VERSION = "0.4.19"
+local VERSION = "0.4.20"
 local DEFAULTS = {
     enabled = true,
     locationEnabled = true,
@@ -19,6 +19,10 @@ local DEFAULTS = {
     combatLogAuto = true,   -- switch the game's combat log on at login instead of only saying so
     aiShotDelay = 0.2,      -- seconds between showing the AI screenshot panel and taking the picture
     aiFontSize = 15,        -- panel text size (unscaled UI units; about 21 px at 1080p)
+    autoShot = false,       -- 自動截圖 (BETA): a picture taken by itself at the moments that matter
+    autoShotLevel = "some", -- how many: "big" 大事件, "some" 偶爾, "often" 經常
+    autoShotClean = "auto", -- the interface on it: "auto" decided by the moment, "ui" always kept, "clean" always hidden
+    autoShotAt = 0,         -- when those three were last chosen (epoch seconds), here or, through Settings.lua, elsewhere
 }
 
 local db, charId, myGuid
@@ -174,6 +178,7 @@ local function initDB()
     for k, v in pairs(DEFAULTS) do
         if type(db.settings[k]) ~= type(v) then db.settings[k] = v end
     end
+    if ns.auto then pcall(ns.auto.fromRemote) end
     -- Up to 0.3.0 the switch was off by default, and that default was stored like a choice. A
     -- logout for being idle came back without the log, so now it is on for everyone; only a
     -- choice made with the command from now on (combatLogAutoChosen) is kept.
@@ -208,6 +213,7 @@ local function addEvent(eventType, payload)
     sessionEvents = sessionEvents + 1
     trimEvents()
     updateButton()
+    if ns.auto and eventType ~= "AUTO_SCREENSHOT" then pcall(ns.auto.consider, eventType, ev.payload) end
     return ev
 end
 
@@ -1327,6 +1333,7 @@ local function startTicker()
     ticker = C_Timer.NewTicker(db.settings.locationInterval, function()
         samplePosition(false)
         if ns.onTick then ns.onTick() end
+        if ns.auto then pcall(ns.auto.tick) end
     end)
     fastTicker = fastTicker or C_Timer.NewTicker(FAST, function()
         local okWay, errWay = pcall(ns.trail.tick)
@@ -2795,12 +2802,12 @@ function ns.createGear(b)
     g:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
     -- Two cards, each with a coloured stripe on the left: the screenshot (teal) and the live
     -- threat panel (gold). OK and Cancel, at the foot, are about the threat panel only; the
-    -- screenshot button acts at once. Gold is kept for OK alone, the one main action.
-    local W, PAD, IN = 224, 10, 10                     -- menu width, outer margin, card inner margin
+    -- screenshot's choices act at once. Gold is kept for OK alone, the one main action.
+    -- Laid out top to bottom with a cursor (y), each piece taking the room its words need, so
+    -- longer words (this client's font is wide) push what follows down instead of under it.
+    local W, PAD, IN, GAP = 300, 10, 12, 6             -- menu width, outer margin, card inner margin, gap between rows
     local CW = W - PAD * 2 - IN * 2                     -- width of what sits in a card
-    local S = 40                                        -- the screenshot card's switch: what is below moves down this much
     local menu = CreateFrame("Frame", "AdventureCollectorGearMenu", UIParent)
-    menu:SetSize(W, 352 + S)
     menu:SetFrameStrata("DIALOG")
     menu:EnableMouse(true)
     -- Esc closes it like any game window (as Cancel would)
@@ -2813,33 +2820,47 @@ function ns.createGear(b)
     edge:SetPoint("TOPRIGHT", menu, "TOPRIGHT", 0, 0)
     edge:SetHeight(2)
     edge:SetColorTexture(1, 0.82, 0, 0.9)
-    local function card(top, height, r, gg, bb)
+    local y = 0
+    -- a card from y down, its height set once what is in it is laid out
+    local function card(r, gg, bb)
+        local top = y
         local c = menu:CreateTexture(nil, "BORDER")
         c:SetPoint("TOPLEFT", menu, "TOPLEFT", PAD, top)
-        c:SetSize(W - PAD * 2, height)
+        c:SetWidth(W - PAD * 2)
         c:SetColorTexture(0.11, 0.11, 0.13, 1)
         local stripe = menu:CreateTexture(nil, "ARTWORK")
         stripe:SetPoint("TOPLEFT", menu, "TOPLEFT", PAD, top)
-        stripe:SetSize(3, height)
+        stripe:SetWidth(3)
         stripe:SetColorTexture(r, gg, bb, 1)
+        y = y - 10
+        return function()                               -- closes the card where the cursor is
+            y = y - 4
+            c:SetHeight(top - y)
+            stripe:SetHeight(top - y)
+        end
     end
-    -- kind: "title" (the card's name, in its colour), "sub" (a small light grey heading),
-    -- "hint" (small dim grey words)
-    local function label(text, y, kind, r, gg, bb)
-        local font = kind == "title" and "GameFontNormal" or "GameFontHighlightSmall"
+    -- kind: "title" (the card's name, in its colour), "sub" (a light grey heading), "cap" (a small
+    -- dim heading over a row of choices), "hint" (small dim words, wrapped; lines = room kept for them)
+    local function label(text, kind, r, gg, bb, lines)
+        local font = kind == "title" and "GameFontNormal" or kind == "sub" and "GameFontHighlight" or "GameFontHighlightSmall"
         local f = menu:CreateFontString(nil, "OVERLAY", font)
         f:SetPoint("TOPLEFT", menu, "TOPLEFT", PAD + IN, y)
         f:SetWidth(CW)
         f:SetJustifyH("LEFT")
         f:SetText(text)
         if kind == "title" then f:SetTextColor(r, gg, bb)
-        elseif kind == "sub" then f:SetTextColor(0.78, 0.78, 0.8)
+        elseif kind == "sub" then f:SetTextColor(0.85, 0.85, 0.87)
+        elseif kind == "cap" then f:SetTextColor(0.62, 0.62, 0.66)
         else f:SetTextColor(0.55, 0.55, 0.58) end
+        local h = plain(safe(f.GetStringHeight, f))
+        if type(h) ~= "number" or h <= 0 then h = kind == "title" and 14 or 12 end
+        if lines then h = math.max(h, lines * 13) end
+        y = y - h - (kind == "title" and 8 or kind == "hint" and 8 or 5)
         return f
     end
     -- Flat buttons in plain colours: the chosen one bright, the rest dim, so the choice is
     -- seen at a glance (the game's red buttons all look alike).
-    local function flat(w, h, text)
+    local function flat(w, h, text, small)
         local f = CreateFrame("Button", nil, menu)
         f:SetSize(w, h)
         f.bg = f:CreateTexture(nil, "BACKGROUND")
@@ -2847,7 +2868,7 @@ function ns.createGear(b)
         local hl = f:CreateTexture(nil, "HIGHLIGHT")
         hl:SetAllPoints(f)
         hl:SetColorTexture(1, 1, 1, 0.12)
-        f.text = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        f.text = f:CreateFontString(nil, "OVERLAY", small and "GameFontHighlightSmall" or "GameFontHighlight")
         f.text:SetPoint("CENTER", f, "CENTER", 0, 0)
         f.text:SetText(text)
         function f:Paint(r, gg, bb, tr, tg, tb)
@@ -2856,53 +2877,93 @@ function ns.createGear(b)
         end
         return f
     end
-    local function at(f, y, x) f:SetPoint("TOPLEFT", menu, "TOPLEFT", PAD + IN + (x or 0), y) return f end
+    local function at(f, x) f:SetPoint("TOPLEFT", menu, "TOPLEFT", PAD + IN + (x or 0), y) return f end
+    -- a row of choices side by side, the cursor moved past it
+    local function row(texts, h, small)
+        local n, out = #texts, {}
+        local w = (CW - (n - 1) * 4) / n
+        for i, t in ipairs(texts) do out[i] = at(flat(w, h, t, small), (i - 1) * (w + 4)) end
+        y = y - h - GAP
+        return out
+    end
+    -- the look of a choice: chosen (lit in its colour, or quieter while what it belongs to is off) or not
+    local function pick(b_, chosen, on, r, gg, bb)
+        if chosen and on then b_:Paint(r, gg, bb, 1, 1, 1)
+        elseif chosen then b_:Paint(0.3, 0.32, 0.35, 0.92, 0.92, 0.92)
+        else b_:Paint(0.17, 0.17, 0.19, 0.6, 0.6, 0.62) end
+    end
+    local function divider()
+        y = y - 4
+        local d = menu:CreateTexture(nil, "ARTWORK")
+        d:SetPoint("TOPLEFT", menu, "TOPLEFT", PAD + IN, y)
+        d:SetSize(CW, 1)
+        d:SetColorTexture(1, 1, 1, 0.08)
+        y = y - 10
+    end
 
-    -- card 1: the screenshot (teal): the picture now, and the on-screen button shown or hidden
-    card(-10, 84 + S, 0.2, 0.75, 0.82)
-    label("截圖", -18, "title", 0.45, 0.88, 0.95)
-    local shot = at(flat(CW, 30, "乾淨截圖"), -36)
+    -- card 1: the screenshot (teal): the picture now, the on-screen button, and 自動截圖
+    y = -10
+    local closeShot = card(0.2, 0.75, 0.82)
+    label("截圖", "title", 0.45, 0.88, 0.95)
+    local shot = at(flat(CW, 30, "乾淨截圖"))
     shot:Paint(0.1, 0.42, 0.5, 1, 1, 1)
-    -- the on-screen button: 顯示 | 隱藏 side by side, the one chosen lit (as the threat panel's choices)
-    label("畫面上的快捷按鈕", -76, "sub")
-    local pair = (CW - 4) / 2
-    local cleanOn = at(flat(pair, 22, "顯示"), -92)
-    local cleanOff = at(flat(pair, 22, "隱藏"), -92, pair + 4)
+    y = y - 30 - 12
+    label("畫面上的快捷按鈕", "sub")
+    local pair = row({ "顯示", "隱藏" }, 24)
+    local cleanOn, cleanOff = pair[1], pair[2]
     local function paintClean()
         local on = db.settings.showCleanButton
-        cleanOn.text:SetText(on and "●  顯示" or "顯示")
-        cleanOff.text:SetText(on and "隱藏" or "●  隱藏")
-        if on then
-            cleanOn:Paint(0.1, 0.5, 0.58, 1, 1, 1)
-            cleanOff:Paint(0.18, 0.18, 0.2, 0.62, 0.62, 0.62)
-        else
-            cleanOn:Paint(0.18, 0.18, 0.2, 0.62, 0.62, 0.62)
-            cleanOff:Paint(0.3, 0.3, 0.33, 1, 1, 1)
-        end
+        pick(cleanOn, on, true, 0.1, 0.5, 0.58)
+        pick(cleanOff, not on, true, 0.32, 0.32, 0.35)
     end
     paintClean()
     cleanOn:SetScript("OnClick", function() if not db.settings.showCleanButton then ns.cleanButtonShow(true) end end)
     cleanOff:SetScript("OnClick", function() if db.settings.showCleanButton then ns.cleanButtonShow(false) end end)
-    label("顯示後可以拖曳到想放的位置", -118, "hint")
+    label("顯示後可以拖曳到想放的位置", "hint")
+    divider()
+    -- 自動截圖 (BETA): 開啟 | 關閉, how many, and the interface on it; each acts at once, like the button's switch
+    label("自動截圖  |cffff9f1aBETA|r", "sub")
+    local onOff = row({ "開啟", "關閉" }, 24)
+    local autoOn, autoOff = onOff[1], onOff[2]
+    label("頻率", "cap")
+    local autoLevels = row({ ns.auto.LEVELS.big.name, ns.auto.LEVELS.some.name, ns.auto.LEVELS.often.name }, 22, true)
+    for i, key in ipairs({ "big", "some", "often" }) do
+        autoLevels[i].key = key
+        autoLevels[i]:SetScript("OnClick", function() ns.auto.set(nil, key) end)
+    end
+    label("截圖時的介面", "cap")
+    local autoCleans = row({ ns.auto.CLEAN.auto, ns.auto.CLEAN.ui, ns.auto.CLEAN.clean }, 22, true)
+    for i, key in ipairs({ "auto", "ui", "clean" }) do
+        autoCleans[i].key = key
+        autoCleans[i]:SetScript("OnClick", function() ns.auto.set(nil, nil, key) end)
+    end
+    local autoHint = label("", "hint", nil, nil, nil, 2)
+    local function paintAuto()
+        local on, level = db.settings.autoShot, db.settings.autoShotLevel
+        pick(autoOn, on, true, 0.1, 0.5, 0.58)
+        pick(autoOff, not on, true, 0.32, 0.32, 0.35)
+        for _, b_ in ipairs(autoLevels) do pick(b_, b_.key == level, on, 0.1, 0.5, 0.58) end
+        for _, b_ in ipairs(autoCleans) do pick(b_, b_.key == db.settings.autoShotClean, on, 0.16, 0.36, 0.52) end
+        local L = ns.auto.LEVELS[level] or ns.auto.LEVELS.some
+        autoHint:SetText(on and L.hint or ("關閉中。開啟後" .. L.hint))
+    end
+    paintAuto()
+    autoOn:SetScript("OnClick", function() if not db.settings.autoShot then ns.auto.set(true) end end)
+    autoOff:SetScript("OnClick", function() if db.settings.autoShot then ns.auto.set(false) end end)
+    closeShot()
 
     -- card 2: the live threat panel (gold)
-    card(-104 - S, 202, 1, 0.82, 0)
-    label("即時仇恨面板", -112 - S, "title", 1, 0.82, 0)
-    label("顯示方式", -134 - S, "sub")
-    local choices, rows = { { "off", "關閉" }, { "auto", "戰鬥中顯示" }, { "show", "一直顯示" } }, {}
+    y = y - 10
+    local closeThreat = card(1, 0.82, 0)
+    label("即時仇恨面板", "title", 1, 0.82, 0)
+    label("顯示方式", "sub")
+    local choices = { { "off", "關閉" }, { "auto", "戰鬥中" }, { "show", "一直顯示" } }
+    local rows = row({ choices[1][2], choices[2][2], choices[3][2] }, 24)
     local lock
     local function fill()
         if not ns.threatPanelMode then return end
         local mode, locked = ns.threatPanelMode()
-        for _, r in ipairs(rows) do
-            if r.mode == mode then
-                r.text:SetText("●  " .. r.label)
-                r:Paint(0.13, 0.55, 0.22, 1, 1, 1)               -- chosen: green, white text
-            else
-                r.text:SetText(r.label)
-                r:Paint(0.18, 0.18, 0.2, 0.62, 0.62, 0.62)       -- not chosen: dark, grey text
-            end
-        end
+        for _, r in ipairs(rows) do pick(r, r.mode == mode, true, 0.13, 0.55, 0.22) end    -- chosen: green
         if lock then
             lock.text:SetText(locked and "已鎖定（點此解除）" or "可拖曳（點此鎖定）")
             -- the position buttons are blue, apart from the grey and green display choices
@@ -2910,25 +2971,27 @@ function ns.createGear(b)
         end
     end
     for i, c in ipairs(choices) do
-        local r = at(flat(CW, 22, c[2]), -150 - S - (i - 1) * 24)
+        local r = rows[i]
         r.mode, r.label = c[1], c[2]
         r:SetScript("OnClick", function() if ns.threatPanelSet then ns.threatPanelSet(c[1]) end fill() end)
-        rows[i] = r
     end
-    label("面板位置", -232 - S, "sub")
-    lock = at(flat(CW, 22, ""), -248 - S)
+    y = y - 4
+    label("面板位置", "sub")
+    lock = at(flat(CW, 24, ""))
+    y = y - 24 - GAP
     lock:SetScript("OnClick", function()
         local _, locked = ns.threatPanelMode()
         ns.threatPanelSet(locked and "unlock" or "lock")
         fill()
     end)
-    local half = (CW - 4) / 2
-    local reset = at(flat(half, 22, "重設位置"), -274 - S)
+    local place2 = row({ "重設位置", "大小透明" }, 24)
+    local reset, appearance = place2[1], place2[2]
     reset:Paint(0.11, 0.2, 0.33, 0.7, 0.85, 1)
     reset:SetScript("OnClick", function() ns.threatPanelSet("position") end)
-    local appearance = at(flat(half, 22, "大小透明"), -274 - S, half + 4)
     appearance:Paint(0.11, 0.2, 0.33, 0.7, 0.85, 1)
     appearance:SetScript("OnClick", function() ns.threatPanelSet("config") end)
+    closeThreat()
+    menu:SetSize(W, -y + 12 + 28 + PAD)
 
     -- foot: OK keeps what was chosen; Cancel (and Esc) puts back what it was when the menu opened.
     local before
@@ -2948,6 +3011,7 @@ function ns.createGear(b)
         if ns.clean then ns.clean.shot() end
     end)
     menu.shot, menu.cleanOn, menu.cleanOff, menu.paintClean = shot, cleanOn, cleanOff, paintClean
+    menu.paintAuto = paintAuto
     menu:SetScript("OnHide", function()
         if before then
             ns.threatPanelSet(before.mode)
@@ -2982,7 +3046,7 @@ function ns.createGear(b)
         if type(GameTooltip) ~= "table" then return end
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:SetText("AdventureCollector 設定")
-        GameTooltip:AddLine("即時仇恨面板：關閉、戰鬥中顯示或一直顯示", 1, 1, 1)
+        GameTooltip:AddLine("截圖、自動截圖（BETA）、即時仇恨面板", 1, 1, 1)
         GameTooltip:Show()
     end)
     g:SetScript("OnLeave", function() if type(GameTooltip) == "table" then GameTooltip:Hide() end end)
@@ -3862,7 +3926,9 @@ function handlers.SCREENSHOT_SUCCEEDED()
         local data = ns.clean.data
         ns.clean.restore()
         if ns.cleanButton and ns.cleanButton.flash then pcall(ns.cleanButton.flash) end
-        if addEvent("CLEAN_SCREENSHOT", data) then say("乾淨截圖完成，按「存檔」後會上傳") end
+        local quiet = ns.clean.quiet
+        ns.clean.quiet = nil
+        if addEvent("CLEAN_SCREENSHOT", data) and not quiet then say("乾淨截圖完成，按「存檔」後會上傳") end
         return
     end
     if AI.busy == "shot" then aiHide() end
@@ -3879,6 +3945,7 @@ end
 function handlers.SCREENSHOT_FAILED()
     if ns.clean.busy then
         ns.clean.restore()
+        ns.clean.quiet = nil
         say("乾淨截圖失敗，介面已還原")
         return
     end
@@ -3890,6 +3957,227 @@ function handlers.SCREENSHOT_FAILED()
         pendingShot = nil
         say("截圖失敗")
     end
+end
+
+-- ------------------------------------------------------------ 自動截圖 (BETA)
+-- A picture taken by itself when something worth keeping happens, so it is there even when the
+-- player forgot. Three levels, each a set of moments and how often at most:
+--   大事件 big:   level up, a boss killed, an instance entered for the first time, an epic or better, an achievement
+--   偶爾 some:    and a zone seen for the first time, a rare (or an elite out in the world), a blue item; 5 minutes apart
+--   經常 often:   and every quest done, a death, a spell learned, a dungeon left with the group, and a view now and
+--                 then (15 minutes without a picture, somewhere else); 1 minute apart
+-- The big moments are never held back by the gap or the day's cap (30 偶爾, 100 經常). Moments that come
+-- together make one picture with all their reasons. In a fight it waits for the fight to end (a minute at
+-- most), except a boss, taken as it falls. The interface is hidden (as 乾淨截圖) for moments about the
+-- place and the character (a level, an achievement, a first instance or zone, a view) and kept for those
+-- about what happened (a boss, loot, a kill, a quest, a death), kept too in a fight, where it cannot be
+-- hidden; one picture for several moments keeps it if any of them wants it. Off by default; the record
+-- (AUTO_SCREENSHOT) carries the reasons, for the album. Zones and instances are noted as seen even while
+-- it is off, so turning it on does not count old places as new.
+ns.auto = { pending = nil, last = 0, serial = 0, SCENERY = 900 }
+ns.auto.LEVELS = {
+    big = { rank = 3, gap = 0, name = "大事件", hint = "只截升級、首領、第一次進副本、紫裝以上" },
+    some = { rank = 2, gap = 300, cap = 30, name = "偶爾", hint = "再加新地區、稀有怪、藍裝；5 分鐘最多一張" },
+    often = { rank = 1, gap = 60, cap = 100, name = "經常", hint = "再加任務、死亡、新技能、風景；1 分鐘一張" },
+}
+-- the moments whose picture is better without the interface (when it is "auto")
+ns.auto.SCENIC = { LEVEL_UP = true, ACHIEVEMENT_EARNED = true, INSTANCE_ENTERED = true, ZONE_CHANGED = true, SCENERY = true }
+ns.auto.CLEAN = { auto = "自動判斷", ui = "保留介面", clean = "乾淨截圖" }
+
+function ns.auto.seen()
+    local e = extra()
+    if type(e.autoSeen) ~= "table" then e.autoSeen = {} end
+    for _, k in ipairs({ "zones", "instances" }) do
+        if type(e.autoSeen[k]) ~= "table" then e.autoSeen[k] = {} end
+    end
+    return e.autoSeen
+end
+
+-- Today's count of pictures taken by itself (big ones counted too).
+function ns.auto.today(add)
+    local e, day = extra(), date("%Y-%m-%d")
+    if type(e.autoShots) ~= "table" or e.autoShots.day ~= day then e.autoShots = { day = day, n = 0 } end
+    if add then e.autoShots.n = e.autoShots.n + 1 end
+    return e.autoShots.n
+end
+
+function ns.auto.firstTime(kind, key)
+    if key == nil then return false end
+    local s = ns.auto.seen()[kind]
+    key = tostring(key)
+    if s[key] then return false end
+    s[key] = true
+    return true
+end
+
+-- How much a recorded event matters (3 big, 2 some, 1 often, nil not at all), why, and whether it is
+-- taken at once (a boss as it falls).
+function ns.auto.why(t, p)
+    if t == "LEVEL_UP" then return 3, "升到 " .. tostring(p.level) .. " 級" end
+    if t == "ENCOUNTER_END" then
+        if p.success then return 3, "擊敗首領 " .. (p.name or ""), true end
+        return nil
+    end
+    if t == "ACHIEVEMENT_EARNED" then return 3, "成就 " .. (p.name or "") end
+    if t == "INSTANCE_ENTERED" then
+        if ns.auto.firstTime("instances", p.instance_id) then return 3, "第一次進入 " .. (p.name or "副本") end
+        return nil
+    end
+    if t == "ZONE_CHANGED" then
+        if ns.auto.firstTime("zones", p.zone_name or p.map_id) then return 2, "第一次來到 " .. (p.zone_name or "新地區") end
+        return nil
+    end
+    if t == "ITEM_LOOTED" and type(p.item_id) == "number" then
+        local fn = type(C_Item) == "table" and C_Item.GetItemInfo or GetItemInfo
+        local q = plain((select(3, safe(fn, p.item_id))))
+        if type(q) ~= "number" then return nil end
+        if q >= 4 then return 3, "拿到 " .. (p.item_name or "紫色物品") end
+        if q == 3 then return 2, "拿到 " .. (p.item_name or "藍色物品") end
+        return nil
+    end
+    if t == "MOB_KILLED" and type(p.monster_guid) == "string" then
+        if plain(safe(UnitGUID, "target")) ~= p.monster_guid then return nil end
+        local c = plain(safe(UnitClassification, "target"))
+        if c == "worldboss" then return 3, "擊殺 " .. (p.monster_name or "世界首領") end
+        if c == "rare" or c == "rareelite" then return 2, "擊殺稀有怪 " .. (p.monster_name or "") end
+        if c == "elite" and not plain(safe(IsInInstance)) then return 2, "擊殺精英 " .. (p.monster_name or "") end
+        return nil
+    end
+    if t == "QUEST_COMPLETED" then return 1, "完成任務 " .. (p.quest_name or "") end
+    if t == "PLAYER_DIED" then return 1, "死亡" end
+    if t == "SPELL_LEARNED" then return 1, "學會 " .. (p.name or "新技能") end
+    if t == "INSTANCE_LEFT" and plain(safe(IsInGroup)) then return 1, "和隊友打完 " .. (p.name or "副本") end
+    if t == "SCENERY" then return 1, "沿途風景" end
+    return nil
+end
+
+function ns.auto.consider(t, p)
+    if not db then return end
+    local rank, why, quick = ns.auto.why(t, p or {})
+    local s = db.settings
+    if not rank or not s.autoShot then return end
+    local L = ns.auto.LEVELS[s.autoShotLevel] or ns.auto.LEVELS.some
+    if rank < L.rank then return end
+    if rank < 3 and not ns.auto.pending then        -- a reason joining a picture already coming is never held back
+        if time() - ns.auto.last < L.gap then return end
+        if L.cap and ns.auto.today() >= L.cap then return end
+    end
+    ns.auto.queue(rank, why, quick, ns.auto.SCENIC[t] or false)
+end
+
+function ns.auto.queue(rank, why, quick, scenic)
+    local a = ns.auto
+    if a.pending then
+        local r = a.pending.reasons
+        if #r < 5 then r[#r + 1] = why end
+        a.pending.rank = math.max(a.pending.rank, rank)
+        a.pending.quick = a.pending.quick or quick
+        a.pending.scenic = a.pending.scenic and scenic
+        return
+    end
+    a.pending = { reasons = { why }, rank = rank, quick = quick, scenic = scenic, since = time() }
+    a.serial = a.serial + 1
+    local serial = a.serial
+    local after = type(C_Timer) == "table" and C_Timer.After or nil
+    if not after then a.fire() return end
+    local function try()
+        if a.serial ~= serial or not a.pending then return end
+        if not a.pending.quick and plain(safe(UnitAffectingCombat, "player")) and time() - a.pending.since < 60 then
+            after(1, try)
+            return
+        end
+        a.fire()
+    end
+    after(quick and 0.5 or 1, try)
+end
+
+function ns.auto.fire()
+    local a = ns.auto
+    local p = a.pending
+    a.pending = nil
+    if not p or not db or type(Screenshot) ~= "function" then return end
+    if ns.clean.busy or AI.busy == "shot" or pendingShot then return end      -- one of the player's own is under way
+    local data = { reasons = p.reasons, rank = p.rank, level = db.settings.autoShotLevel, local_ts = time() }
+    local mapID, x, y = precisePosition()
+    data.map_id, data.x, data.y, data.facing, data.zone_name = mapID, x, y, (facing()), zoneName()
+    local sub = plain(safe(GetSubZoneText))
+    if type(sub) == "string" and sub ~= "" then data.subzone = sub end
+    a.last, a.lastMap, a.lastX, a.lastY = time(), mapID, x, y
+    a.today(true)
+    local mode = db.settings.autoShotClean
+    local clean = (mode == "clean" or (mode ~= "ui" and p.scenic)) and not plain(safe(InCombatLockdown))
+        and type(UIParent) == "table" and UIParent:IsShown()
+    data.clean = clean or nil
+    addEvent("AUTO_SCREENSHOT", data)
+    if clean then
+        ns.clean.quiet = true                      -- its own line below, not 乾淨截圖完成
+        local before = ns.clean.serial
+        ns.clean.shot()
+        if ns.clean.serial == before then ns.clean.quiet = nil Screenshot() end   -- refused: with the interface then
+    else
+        Screenshot()
+    end
+    -- said a moment later: a line said now would be in the picture (taken as this frame ends)
+    local line = "|cff8fd3e0自動截圖|r：" .. table.concat(p.reasons, "、")
+    if type(C_Timer) == "table" and type(C_Timer.After) == "function" then C_Timer.After(1, function() say(line) end) else say(line) end
+end
+
+-- 經常 only: a view now and then, when nothing else was taken for a while and the player is somewhere else.
+function ns.auto.tick()
+    local a = ns.auto
+    if not db or not db.settings.autoShot or db.settings.autoShotLevel ~= "often" or a.pending then return end
+    if time() - a.last < a.SCENERY then return end
+    if plain(safe(UnitAffectingCombat, "player")) or plain(safe(UnitIsDeadOrGhost, "player")) or plain(safe(UnitIsAFK, "player")) then return end
+    local mapID, x, y = getPosition()
+    if a.lastMap and mapID == a.lastMap and type(x) == "number" and type(a.lastX) == "number"
+        and math.abs(x - a.lastX) + math.abs(y - (a.lastY or y)) < 3 then return end
+    ns.auto.consider("SCENERY", {})
+end
+
+-- On or off (nil leaves it), and the level (nil leaves it); the gear menu repainted.
+-- Choices the sync program wrote into Settings.lua (made there or on another computer), taken where they
+-- were made later than the ones held here.
+function ns.auto.fromRemote()
+    local r = type(AdventureCollectorRemote) == "table" and AdventureCollectorRemote.autoShot
+    if type(r) ~= "table" or type(r.at) ~= "number" or r.at <= (db.settings.autoShotAt or 0) then return end
+    db.settings.autoShot = r.on and true or false
+    if ns.auto.LEVELS[r.level] then db.settings.autoShotLevel = r.level end
+    if ns.auto.CLEAN[r.clean] then db.settings.autoShotClean = r.clean end
+    db.settings.autoShotAt = r.at
+end
+
+function ns.auto.set(on, level, clean)
+    if not db then return end
+    db.settings.autoShotAt = time()                -- chosen here now: newer than any other computer's
+    if level and ns.auto.LEVELS[level] then db.settings.autoShotLevel = level end
+    if clean and ns.auto.CLEAN[clean] then
+        db.settings.autoShotClean = clean
+        if ns.gearMenu and ns.gearMenu.paintAuto then ns.gearMenu.paintAuto() end
+        say("自動截圖的介面：" .. ns.auto.CLEAN[clean] .. (clean == "auto" and "（風景、升級藏介面；戰鬥、拾取留介面）" or ""))
+        return
+    end
+    if on ~= nil then db.settings.autoShot = on and true or false end
+    if db.settings.autoShot then
+        local zone = zoneName()
+        if zone then ns.auto.firstTime("zones", zone) end   -- where the player stands now is not new
+        if ns.auto.last == 0 then ns.auto.last = time() end   -- no view straight away
+    end
+    if ns.gearMenu and ns.gearMenu.paintAuto then ns.gearMenu.paintAuto() end
+    local L = ns.auto.LEVELS[db.settings.autoShotLevel]
+    say(db.settings.autoShot and ("自動截圖（BETA）已開啟：" .. L.name .. "，" .. L.hint) or "自動截圖已關閉")
+end
+
+-- /adventure autoshot test: one picture taken by itself 3 seconds on, with no key pressed, to see
+-- that this client lets the addon do it (it is refused with a warning if not, and then switched off).
+function ns.auto.test()
+    if type(C_Timer) ~= "table" or type(C_Timer.After) ~= "function" or type(Screenshot) ~= "function" then
+        say("此客戶端無法自動截圖") return
+    end
+    say("3 秒後會自己截一張（不用按鍵），看看遊戲允不允許……")
+    C_Timer.After(3, function()
+        ns.auto.pending = { reasons = { "測試" }, rank = 0, since = time() }
+        ns.auto.fire()
+    end)
 end
 
 -- ------------------------------------------------------------ event wiring
@@ -3916,6 +4204,10 @@ local function onBlocked(kind, addon, func)
             say("遊戲不允許插件讀取隊友位置，已自動停用這項功能。其他紀錄不受影響。")
         end
         db.settings.matePositions = false
+    end
+    if type(func) == "string" and func:find("Screenshot") and db.settings.autoShot then
+        db.settings.autoShot = false               -- this client will not let it take one by itself
+        say("遊戲不允許插件自己截圖，自動截圖已關閉。")
     end
     if type(func) == "string" and func:find("LoggingCombat") then
         db.settings.combatLogCheck = false         -- this client refuses the question: never ask again
@@ -4075,6 +4367,20 @@ SlashCmdList.ADVENTURECOLLECTOR = function(msg)
         end
     elseif msg == "cleanbutton" then
         ns.cleanButtonShow()
+    elseif msg == "autoshot" or msg:match("^autoshot ") then
+        local arg = msg:match("^autoshot%s+(%S+)")
+        local levels = { big = "big", some = "some", often = "often", ["大事件"] = "big", ["偶爾"] = "some", ["經常"] = "often" }
+        local cleanArg = msg:match("^autoshot%s+clean%s+(%S+)")
+        if arg == "clean" and ns.auto.CLEAN[cleanArg or ""] then ns.auto.set(nil, nil, cleanArg)
+        elseif arg == "test" then ns.auto.test()
+        elseif arg == "on" then ns.auto.set(true)
+        elseif arg == "off" then ns.auto.set(false)
+        elseif levels[arg or ""] then ns.auto.set(true, levels[arg])
+        else
+            local L = ns.auto.LEVELS[db.settings.autoShotLevel]
+            say("自動截圖（BETA）：" .. (db.settings.autoShot and "開啟" or "關閉") .. "，" .. L.name .. "，今天已截 " .. ns.auto.today() .. " 張。"
+                .. "，介面：" .. ns.auto.CLEAN[db.settings.autoShotClean] .. "  /adventure autoshot on|off|big|some|often|test，clean auto|ui|clean")
+        end
     elseif msg == "button" then
         if db then
             db.settings.showButton = not db.settings.showButton

@@ -167,9 +167,13 @@ def install_addon(wow_path: str) -> List[Path]:
         raise RuntimeError("the game's AddOns folder was not found: choose the game folder first")
     for addons in targets:
         dest = addons / "AdventureCollector"
+        from . import autoshot
+        held = autoshot.kept(dest)                      # what this program wrote for 自動截圖 stays
         if dest.exists():
             shutil.rmtree(dest)
         shutil.copytree(source, dest)
+        if held is not None:
+            (dest / autoshot.FILE).write_bytes(held)
     return [t / "AdventureCollector" for t in targets]
 
 
@@ -191,6 +195,13 @@ class Worker(threading.Thread):
         self._plugins_busy = False                    # an update of them under way (on a thread of its own)
         self._up: Optional[Uploader] = None           # the uploader of the settings now, for the plugins' threads
         self.ui_auto = True                           # UI 設定備份 before an addon is changed (a box in its window)
+        self.ui_cloud = True                          # and each new backup sent to the cloud (a box in its window)
+        self.ui_daily = True                          # one backup a day, when the game is first closed that day
+        self._ui_next = 0.0                           # when to look at the game and the backups again
+        self._ui_busy = False
+        self._ui_was_running: Optional[bool] = None
+        self._ui_sent_sig: Optional[tuple] = None     # the local backups as they were when last all sent
+        self._ui_cloud_said: Optional[str] = None     # the last problem sending, said once
         self.plugins_on = True                        # the 插件 tab: GitHub is asked about the other addons on ticks
 
     def ask(self, what: str, cfg: Any = None) -> None:
@@ -293,6 +304,88 @@ class Worker(threading.Thread):
                 self._plugins_look(ask=True)
         threading.Thread(target=work, name="plugins", daemon=True).start()
 
+    UI_EVERY = 60.0                                   # seconds between looks at the game and the backups
+
+    def _ui_watch(self, now: bool = False) -> None:
+        """Every minute, on a thread of its own: the day's backup once the game is closed (the first time that day;
+        none made when nothing changed since the last backup), then every backup not yet in the cloud sent."""
+        if self._ui_busy or (not now and time.monotonic() < self._ui_next):
+            return
+        self._ui_next, self._ui_busy = time.monotonic() + self.UI_EVERY, True
+
+        def work() -> None:
+            from . import uicloud
+            try:
+                made = False
+                if self.ui_daily:
+                    running = uibackup.game_running()
+                    closed = self._ui_was_running and not running
+                    self._ui_was_running = running
+                    if closed:
+                        for d in game_folders(self._wow):
+                            wtf = uibackup.wtf_of(d)
+                            key = uibackup.game_key(wtf)
+                            if wtf.is_dir() and uicloud.daily_due(HOME, key):
+                                try:
+                                    uibackup.backup(wtf, HOME, "daily", program=__version__)
+                                    uicloud.daily_done(HOME, key)
+                                    made = True
+                                except Exception as e:
+                                    log.warning("could not make the day's UI backup: %s", e)
+                if made:
+                    self._say(ui_backups=True)
+                up = self._up
+                if self.ui_cloud and up is not None:
+                    root = HOME / uibackup.FOLDER
+                    sig = tuple(sorted((str(z), z.stat().st_mtime) for z in root.glob("*/*.zip"))) if root.is_dir() else ()
+                    if sig and sig != self._ui_sent_sig:
+                        try:
+                            res = uicloud.send_new(up, HOME)
+                            problem = "；".join(dict.fromkeys(res["problems"])) or None
+                        except Exception as e:
+                            res, problem = {"sent": 0}, str(e)
+                        if not problem:
+                            self._ui_sent_sig = sig
+                        if problem and problem != self._ui_cloud_said:
+                            log.warning("UI backups not sent to the cloud: %s", problem)
+                        self._ui_cloud_said = problem
+                        if res["sent"] or problem:
+                            self._say(ui_cloud_sent=res["sent"], ui_cloud_problem=problem)
+            finally:
+                self._ui_busy = False
+        threading.Thread(target=work, name="ui-watch", daemon=True).start()
+
+    def _ui_cloud(self, want: Dict[str, Any]) -> None:
+        """The 其他電腦的備份 list ({"list": True}), or one of them fetched and put back ({"folder", "id", "only"})."""
+        def work() -> None:
+            from . import uicloud
+            up = self._up
+            try:
+                if up is None:
+                    raise RuntimeError("先在「設定」填好伺服器和權杖")
+                if want.get("list"):
+                    self._say(ui_cloud=uicloud.listed(up), ui_cloud_me=uicloud.device_name(up.cfg.device_id))
+                    return
+                wtf = uibackup.wtf_of(Path(want["folder"]))
+                path = uicloud.fetch(up, HOME, want["id"])
+                only = want.get("only")
+                res = uibackup.restore(HOME, path, wtf, program=__version__, only=only)
+                said = (f"已從 {want.get('device') or '雲端'} 還原" +
+                        (f"全部設定（{res['files']} 個檔案）。" if only is None else f" {len(res['addons'])} 個插件的設定。"))
+                if res.get("account"):
+                    said += f"那台的帳號資料夾不同，已放進這台的（{res['account']}）。"
+                self._say(message=said + "還原前的設定也備份了一份（還原前），要回去就還原它。", ok=True)
+            except Exception as e:
+                if want.get("list"):
+                    self._say(ui_cloud=None, ui_cloud_error=str(e))
+                else:
+                    self._say(message="沒還原：" + str(e), ok=False)
+            finally:
+                if not want.get("list"):
+                    self._say(ui_backups=True, ui_done=True)
+                    self._ui_watch(now=True)
+        threading.Thread(target=work, name="ui-cloud", daemon=True).start()
+
     def _ui_before(self, folders: List[Path], reason: str) -> None:
         """A backup of the game's settings before its addons are changed (none made when nothing changed since the
         last); never stops the change."""
@@ -336,6 +429,7 @@ class Worker(threading.Thread):
                 self._say(message=("沒還原：" if want.get("restore") else "沒備份成：") + str(e), ok=False)
             finally:
                 self._say(ui_backups=True, ui_done=True)            # after ui_new, so the window shows the new one
+                self._ui_watch(now=True)                            # and the new one sent to the cloud
         threading.Thread(target=work, name="ui-backup", daemon=True).start()
 
     def _plugins_versions(self, want: Dict[str, Any]) -> None:
@@ -474,6 +568,11 @@ class Worker(threading.Thread):
             if what == "ui_backup":                             # cfg: {"folder", "note"} or {"folder", "restore"}
                 self._ui_backup(cfg)
                 continue
+            if what == "ui_cloud":                              # cfg: {"list": True} or {"folder", "id", "only"}
+                self._ui_cloud(cfg)
+                continue
+            if what == "tick":
+                self._ui_watch()
             if what == "plugins_versions":                      # cfg: {"id", "folder"}: the releases to choose from
                 self._plugins_versions(cfg)
                 continue
@@ -540,6 +639,19 @@ class Worker(threading.Thread):
                     self._say(shots=up.screenshots_on(), shots_info=up.settings())
                     next_settings = time.monotonic() + up.SETTINGS_EVERY
                     continue
+                if what == "autoshot":                          # cfg: (on, level, clean) chosen in 自動截圖's card
+                    from . import autoshot
+                    games = autoshot.games_of(self._cfg.wow_path)
+                    problems = autoshot.choose(up, sorted({game for game, _ in games}), *cfg)
+                    if not problems and "auto_shot" not in up.settings(fresh=True):
+                        problems = ["伺服器還不支援，請先更新伺服器（這台的插件已經先寫好）"]
+                    if problems:
+                        self._say(message="自動截圖設定沒有改成：" + "、".join(dict.fromkeys(problems)), ok=False)
+                    else:
+                        self._say(message="自動截圖設定已存到雲端" + ("，下次進遊戲或 /reload 生效。" if games else
+                                  "；這台還沒找到遊戲存檔，進過一次遊戲後就會寫進插件。"), ok=True)
+                    self._say(autoshot=up.settings(fresh=True).get("auto_shot"), autoshot_ready=True)
+                    continue
                 if what == "keep":                              # cfg is how many screenshots to keep
                     problems = up.set_settings(keep_screenshots=int(cfg))
                     if problems:
@@ -553,6 +665,11 @@ class Worker(threading.Thread):
                     next_settings = time.monotonic() + up.SETTINGS_EVERY
                     held = up.settings()                        # changed on another computer: shown here too
                     self._say(shots=bool(held.get("upload_screenshots")), shots_info=held)
+                    try:                                        # 自動截圖: the game's, the server's, the newest wins
+                        from . import autoshot
+                        self._say(autoshot=autoshot.reconcile(up, autoshot.games_of(self._cfg.wow_path)), autoshot_ready=True)
+                    except Exception as e:                      # only the card misses out
+                        log.debug("自動截圖 could not be checked: %s", e)
                 if what == "cloud" or (what == "tick" and time.monotonic() >= next_cloud):
                     next_cloud = time.monotonic() + CLOUD_EVERY
                     try:                                        # the server's copy, perhaps saved on another computer
@@ -2080,6 +2197,101 @@ def main(config: Optional[str] = None) -> int:
     ttk.Label(sharing, text="超過時，伺服器會刪掉最舊的截圖（你這個權杖所有角色合計）。", style="CardMuted.TLabel").pack(
         anchor="w", padx=(px(25), 0), pady=(px(4), 0))
 
+    # ---- 遊戲內自動截圖 (BETA): the addon takes a picture by itself at the moments that matter. Chosen here,
+    # in the game's gear menu or on another computer; kept on the server, the newest choice wins, and written
+    # into the addon (taken at the next login or /reload)
+    from . import autoshot as _autoshot
+
+    def tip(widget: Any, text: str) -> None:
+        """Words shown in a small box beside the pointer while it is over the widget."""
+        box: Dict[str, Any] = {}
+
+        def show(e: Any) -> None:
+            if box.get("w"):
+                return
+            w_ = tk.Toplevel(widget)
+            w_.wm_overrideredirect(True)
+            w_.wm_geometry(f"+{e.x_root + px(12)}+{e.y_root + px(12)}")
+            tk.Label(w_, text=text, bg="#ffffff", fg=INK, font=font(9), justify="left", padx=px(10), pady=px(6),
+                     highlightthickness=1, highlightbackground="#c5d0f4").pack()
+            box["w"] = w_
+
+        def hide(_: Any = None) -> None:
+            if box.get("w"):
+                box.pop("w").destroy()
+        widget.bind("<Enter>", show)
+        widget.bind("<Leave>", hide)
+    auto_card = card(tab_setup)                         # packed in 設定, below the tokens (see people_card)
+    auto_head = ttk.Frame(auto_card, style="Inner.TFrame")
+    auto_head.pack(fill="x", pady=(0, px(8)))
+    ttk.Label(auto_head, text="遊戲內自動截圖", style="Section.TLabel").pack(side="left")
+    tk.Label(auto_head, text="BETA", bg="#fff1d6", fg=WARN, font=font(8, "bold"), padx=px(6)).pack(side="left", padx=(px(8), 0))
+    auto_var = tk.BooleanVar(value=False)
+    auto_level = tk.StringVar(value=_autoshot.LEVELS["some"])
+    auto_clean = tk.StringVar(value=_autoshot.CLEANS["auto"])
+    auto_seen = {"ready": False, "quiet": False}
+    auto_row = ttk.Frame(auto_card, style="Inner.TFrame")
+    auto_row.pack(anchor="w")
+
+    def auto_changed(_: Any = None) -> None:
+        if auto_seen["quiet"]:
+            return
+        now = save(quiet=True)
+        if now is None:
+            return
+        level = next(k for k, v in _autoshot.LEVELS.items() if v == auto_level.get())
+        clean = next(k for k, v in _autoshot.CLEANS.items() if v == auto_clean.get())
+        note("處理中…")
+        worker.ask("settings", now)
+        worker.ask("autoshot", (bool(auto_var.get()), level, clean))
+        auto_paint()
+
+    auto_check = ttk.Checkbutton(auto_row, text="開啟", variable=auto_var, command=auto_changed)
+    auto_check.pack(side="left")
+    ttk.Label(auto_row, text="頻率", style="Card.TLabel").pack(side="left", padx=(px(24), px(6)))
+    auto_level_box = ttk.Combobox(auto_row, textvariable=auto_level, values=list(_autoshot.LEVELS.values()), state="readonly", width=7)
+    auto_level_box.pack(side="left")
+    ttk.Label(auto_row, text="截圖時的介面", style="Card.TLabel").pack(side="left", padx=(px(18), px(6)))
+    auto_clean_box = ttk.Combobox(auto_row, textvariable=auto_clean, values=list(_autoshot.CLEANS.values()), state="readonly", width=9)
+    auto_clean_box.pack(side="left")
+    auto_level_box.bind("<<ComboboxSelected>>", auto_changed)
+    auto_clean_box.bind("<<ComboboxSelected>>", auto_changed)
+    AUTO_HINTS = {"大事件": "升級、首領、第一次進副本、紫裝、成就",
+                  "偶爾": "再加新地區、稀有怪、藍裝；5 分鐘一張、一天 30 張",
+                  "經常": "再加任務、死亡、新技能、風景；1 分鐘一張、一天 100 張"}
+    CLEAN_HINTS = {"自動判斷": "風景藏介面、戰鬥拾取留介面", "保留介面": "都留介面", "乾淨截圖": "都藏介面（戰鬥中除外）"}
+    auto_hint = ttk.Label(auto_card, text="", style="CardMuted.TLabel", wraplength=px(700), justify="left")
+    auto_hint.pack(anchor="w", pady=(px(6), 0))
+    # where else it is chosen, said on hover (the tab has no room for another line)
+    auto_why = ttk.Label(auto_head, text="ⓘ", style="CardMuted.TLabel", cursor="question_arrow")
+    auto_why.pack(side="left", padx=(px(8), 0))
+    tip(auto_why, "這裡、遊戲裡的齒輪選單、別台電腦改都可以，以最後改的為準。\n這裡改的，下次進遊戲或 /reload 才生效。\n截到的圖要開「上傳遊戲截圖」才會進網站相簿。")
+
+    def auto_paint() -> None:
+        state = "readonly" if auto_seen["ready"] else "disabled"
+        auto_level_box.configure(state=state)
+        auto_clean_box.configure(state=state)
+        auto_check.configure(state="normal" if auto_seen["ready"] else "disabled")
+        if not auto_seen["ready"]:
+            auto_hint.configure(text="正在跟伺服器確認目前的設定…")
+            return
+        auto_hint.configure(text=("" if auto_var.get() else "關閉中　") + AUTO_HINTS.get(auto_level.get(), "")
+                            + "　·　" + CLEAN_HINTS.get(auto_clean.get(), ""))
+
+    def auto_show(choice: Optional[Dict[str, Any]]) -> None:
+        """The choice in force (None: never made anywhere: off, 偶爾, 自動判斷), shown without sending it back."""
+        auto_seen["quiet"] = True
+        try:
+            c = choice or {}
+            auto_var.set(bool(c.get("on")))
+            auto_level.set(_autoshot.LEVELS.get(c.get("level"), _autoshot.LEVELS["some"]))
+            auto_clean.set(_autoshot.CLEANS.get(c.get("clean"), _autoshot.CLEANS["auto"]))
+        finally:
+            auto_seen["quiet"] = False
+        auto_seen["ready"] = True
+        auto_paint()
+    auto_paint()
+
     # ---- 插件: the other addons in the game (Questie, Z-Perl …) kept up to date from their GitHub releases
     plugins_head = ttk.Frame(tab_plugins)
     plugins_head.pack(fill="x", pady=(0, px(10)))
@@ -2111,7 +2323,16 @@ def main(config: Optional[str] = None) -> int:
     plugins_check.pack(side="right", padx=(0, px(8)))
     ui_auto_var = tk.BooleanVar(value=bool(remembered(path).get("ui_backup_auto", True)))
     worker.ui_auto = bool(ui_auto_var.get())
-    ui_seen: Dict[str, Any] = {"win": None, "fill": None, "done": None}
+    ui_cloud_var = tk.BooleanVar(value=bool(remembered(path).get("ui_cloud_auto", True)))
+    worker.ui_cloud = bool(ui_cloud_var.get())
+    ui_daily_var = tk.BooleanVar(value=bool(remembered(path).get("ui_daily_auto", True)))
+    worker.ui_daily = bool(ui_daily_var.get())
+    ui_seen: Dict[str, Any] = {"win": None, "fill": None, "done": None, "cloud": None}
+
+    def ui_cloud_came(r: Dict[str, Any]) -> None:
+        """The cloud's backups (or why not), or some sent there: shown in the backup window when it is open."""
+        if ui_seen["win"] is not None and ui_seen["win"].winfo_exists() and ui_seen["cloud"]:
+            ui_seen["cloud"](r)
 
     def ui_backups_window() -> None:
         """UI 設定備份: the game's settings kept as zips here; backed up now, or one chosen and put back."""
@@ -2137,7 +2358,7 @@ def main(config: Optional[str] = None) -> int:
             label.bind("<Configure>", lambda e: label.configure(wraplength=max(e.width - 4, px(200))))
             return label
         fit(tk.Label(body, text="備份遊戲WTF資料夾裡的設定：每個插件的設定、按鍵、巨集、編輯模式配置、視窗位置、每個角色開哪些插件。"
-                     "只存在這台電腦，不會上傳。", bg=CARD, fg=MUTED, font=font(9), justify="left", anchor="w")).pack(fill="x")
+                     "每台電腦最近的 3 份會放到雲端，在別台電腦也能還原。", bg=CARD, fg=MUTED, font=font(9), justify="left", anchor="w")).pack(fill="x")
         top_ = tk.Frame(body, bg=CARD)
         top_.pack(fill="x", pady=(px(10), 0))
         game_var = tk.StringVar(value=next(iter(games)))
@@ -2148,6 +2369,21 @@ def main(config: Optional[str] = None) -> int:
             pick_.bind("<<ComboboxSelected>>", lambda _: fill())
         running_ = tk.Label(top_, text="", bg=CARD, font=font(9, "bold"))
         running_.pack(side="left")
+        # 這台電腦 / 其他電腦: this computer's backups, or those another computer sent to the cloud
+        src_ = tk.Frame(body, bg=CARD)
+        src_.pack(fill="x", pady=(px(10), 0))
+        src_var = tk.StringVar(value="here")
+        device_var = tk.StringVar(value="")
+        style.configure("Src.TRadiobutton", background=CARD, foreground=INK, font=font(9, "bold"))
+        style.map("Src.TRadiobutton", background=[("active", CARD)])
+        ttk.Radiobutton(src_, text="這台電腦", value="here", variable=src_var, style="Src.TRadiobutton",
+                        command=lambda: fill()).pack(side="left")
+        ttk.Radiobutton(src_, text="其他電腦（雲端）", value="cloud", variable=src_var, style="Src.TRadiobutton",
+                        command=lambda: (fill(), cloud_ask())).pack(side="left", padx=(px(14), 0))
+        device_ = ttk.Combobox(src_, textvariable=device_var, state="readonly", width=22)
+        device_.bind("<<ComboboxSelected>>", lambda _: fill())
+        cloud_note = tk.Label(src_, text="", bg=CARD, fg=MUTED, font=font(8))
+        cloud_note.pack(side="left", padx=(px(10), 0))
         foot_ = tk.Frame(body, bg=CARD)
         foot_.pack(side="bottom", fill="x", pady=(px(10), 0))
         auto_ = tk.Frame(body, bg=CARD)
@@ -2157,6 +2393,19 @@ def main(config: Optional[str] = None) -> int:
             remember(path, ui_backup_auto=bool(ui_auto_var.get()))
             worker.ui_auto = bool(ui_auto_var.get())
         ttk.Checkbutton(auto_, text="更新插件、換版本、自訂之前，自動備份一份", variable=ui_auto_var, command=auto_changed).pack(anchor="w")
+
+        def daily_changed() -> None:
+            remember(path, ui_daily_auto=bool(ui_daily_var.get()))
+            worker.ui_daily = bool(ui_daily_var.get())
+
+        def cloud_changed() -> None:
+            remember(path, ui_cloud_auto=bool(ui_cloud_var.get()))
+            worker.ui_cloud = bool(ui_cloud_var.get())
+            if worker.ui_cloud:
+                worker._ui_watch(now=True)
+        ttk.Checkbutton(auto_, text="每天第一次關掉遊戲時，自動備份一份", variable=ui_daily_var, command=daily_changed).pack(anchor="w")
+        ttk.Checkbutton(auto_, text="新的備份自動上傳到雲端（每台電腦保留最近 3 份）", variable=ui_cloud_var,
+                        command=cloud_changed).pack(anchor="w")
         fit(tk.Label(auto_, text=f"自動的保留最近{uibackup.AUTO_KEPT}份（內容沒變就不重複備份）；手動的和改過名字的會一直留著，直到你刪掉。"
                      "還原要先關掉遊戲；還原前會把現在的設定先備份一份。", bg=CARD, fg="#a0a6b2", font=font(8),
                      justify="left", anchor="w")).pack(fill="x", padx=(px(25), 0))
@@ -2199,7 +2448,32 @@ def main(config: Optional[str] = None) -> int:
         tree.configure(yscrollcommand=bar_.set)
         tree.pack(side="left", fill="both", expand=True)
         bar_.pack(side="right", fill="y")
-        held: Dict[str, Any] = {"rows": [], "running": False}
+        held: Dict[str, Any] = {"rows": [], "running": False, "cloud": None, "cloud_error": None, "me": ""}
+
+        def ident(b: Dict[str, Any]) -> str:
+            return b.get("path") or b.get("id") or ""
+
+        def cloud_mode() -> bool:
+            return src_var.get() == "cloud"
+
+        def cloud_ask() -> None:
+            cloud_note.configure(text="讀取雲端中…", fg=MUTED)
+            worker.ask("ui_cloud", {"list": True})
+
+        def cloud_came(r: Dict[str, Any]) -> None:
+            if "ui_cloud" in r or "ui_cloud_error" in r:
+                held["cloud"], held["cloud_error"] = r.get("ui_cloud"), r.get("ui_cloud_error")
+                held["me"] = r.get("ui_cloud_me") or held["me"]
+                cloud_note.configure(text=held["cloud_error"] or "", fg=BAD)
+                if cloud_mode():
+                    fill()
+            if "ui_cloud_sent" in r:
+                if r.get("ui_cloud_problem"):
+                    cloud_note.configure(text="上傳雲端失敗：" + r["ui_cloud_problem"], fg=BAD)
+                elif r["ui_cloud_sent"]:
+                    cloud_note.configure(text=f"已上傳 {r['ui_cloud_sent']} 份到雲端", fg=OK)
+                    if cloud_mode() or held["cloud"] is not None:
+                        worker.ask("ui_cloud", {"list": True})
 
         def chosen() -> Optional[Dict[str, Any]]:
             sel = tree.selection()
@@ -2243,24 +2517,43 @@ def main(config: Optional[str] = None) -> int:
         def paint() -> None:
             b = chosen()
             show(b)
-            for btn, on in ((restore_, b is not None), (rename_, b is not None), (delete_, b is not None)):
+            mine = not cloud_mode()
+            for btn, on in ((restore_, b is not None), (rename_, b is not None and mine), (delete_, b is not None and mine)):
                 btn.configure(state="normal" if on else "disabled")
             running_.configure(text="● 遊戲開著：可以備份；插件設定在角色選擇畫面就能還原，全部設定要先關遊戲" if held["running"]
                                else "● 遊戲沒開，什麼都可以還原",
                                fg=WARN if held["running"] else OK)
 
+        def device_label(d: str) -> str:
+            return d + ("（這台）" if d == held["me"] else "")
+
         def fill(select: Optional[str] = None) -> None:
-            keep = {"path": select} if select else chosen()
+            was = chosen()
+            keep = select or (ident(was) if was else None)
             held["running"] = uibackup.game_running()
-            held["rows"] = uibackup.backups(HOME, game_var.get())
+            if cloud_mode():
+                device_.pack(side="left", padx=(px(10), 0), before=cloud_note)
+                of_game = [b for b in held["cloud"] or [] if b["key"] == game_var.get()]
+                names = sorted({b["device"] for b in of_game}, key=lambda d: (d == held["me"], d.lower()))
+                device_.configure(values=[device_label(d) for d in names])
+                if device_var.get() not in [device_label(d) for d in names]:
+                    device_var.set(device_label(names[0]) if names else "")
+                picked = next((d for d in names if device_label(d) == device_var.get()), None)
+                held["rows"] = [b for b in of_game if b["device"] == picked]
+                empty = ("讀取中…" if held["cloud"] is None and not held["cloud_error"] else
+                         "讀不到雲端" if held["cloud"] is None else "雲端還沒有這個遊戲的備份")
+            else:
+                device_.pack_forget()
+                held["rows"] = uibackup.backups(HOME, game_var.get())
+                empty = "還沒有備份：按「立即備份」"
             tree.delete(*tree.get_children())
             for i, b in enumerate(held["rows"]):
                 tree.insert("", "end", iid=str(i), values=(time.strftime("%Y-%m-%d %H:%M", time.localtime(b["made_at"])),
                                                            b["words"], b["note"], b["files"], uibackup.size_text(b["size"])))
-                if keep and b["path"] == keep["path"]:
+                if keep and ident(b) == keep:
                     tree.selection_set(str(i))
             if not held["rows"]:
-                tree.insert("", "end", iid="none", values=("", "", "還沒有備份：按「立即備份」", "", ""))
+                tree.insert("", "end", iid="none", values=("", "", empty, "", ""))
                 held["rows"] = []
             paint()
         tree.bind("<<TreeviewSelect>>", lambda _: paint() if tree.selection() != ("none",) else tree.selection_remove("none"))
@@ -2290,10 +2583,15 @@ def main(config: Optional[str] = None) -> int:
             pick.resizable(False, False)
             box = tk.Frame(pick, bg=CARD, padx=px(20), pady=px(16))
             box.pack(fill="both", expand=True)
+            cloud = cloud_mode()
             tk.Label(box, text="要還原哪些設定？", bg=CARD, fg=INK, font=font(12, "bold")).pack(anchor="w")
-            tk.Label(box, text=f"從 {when}（{b['words']}{'：' + b['note'] if b['note'] else ''}）那一份", bg=CARD, fg=MUTED,
-                     font=font(9)).pack(anchor="w", pady=(0, px(10)))
-            scope = tk.StringVar(value="addons" if held["running"] or not names else "all")
+            tk.Label(box, text=(f"從 {b['device']} 雲端的 " if cloud else "從 ") +
+                     f"{when}（{b['words']}{'：' + b['note'] if b['note'] else ''}）那一份", bg=CARD, fg=MUTED,
+                     font=font(9)).pack(anchor="w", pady=(0, px(4 if cloud else 10)))
+            if cloud:
+                tk.Label(box, text="建議先到「插件」分頁把插件版本同步成跟那台一樣，再還原設定，比較不會對不上。", bg=CARD,
+                         fg=WARN, font=font(8), justify="left", wraplength=px(400)).pack(anchor="w", pady=(0, px(8)))
+            scope = tk.StringVar(value="addons" if held["running"] or cloud or not names else "all")
             if not names:
                 scope.set("all")
             ticks = {n: tk.BooleanVar(value=False) for n in names}
@@ -2317,8 +2615,9 @@ def main(config: Optional[str] = None) -> int:
                 ttk.Checkbutton(grid, text=n, variable=ticks[n], command=lambda: (scope.set("some"), ready())).grid(
                     row=i // 3, column=i % 3, sticky="w", padx=(0, px(14)), pady=px(1))
             option("all", "全部設定", "插件設定，加上按鍵、巨集、編輯模式配置、介面選項、畫面與聲音。" +
+                   ("\n會連那台電腦的畫面設定（解析度、畫質、視窗模式）一起蓋過來，兩台螢幕不同的話要再調。" if cloud else "") +
                    ("\n遊戲開著，不能選：要先完全關掉遊戲。" if held["running"] else "\n要在遊戲關著的時候還原（現在沒開，可以）。"),
-                   hint_ink=WARN if held["running"] else MUTED, on=not held["running"])
+                   hint_ink=WARN if held["running"] or cloud else MUTED, on=not held["running"])
             tk.Label(box, text="現在的設定會先備份一份（還原前），還原後不滿意可以再換回來。", bg=CARD, fg="#a0a6b2",
                      font=font(8)).pack(anchor="w", pady=(px(12), 0))
             foot = tk.Frame(box, bg=CARD)
@@ -2339,7 +2638,11 @@ def main(config: Optional[str] = None) -> int:
                     return
                 pick.destroy()
                 busy(True)
-                worker.ask("ui_backup", {"folder": str(games[game_var.get()]), "restore": b["path"], "only": only})
+                if cloud:
+                    worker.ask("ui_cloud", {"folder": str(games[game_var.get()]), "id": b["id"], "only": only,
+                                            "device": b["device"]})
+                else:
+                    worker.ask("ui_backup", {"folder": str(games[game_var.get()]), "restore": b["path"], "only": only})
 
             go_ = ttk.Button(foot, text="還原", style="Accent.TButton", command=go)
             go_.pack(side="right")
@@ -2390,7 +2693,7 @@ def main(config: Optional[str] = None) -> int:
             where.mkdir(parents=True, exist_ok=True)
             webbrowser.open(where.as_uri())
         folder_.bind("<Button-1>", open_folder)
-        ui_seen["fill"], ui_seen["done"] = fill, lambda: busy(False)
+        ui_seen["fill"], ui_seen["done"], ui_seen["cloud"] = fill, lambda: busy(False), cloud_came
         win.geometry(f"{px(680)}x{px(680)}")
         fill()
 
@@ -2401,6 +2704,54 @@ def main(config: Optional[str] = None) -> int:
                            command=ui_backups_window)
     ui_button.image = ui_icon                             # kept: Tk forgets an image nothing in Python holds
     ui_button.pack(side="right")
+    # 搜尋: the list narrowed to the addons whose name, words or folders hold what is typed (any case);
+    # it stays above the list, which is drawn again as one types (a moment after the last key)
+    plug_search = tk.Frame(tab_plugins, bg="#ffffff", highlightthickness=1, highlightbackground=LINE,
+                           highlightcolor=ACCENT)
+    plug_search.pack(fill="x", pady=(0, px(10)))
+    tk.Label(plug_search, text="⌕", bg="#ffffff", fg=MUTED, font=font(12)).pack(side="left", padx=(px(10), px(4)))
+    plug_query = tk.StringVar(value="")
+    plug_entry = tk.Entry(plug_search, textvariable=plug_query, relief="flat", bd=0, bg="#ffffff", fg=INK,
+                          insertbackground=INK, font=font(10))
+    plug_entry.pack(side="left", fill="x", expand=True, ipady=px(6))
+    plug_hint = tk.Label(plug_search, text="搜尋插件：名稱、說明或資料夾（Ctrl+F）", bg="#ffffff", fg="#a0a6b2", font=font(10))
+    plug_hint.bind("<Button-1>", lambda _: plug_entry.focus_set())
+    plug_count = tk.Label(plug_search, text="", bg="#ffffff", fg=MUTED, font=font(9))
+    plug_count.pack(side="right", padx=(0, px(6)))
+    plug_clear = tk.Label(plug_search, text="✕", bg="#ffffff", fg=MUTED, cursor="hand2", font=font(10))
+    plug_clear.bind("<Button-1>", lambda _: (plug_query.set(""), plug_entry.focus_set()))
+    plug_later: Dict[str, Any] = {"job": None}
+
+    def plug_typed(*_: Any) -> None:
+        q = plug_query.get()
+        if q:
+            plug_hint.place_forget()
+            plug_clear.pack(side="right", padx=(0, px(10)), before=plug_count)
+        else:
+            plug_hint.place(in_=plug_entry, x=0, rely=0.5, anchor="w")
+            plug_clear.pack_forget()
+        if plug_later["job"]:
+            root.after_cancel(plug_later["job"])
+        plug_later["job"] = root.after(180, lambda: (plug_later.update(job=None), draw_plugins()))
+    plug_query.trace_add("write", plug_typed)
+    plug_entry.bind("<Escape>", lambda _: plug_query.set(""))
+    root.after_idle(lambda: plug_hint.place(in_=plug_entry, x=0, rely=0.5, anchor="w"))
+
+    def plug_find(_: Any = None) -> Optional[str]:
+        if tabs.select() == str(tab_plugins):
+            plug_entry.focus_set()
+            plug_entry.select_range(0, "end")
+            return "break"
+        return None
+    root.bind("<Control-f>", plug_find, add="+")
+
+    def plug_match(a: Dict[str, Any]) -> bool:
+        q = plug_query.get().strip().lower()
+        if not q:
+            return True
+        words = " ".join(str(x) for x in [a.get("name"), a.get("about"), a.get("id"), *(a.get("folders") or [])] if x)
+        return all(part in words.lower() for part in q.split())
+
     # the list scrolls (a computer's addons and the cloud's plan run past the window's foot), as the 冒險 tab does
     plug_scroller = tk.Canvas(tab_plugins, bg=BG, highlightthickness=0, bd=0)
     plug_bar = ttk.Scrollbar(tab_plugins, orient="vertical", command=plug_scroller.yview)
@@ -2461,15 +2812,24 @@ def main(config: Optional[str] = None) -> int:
         plugins_when.configure(text="　·　".join(when_bits))
         others_pcs = plugins_elsewhere()
         plugins_all.configure(state="normal" if late and not busy else "disabled")
-        draw_plan(busy)
+        searching = bool(plug_query.get().strip())
+        if not searching:                               # while searching, only what matches is shown
+            draw_plan(busy)
+        found_n = 0
         for g in games:
+            shown_addons = [a for a in g["addons"] if plug_match(a)]
+            q_ = plug_query.get().strip().lower()
+            shown_others = [o for o in g["others"] if not q_ or all(p_ in o.lower() for p_ in q_.split())]
+            found_n += len(shown_addons) + len(shown_others)
+            if searching and not shown_addons and not shown_others:
+                continue
             box = card(plugins_list, padding=0)
             box.pack(fill="x", pady=(0, px(12)))
             top_ = tk.Frame(box, bg=CARD, padx=px(16), pady=px(10))
             top_.pack(fill="x")
             tk.Label(top_, text=f"{g['flavor'] or g['game']} 的插件", bg=CARD, fg=INK, font=font(11, "bold")).pack(anchor="w")
             tk.Label(top_, text=g["folder"], bg=CARD, fg="#a0a6b2", font=font(8)).pack(anchor="w")
-            for a in g["addons"]:
+            for a in shown_addons:
                 tk.Frame(box, bg=LINE, height=1).pack(fill="x")
                 row_ = tk.Frame(box, bg=CARD, padx=px(16), pady=px(9))
                 row_.pack(fill="x")
@@ -2530,17 +2890,17 @@ def main(config: Optional[str] = None) -> int:
                 more = [o for o in (theirs or {}).get("others") or [] if o not in g["others"]]
                 if more:
                     extra.append(f"{pc['device_id']} 另外有：" + "、".join(more))
-            if extra:
+            if extra and not searching:
                 tk.Frame(box, bg=LINE, height=1).pack(fill="x")
                 tk.Label(box, text="\n".join(extra) + "（不在這裡管理，要自己裝）", bg=CARD, fg=WARN, font=font(9),
                          wraplength=px(660), justify="left", padx=px(16), pady=px(9)).pack(anchor="w")
-            if g["others"]:
+            if shown_others:
                 tk.Frame(box, bg=LINE, height=1).pack(fill="x")
                 other_row = tk.Frame(box, bg=CARD, padx=px(16), pady=px(9))
                 other_row.pack(fill="x")
                 ttk.Button(other_row, text="尋找下載來源", command=plugins_discover,
                            state="disabled" if busy or plugins_seen.get("finding") else "normal").pack(side="right", anchor="n")
-                tk.Label(other_row, text="其他插件（不在這裡管理）：" + "、".join(g["others"]), bg=CARD, fg=MUTED, font=font(9),
+                tk.Label(other_row, text="其他插件（不在這裡管理）：" + "、".join(shown_others), bg=CARD, fg=MUTED, font=font(9),
                          wraplength=px(540), justify="left").pack(side="left", anchor="w")
                 for r in (plugins_seen.get("found") or {}).get(g["folder"]) or []:
                     if not any(f in g["others"] for f in r["folders"]):
@@ -2555,6 +2915,10 @@ def main(config: Optional[str] = None) -> int:
                     else:
                         tk.Label(fr, text=f"✕ {'、'.join(r['folders'])}：github.com/{r['repo']} — {r.get('why') or '不能用'}",
                                  bg=CARD, fg=MUTED, font=font(9), wraplength=px(640), justify="left").pack(side="left")
+        plug_count.configure(text=f"符合 {found_n} 個" if searching else "")
+        if searching and not found_n:
+            tk.Label(plugins_list, text=f"沒有符合「{plug_query.get().strip()}」的插件。", bg=BG, fg=MUTED, font=font(10)).pack(
+                anchor="w", pady=(px(4), px(12)))
         tk.Label(plugins_list, text="更新時先下載到旁邊的暫存資料夾，確認是這個遊戲版本用的才換上；遊戲開著的話，換好後輸入 /reload。",
                  bg=BG, fg=MUTED, font=font(8), wraplength=px(700), justify="left").pack(anchor="w")
 
@@ -3059,6 +3423,8 @@ def main(config: Optional[str] = None) -> int:
     # one row per character found in the game's saved data, each with a token of its own
     people_card = card(tab_setup, "個別角色的權杖")
     people_card.pack(fill="x", pady=(px(12), 0))
+    auto_card.pack(fill="x", pady=(px(12), 0))
+    auto_head.pack_configure(pady=(0, px(4)))
     ttk.Label(people_card, text="通常不用填；只有某個角色要用另一個人的權杖時才填。", style="CardMuted.TLabel").pack(anchor="w", pady=(0, px(6)))
     people = ttk.Frame(people_card, style="Inner.TFrame")
     people.pack(fill="x")
@@ -3184,6 +3550,8 @@ def main(config: Optional[str] = None) -> int:
                 if any(k in r for k in ("plugins", "plugins_error", "plugins_progress", "plugins_cloud", "plugins_cloud_error", "plugins_found",
                                             "plugins_versions", "ui_backups", "ui_done", "ui_new")):
                     plugins_came(r)
+                if any(k in r for k in ("ui_cloud", "ui_cloud_error", "ui_cloud_sent")):
+                    ui_cloud_came(r)
                 if "update" in r:
                     offer(r["update"])
                 if "addon" in r:
@@ -3222,6 +3590,8 @@ def main(config: Optional[str] = None) -> int:
                     shown["waiting"].configure(text=(r["waiting"] + "：沒有可用的權杖，資料先留在這台電腦") if r["waiting"] else "沒有")
                 if "shots" in r:
                     shots_var.set(bool(r["shots"]))
+                if r.get("autoshot_ready"):
+                    auto_show(r.get("autoshot"))
                 if r.get("shots_info"):
                     info = r["shots_info"]
                     if "screenshots_stored" in info:            # a server from before these two existed says neither

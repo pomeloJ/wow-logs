@@ -1536,3 +1536,92 @@ function UnitBuff(unit, i) local b = BUFFS[i] if b then return b[1], nil, 0, nil
     assert abs(moved["walk_fast"] - 203) < 6
     assert abs(moved["walk_travel"] - 98) < 6 and abs(moved["walk_cat"] - 105) < 6 and abs(moved["walk_dash"] - 105) < 6
     assert p["form"] == "獵豹形態"
+
+
+def _auto(g):
+    return [dict(e["payload"]) for e in g.events() if e["event_type"] == "AUTO_SCREENSHOT"]
+
+
+def test_auto_screenshots_are_off_by_default_and_take_the_moments_of_their_level():
+    """自動截圖 (BETA): off unless turned on; 偶爾 by default. A big moment is always taken; a smaller one only
+    with the gap since the last picture; moments of a lower level not at all."""
+    g = Game()
+    g.login()
+    g.fire("PLAYER_LEVEL_UP", 25)
+    assert _auto(g) == [] and not g.lua.eval("MOCK.shots")
+    assert g.db.settings.autoShotLevel == "some"
+    g.lua.eval("SlashCmdList.ADVENTURECOLLECTOR")("autoshot on")
+    g.fire("PLAYER_LEVEL_UP", 26)
+    shots = _auto(g)
+    assert [list(s["reasons"].values()) for s in shots] == [["升到 26 級"]] and g.lua.eval("MOCK.shots") == 1
+    g.fire("QUEST_TURNED_IN", 12, 900, 250)            # 經常 only
+    g.mock.map, g.mock.zone = 1440, "梣谷"
+    g.fire("ZONE_CHANGED_NEW_AREA")                     # 偶爾, but within 5 minutes of the last picture
+    assert len(_auto(g)) == 1
+    g.tick(300)
+    g.mock.map, g.mock.zone = 1441, "石爪山脈"
+    g.fire("ZONE_CHANGED_NEW_AREA")
+    assert list(_auto(g)[-1]["reasons"].values()) == ["第一次來到 石爪山脈"]
+    g.tick(300)
+    g.mock.map, g.mock.zone = 1440, "梣谷"              # seen already (while held back by the gap)
+    g.fire("ZONE_CHANGED_NEW_AREA")
+    assert len(_auto(g)) == 2
+
+
+def test_auto_screenshots_wait_out_a_fight_and_keep_to_the_days_cap():
+    g = Game()
+    g.login()
+    g.lua.eval("SlashCmdList.ADVENTURECOLLECTOR")("autoshot often")
+    g.lua.eval("SlashCmdList.ADVENTURECOLLECTOR")("autoshot clean ui")        # the timers are held here: no hiding
+    assert g.db.settings.autoShot and g.db.settings.autoShotLevel == "often"
+    g.lua.execute("MOCK.combat = true; LATER = {}; NOW_AFTER = C_Timer.After; "
+                  "C_Timer.After = function(s, f) LATER[#LATER + 1] = f end")
+    run = "local f = table.remove(LATER, 1); if f then MOCK.time = MOCK.time + 1; f() end"
+    g.fire("PLAYER_LEVEL_UP", 25)
+    for _ in range(5):
+        g.lua.execute(run)
+    assert _auto(g) == []                                # still fighting: held
+    g.lua.execute("MOCK.combat = false")
+    g.lua.execute(run)
+    assert list(_auto(g)[0]["reasons"].values()) == ["升到 25 級"]   # taken once the fight is over
+    extra = g.lua.eval("AdventureCollectorDB.extra")
+    cid = next(iter(dict(extra)))
+    extra[cid].autoShots = g.lua.table(day=g.lua.eval('date("%Y-%m-%d")'), n=100)
+    g.lua.execute("C_Timer.After = function(s, f) f() end")
+    g.tick(120)
+    g.fire("QUEST_TURNED_IN", 12, 900, 250)            # over the cap: only big ones now
+    assert len(_auto(g)) == 1
+    g.fire("PLAYER_LEVEL_UP", 26)
+    assert len(_auto(g)) == 2
+
+
+def test_auto_screenshots_hide_the_interface_as_chosen():
+    """自動判斷: a level up (about the character) is taken clean, loot (about what happened) with the interface;
+    保留介面 keeps it always; 乾淨截圖 hides it always. A clean one says its own line, not 乾淨截圖完成."""
+    g = Game()
+    g.login()
+    slash = g.lua.eval("SlashCmdList.ADVENTURECOLLECTOR")
+    slash("autoshot big")
+    assert g.db.settings.autoShotClean == "auto"
+    g.fire("PLAYER_LEVEL_UP", 25)
+    assert _auto(g)[-1].get("clean") is True and types(g)[-1] == "CLEAN_SCREENSHOT"
+    slash("autoshot clean ui")
+    g.fire("PLAYER_LEVEL_UP", 26)
+    assert _auto(g)[-1].get("clean") is None and types(g)[-1] == "AUTO_SCREENSHOT"
+    slash("autoshot clean clean")
+    g.fire("PLAYER_LEVEL_UP", 27)
+    assert _auto(g)[-1].get("clean") is True
+
+
+def test_auto_screenshot_choices_written_by_the_sync_program_are_taken_when_newer():
+    """Settings.lua (written by the sync program) carries 自動截圖 chosen there or on another computer: taken at
+    login when chosen later than here; a choice made here since stays."""
+    g = Game()
+    g.lua.execute('AdventureCollectorRemote = { autoShot = { on = true, level = "often", clean = "ui", at = 1700000000 } }')
+    g.login()
+    s = g.db.settings
+    assert (s.autoShot, s.autoShotLevel, s.autoShotClean, s.autoShotAt) == (True, "often", "ui", 1700000000)
+    g.lua.eval("SlashCmdList.ADVENTURECOLLECTOR")("autoshot big")       # chosen here afterwards
+    assert s.autoShotAt == g.lua.eval("MOCK.time")
+    g.login()                                                            # /reload: the older remote is not taken again
+    assert g.db.settings.autoShotLevel == "big"

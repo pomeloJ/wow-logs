@@ -322,3 +322,19 @@ def test_a_picture_shared_the_old_way_keeps_its_address_and_frame(make_client, t
     client2 = make_client()                    # started again: the old share moves to its own row
     assert client2.get("/api/v1/shared/shot/oldtoken123").json()["frame"] == "news:4"
     assert db.execute("SELECT share_token FROM screenshots WHERE id='old'").fetchone()[0] is None
+
+
+def test_the_addons_auto_screenshot_choice_is_kept_and_the_newest_wins(client):
+    """自動截圖 (BETA), chosen in the game or the sync program, kept per token for every computer: none at first;
+    a choice made later replaces it, one made earlier (an old computer catching up) does not."""
+    get = lambda: client.get("/api/v1/sync-settings", headers=AUTH).json()
+    assert get()["auto_shot"] is None
+    put = lambda **a: client.put("/api/v1/sync-settings", headers=AUTH, json={"auto_shot": a})
+    assert put(on=True, level="often", clean="ui", at=2000).status_code == 200
+    assert get()["auto_shot"] == {"on": True, "level": "often", "clean": "ui", "at": 2000}
+    put(on=False, level="big", clean="clean", at=1500)                 # older: not taken
+    assert get()["auto_shot"]["at"] == 2000 and get()["auto_shot"]["on"] is True
+    put(on=False, level="some", clean="auto", at=2500)
+    assert get()["auto_shot"] == {"on": False, "level": "some", "clean": "auto", "at": 2500}
+    assert get()["upload_screenshots"] is False                          # the other choices untouched
+    assert put(on=True, level="sometimes", clean="auto", at=3000).status_code == 422

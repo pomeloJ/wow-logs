@@ -357,6 +357,10 @@ def fetch_addon(found: Dict[str, Any], client: Optional[Any] = None) -> List[Pat
             path = fresh.joinpath(*rel.split("/"))
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
+        from . import autoshot
+        held = autoshot.kept(dest)                  # what the sync program wrote for 自動截圖 stays
+        if held is not None:
+            (fresh / autoshot.FILE).write_bytes(held)
         if dest.exists():
             shutil.rmtree(dest)
         fresh.rename(dest)

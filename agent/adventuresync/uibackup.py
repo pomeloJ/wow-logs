@@ -34,7 +34,8 @@ MANIFEST = "manifest.json"
 AUTO_KEPT = 20
 LEFT_OUT = re.compile(r"(\.bak|\.old|(^|/)cache\.md5|(^|/)AdventureCollector\.lua)$", re.I)
 SIZE_MAX = 300 * 1024 * 1024                  # bytes, all files together: no game's settings come near it
-REASONS = {"manual": "手動", "update": "更新插件前", "version": "換版本前", "custom": "自訂前", "restore": "還原前"}
+REASONS = {"manual": "手動", "update": "更新插件前", "version": "換版本前", "custom": "自訂前", "restore": "還原前",
+           "daily": "每天自動"}
 
 
 def wtf_of(addons_dir: Path) -> Path:
@@ -393,6 +394,9 @@ def restore(home: Path, path: str, wtf: Path, running: Callable[[], bool] = game
                 wanted["/".join(parts)] = i
         if not wanted:
             raise RuntimeError("這份備份是空的" if only is None else "這份備份裡沒有選的插件設定")
+        moved = account_moved(list(wanted), wtf)
+        if moved:                                         # another computer's account folder: this one's instead
+            wanted = {_moved(rel, moved): i for rel, i in wanted.items()}
         before = backup(wtf, home, "restore", program=program) if wtf.is_dir() else None
         temp = wtf.parent / ".WTF.restore"
         if temp.exists():
@@ -401,7 +405,12 @@ def restore(home: Path, path: str, wtf: Path, running: Callable[[], bool] = game
             for rel, i in wanted.items():                     # everything written aside first
                 dest = temp.joinpath(*rel.split("/"))
                 dest.parent.mkdir(parents=True, exist_ok=True)
-                dest.write_bytes(z.read(i))
+                data = z.read(i)
+                if rel.lower() == "config.wtf":            # from the cloud, without the account's lines: keep this one's
+                    from .uicloud import keep_private
+                    here = wtf / "Config.wtf"
+                    data = keep_private(data, here.read_bytes() if here.is_file() else None)
+                dest.write_bytes(data)
             for rel in wanted:                                # then put in place, one file after another
                 src, dest = temp.joinpath(*rel.split("/")), wtf.joinpath(*rel.split("/"))
                 dest.parent.mkdir(parents=True, exist_ok=True)
@@ -409,7 +418,28 @@ def restore(home: Path, path: str, wtf: Path, running: Callable[[], bool] = game
         finally:
             shutil.rmtree(temp, ignore_errors=True)
     put = sorted({addon_file(rel) for rel in wanted} - {None}, key=str.lower)
-    return {"files": len(wanted), "before": before, "addons": addon_names(put)}
+    return {"files": len(wanted), "before": before, "addons": addon_names(put),
+            "account": f"{moved[0]} → {moved[1]}" if moved else None}
+
+
+def account_moved(rels: List[str], wtf: Path) -> Optional[Tuple[str, str]]:
+    """(the backup's account folder, this computer's), when a backup holds one account folder (WTF/Account/<name>)
+    that this computer does not have and this computer has exactly one: another computer, logged in to the same
+    Battle.net account, may name it otherwise. None when nothing is to be moved."""
+    theirs = {r.split("/")[1] for r in rels if r.startswith("Account/") and r.count("/") >= 2}
+    here = [d.name for d in (Path(wtf) / "Account").iterdir() if d.is_dir() and d.name != "SavedVariables"] \
+        if (Path(wtf) / "Account").is_dir() else []
+    if len(theirs) != 1 or len(here) != 1:
+        return None
+    (t,) = theirs
+    return None if t in here else (t, here[0])
+
+
+def _moved(rel: str, moved: Tuple[str, str]) -> str:
+    parts = rel.split("/")
+    if len(parts) >= 3 and parts[0] == "Account" and parts[1] == moved[0]:
+        parts[1] = moved[1]
+    return "/".join(parts)
 
 
 def size_text(n: int) -> str:
