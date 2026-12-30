@@ -9,7 +9,10 @@
 //   share: optional, the album's share control (a node put at the foot)
 //   frame: optional, { mode, set(mode), download() }: the watermark frame chosen, and saving the picture
 // framed(sh, src, mode, who) draws the picture with a camera-style watermark bar under it (FRAMES).
-// What the viewer shows (畫質, 人物) is remembered in this browser.
+// What the viewer shows (畫質, 人物) is remembered in this browser. What the frames say beyond the place,
+// the hour and the weather (the event, the day, the class and pet) is shotwords.js's.
+
+import * as SW from "./shotwords.js";
 
 const KEY = "adventure-hub-shot-info";
 const GFX = [["graphicsShadowQuality", "陰影"], ["graphicsTextureResolution", "材質"], ["graphicsViewDistance", "視距"],
@@ -30,7 +33,7 @@ const CLASS_COLOR = { WARRIOR: "#C69B6D", PALADIN: "#F48CBA", HUNTER: "#AAD372",
 export const FRAMES = [["none", "無"], ["light", "白框"], ["dark", "黑框"], ["polaroid", "文青"], ["poem", "詩意"], ["wuxia", "武俠"],
   ["hotblood", "熱血"], ["film", "底片"], ["news", "快報"], ["drama", "八點檔"], ["chill", "碎念"], ["grumpy", "厭世"], ["brag", "吹牛"],
   ["postcard", "明信片"], ["quest", "任務"], ["wanted", "懸賞"], ["manga", "漫畫"], ["magazine", "雜誌"], ["pixel", "像素"], ["movie", "電影"], ["weather", "氣象"], ["passport", "護照"],
-  ["gfx", "畫質"], ["vhs", "錄影帶"], ["camera", "攝影機"]];
+  ["gfx", "畫質"], ["vhs", "錄影帶"], ["camera", "攝影機"], ["diary", "日記"], ["card", "卡牌"]];
 const FRAME_KEY = "adventure-hub-shot-frame";
 // the styles each frame comes in: a picture gets one of them (and its own words) by itself, 換一款 steps on
 export const STYLES = { polaroid: ["拍立得", "牛皮紙", "極簡白"], poem: ["直書宣紙", "水墨橫幅"], wuxia: ["章回書頁", "卷軸"],
@@ -39,7 +42,7 @@ export const STYLES = { polaroid: ["拍立得", "牛皮紙", "極簡白"], poem:
   postcard: ["明信片", "車票"], quest: ["任務完成", "成就解鎖"], wanted: ["通緝令", "尋人啟事"],
   manga: ["對話泡泡", "旁白格"], magazine: ["封面", "旅遊誌"], pixel: ["RPG 對話", "存檔點"],
   movie: ["字幕", "海報"], weather: ["氣象播報", "天氣卡片"], passport: ["入境章", "簽證頁"],
-  gfx: ["設定面板", "畫質對比", "跑分"], vhs: ["VHS", "老電視"], camera: ["觀景窗", "監視器"] };
+  gfx: ["設定面板", "畫質對比", "跑分"], vhs: ["VHS", "老電視"], camera: ["觀景窗", "監視器"], diary: ["日記本", "手帳"], card: ["收藏卡", "閃卡"] };
 const VARIANT_KEY = "adventure-hub-shot-variant";
 const STATES = [["mounted", "騎乘"], ["on_taxi", "搭乘飛行"], ["flying", "飛行"], ["swimming", "游泳"], ["resting", "休息"],
   ["stealthed", "潛行"], ["dead", "死亡"], ["in_combat", "戰鬥中"]];
@@ -413,7 +416,12 @@ function moment(sh) {
   const zone = c.zone_name || p.zone || "", place = c.subzone || zone || "這裡";
   return { tod, night, zone, place, weather: c.weather || null, sub: c.subzone || "" };
 }
+// the name a picture's notes give, for the words of a frame that is not told who
+const nameOf = sh => ((sh.clean || {}).character || {}).name || (sh.character || {}).name || "冒險者";
+const more = (kind, sh, name) => SW.words(kind, sh, { m: moment(sh), seed: seedOf(sh), name: name || nameOf(sh) });
 function literaryLine(sh) {
+  const said = more("polaroid", sh);
+  if (said) return said;
   const m = moment(sh), seed = seedOf(sh);
   const todWord = { 夜: "夜裡", 晨: "清晨", 午前: "上午", 午後: "午後", 暮: "黃昏" }[m.tod];
   const w = m.weather === "rain" ? pick(["雨下得很輕", "雨一直沒有停", "雨打在葉子上"], seed)
@@ -427,6 +435,8 @@ function poemLines(sh) {
   const m = moment(sh), seed = seedOf(sh);
   const sky = m.weather === "rain" ? "雨" : m.weather === "snow" ? "雪" : m.weather === "sandstorm" ? "沙" : m.night ? "月" : "晴";
   const head = (m.zone || "江湖").slice(0, 4) + ({ 夜: "夜", 晨: "晨", 午前: "晝", 午後: "晝", 暮: "暮" }[m.tod]) + sky;
+  const said = more("poem", sh);
+  if (said) return [head, said];
   const tail = m.weather === "rain" ? ["一燈聽雨聲", "細雨濕青衫", "簷前雨未休"]
     : m.weather === "snow" ? ["雪落無聲處", "寒枝映雪明"]
     : m.weather === "sandstorm" ? ["黃沙沒馬蹄", "風起滿天沙"]
@@ -434,6 +444,8 @@ function poemLines(sh) {
   return [head, pick(tail, seed)];
 }
 function headline(sh, name) {
+  const said = more("news", sh, name);
+  if (said) return said;
   const m = moment(sh), seed = seedOf(sh), at = m.sub || m.zone || "神秘地點";
   const w = m.weather === "rain" ? "冒雨" : m.weather === "snow" ? "頂著風雪" : m.weather === "sandstorm" ? "在風沙中" : m.night ? "深夜" : "";
   return pick([`獨家直擊！${name}${w}現身${at}`, `${name}出沒${at}　目擊畫面曝光`, `${m.zone || at}${m.night ? "夜間" : ""}驚見${name}　當地居民：很正常`,
@@ -451,24 +463,36 @@ function wuxiaTitle(sh, name) {
   const go = { night: "夜闖", rain: "夜闖", snow: "孤身", sand: "獨行", day: m.tod === "晨" ? "晨訪" : m.tod === "暮" ? "暮入" : "獨上" }[sky];
   const tail = { rain: ["細雨中拔劍問天", "雨幕下一戰成名"], snow: ["風雪裡獨守孤城", "雪夜中初露鋒芒"], sand: ["黃沙中斬敵三千", "狂沙裡誰與爭鋒"],
     night: ["月下偶遇神秘高人", "星光下立誓江湖"], day: ["烈日下技驚四座", "林間巧得神兵"] }[sky];
+  const said = more("wuxia", sh, name);
+  if (said) return [`第${cnum(1 + seed % 60)}回`, ...said];
   return [`第${cnum(1 + seed % 60)}回`, `${name}${go}${m.place}`, pick(tail, seed, 1)];
 }
 function hotblood(sh) {
   const m = moment(sh), seed = seedOf(sh), sky = skyOf(m);
   const word = { rain: ["驟雨", "雨夜"], snow: ["霜雪", "寒冰"], sand: ["狂沙", "沙暴"], night: ["月影", "星落"], day: ["烈日", "蒼天"] }[sky];
-  const move = `${(m.zone || m.place).slice(0, 2)}流・${pick(word, seed)}${pick(["斬", "破", "一閃", "無雙", "煌刃", "天翔"], seed, 1)}`;
+  const cm = (seed >>> 5) % 2 ? SW.moveOf(sh, { seed }, 3) : null;     // the class's own move, half the time
+  const move = cm ? `${(m.zone || m.place).slice(0, 2)}流・${cm}・${pick(word, seed)}` : `${(m.zone || m.place).slice(0, 2)}流・${pick(word, seed)}${pick(["斬", "破", "一閃", "無雙", "煌刃", "天翔"], seed, 1)}`;
+  const said = more("hotblood", sh);
+  if (said) return [`「${move}」！`, said];
   return [`「${move}」！`, pick(["（這股力量……難道是——）", "（我還……沒有倒下！）", "（大家……再等我一下！）",
     "（這就是我的極限？不，還沒！）", "（封印……正在鬆動……！）"], seed, 2)];
 }
 function dramaLines(sh, name) {
   const m = moment(sh), seed = seedOf(sh), at = m.place, zone = m.zone || at;
   const sky = { rain: "雨", snow: "雪", sand: "風沙", night: "夜", day: "天空" }[skyOf(m)];
-  return [pick([`艾澤拉斯的眼淚`, `愛在${zone}`, `${zone}風雲`, `命運的${zone}`], seed),
+  const fest = SW.festivalOf(sh), title = fest && (seed >>> 7) % 2 ? `${fest.name}的眼淚` : pick([`艾澤拉斯的眼淚`, `愛在${zone}`, `${zone}風雲`, `命運的${zone}`, `${zone}之戀`, `再見${zone}`], seed);
+  const said = more("drama", sh, name);
+  if (said) return [title, said];
+  return [title,
     pick([`${name}……你到底還瞞了我多少事！`, `${at}的${sky}，就跟我的心一樣冷！`, `原來這一切，都是${zone}的陰謀！`,
       `今天不說清楚，誰都別想離開${at}！`, `你走！${at}再也沒有我的位置了！`], seed, 1)];
 }
 function chillLine(sh) {
-  const m = moment(sh), seed = seedOf(sh), at = m.place;
+  const m = moment(sh), seed = seedOf(sh), at = m.place, pet = SW.petOf(sh);
+  const tail = pick(["", " 嗯", " 先這樣", " 明天再說", " 晚安", " 哈", " 好累"], seed, 1);
+  if (pet && (seed >>> 6) % 4 === 0) return pick([`${pet}今天也很乖`, `跟${pet}在${at}發呆`, `${pet}又跑去追蝴蝶了`, `幫${pet}拍一張`], seed, 2) + tail;
+  const said = more("chill", sh);
+  if (said) return said + tail;
   const base = { rain: [`${at}又在下雨 窩著不想動`, `聽著${at}的雨聲 背包又滿了`], snow: [`${at}好冷 手好冰`, `${at}下雪了 看一下就回來`],
     sand: [`${at}風沙好大 眼睛睜不開`, `${at}沙子好多 鞋子裡都是`], night: [`半夜還在${at}晃`, `${at}好安靜 腳好痠`],
     day: [`${at}天氣不錯 發呆一下`, `今天在${at}走了好多路 肚子餓`] }[skyOf(m)];
@@ -476,13 +500,15 @@ function chillLine(sh) {
 }
 function grumpyLines(sh) {
   const m = moment(sh), seed = seedOf(sh);
-  return [`${m.place}。`, { rain: "雨，又在下。", snow: "雪。冷死。", sand: "沙，吃了滿嘴。", night: "半夜了，還在這。", day: "太陽很大。很煩。" }[skyOf(m)],
-    pick(["好喔。", "下班了沒。", "做完再說。", "誰設計的。", "我就站著。", "算了。"], seed, 1)];
+  const said = more("grumpy", sh);
+  return [`${m.place}。`, said || { rain: "雨，又在下。", snow: "雪。冷死。", sand: "沙，吃了滿嘴。", night: "半夜了，還在這。", day: "太陽很大。很煩。" }[skyOf(m)],
+    pick(["好喔。", "下班了沒。", "做完再說。", "誰設計的。", "我就站著。", "算了。", "不想說話。", "回家。", "累。", "今天到這。"], seed, 1)];
 }
 function bragLine(sh, name) {
   const m = moment(sh), seed = seedOf(sh), at = m.place, zone = m.zone || at;
   const when = { rain: "冒雨", snow: "頂著風雪", sand: "在漫天風沙中", night: "深夜時分", day: "光天化日之下" }[skyOf(m)];
-  const feat = pick([`一個眼神讓整片${at}安靜了三秒`, `單手撐住了${zone}的天空`, "讓怪物自動排隊等著被打", "被路過的守衛要了簽名",
+  const cb = (seed >>> 6) % 4 === 0 ? SW.classBrag(sh) : null;
+  const feat = cb || more("brag", sh, name) || pick([`一個眼神讓整片${at}安靜了三秒`, `單手撐住了${zone}的天空`, "讓怪物自動排隊等著被打", "被路過的守衛要了簽名",
     "讓天氣主動繞道而行", "走路帶風，連飛行管理員都想搭便車"], seed);
   return `於${zone}${when}，${feat}，特頒此證。`;
 }
@@ -1100,12 +1126,15 @@ function drawMvp(img, sh, mode, who) {
 function postcardNote(sh) {
   const m = moment(sh), seed = seedOf(sh);
   const sky = { rain: "這裡在下雨", snow: "這裡下雪了", sand: "這裡風沙很大", night: "這裡的夜很安靜", day: "這裡天氣很好" }[skyOf(m)];
-  return [pick(["給你：", "嗨，", "見字如面，", "親愛的你："], seed), `我在${m.place}，${sky}。`,
+  const fest = SW.festivalOf(sh);
+  return [fest && (seed >>> 7) % 2 ? `${fest.wish}！` : pick(["給你：", "嗨，", "見字如面，", "親愛的你："], seed), more("postcard", sh) || `我在${m.place}，${sky}。`,
     pick(["想起你也許會喜歡。", "下次一起來吧。", "我很好，別擔心。", "風景替我說了想說的話。"], seed, 1)];
 }
 function questText(sh) {
   const m = moment(sh), seed = seedOf(sh), at = m.place, zone = m.zone || at;
   const sky = { rain: "在雨裡多站一會兒", snow: "在雪地裡留下腳印", sand: "穿過一場風沙", night: "等到天黑", day: "曬一下太陽" }[skyOf(m)];
+  const said = more("quest", sh);
+  if (said && said.title) return { ...said, reward: `${10 + seed % 90} 金　·　一張好看的截圖` };
   return { title: pick([`${zone}的風景`, `${at}的一刻`, `走訪${at}`, `${zone}觀光指南`], seed),
     goals: [`抵達${at}`, sky, "拍下這一刻"], reward: `${10 + seed % 90} 金　·　一張好看的截圖` };
 }
@@ -1113,12 +1142,13 @@ function achievement(sh) {
   const m = moment(sh), seed = seedOf(sh), at = m.place, zone = m.zone || at;
   const own = { rain: ["雨中漫步", `在下雨的${at}拍下一張截圖。`], snow: ["雪地留影", `在下雪的${at}拍下一張截圖。`],
     sand: ["沙中望遠", `在風沙裡的${at}拍下一張截圖。`], night: ["夜貓子", `深夜還在${at}閒晃。`], day: [`${at}觀光客`, `在${at}停下來看風景。`] }[skyOf(m)];
-  return pick([own, [`${zone}攝影師`, `在${zone}拍下一張截圖。`], ["說走就走", `一時興起跑到了${at}。`], own], seed);
+  return more("achievement", sh) || pick([own, [`${zone}攝影師`, `在${zone}拍下一張截圖。`], ["說走就走", `一時興起跑到了${at}。`], own], seed);
 }
 function wantedText(sh) {
   const m = moment(sh), seed = seedOf(sh), at = m.place, zone = m.zone || at;
-  return { bounty: ((5 + seed % 95) * 1000).toLocaleString("en-US"),
-    crime: pick([`在${at}長時間站著發呆`, `擅自欣賞${zone}的風景`, `在${at}拍照不打招呼`, `讓${zone}的怪物排隊等候`,
+  const e = SW.eventOf(sh), lv = e && e.type === "level" ? e.level : null;
+  return { bounty: ((lv || 5 + seed % 95) * 1000).toLocaleString("en-US"),
+    crime: more("wanted", sh) || pick([`在${at}長時間站著發呆`, `擅自欣賞${zone}的風景`, `在${at}拍照不打招呼`, `讓${zone}的怪物排隊等候`,
       `把${at}的天空看得太久`, `在${at}走路太帥`], seed, 1) };
 }
 
@@ -1341,7 +1371,11 @@ function drawMissing(img, sh, mode, who) {
 
 // ---- 漫畫, 雜誌 and 像素: the words
 function mangaText(sh, name) {
-  const m = moment(sh), seed = seedOf(sh), sky = skyOf(m), at = m.place;
+  const m = moment(sh), seed = seedOf(sh), sky = skyOf(m), at = m.place, said = more("manga", sh, name) || {};
+  const own = mangaOwn(sh, name, m, seed, sky, at);
+  return { say: said.say || own.say, sfx: said.sfx || own.sfx, narrate: [own.narrate[0], said.end || own.narrate[1]] };
+}
+function mangaOwn(sh, name, m, seed, sky, at) {
   return { say: pick([`這裡就是……${at}嗎？`, "終於……到了！", "等等，剛剛那是什麼聲音？", `${name}，別回頭！`, "不會吧……又迷路了？"], seed),
     sfx: { rain: "嘩啦", snow: "簌簌", sand: "呼——", night: "唰——", day: "鏘！" }[sky],
     narrate: [pick([`與此同時——${m.zone || at}。`, `${m.tod === "夜" ? "深夜" : "這天"}，${at}。`, `${at}，風很安靜。`], seed, 1),
@@ -1349,16 +1383,20 @@ function mangaText(sh, name) {
 }
 function magazineText(sh, name, cls) {
   const m = moment(sh), seed = seedOf(sh), zone = m.zone || m.place;
-  return [`專訪｜${name}：「${pick(["我只是路過。", "風景會自己說話。", "下一站還沒想好。", "背包永遠不夠大。"], seed)}」`,
+  return [`專訪｜${name}：「${more("magazine", sh, name) || pick(["我只是路過。", "風景會自己說話。", "下一站還沒想好。", "背包永遠不夠大。"], seed)}」`,
     `${zone}必去的 ${3 + seed % 5} 個角落`, `${cls || "冒險者"}的${pick(["本季穿搭", "旅行裝備", "一日行程"], seed, 1)}特輯`];
 }
 function travelTip(sh) {
+  const said = more("travel", sh);
+  if (said) return said;
   const m = moment(sh), seed = seedOf(sh);
   return { rain: ["記得帶傘，雨天的這裡更好看。", "雨停之後，空氣特別乾淨。"], snow: ["多穿一件，手會凍僵。", "雪地很滑，慢慢走。"],
     sand: ["戴上面罩，沙子無孔不入。", "風沙大的時候，先找地方躲。"], night: ["晚上很安靜，適合發呆。", "天黑後怪會變多，結伴同行。"],
     day: ["白天光線好，適合拍照。", "走累了就找塊石頭坐一下。"] }[skyOf(m)][seed % 2];
 }
 function rpgLine(sh) {
+  const said = more("rpg", sh);
+  if (said) return said;
   const m = moment(sh), seed = seedOf(sh), at = m.place;
   return pick([`這裡是${at}。……好像什麼事都沒發生。`, `${at}的風吹過來了。你感到很平靜。`, `你在${at}四處張望。沒有找到寶箱。`,
     `${at}${m.weather === "rain" ? "下著雨" : m.night ? "夜深了" : "陽光正好"}。HP 和 MP 都回滿了！`], seed);
@@ -1530,11 +1568,15 @@ function drawSave(img, sh, mode, who) {
 
 // ---- 電影, 氣象 and 護照: the words
 function movieLine(sh, name) {
+  const said = more("movie", sh, name);
+  if (said) return said;
   const m = moment(sh), seed = seedOf(sh), at = m.place;
   return pick([`有些路，只能一個人走。`, `${at}……我回來了。`, `如果那天沒有來${at}，現在會不會不一樣？`, `${name}，你還記得${at}的${m.night ? "夜" : "天空"}嗎？`,
     `走吧，天${m.night ? "快亮" : "快黑"}了。`, `我們，終究會在${m.zone || at}再見。`], seed);
 }
 function tagline(sh) {
+  const said = more("tagline", sh);
+  if (said) return said;
   const m = moment(sh), seed = seedOf(sh);
   return pick(["這一次，沒有人能回頭。", `${m.zone || m.place}，從來不只是一個地方。`, "所有的冒險，都從一張截圖開始。", "有些相遇，注定改變一切。"], seed, 1);
 }
@@ -1991,13 +2033,165 @@ function drawCctv(img, sh, mode, who) {
   return cv;
 }
 
+// ---- 日記: what the day was, written down by hand under the picture
+const diaryOf = (sh, who) => SW.diaryText(sh, { m: moment(sh), seed: seedOf(sh), name: frameText(sh, who).name });
+function tape(x, cx, cy, w, h, rot, color) {
+  x.save(); x.translate(cx, cy); x.rotate(rot); x.fillStyle = color; x.fillRect(-w / 2, -h / 2, w, h);
+  x.fillStyle = "rgba(255,255,255,.18)"; for (let i = -w / 2; i < w / 2; i += h / 3) x.fillRect(i, -h / 2, h / 8, h);
+  x.restore();
+}
+// 日記本: a ruled notebook page with its spiral; the picture taped on, the date and the sky at the head, three
+// lines of the day in a hand under it.
+function drawDiary(img, sh, mode, who) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000, spine = 70 * u, o = 50 * u, head = 90 * u, gap = 64 * u, foot = gap * 4 + 30 * u;
+  const [cv, x] = canvas(W + spine + o * 2, H0 + head + foot + o * 2);
+  const seed = seedOf(sh), d = diaryOf(sh, who);
+  paper(x, cv, "#fbf8f0", seed, u);
+  x.fillStyle = "#e9e3d3"; x.fillRect(0, 0, spine, cv.height);
+  for (let y = o; y < cv.height - o / 2; y += 52 * u) {                      // the spiral's rings
+    x.fillStyle = "#d4cbb6"; x.beginPath(); x.arc(spine * 0.62, y, 10 * u, 0, Math.PI * 2); x.fill();
+    x.strokeStyle = "#8d8d93"; x.lineWidth = 5 * u; x.beginPath(); x.arc(spine * 0.35, y, 16 * u, -Math.PI * 0.5, Math.PI * 0.5); x.stroke();
+  }
+  x.strokeStyle = "#e7b9b9"; x.lineWidth = 2 * u; x.beginPath(); x.moveTo(spine + 46 * u, 0); x.lineTo(spine + 46 * u, cv.height); x.stroke();
+  const L = spine + o, top = o + head;
+  x.textBaseline = "alphabetic"; x.fillStyle = "#4a4237"; x.textAlign = "left";
+  x.font = `600 ${34 * u}px ${KAI}`; x.fillText(d.date, L + 10 * u, o + head * 0.62);
+  x.textAlign = "right"; x.font = `400 ${28 * u}px ${KAI}`; x.fillText(`天氣：${d.sky}`, L + W - 10 * u, o + head * 0.62);
+  x.drawImage(img, L, top, W, H0);
+  x.strokeStyle = "rgba(0,0,0,.12)"; x.lineWidth = Math.max(1, u); x.strokeRect(L, top, W, H0);
+  tape(x, L + 34 * u, top + 34 * u, 140 * u, 40 * u, -0.75, "rgba(236,201,120,.75)");      // on the corners, clear of the date
+  tape(x, L + W - 34 * u, top + H0 - 34 * u, 140 * u, 40 * u, -0.75, "rgba(150,196,214,.75)");
+  const base = top + H0 + 30 * u;
+  x.strokeStyle = "#cfdbe6"; x.lineWidth = 1.5 * u;
+  for (let i = 1; i <= 4; i++) { x.beginPath(); x.moveTo(spine + 10 * u, base + i * gap); x.lineTo(cv.width - 20 * u, base + i * gap); x.stroke(); }
+  x.textAlign = "left"; x.fillStyle = "#2f3b52";
+  d.lines.forEach((l, i) => { fitFont(x, l, 400, 36 * u, KAI, W - 40 * u); x.fillText(l, L + 20 * u + (i % 2) * 6 * u, base + (i + 1) * gap - 12 * u); });
+  x.textAlign = "right"; x.fillStyle = "#8a8070"; x.font = `400 ${24 * u}px ${KAI}`;
+  x.fillText(`—— ${frameText(sh, who).name}`, L + W - 10 * u, base + 4 * gap - 12 * u);
+  return cv;
+}
+// 手帳: a travel journal on grid paper: the picture with a white edge, coloured tape, the place stamped in a
+// round stamp, the day written beside it.
+function drawJournal(img, sh, mode, who) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000, o = 70 * u, foot = 290 * u, edge = 16 * u;
+  const [cv, x] = canvas(W + o * 2, H0 + o * 2 + foot);
+  const seed = seedOf(sh), d = diaryOf(sh, who), m = moment(sh), t = frameText(sh, who);
+  x.fillStyle = "#f3efe4"; x.fillRect(0, 0, cv.width, cv.height);
+  x.strokeStyle = "rgba(120,140,160,.18)"; x.lineWidth = Math.max(1, u);
+  for (let gx = 0; gx < cv.width; gx += 28 * u) { x.beginPath(); x.moveTo(gx, 0); x.lineTo(gx, cv.height); x.stroke(); }
+  for (let gy = 0; gy < cv.height; gy += 28 * u) { x.beginPath(); x.moveTo(0, gy); x.lineTo(cv.width, gy); x.stroke(); }
+  x.fillStyle = "#fff"; x.shadowColor = "rgba(0,0,0,.18)"; x.shadowBlur = 14 * u; x.fillRect(o - edge, o - edge, W + edge * 2, H0 + edge * 2); x.shadowBlur = 0;
+  x.drawImage(img, o, o, W, H0);
+  const tapes = ["rgba(232,150,150,.8)", "rgba(150,200,170,.8)", "rgba(240,205,120,.8)", "rgba(160,180,230,.8)"];
+  tape(x, o + W * 0.5, o - edge, 220 * u, 50 * u, (seed % 7 - 3) / 60, tapes[seed % 4]);
+  const top = o * 2 + H0 - 10 * u, r = 100 * u, cx = o + r + 10 * u, cy = top + foot / 2 - 6 * u;
+  x.save(); x.translate(cx, cy); x.rotate(-0.18);                      // the stamp
+  x.strokeStyle = "rgba(170,50,50,.8)"; x.fillStyle = "rgba(170,50,50,.8)"; x.lineWidth = 5 * u;
+  x.beginPath(); x.arc(0, 0, r, 0, Math.PI * 2); x.stroke(); x.lineWidth = 2 * u; x.beginPath(); x.arc(0, 0, r - 12 * u, 0, Math.PI * 2); x.stroke();
+  x.textAlign = "center"; x.textBaseline = "middle";
+  const place = (m.zone || m.place || "").slice(0, 6);
+  fitFont(x, place, 800, 36 * u, SERIF, r * 1.5); x.fillText(place, 0, -12 * u);
+  x.font = `600 ${20 * u}px ${FONT}`; x.fillText(ymd(sh), 0, 30 * u);
+  x.restore();
+  const L = cx + r + 40 * u, room = o + W - L;
+  x.textAlign = "left"; x.textBaseline = "alphabetic"; x.fillStyle = "#3d3a35";
+  x.font = `700 ${30 * u}px ${KAI}`; x.fillText(`${d.date}　${d.sky}`, L, top + 60 * u);
+  d.lines.forEach((l, i) => { fitFont(x, l, 400, 32 * u, KAI, room); x.fillText(l, L, top + 116 * u + i * 52 * u); });
+  x.textAlign = "right"; x.fillStyle = "#8a8378"; x.font = `400 ${22 * u}px ${KAI}`; x.fillText(t.name, o + W, top + foot - 24 * u);
+  return cv;
+}
+
+// ---- 卡牌: the picture as the art of a collectible card: the character, a cost, a skill, attack and defence;
+// how rare by what happened (首領 and 成就 傳說, 升級 and 寶物 史詩...)
+const cardOf = (sh, who) => SW.cardText(sh, { m: moment(sh), seed: seedOf(sh), name: frameText(sh, who).name });
+function cardBase(img, sh, who, holo) {
+  const W = img.naturalWidth, H0 = img.naturalHeight, u = W / 1000, CW = 760 * u, CH = 1060 * u, o = 60 * u;
+  const [cv, x] = canvas(CW + o * 2, CH + o * 2);
+  const t = frameText(sh, who), c = cardOf(sh, who), seed = seedOf(sh);
+  const bg = x.createLinearGradient(0, 0, cv.width, cv.height); bg.addColorStop(0, "#23272e"); bg.addColorStop(1, "#14161a");
+  x.fillStyle = bg; x.fillRect(0, 0, cv.width, cv.height);
+  const X = o, Y = o, R = 34 * u;
+  x.shadowColor = "rgba(0,0,0,.5)"; x.shadowBlur = 30 * u;
+  const rim = x.createLinearGradient(X, Y, X + CW, Y + CH); rim.addColorStop(0, c.color); rim.addColorStop(0.5, "#f4f1e8"); rim.addColorStop(1, c.color);
+  x.fillStyle = rim; x.beginPath(); x.roundRect(X, Y, CW, CH, R); x.fill(); x.shadowBlur = 0;
+  const b = 18 * u, IX = X + b, IY = Y + b, IW = CW - b * 2, IH = CH - b * 2;
+  x.fillStyle = "#1c1f24"; x.beginPath(); x.roundRect(IX, IY, IW, IH, R * 0.7); x.fill();
+  // the name bar and the cost
+  const nameH = 74 * u;
+  x.fillStyle = "#2c3038"; x.beginPath(); x.roundRect(IX + 14 * u, IY + 14 * u, IW - 28 * u, nameH, 14 * u); x.fill();
+  x.fillStyle = "#f2efe6"; x.textAlign = "left"; x.textBaseline = "middle";
+  fitFont(x, t.name, 800, 40 * u, FONT, IW - 160 * u); x.fillText(t.name, IX + 34 * u, IY + 14 * u + nameH / 2);
+  const ccx = IX + IW - 58 * u, ccy = IY + 14 * u + nameH / 2, cr = 34 * u;
+  const cg = x.createRadialGradient(ccx - cr * 0.3, ccy - cr * 0.3, 2 * u, ccx, ccy, cr); cg.addColorStop(0, "#9fd3ff"); cg.addColorStop(1, "#1f5fa8");
+  x.fillStyle = cg; x.beginPath(); x.arc(ccx, ccy, cr, 0, Math.PI * 2); x.fill();
+  x.fillStyle = "#fff"; x.textAlign = "center"; x.font = `900 ${36 * u}px ${FONT}`; x.fillText(String(c.cost), ccx, ccy + 2 * u);
+  // the art: the middle of the picture, cut to the box
+  const AX = IX + 14 * u, AY = IY + 14 * u + nameH + 12 * u, AW = IW - 28 * u, AH = 470 * u;
+  const scale = Math.max(AW / W, AH / H0), sw = AW / scale, shh = AH / scale;
+  x.save(); x.beginPath(); x.roundRect(AX, AY, AW, AH, 10 * u); x.clip();
+  x.drawImage(img, (W - sw) / 2, (H0 - shh) / 2, sw, shh, AX, AY, AW, AH);
+  if (holo) {                                                          // 閃卡: a rainbow sheen over the art
+    const hg = x.createLinearGradient(AX, AY, AX + AW, AY + AH);
+    ["#ff5f6d", "#ffc371", "#7cffcb", "#4facfe", "#c471f5", "#ff5f6d"].forEach((col, i) => hg.addColorStop(i / 5, col));
+    x.globalCompositeOperation = "overlay"; x.globalAlpha = 0.45; x.fillStyle = hg; x.fillRect(AX, AY, AW, AH);
+    x.globalCompositeOperation = "lighter"; x.globalAlpha = 0.9;
+    const r = rng(seed);
+    for (let i = 0; i < 26; i++) {
+      const sx = AX + r() * AW, sy = AY + r() * AH, s = (4 + r() * 10) * u;
+      x.fillStyle = "rgba(255,255,255,.8)"; x.beginPath();
+      x.moveTo(sx, sy - s); x.lineTo(sx + s * 0.25, sy - s * 0.25); x.lineTo(sx + s, sy); x.lineTo(sx + s * 0.25, sy + s * 0.25);
+      x.lineTo(sx, sy + s); x.lineTo(sx - s * 0.25, sy + s * 0.25); x.lineTo(sx - s, sy); x.lineTo(sx - s * 0.25, sy - s * 0.25); x.closePath(); x.fill();
+    }
+    x.globalCompositeOperation = "source-over"; x.globalAlpha = 1;
+  }
+  x.restore();
+  x.strokeStyle = c.color; x.lineWidth = 4 * u; x.beginPath(); x.roundRect(AX, AY, AW, AH, 10 * u); x.stroke();
+  // the type line and the rarity
+  const TY = AY + AH + 14 * u, TH = 56 * u;
+  x.fillStyle = "#2c3038"; x.beginPath(); x.roundRect(AX, TY, AW, TH, 12 * u); x.fill();
+  x.fillStyle = "#d9d5ca"; x.textAlign = "left"; x.font = `600 ${26 * u}px ${FONT}`; x.fillText(c.type, AX + 20 * u, TY + TH / 2);
+  x.textAlign = "right"; x.fillStyle = c.color; x.font = `800 ${26 * u}px ${FONT}`; x.fillText(`◆ ${c.rarity}`, AX + AW - 20 * u, TY + TH / 2);
+  // the text box: the skill and a line of flavour
+  const BY = TY + TH + 12 * u, BH = IY + IH - 100 * u - BY;
+  x.fillStyle = "#ece6d6"; x.beginPath(); x.roundRect(AX, BY, AW, BH, 12 * u); x.fill();
+  x.textAlign = "left"; x.textBaseline = "alphabetic"; x.fillStyle = "#2a2520";
+  const sk = `【${c.skill.name}】`;
+  x.font = `800 ${30 * u}px ${FONT}`; x.fillText(sk, AX + 22 * u, BY + 50 * u);
+  const skW = x.measureText(sk).width;
+  fitFont(x, c.skill.text, 500, 27 * u, FONT, AW - 44 * u - skW); x.fillText(c.skill.text, AX + 22 * u + skW, BY + 50 * u);
+  x.strokeStyle = "rgba(42,37,32,.25)"; x.lineWidth = 1.5 * u; x.beginPath(); x.moveTo(AX + 22 * u, BY + 76 * u); x.lineTo(AX + AW - 22 * u, BY + 76 * u); x.stroke();
+  const m = moment(sh), facts = [`出沒：${[m.zone, m.sub].filter(Boolean).join(" · ") || "某個地方"}`, `天候：${{ rain: "雨", snow: "雪", sand: "風沙", night: "夜", day: "晴" }[skyOf(m)]}`];
+  x.fillStyle = "#3d372f"; x.font = `500 ${25 * u}px ${FONT}`;
+  facts.forEach((f, i) => { fitFont(x, f, 500, 25 * u, FONT, AW - 44 * u); x.fillText(f, AX + 22 * u, BY + 118 * u + i * 38 * u); });
+  x.fillStyle = "#5a5248"; fitFont(x, c.flavor, 400, 26 * u, SERIF, AW - 44 * u); x.font = `italic ${x.font}`;
+  x.fillText(c.flavor, AX + 22 * u, BY + BH - 22 * u);
+  // attack and defence, and the card's own number
+  const SY = IY + IH - 56 * u;
+  const badge = (bx, label, n, col) => {
+    x.fillStyle = col; x.beginPath(); x.roundRect(bx, SY - 30 * u, 150 * u, 60 * u, 30 * u); x.fill();
+    x.fillStyle = "#fff"; x.textAlign = "center"; x.textBaseline = "middle"; x.font = `800 ${30 * u}px ${FONT}`; x.fillText(`${label} ${n}`, bx + 75 * u, SY + 2 * u);
+  };
+  badge(AX, "攻", c.atk, "#b8432f"); badge(AX + AW - 150 * u, "防", c.def, "#2f6fb8");
+  x.fillStyle = "#8f8a80"; x.textAlign = "center"; x.font = `500 ${20 * u}px ${FONT}`;
+  x.fillText(`${ymd(sh)}　No.${String(seed % 1000).padStart(3, "0")}`, X + CW / 2, SY + 2 * u);
+  if (holo) {                                                          // and over the whole card, faintly
+    const hg = x.createLinearGradient(X, Y + CH, X + CW, Y);
+    ["rgba(255,95,109,0)", "rgba(255,195,113,.16)", "rgba(124,255,203,.16)", "rgba(79,172,254,.16)", "rgba(196,113,245,0)"].forEach((col, i) => hg.addColorStop(i / 4, col));
+    x.globalCompositeOperation = "screen"; x.fillStyle = hg; x.beginPath(); x.roundRect(X, Y, CW, CH, R); x.fill(); x.globalCompositeOperation = "source-over";
+  }
+  return cv;
+}
+function drawCard(img, sh, mode, who) { return cardBase(img, sh, who, false); }
+function drawHolo(img, sh, mode, who) { return cardBase(img, sh, who, true); }
+
 const DRAW = { light: [drawWatermark], dark: [drawWatermark], polaroid: [drawPolaroid, drawKraft, drawPlain], poem: [drawPoem, drawInk],
   wuxia: [drawWuxia, drawScroll], hotblood: [drawHotblood, drawFinisher], film: [drawFilm, drawSlide], news: [drawNews, drawPaper, drawExtra],
   drama: [drawDrama, drawFlashback], chill: [drawChill, drawChat], grumpy: [drawGrumpy, drawTimecard], brag: [drawBrag, drawMvp],
   postcard: [drawPostcard, drawTicket], quest: [drawQuest, drawAchievement], wanted: [drawWanted, drawMissing],
   manga: [drawManga, drawNarration], magazine: [drawMagazine, drawTravel], pixel: [drawRpg, drawSave],
   movie: [drawSubtitle, drawPoster], weather: [drawForecast, drawWeatherCard], passport: [drawPassport, drawVisa],
-  gfx: [drawGfxPanel, drawGfxCompare, drawBench], vhs: [drawVhs, drawTv], camera: [drawViewfinder, drawCctv] };
+  gfx: [drawGfxPanel, drawGfxCompare, drawBench], vhs: [drawVhs, drawTv], camera: [drawViewfinder, drawCctv],
+  diary: [drawDiary, drawJournal], card: [drawCard, drawHolo] };
 
 // The picture in a frame (FRAMES), drawn here in the browser: the picture on the server is never
 // changed. Returns an object address of the JPEG.

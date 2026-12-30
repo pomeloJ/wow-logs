@@ -50,7 +50,7 @@ KEEP_DEFAULT, KEEP_MAX = 50, 500
 
 
 # a watermark frame as the page names it (shotinfo.js FRAMES), and its style: "movie:3"
-FRAME = "^(none|light|dark|polaroid|poem|film|news|wuxia|hotblood|drama|chill|grumpy|brag|postcard|quest|wanted|manga|magazine|pixel|movie|weather|passport|gfx|vhs|camera)(:[0-9]{1,4})?$"
+FRAME = "^(none|light|dark|polaroid|poem|film|news|wuxia|hotblood|drama|chill|grumpy|brag|postcard|quest|wanted|manga|magazine|pixel|movie|weather|passport|gfx|vhs|camera|diary|card)(:[0-9]{1,4})?$"
 
 
 class ShareIn(BaseModel):

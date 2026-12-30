@@ -291,7 +291,7 @@ SHOTS_AROUND = timedelta(hours=2)      # how long before or after the play a scr
 
 
 SHOT_FRAME = re.compile(r"^(none|light|dark|polaroid|poem|film|news|wuxia|hotblood|drama|chill|grumpy|brag|postcard|quest|wanted|manga|"
-                        r"magazine|pixel|movie|weather|passport|gfx|vhs|camera)(:[0-9]{1,4})?$")
+                        r"magazine|pixel|movie|weather|passport|gfx|vhs|camera|diary|card)(:[0-9]{1,4})?$")
 
 
 class ShotsIn(BaseModel):

@@ -93,6 +93,11 @@ def test_a_friend_shown_screenshots_reads_the_album_but_cannot_keep_or_share(tmp
     assert item["frame"] is None
     assert ming.put("/api/v1/screenshots/m-a/frame", json={"frame": "movie:3"}).json() == {"id": "m-a", "frame": "movie:3"}
     assert ming.put("/api/v1/screenshots/m-a/frame", json={"frame": "<script>"}).status_code == 422
+    assert ming.put("/api/v1/screenshots/m-a/frame", json={"frame": "card:1"}).status_code == 200      # the newer frames too
+    assert ming.put("/api/v1/screenshots/m-a/frame", json={"frame": "diary:0"}).status_code == 200
+    assert ming.put("/api/v1/screenshots/m-a/frame", json={"frame": "movie:3"}).status_code == 200
+    words = hua.get("/assets/shotwords.js")                                                      # what the frames say, beside them
+    assert words.status_code == 200 and "export function words" in words.text
     assert hua.put("/api/v1/screenshots/m-a/frame", json={"frame": "none"}, headers={"X-Friend": fid}).status_code == 403
     assert hua.put("/api/v1/screenshots/m-a/frame", json={"frame": "none"}).status_code == 404       # not hers
     assert hua.get("/api/v1/screenshots?character_id=m1", headers={"X-Friend": fid}).json()["items"][0]["frame"] == "movie:3"
