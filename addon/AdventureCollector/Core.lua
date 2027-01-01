@@ -4,7 +4,7 @@ local ADDON_NAME, ns = ...
 ADDON_NAME = ADDON_NAME or "AdventureCollector"
 ns = ns or {}
 
-local VERSION = "0.4.20"
+local VERSION = "0.4.21"
 local DEFAULTS = {
     enabled = true,
     locationEnabled = true,
@@ -1737,7 +1737,51 @@ function handlers.PLAYER_TARGET_CHANGED()
         if #seenOrder > 100 then seenNames[table.remove(seenOrder, 1)] = nil end
     end
     seenNames[guid] = name
+    ns.pvp.look("target")
 end
+
+-- Players of the other faction, seen as the target or under the mouse: who they are (race, class,
+-- level, faction), written as ENEMY_PLAYER_SEEN once per player in half an hour (or when the level
+-- moved), so a fight in the combat log can later say whom it was against. A killing blow on a player
+-- by the character or a group member is ENEMY_PLAYER_KILLED, with what was seen of them.
+ns.pvp = { seen = {}, info = {} }
+function ns.pvp.look(unit)
+    if not charId or plain(safe(UnitIsPlayer, unit)) ~= true then return end
+    local guid = plain(safe(UnitGUID, unit))
+    if type(guid) ~= "string" or guid == myGuid or not guid:match("^Player%-") then return end
+    local faction, factionName = safe(UnitFactionGroup, unit)
+    faction = plain(faction)
+    if (faction ~= "Alliance" and faction ~= "Horde") or faction == plain(safe(UnitFactionGroup, "player")) then return end
+    local name, realm = safe(UnitName, unit)
+    name, realm = plain(name), plain(realm)
+    if type(name) ~= "string" or name == "" then return end
+    local race, raceFile = safe(UnitRace, unit)
+    local class, classFile = safe(UnitClass, unit)
+    local level = plain(safe(UnitLevel, unit))
+    local info = {
+        guid = guid, name = name, realm = (type(realm) == "string" and realm ~= "") and realm or nil,
+        faction = faction, faction_name = plain(factionName), race = plain(race), race_file = plain(raceFile),
+        class = plain(class), class_file = plain(classFile), sex = SEX[plain(safe(UnitSex, unit))],
+        level = (type(level) == "number" and level > 0) and level or nil,   -- -1 is "??": too far above
+    }
+    ns.pvp.info[guid] = info
+    local t, last = now(), ns.pvp.seen[guid]
+    if last and t - last.t < 1800 and last.level == info.level then return end
+    ns.pvp.seen[guid] = { t = t, level = info.level }
+    local p = here({})
+    for k, v in pairs(info) do p[k] = v end
+    p.hostile = plain(safe(UnitIsEnemy, "player", unit)) == true or nil
+    addEvent("ENEMY_PLAYER_SEEN", p)
+end
+function ns.pvp.killed(guid, mate)
+    local who = ns.pvp.info[guid] or {}
+    addEvent("ENEMY_PLAYER_KILLED", here({
+        victim_guid = guid, victim_name = who.name or seenNames[guid], realm = who.realm, faction = who.faction,
+        race = who.race, race_file = who.race_file, class = who.class, class_file = who.class_file, level = who.level,
+        player_level = plain(safe(UnitLevel, "player")), killed_by = mate,
+    }))
+end
+function handlers.UPDATE_MOUSEOVER_UNIT() ns.pvp.look("mouseover") end
 
 -- ------------------------------------------------------------ groups
 -- A group session runs from joining a party or raid until leaving it. Its id and roster are
@@ -1968,6 +2012,10 @@ function handlers.PARTY_KILL(attackerGUID, targetGUID)
         mate = groupGuids[attackerGUID] or petOwners[attackerGUID]
         if not mate then return end
         if mate == "" then mate = nil end          -- the player's own pet
+    end
+    if targetGUID:match("^Player%-") then
+        if targetGUID ~= myGuid then ns.pvp.killed(targetGUID, mate) end
+        return
     end
     local kind, npcId = targetGUID:match("^(%a+)%-%d+%-%d+%-%d+%-%d+%-(%d+)%-%x+$")
     if kind ~= "Creature" and kind ~= "Vehicle" then return end

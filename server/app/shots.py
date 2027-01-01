@@ -43,7 +43,8 @@ MOMENTS = {"MOB_KILLED": lambda p: f"擊殺 {p.get('monster_name') or '怪物'}"
            "QUEST_ACCEPTED": lambda p: f"接受任務 {p.get('quest_name') or ''}",
            "PLAYER_DIED": lambda p: "死亡", "INSTANCE_ENTERED": lambda p: f"進入副本 {p.get('name') or ''}",
            "ACHIEVEMENT_EARNED": lambda p: f"成就 {p.get('name') or ''}",
-           "ENCOUNTER_END": lambda p: f"首領戰 {p.get('name') or ''}"}
+           "ENCOUNTER_END": lambda p: f"首領戰 {p.get('name') or ''}",
+           "ENEMY_PLAYER_KILLED": lambda p: f"擊殺 {p.get('victim_name') or '敵對玩家'}"}
 
 
 KEEP_DEFAULT, KEEP_MAX = 50, 500

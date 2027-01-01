@@ -737,7 +737,8 @@ const EVENT = { LOCATION_SAMPLE: "位置", ZONE_CHANGED: "換區", WEATHER_CHANG
   ITEM_LOOTED: "拾取", MOB_KILLED: "擊殺", MAP_SCREENSHOT: "地圖截圖", MONEY_CHANGED: "金錢", XP_GAINED: "經驗",
   SKILL_UP: "技能提升", GROUP_JOINED: "組隊", GROUP_LEFT: "隊伍解散", GROUP_MEMBER_JOINED: "隊友加入", GROUP_MEMBER_LEFT: "隊友離隊",
   PARTY_LOOT: "隊友拾取", PARTY_MEMBER_DIED: "隊友死亡", GROUP_MEMBER_LEVEL_UP: "隊友升級", PARTY_POSITIONS: "隊友位置", GROUP_METER: "傷害統計", GROUP_ENCOUNTER: "首領戰統計", THREAT: "仇恨", TRADE_COMPLETED: "交易", COMBAT: "戰鬥", INSTANCE_ENTERED: "進副本", INSTANCE_LEFT: "離開副本", ENCOUNTER_END: "首領戰",
-  NPC_INTERACTION: "互動", ACHIEVEMENT_EARNED: "成就", FLIGHT_STARTED: "起飛", FLIGHT_ENDED: "降落", CHAT_MESSAGE: "聊天", TERRAIN: "地形", GAME_TEXT: "遊戲內文字" };
+  NPC_INTERACTION: "互動", ACHIEVEMENT_EARNED: "成就", FLIGHT_STARTED: "起飛", FLIGHT_ENDED: "降落", CHAT_MESSAGE: "聊天", TERRAIN: "地形", GAME_TEXT: "遊戲內文字",
+  ENEMY_PLAYER_SEEN: "遇到敵對玩家", ENEMY_PLAYER_KILLED: "擊殺敵對玩家" };
 const GAME_TEXT = { gossip: "對話", greeting: "任務問候", quest_detail: "任務說明", quest_progress: "任務進行中", quest_reward: "交任務", book: "書本",
   say: "說", yell: "喊", emote: "動作", whisper: "密語", party: "隊伍", boss_emote: "首領動作", boss_whisper: "首領密語" };
 const NPC_KIND = { merchant: "商人", trainer: "訓練師", mailbox: "信箱", bank: "銀行", auction: "拍賣場", flightmaster: "飛行管理員" };
@@ -2160,6 +2161,10 @@ function describe(e) {
     + (e.event_type === "QUEST_REMOVED" ? "（放棄或失敗）" : "") + at;
   if (e.event_type === "ITEM_LOOTED") return (p.item_name || "物品 #" + p.item_id) + (p.count > 1 ? " ×" + p.count : "") + at;
   if (e.event_type === "MOB_KILLED") return (p.monster_name || "怪物 #" + p.monster_id) + (p.killed_by ? `（${p.killed_by} 擊殺）` : "") + at;
+  if (e.event_type === "ENEMY_PLAYER_SEEN" || e.event_type === "ENEMY_PLAYER_KILLED")
+    return ((e.event_type === "ENEMY_PLAYER_SEEN" ? p.name : p.victim_name) || "玩家") + "（" + [FACTION[p.faction] || "敵對",
+      p.level ? "Lv " + p.level : null, RACE[p.race_file] || p.race, CLASS[p.class_file] || p.class].filter(Boolean).join(" ") + "）"
+      + (p.killed_by ? `（${p.killed_by} 擊殺）` : "") + at;
   if (e.event_type === "PARTY_LOOT") return `${p.looter || "隊友"}：${p.item_name || "物品 #" + p.item_id}` + (p.count > 1 ? " ×" + p.count : "");
   if (e.event_type === "PARTY_MEMBER_DIED") return (p.name || "隊友") + at;
   if (e.event_type === "GROUP_MEMBER_LEVEL_UP") return `${p.name || "隊友"} 升到 ${p.level} 級`;
@@ -3684,6 +3689,59 @@ async function load(quiet) {
       if (more) ul.after(more);
     }
 
+    // ---- 陣營交戰: fights with players of the other faction, from the combat log (and the addon's look at them)
+    const pvpCard = el("section", { class: "card c-full" }, el("div", { class: "cardhead" }, el("h2", { text: "陣營交戰" }),
+      el("span", { class: "small", text: "載入中…" })));
+    (async () => {
+      try {
+        const v = await get(`/characters/${encodeURIComponent(state.charId)}/pvp?limit=30`);
+        const n = x => Math.round(x || 0).toLocaleString();
+        const foe = o => [o.level ? "Lv " + o.level : null, RACE[o.race] || o.race, CLASS[o.class_file] || o.class].filter(Boolean).join(" ");
+        const paint = (node, o) => { if (CLASS_COLOR[o.class_file]) node.style.color = CLASS_COLOR[o.class_file]; return node; };
+        const head = pvpCard.querySelector(".small");
+        if (!v.total.encounters) {
+          head.textContent = "";
+          pvpCard.append(el("div", { class: "detail", text: "還沒有和其他陣營玩家交手的紀錄。要開著遊戲的戰鬥紀錄（/combatlog），存檔並同步後這裡就會出現。" }));
+          return;
+        }
+        const main = v.against.find(a => a.faction !== v.character.faction) || v.against[0];
+        head.textContent = `對${main.faction_name}：交手 ${main.encounters} 次 · ${main.opponents} 個玩家`;
+        const rows = [];
+        for (const a of v.against) {
+          rows.push(el("h3", { class: "wsec", text: "對" + a.faction_name }));
+          rows.push(el("div", { class: "tiles" },
+            tile(a.encounters, "交手次數"), tile(a.opponents, "遇到的玩家"), tile(a.kills, "擊殺"), tile(a.deaths, "被擊殺"),
+            tile(a.kills + a.deaths ? Math.round(a.kills / (a.kills + a.deaths) * 100) + "%" : "—", "勝率（擊殺／擊殺＋被擊殺）"),
+            tile(n(a.dealt), "打出的傷害"), tile(n(a.taken), "受到的傷害")));
+        }
+        const opp = v.opponents.map(o => el("li", null, el("span", { class: "grow" },
+          paint(el("span", { class: "wname", text: o.name }), o),
+          el("span", { class: "obj", text: [foe(o) || (o.guessed ? "沒看清楚是誰（陣營是推測的）" : o.faction_name), "最後一次 " + new Date(o.last).toLocaleDateString("zh-TW")].join("　") })),
+          el("span", { class: "num", text: `${o.encounters} 次　${o.kills} 勝 ${o.deaths} 敗` })));
+        const recent = v.recent.map(e => el("li", null, el("span", { class: "grow" },
+          el("span", null, paint(el("span", { class: "wname", text: e.name }), e), e.won ? el("b", { style: "color:var(--ok)", text: "　擊殺" }) : null,
+            e.lost ? el("b", { style: "color:var(--warn)", text: "　被擊殺" }) : null),
+          el("span", { class: "obj", text: [new Date(e.start).toLocaleString("zh-TW", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }),
+            e.zone, foe(e), e.seconds ? duration(e.seconds) : null].filter(Boolean).join("　") })),
+          el("span", { class: "num", text: `打 ${n(e.dealt)}　被打 ${n(e.taken)}` })));
+        const zones = v.zones.map(z => el("li", null, el("span", { class: "grow", text: z.zone }), el("span", { class: "num", text: `${z.encounters} 次　${z.kills} 勝 ${z.deaths} 敗` })));
+        const classes = v.classes.map(c => el("li", null, paint(el("span", { class: "grow", text: CLASS[c.class_file] || c.class }), c),
+          el("span", { class: "num", text: `${c.encounters} 次　${c.kills} 勝 ${c.deaths} 敗` })));
+        const part = (title, list, key) => {
+          if (!list.length) return [];
+          const ul = el("ul", { class: "rows" }, ...list), more = foldList(ul, key, 5);
+          return [el("h3", { class: "wsec", text: title }), ul, more];
+        };
+        pvpCard.append(...rows, ...part("最近的交手", recent, "pvpRecent"), ...part("常遇到的對手", opp, "pvpOpp"),
+          ...part("在哪裡遇到", zones, "pvpZones"),
+          ...(classes.length ? part("對手的職業", classes, "pvpClass") : [el("h3", { class: "wsec", text: "對手的職業" }),
+            el("div", { class: "detail", text: "插件更新到 0.4.21 之後，選取或滑鼠指到其他陣營的玩家時會記下對方的種族、職業和等級，這裡才會有資料。" })]),
+          el("div", { class: "small", text: "和同一個玩家的攻擊，中間超過一分鐘沒打就算另一次交手。擊殺和被擊殺只算最後一擊。"
+            + (v.total.encounters - v.known ? "插件沒看過的玩家，陣營是依你的陣營推測的：如果跟自己陣營的人決鬥，也會算在裡面。" : "") }));
+        for (const x of pvpCard.querySelectorAll("h3.wsec")) x.style.margin = "12px 0 6px";
+      } catch (e) { pvpCard.querySelector(".small").textContent = "讀取失敗：" + e.message; }
+    })();
+
     // ---- quests by zone: what is done, what is left, and what is worth doing now
     let zonesCard = null, zoneCard = null;
     if (W.ok && zones && zones.items.length) {
@@ -3751,7 +3809,7 @@ async function load(quiet) {
     }
     const only = (part, ...nodes) => has(part) ? nodes : [];
     const layout = { home: [...only("activity", summaryCard, evCard), ...only("location", nearCard), ...only("activity", monsterCard), ...(has("items") ? only("activity", itemCard) : []),
-      ...only("groups", groupCard, soloCard)], map: only("location", mapCard, fpCard), quests: only("quests", questCard, zonesCard, zoneCard),
+      ...only("groups", groupCard, soloCard, pvpCard)], map: only("location", mapCard, fpCard), quests: only("quests", questCard, zonesCard, zoneCard),
       items: [...only("items", equipCard, ...(setCard ? [setCard] : []), bagCard, ...(upgradeCard ? [upgradeCard] : [])), ...only("bank", bankCard), ...only("trades", tradeCard)], char: [charCard, ...only("character", attrCard, profCard, spellCard, repCard)],
       album: albumView() ? only("screenshots", albumCard) : [], plugins: plugCards, data: [W.ok ? searchCard() : null, ...only("activity", statCard), foot] };
     const cards = [];

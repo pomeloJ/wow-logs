@@ -199,10 +199,11 @@ def test_quest_death_loot_and_kill_events():
     g.fire("PLAYER_TARGET_CHANGED")
     g.fire("PARTY_KILL", CHAR, mob)
     g.fire("PARTY_KILL", "Player-1-OTHER", mob)                    # someone else's kill
-    g.fire("PARTY_KILL", CHAR, "Player-1-ENEMY")                   # not a creature
+    g.fire("PARTY_KILL", CHAR, "Player-1-ENEMY")                   # a player: its own kind of event
     ev = [(e["event_type"], dict(e["payload"])) for e in g.events()[n:]]
     assert [t for t, _ in ev] == ["QUEST_ACCEPTED", "QUEST_COMPLETED", "QUEST_REMOVED",
-                                  "PLAYER_DIED", "ITEM_LOOTED", "MOB_KILLED"]
+                                  "PLAYER_DIED", "ITEM_LOOTED", "MOB_KILLED", "ENEMY_PLAYER_KILLED"]
+    assert ev[6][1]["victim_guid"] == "Player-1-ENEMY" and "killed_by" not in ev[6][1]
     assert ev[0][1]["quest_name"] == "人民軍" and ev[0][1]["map_id"] == 1439
     assert (ev[1][1]["xp_reward"], ev[1][1]["money_reward"]) == (900, 250)
     assert ev[2][1]["quest_id"] == 34
@@ -1625,3 +1626,40 @@ def test_auto_screenshot_choices_written_by_the_sync_program_are_taken_when_newe
     assert s.autoShotAt == g.lua.eval("MOCK.time")
     g.login()                                                            # /reload: the older remote is not taken again
     assert g.db.settings.autoShotLevel == "big"
+
+
+def test_a_player_of_the_other_faction_is_written_down_once_with_race_and_class():
+    g = Game()
+    g.login()
+    n = len(g.events())
+    foe = "Player-4-00F0E"
+    g.lua.execute(f"""
+        local guid, name, faction, player = UnitGUID, UnitName, UnitFactionGroup, UnitIsPlayer
+        MOCK.foe = {{ guid = "{foe}", name = "兇狠獸人", faction = "Horde" }}
+        local function it(u) return (u == "target" or u == "mouseover") and MOCK.foe or nil end
+        UnitGUID = function(u) local f = it(u) if f then return f.guid end return guid(u) end
+        UnitName = function(u) local f = it(u) if f then return f.name, f.realm end return name(u) end
+        UnitFactionGroup = function(u) local f = it(u) if f then return f.faction, "部落" end return faction(u) end
+        UnitIsPlayer = function(u) return it(u) ~= nil or u == "player" end
+        UnitIsEnemy = function(_, u) return it(u) ~= nil end
+        UnitRace = function(u) if it(u) then return "獸人", "Orc", 2 end return "夜精靈", "NightElf", 4 end
+        UnitClass = function(u) if it(u) then return "盜賊", "ROGUE", 4 end return "德魯伊", "DRUID", 11 end
+        UnitLevel = function(u) if it(u) then return MOCK.foe.level or 30 end return MOCK.level end
+        UnitSex = function() return 2 end
+    """)
+    g.fire("PLAYER_TARGET_CHANGED")
+    g.fire("UPDATE_MOUSEOVER_UNIT")                                # the same player again: not written twice
+    g.lua.execute("MOCK.foe.level = 31")
+    g.fire("UPDATE_MOUSEOVER_UNIT")                                # but a new level is
+    g.lua.execute('MOCK.foe = { guid = "Player-4-00A11", name = "同盟友", faction = "Alliance" }')
+    g.fire("PLAYER_TARGET_CHANGED")                                # one's own faction: nothing
+    g.lua.execute('MOCK.foe = { guid = "Player-4-00F0E", name = "兇狠獸人", faction = "Horde", level = 31 }')
+    g.fire("PARTY_KILL", CHAR, foe)
+    ev = [(e["event_type"], dict(e["payload"])) for e in g.events()[n:]]
+    assert [t for t, _ in ev] == ["ENEMY_PLAYER_SEEN", "ENEMY_PLAYER_SEEN", "ENEMY_PLAYER_KILLED"]
+    seen = ev[0][1]
+    assert (seen["name"], seen["faction"], seen["race_file"], seen["class_file"], seen["level"], seen["sex"]) == \
+        ("兇狠獸人", "Horde", "Orc", "ROGUE", 30, "male")
+    assert seen["hostile"] is True and seen["map_id"] == 1439 and ev[1][1]["level"] == 31
+    kill = ev[2][1]
+    assert (kill["victim_name"], kill["class"], kill["race"], kill["level"], kill["faction"]) == ("兇狠獸人", "盜賊", "獸人", 31, "Horde")

@@ -15,5 +15,5 @@ read_globals = {
     "IsInInstance", "IsMounted", "LoggingCombat", "ChatFrame_OpenChat", "StaticPopup_Show", "UIErrorsFrame", "RequestTimePlayed", "UnitArmor", "UnitHealthMax", "UnitOnTaxi",
     "UnitPowerMax", "UnitStat", "Screenshot", "ToggleWorldMap", "WorldFrame", "WorldMapFrame", "C_UI", "InCombatLockdown", "ReloadUI", "UIParent", "CreateFrame", "GetBuildInfo", "GetMoney", "GetNormalizedRealmName", "GetRealmName", "GetRealZoneText",
     "GetServerTime", "GetSubZoneText", "GetZoneText", "UnitClass", "UnitFactionGroup", "UnitGUID",
-    "UnitLevel", "UnitName", "UnitRace", "issecretvalue", "time",
+    "UnitLevel", "UnitName", "UnitRace", "issecretvalue", "time", "UnitIsPlayer", "UnitIsEnemy", "UnitSex",
 }

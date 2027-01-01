@@ -60,7 +60,7 @@ ROUTES = {
     f"{P}/characters/{{character_id}}/groups/{{group_id}}/skills": "groups",
     f"{P}/characters/{{character_id}}/groups/{{group_id}}/analysis": "groups",
     f"{P}/characters/{{character_id}}/combat/skills": "groups", f"{P}/characters/{{character_id}}/combat/analysis": "groups",
-    f"{P}/characters/{{character_id}}/combat/auras": "groups",
+    f"{P}/characters/{{character_id}}/combat/auras": "groups", f"{P}/characters/{{character_id}}/pvp": "groups",
     f"{P}/combat/npcs": "groups", f"{P}/characters/{{character_id}}/threat": "groups",
     f"{P}/screenshots": "screenshots", f"{P}/screenshots/{{shot_id}}/image": "screenshots",
     f"{P}/screenshots/{{shot_id}}/thumb": "screenshots", f"{P}/characters/{{character_id}}/screenshots/latest": "screenshots",
@@ -86,7 +86,7 @@ EVENTS = {
     "groups": {"GROUP_JOINED", "GROUP_LEFT", "GROUP_MEMBER_JOINED", "GROUP_MEMBER_LEFT", "PARTY_MEMBER_DIED",
                "PARTY_MEMBER_RELEASED", "PARTY_MEMBER_REVIVED",
                "GROUP_MEMBER_LEVEL_UP", "GROUP_METER", "GROUP_ENCOUNTER", "ENCOUNTER_END", "PARTY_LOOT", "PARTY_POSITIONS",
-               "THREAT", "LOOT_ROLL"},
+               "THREAT", "LOOT_ROLL", "ENEMY_PLAYER_SEEN", "ENEMY_PLAYER_KILLED"},
     "character": {"SPELL_LEARNED"},
     "screenshots": {"MAP_SCREENSHOT", "CLEAN_SCREENSHOT", "AUTO_SCREENSHOT"},
 }
