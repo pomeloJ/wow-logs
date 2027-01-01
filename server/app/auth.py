@@ -331,13 +331,14 @@ def register(app, db, settings: Optional[Dict[str, str]] = None,
 
     def owned_by(conn, link: Dict[str, Any]) -> List[Dict[str, Any]]:
         """The characters a sharing token of this account can show: the person's, or every one
-        for an account bound to the server's own token. Newest played first."""
+        for an account bound to the server's own token. Newest played first; those saved at the
+        same moment by id, so that the order is the same every time (PostgreSQL gives ties in any order)."""
         if link["kind"] == "personal":
             rows = conn.execute("SELECT o.character_id id, c.name, c.full_name, c.class, c.level FROM token_characters o "
                                 "LEFT JOIN characters c ON c.id=o.character_id WHERE o.token=? "
-                                "ORDER BY c.updated_at DESC", (link["token"],))
+                                "ORDER BY c.updated_at DESC, o.character_id", (link["token"],))
         else:
-            rows = conn.execute("SELECT id, name, full_name, class, level FROM characters ORDER BY updated_at DESC")
+            rows = conn.execute("SELECT id, name, full_name, class, level FROM characters ORDER BY updated_at DESC, id")
         return [dict(r) for r in rows]
 
     def picked(conn, link: Dict[str, Any], ids: Optional[List[str]]) -> Optional[str]:

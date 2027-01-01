@@ -297,3 +297,12 @@ cd /opt/adventure-hub
 - **退回**：把 `/etc/adventure-hub/pg.env` 的 `AH_DB=postgres` 那行前面加 `#`，`systemctl restart adventure-hub`，再 `python sqlite_to_pg.py replay --spool /opt/adventure-hub/data/spool` 把切換後的上傳補回 SQLite。不重送的那幾種（白板、留言、知識庫、背景知識、居民卡）要問站長。協作平台同步在 PostgreSQL 上記下的進度不會回到 SQLite。
 - spool 開著，`data/spool/` 會一直長（截圖是整張存的），要看硬碟。一週後跟站長確認要不要關、匯出檔和備份要不要刪。
 - 還沒決定的：連線池、資料庫密碼要不要換、PostgreSQL 的定期備份。
+
+### 切換後兩天的檢查（2027-01-01）
+
+- 伺服器在 PostgreSQL 上跑了一天半：約 13,000 個請求沒有 5xx，日誌沒有資料庫錯誤，服務沒有當過。同步程式的上傳（事件、戰鬥紀錄、截圖、地圖、角色存檔）都成功，`data/spool/` 每天有檔（三天共 196MB）。
+- SQLite 原本有名字的 28 個索引，PostgreSQL 都有；每張表的自動編號下一號都在現有最大值之後；沒有堆積的死資料列；連線上限 100，平常只用幾條。
+- 線上的程式和 main 一致（4cb4b5e）。這版在 PostgreSQL 上整套測試 562 個過 561 個，沒過的是之前記的那個語音代碼測試。
+- **那個測試的原因找到了**：帳號的角色清單（`auth.py` 的 `owned_by`）只照 `updated_at` 排，測試裡三個角色的時間一樣，SQLite 會照寫入順序給，PostgreSQL 同分的順序不固定。已經加上用角色 id 當第二順位。只影響清單的先後，不影響資料。其他只照 `updated_at` 排的清單（後台、白板記憶、背景知識等）也可能在時間完全相同時順序不固定，沒有改。
+- 站長說 PostgreSQL 的備份不用在這邊做。
+- 截圖影格（`PUT /api/v1/screenshots/{id}/frame`）是切換後才加的上傳，有存進 spool，但不在 `replay` 的重送清單裡；退回時要手動補。
