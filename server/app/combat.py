@@ -441,7 +441,8 @@ def level_gaps(conn, character_id: str, start_ms: int, end_ms: int, me: str, lev
     """How attacks landed by how many levels the target was above the attacker."""
     where, args = _out(character_id, start_ms, end_ms)
     rows = conn.execute(f"SELECT who, pet, kind, crit, glancing, miss, guid, t_level FROM combat_hits WHERE {where}", args).fetchall()
-    level_of = {r["guid"]: int(r["t_level"]) for r in rows if r["guid"] and r["t_level"]}
+    # a player's "level" in the log is the average item level of their gear: only monsters have a level here
+    level_of = {r["guid"]: int(r["t_level"]) for r in rows if r["guid"] and r["t_level"] and not r["guid"].startswith("Player-")}
     found: Dict[Any, Dict[str, int]] = {}
     for r in rows:
         kind, mine, theirs = TYPES.get(r["kind"]), levels.get(r["who"] or me), level_of.get(r["guid"])

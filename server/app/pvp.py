@@ -4,11 +4,12 @@ What is known comes from two places:
 
 * the game's combat log (combat_hits, rows whose other unit is a Player- GUID): every hit the
   character (or its pet) gave or took, the auras put on either side, and who landed a killing blow;
-  the hits of a spell also carry the health, health cap and level of the unit hit. This has
+  the hits of a spell also carry the health and health cap of the unit hit, and a level that for a
+  player is the average item level of their gear (a monster's is its level). This has
   everything back to the first log sent, but it does not say what faction, race or class the other
   player was: the class is guessed from the spells they used (`class_guessed`);
 * the addon (0.4.21 on) writes ENEMY_PLAYER_SEEN when a player of the other faction is targeted or
-  under the mouse (name, race, class, level, faction) and ENEMY_PLAYER_KILLED when one is killed by
+  under the mouse (0.4.22: also by the name plate over their head, or as a group member's target) (name, race, class, level, faction) and ENEMY_PLAYER_KILLED when one is killed by
   the character or a group member.
 
 A player whose faction the addon never saw is taken to be of the other main faction (`guessed`):
@@ -35,16 +36,25 @@ CLASS_ZH = {"WARRIOR": "戰士", "PALADIN": "聖騎士", "HUNTER": "獵人", "RO
             "MAGE": "法師", "WARLOCK": "術士", "DRUID": "德魯伊"}
 # spells only one class has (as the game names them in Chinese): what a player used tells their class
 CLASS_SPELLS = {
-    "WARRIOR": "英勇打擊 衝鋒 衝鋒昏迷 攔截 攔截昏迷 嗜血 致死打擊 旋風斬 斬殺 破甲攻擊 雷霆一擊 順劈斬 猛擊 盾擊 復仇 壓制 斷筋 挫志怒吼 刺耳怒吼 破膽怒吼 撕裂 狂暴之怒",
-    "ROGUE": "邪惡攻擊 背刺 剔骨 伏擊 偷襲 腎擊 鑿擊 致盲 割裂 出血 致命毒藥 速效毒藥 致殘毒藥 麻痺毒藥 腳踢 悶棍 絞喉 刺骨 搗碎",
-    "MAGE": "火球術 寒冰箭 奧術飛彈 秘法飛彈 火焰衝擊 冰霜新星 冰錐術 魔爆術 秘法衝擊 炎爆術 烈焰風暴 變形術 灼燒 暴風雪 冰槍術 活體炸彈",
-    "PRIEST": "暗言術：痛 心靈震爆 精神鞭笞 懲擊 神聖之火 心靈尖嘯 吸血鬼之觸 噬靈瘟疫 墓穴之觸 暗言術：死 虛空觸鬚 苦修",
-    "WARLOCK": "暗影箭 腐蝕術 獻祭 痛苦詛咒 恐懼術 吸取生命 燒盡 靈魂之火 死亡纏繞 暗影灼燒 恐懼嚎叫 地獄烈焰 混亂箭 鬼影纏身 吸取靈魂",
-    "HUNTER": "自動射擊 瞄準射擊 秘法射擊 奧術射擊 毒蛇釘刺 多重射擊 猛禽一擊 貓鼬撲擊 震盪射擊 摔絆 翼龍釘刺 冰凍陷阱 獻祭陷阱 爆炸陷阱 召喚獵鷹 蝰蛇釘刺",
-    "PALADIN": "正義審判 十字軍審判 命令審判 制裁之錘 奉獻 神聖震擊 憤怒之錘 驅邪術 正義聖印 命令聖印 十字軍聖印 十字軍打擊 神聖風暴",
-    "SHAMAN": "閃電箭 地震術 烈焰震擊 冰霜震擊 閃電鏈 風怒攻擊 熔岩爆裂 大地震擊 熔岩猛擊 石化武器 火舌攻擊",
-    "DRUID": "憤怒 月火術 星火術 糾纏根鬚 撕扯 割碎 突襲 精靈之火 揮擊 兇猛撕咬 斜掠 撕碎 重擊 蟲群 槌擊 颶風術",
+    "WARRIOR": "英勇打擊 衝鋒 衝鋒昏迷 攔截 攔截昏迷 嗜血 致死打擊 旋風斬 斬殺 破甲攻擊 雷霆一擊 順劈斬 猛擊 盾擊 盾牌猛擊 復仇 壓制 斷筋 "
+               "挫志怒吼 刺耳怒吼 破膽怒吼 撕裂 狂暴之怒 反擊風暴 魯莽 橫掃攻擊 毀滅打擊 浴血",
+    "ROGUE": "邪惡攻擊 背刺 剔骨 伏擊 偷襲 腎擊 鑿擊 致盲 割裂 出血 致命毒藥 速效毒藥 致殘毒藥 麻痺毒藥 腳踢 悶棍 絞喉 刺骨 搗碎 "
+             "截肢 戳刺 毒刃 影襲 劍刃亂舞",
+    "MAGE": "火球術 寒冰箭 奧術飛彈 秘法飛彈 火焰衝擊 冰霜新星 冰錐術 魔爆術 秘法衝擊 炎爆術 烈焰風暴 變形術 灼燒 暴風雪 冰槍術 "
+            "活體炸彈 冰霜長矛 秘法彈幕 霜火箭 寒冰護體",
+    "PRIEST": "暗言術：痛 心靈震爆 精神鞭笞 懲擊 神聖之火 心靈尖嘯 吸血鬼之觸 噬靈瘟疫 暗言術：死 虛空觸鬚 苦修 真言術：盾 心靈烙印",
+    "WARLOCK": "暗影箭 腐蝕術 獻祭 痛苦詛咒 恐懼術 吸取生命 燒盡 靈魂之火 死亡纏繞 暗影灼燒 恐懼嚎叫 地獄烈焰 混亂箭 鬼影纏身 "
+               "吸取靈魂 痛苦災厄 痛苦無常 暗影之痛 焚燒",
+    "HUNTER": "自動射擊 瞄準射擊 秘法射擊 奧術射擊 毒蛇釘刺 多重射擊 猛禽一擊 貓鼬撲擊 震盪射擊 摔絆 翼龍釘刺 冰凍陷阱 獻祭陷阱 "
+              "爆炸陷阱 召喚獵鷹 蝰蛇釘刺 奇美拉射擊 爆裂射擊 側翼打擊",
+    "PALADIN": "正義審判 十字軍審判 命令審判 憤怒審判 制裁之錘 奉獻 神聖震擊 憤怒之錘 驅邪術 正義聖印 命令聖印 十字軍聖印 憤怒聖印 "
+               "十字軍打擊 神聖風暴 神聖打擊 神聖之盾 復仇之盾 聖光審判",
+    "SHAMAN": "閃電箭 地震術 烈焰震擊 冰霜震擊 閃電鏈 風怒攻擊 風怒武器 熔岩爆裂 大地震擊 熔岩猛擊 石化武器 火舌攻擊 風暴打擊 "
+              "熔岩衝擊 閃電之盾",
+    "DRUID": "憤怒 月火術 星火術 糾纏根鬚 撕扯 割碎 突襲 精靈之火 揮擊 兇猛撕咬 斜掠 撕碎 重擊 蟲群 槌擊 颶風術 星湧術 割裂撕咬",
 }
+# a rank at the end ("速效毒藥 VI") is the same spell
+RANK = __import__("re").compile(r"\s+[IVXLC]+$|\s*（等級\s*\d+）$")
 SPELL_CLASS = {spell: cls for cls, words in CLASS_SPELLS.items() for spell in words.split()}
 # what takes a player out of the fight for a moment: stuns, fears, roots, silences, a sheep
 CONTROL = ("昏迷", "恐懼", "變形", "悶棍", "致盲", "沉默", "定身", "糾纏", "冰霜新星", "腎擊", "偷襲", "制裁之錘", "心靈尖嘯",
@@ -76,12 +86,17 @@ def _json(text: Any) -> Dict[str, Any]:
 
 
 def guess_class(spells: Counter) -> Optional[str]:
-    """The class whose own spells the player used most, or None when none of theirs was seen."""
+    """The class whose own spells the player used, or None when none of theirs was seen or two classes are
+    as likely. Each different spell counts once: one spell used twelve times says no more than once."""
     votes: Counter = Counter()
-    for spell, n in spells.items():
-        if spell in SPELL_CLASS:
-            votes[SPELL_CLASS[spell]] += n
-    return votes.most_common(1)[0][0] if votes else None
+    for spell in spells:
+        cls = SPELL_CLASS.get(RANK.sub("", spell or ""))
+        if cls:
+            votes[cls] += 1
+    top = votes.most_common(2)
+    if not top or (len(top) > 1 and top[0][1] == top[1][1]):
+        return None
+    return top[0][0]
 
 
 def _where(conn, cid: str, ms: int) -> Optional[str]:
@@ -143,7 +158,7 @@ def collect(conn, cid: str) -> Dict[str, Any]:
         for h in rows:
             if cur is None or h["ts"] - cur["end"] > GAP_MS:
                 cur = {"guid": g, "start": h["ts"], "end": h["ts"], "dealt": 0, "taken": 0, "won": False, "lost": False,
-                       "spells": Counter(), "level": None, "max_hp": None}
+                       "spells": Counter(), "item_level": None, "max_hp": None}
                 segments.append(cur)
             cur["end"] = h["ts"]
             amount = h["amount"] or 0
@@ -151,8 +166,8 @@ def collect(conn, cid: str) -> Dict[str, Any]:
             if h["way"] == "out":
                 cur["dealt"] += amount
                 cur["won"] = cur["won"] or killing
-                if h["t_level"] and h["t_level"] > 0:
-                    cur["level"] = int(h["t_level"])
+                if h["t_level"] and h["t_level"] > 0:          # for a player the log gives the average item level
+                    cur["item_level"] = int(h["t_level"])
                 if h["t_maxhp"]:
                     cur["max_hp"] = int(h["t_maxhp"])
             elif not h["pet"]:
@@ -176,7 +191,7 @@ def collect(conn, cid: str) -> Dict[str, Any]:
                                 "class": k.get("class"), "class_file": k.get("class_file"), "level": k.get("level"),
                                 "faction": k.get("faction")})
         segments.append({"guid": g, "start": t, "end": t, "dealt": 0, "taken": 0, "won": True, "lost": False,
-                         "spells": Counter(), "level": None, "max_hp": None, "zone": k.get("zone_name")})
+                         "spells": Counter(), "item_level": None, "max_hp": None, "zone": k.get("zone_name")})
 
     spells_of: Dict[str, Counter] = defaultdict(Counter)
     for e in segments:
@@ -192,7 +207,7 @@ def collect(conn, cid: str) -> Dict[str, Any]:
                 "faction": faction or OTHER.get(mine), "guessed": faction is None,
                 "race": p.get("race"), "race_file": p.get("race_file"),
                 "class": p.get("class") or CLASS_ZH.get(guessed_cls or ""), "class_file": cls or guessed_cls,
-                "class_guessed": bool(guessed_cls), "level": p.get("level") or e["level"]}
+                "class_guessed": bool(guessed_cls), "level": p.get("level"), "item_level": e["item_level"]}
 
     segments.sort(key=lambda e: e["start"])
     fights: List[Dict[str, Any]] = []
@@ -215,7 +230,7 @@ def collect(conn, cid: str) -> Dict[str, Any]:
 
 def _foe(e: Dict[str, Any]) -> Dict[str, Any]:
     return {k: e[k] for k in ("name", "realm", "faction", "faction_name", "guessed", "race", "race_file", "class", "class_file",
-                              "class_guessed", "level")}
+                              "class_guessed", "level", "item_level")}
 
 
 def _fight(f: Dict[str, Any]) -> Dict[str, Any]:
@@ -316,7 +331,7 @@ def detail(conn, cid: str, fight_id: str, told=None) -> Dict[str, Any]:
     hp_me, hp_foes = [], defaultdict(list)
     mine_sp: Dict[Any, Dict[str, Any]] = {}
     theirs: Dict[Any, Dict[str, Any]] = {}
-    my_max, my_level = None, None
+    my_max, my_ilvl = None, None
     auras_on: Dict[Any, int] = {}
     first = {}
     for r in rows:
@@ -342,7 +357,7 @@ def detail(conn, cid: str, fight_id: str, told=None) -> Dict[str, Any]:
                     hp_me.append([t, round(r["t_hp"]), round(r["t_maxhp"])])
                     my_max = round(r["t_maxhp"])
                     if r["t_level"] and r["t_level"] > 0:
-                        my_level = int(r["t_level"])       # the level then, not now
+                        my_ilvl = int(r["t_level"])        # a player's "level" in the log is the average item level
                 elif way == "out":
                     hp_foes[short[r["guid"]]].append([t, round(r["t_hp"]), round(r["t_maxhp"])])
             if r["overkill"] is not None and r["overkill"] >= 0:
@@ -398,7 +413,7 @@ def detail(conn, cid: str, fight_id: str, told=None) -> Dict[str, Any]:
     moments.sort(key=lambda m: (m["t"], m["kind"] in ("kill", "death")))   # at the same moment the blow, then who fell
 
     out.update({
-        "me": {"name": myname, "level": my_level or me["level"], "max_hp": my_max, "faction": me["faction"],
+        "me": {"name": myname, "level": level_then(conn, cid, a, me["level"]), "item_level": my_ilvl, "max_hp": my_max, "faction": me["faction"],
                "low_hp": min((p[1] for p in hp_me), default=None)},
         "health": {"me": hp_me, "foes": dict(hp_foes)},
         "moments": moments,
@@ -417,6 +432,21 @@ def detail(conn, cid: str, fight_id: str, told=None) -> Dict[str, Any]:
         except Exception:                          # a link is a nicety: the fight shows without it
             out["replay"] = None
     return out
+
+
+def level_then(conn, cid: str, ms: int, now: Optional[int]) -> Optional[int]:
+    """The character's level at that moment, from its level-ups: the last one before, else one below the first
+    after, else the level it has now."""
+    iso = _iso(ms)
+    before = conn.execute("SELECT payload_json FROM events WHERE character_id=? AND event_type='LEVEL_UP' AND timestamp<=? "
+                          "ORDER BY timestamp DESC LIMIT 1", (cid, iso)).fetchone()
+    if before is not None and isinstance(_json(before["payload_json"]).get("level"), int):
+        return _json(before["payload_json"])["level"]
+    after = conn.execute("SELECT payload_json FROM events WHERE character_id=? AND event_type='LEVEL_UP' AND timestamp>? "
+                         "ORDER BY timestamp LIMIT 1", (cid, iso)).fetchone()
+    if after is not None and isinstance(_json(after["payload_json"]).get("level"), int):
+        return _json(after["payload_json"])["level"] - 1
+    return now
 
 
 def replay_link(conn, cid: str, a: int, b: int, told) -> Optional[str]:
@@ -455,8 +485,8 @@ def register(app, db, can_read, told=None) -> None:
 
     @app.get("/api/v1/characters/{character_id}/pvp/fights/{fight_id}")
     def character_pvp_fight(character_id: str, fight_id: str, scope: Optional[str] = Depends(can_read)):
-        """One fight of 陣營交戰 up close (`fight_id` from `/pvp`): the foes (level and health cap from the combat
-        log), `health` over time for the character and each foe (seconds from the start, health, cap; only the
+        """One fight of 陣營交戰 up close (`fight_id` from `/pvp`): the foes (health cap and `item_level`, the average
+        item level, from the combat log; `level` only when the addon saw them), `health` over time for the character and each foe (seconds from the start, health, cap; only the
         hits of spells carry it), `moments` (who opened, crowd control with how long, the character's buffs, the
         hardest hits, kills and the death), `skills` per side, `log` line by line (`t` in seconds) and `replay`,
         the page of the session it lies in. The other player's heals and buffs on themselves are not in the log."""

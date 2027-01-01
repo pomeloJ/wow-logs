@@ -105,11 +105,15 @@ def test_two_players_at_once_make_one_fight_told_blow_by_blow(client):
     v = client.get("/api/v1/characters/c1/pvp", headers=READ).json()
     fight, = v["recent"]
     assert v["total"]["encounters"] == 1 and v["against"][0]["opponents"] == 2
-    assert {x["name"]: (x["class_file"], x["class_guessed"], x["level"]) for x in fight["foes"]} == \
-        {"阿戰": ("WARRIOR", True, 39), "阿牧": ("PRIEST", True, None)}
+    # a player's "level" in the combat log is the average item level of their gear, not their level
+    assert {x["name"]: (x["class_file"], x["class_guessed"], x["level"], x["item_level"]) for x in fight["foes"]} == \
+        {"阿戰": ("WARRIOR", True, None, 39), "阿牧": ("PRIEST", True, None, None)}
     assert (fight["killed"], fight["killed_by"], fight["seconds"]) == (["阿戰"], "阿牧", 20)
     d = client.get(f"/api/v1/characters/c1/pvp/fights/{fight['id']}", headers=READ).json()
-    assert d["me"]["level"] == 36 and d["me"]["max_hp"] == 3000 and d["me"]["low_hp"] == 0
+    assert d["me"]["level"] == 22 and d["me"]["item_level"] == 36       # no level-up recorded: the level now
+    assert d["me"]["max_hp"] == 3000 and d["me"]["low_hp"] == 0
+    events(client, ("LEVEL_UP", -600, {"level": 20}), ("LEVEL_UP", 3600, {"level": 21}))
+    assert client.get(f"/api/v1/characters/c1/pvp/fights/{fight['id']}", headers=READ).json()["me"]["level"] == 20
     assert d["health"]["foes"]["阿戰"] == [[4.0, 900, 3800], [6.0, 0, 3800]]
     war_ = next(x for x in d["foes"] if x["name"] == "阿戰")
     assert (war_["max_hp"], war_["low_hp"]) == (3800, 0)
@@ -122,3 +126,16 @@ def test_two_players_at_once_make_one_fight_told_blow_by_blow(client):
     assert all(x.get("spell") != "迪菲亞盜賊" for x in d["log"]) and not any(x.get("to") == "迪菲亞盜賊" for x in d["log"])
     assert d["replay"] is None or d["replay"].startswith("/party/")
     assert client.get("/api/v1/characters/c1/pvp/fights/123", headers=READ).status_code == 404
+
+
+def test_the_class_is_guessed_only_from_spells_one_class_has():
+    from collections import Counter
+    from app.pvp import guess_class, CLASS_SPELLS
+    words = [w for ws in CLASS_SPELLS.values() for w in set(ws.split())]
+    assert len(words) == len(set(words))                                   # no spell in two classes
+    # an item's effect many classes have (墓穴之觸) says nothing; a paladin's own spells do
+    assert guess_class(Counter({"近戰": 9, "神聖打擊": 2, "墓穴之觸": 1, "神聖之盾": 1, "憤怒之錘": 1})) == "PALADIN"
+    assert guess_class(Counter({"墓穴之觸": 3})) is None
+    assert guess_class(Counter({"速效毒藥 VI": 4, "截肢": 4})) == "ROGUE"    # the rank is the same spell
+    assert guess_class(Counter({"憤怒之錘": 1, "暗言術：痛": 1})) is None     # as likely one as the other
+    assert guess_class(Counter({"痛苦災厄": 12, "獻祭": 6})) == "WARLOCK"

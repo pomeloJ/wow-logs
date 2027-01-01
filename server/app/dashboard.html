@@ -3784,11 +3784,13 @@ async function load(quiet) {
 
           // 經過
           const story = [el("div", { class: "pvpsides" },
-            side("你" + (d.me.level ? ` · Lv ${d.me.level}` : ""), [d.me.max_hp ? `血量上限 ${n(d.me.max_hp)}` + (d.me.low_hp != null ? `，最低剩 ${n(d.me.low_hp)}` : "") : "血量：這場沒有記到",
-              `打出 ${n(d.dealt)}，受到 ${n(d.taken)}`]),
+            side("你" + (d.me.level ? ` · Lv ${d.me.level}` : ""), [d.me.item_level ? `平均裝等 ${d.me.item_level}` : null,
+              d.me.max_hp ? `血量上限 ${n(d.me.max_hp)}` + (d.me.low_hp != null ? `，最低剩 ${n(d.me.low_hp)}` : "") : "血量：這場沒有記到",
+              `打出 ${n(d.dealt)}，受到 ${n(d.taken)}`].filter(Boolean)),
             ...d.foes.map(x => { const c = side(x.name + (x.level ? ` · Lv ${x.level}` : ""), [foeLine({ ...x, level: null }) || (x.guessed ? x.faction_name + "（推測）" : x.faction_name),
+              (x.level ? "" : "等級不明（插件沒看到）") + (x.item_level ? (x.level ? "" : "，") + `平均裝等 ${x.item_level}` : ""),
               x.max_hp ? `血量上限 ${n(x.max_hp)}` + (x.low_hp != null ? `，最低剩 ${n(x.low_hp)}` : "") : "血量：這場沒有記到",
-              `打你 ${n(x.taken)}，被打 ${n(x.dealt)}` + (x.won ? "，被擊殺" : "") + (x.lost ? "，擊殺了你" : "")]); paint(c.firstChild, x); return c; }))];
+              `打你 ${n(x.taken)}，被打 ${n(x.dealt)}` + (x.won ? "，被擊殺" : "") + (x.lost ? "，擊殺了你" : "")].filter(Boolean)); paint(c.firstChild, x); return c; }))];
           const series = [["你", d.health.me, "#4a9fe0"], ...d.foes.map(x => [x.name, d.health.foes[x.name] || [], CLASS_COLOR[x.class_file] || "var(--warn)"])].filter(s => s[1].length);
           if (series.length) {
             const W = 640, H = 160, T = Math.max(1, d.seconds + 3), X = t => 30 + (Math.max(0, t) / T) * (W - 40), Y = p => 10 + (1 - p) * (H - 30);
@@ -3863,9 +3865,9 @@ async function load(quiet) {
         pvpCard.append(...rows, ...part("最近的交手", recent, "pvpRecent"), ...part("常遇到的對手", opp, "pvpOpp"),
           ...part("在哪裡遇到", zones, "pvpZones"),
           ...(classes.length ? part("對手的職業", classes, "pvpClass") : [el("h3", { class: "wsec", text: "對手的職業" }),
-            el("div", { class: "detail", text: "對手沒用過看得出職業的技能。插件更新到 0.4.21 之後，選取或滑鼠指到其他陣營的玩家時會記下對方的種族、職業和等級。" })]),
+            el("div", { class: "detail", text: "對手沒用過看得出職業的技能。插件更新到 0.4.22 之後，其他陣營玩家的名條出現、被你或隊友選取、或滑鼠指到時，會記下對方的種族、職業和等級。" })]),
           el("div", { class: "small", text: "點一場會開一個視窗看詳細經過。同時或接連遇到的玩家算同一場，中間超過一分鐘沒打就算另一場。擊殺和被擊殺只算最後一擊。"
-            + (v.total.encounters - v.known ? "插件沒看過的玩家，陣營是依你的陣營推測的：如果跟自己陣營的人決鬥，也會算在裡面。" : "") }));
+            + (v.total.encounters - v.known ? "插件沒看過的玩家，陣營是依你的陣營推測的，職業是從對方用的技能推測的（標「從技能推測」），可能不準。插件 0.4.22 會從名條直接讀到職業，開著敵方名條（V 鍵）最準。" : "") }));
         for (const x of pvpCard.querySelectorAll("h3.wsec")) x.style.margin = "12px 0 6px";
       } catch (e) { pvpCard.querySelector(".small").textContent = "讀取失敗：" + e.message; }
     })();
