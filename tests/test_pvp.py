@@ -55,8 +55,11 @@ def test_fights_with_the_other_faction_by_encounter_with_who_they_were(client):
     guessed = next(o for o in v["opponents"] if o["name"] == "路人甲")
     assert guessed["guessed"] and guessed["class"] is None and guessed["faction"] == "Horde"
     first = v["recent"][-1]
-    assert (first["zone"], first["won"], first["lost"], first["dealt"], first["taken"], first["seconds"]) == ("西部荒野", True, False, 500, 120, 4)
-    assert v["recent"][0]["name"] == "食人妖甲" and v["recent"][0]["zone"] == "赤脊山" and v["recent"][0]["won"]
+    assert (first["zone"], first["killed"], first["lost"], first["dealt"], first["taken"], first["seconds"]) == ("西部荒野", ["兇狠獸人"], False, 500, 120, 4)
+    assert [x["name"] for x in first["foes"]] == ["兇狠獸人"] and first["foes"][0]["class_file"] == "ROGUE"
+    assert v["recent"][-2]["killed_by"] == "兇狠獸人"
+    latest = v["recent"][0]
+    assert latest["foes"][0]["name"] == "食人妖甲" and latest["zone"] == "赤脊山" and latest["killed"] == ["食人妖甲"]
     assert {c["class_file"]: c["encounters"] for c in v["classes"]} == {"ROGUE": 2, "MAGE": 1}
     assert v["zones"][0] == {"zone": "西部荒野", "encounters": 2, "kills": 1, "deaths": 1, "dealt": 500, "taken": 620}   # 路人甲: no place within ten minutes
     # the events show in the timeline with the rest of the fighting
@@ -72,3 +75,50 @@ def test_pvp_is_part_of_the_fighting_record_and_empty_without_fights(client):
     from app import sections
     assert sections.ROUTES["/api/v1/characters/{character_id}/pvp"] == "groups"
     assert {"ENEMY_PLAYER_SEEN", "ENEMY_PLAYER_KILLED"} <= sections.EVENTS["groups"]
+
+
+def test_two_players_at_once_make_one_fight_told_blow_by_blow(client):
+    snapshot(client, faction="Alliance")
+    from app.combat import COLUMNS
+
+    def row(pos, s, way, enemy, guid, amount, **more):
+        r = dict.fromkeys(COLUMNS)
+        r.update({"pos": pos, "ts": int((T0.timestamp() + s) * 1000), "way": way, "who": "", "pet": 0, "unit": "小德", "enemy": enemy,
+                  "kind": "spell", "amount": amount, "guid": guid, **more})
+        return [r[c] for c in COLUMNS]
+    war, pri = "Player-4-000000B1", "Player-4-000000B2"
+    rows = [row(0, 0, "in", "阿戰-某服", war, 135, spell="近戰", kind="swing", overkill=-1),
+            row(1, 2, "in", "阿戰-某服", war, 19, spell="攔截昏迷", t_hp=2400, t_maxhp=3000, t_level=36),
+            row(3, 3, "in", "阿牧-某服", pri, 104, spell="暗言術：痛", kind="dot", t_hp=2296, t_maxhp=3000, t_level=36),
+            row(4, 4, "out", "阿戰-某服", war, 300, spell="月火術", crit=1, t_hp=900, t_maxhp=3800, t_level=39),
+            row(5, 6, "out", "阿戰-某服", war, 900, spell="憤怒", overkill=20, t_hp=0, t_maxhp=3800, t_level=39),
+            row(6, 20, "in", "阿牧-某服", pri, 2400, spell="心靈震爆", overkill=40, t_hp=0, t_maxhp=3000, t_level=36),
+            row(7, 30, "out", "迪菲亞盜賊", "Creature-0-1-1-1-589-00000A", 50)]
+    aura = dict.fromkeys(COLUMNS)
+    for pos, s, unit, enemy, spell, kind, miss in ((10, 2, "阿戰-某服", None, "攔截昏迷", "APPLIED", "DEBUFF"),
+                                                  (11, 5, "阿戰-某服", None, "攔截昏迷", "REMOVED", "DEBUFF"),
+                                                  (12, 3, "小德", None, "樹皮術", "APPLIED", "BUFF")):
+        aura.update(pos=pos, ts=int((T0.timestamp() + s) * 1000), way="aura", who="", pet=0, unit=unit, enemy=enemy, spell=spell,
+                    kind=kind, miss=miss)
+        rows.append([aura[c] for c in COLUMNS])
+    assert client.post("/api/v1/combat/hits", headers=AUTH, json={"character_id": "c1", "source": "l", "rows": rows}).status_code == 200
+    v = client.get("/api/v1/characters/c1/pvp", headers=READ).json()
+    fight, = v["recent"]
+    assert v["total"]["encounters"] == 1 and v["against"][0]["opponents"] == 2
+    assert {x["name"]: (x["class_file"], x["class_guessed"], x["level"]) for x in fight["foes"]} == \
+        {"阿戰": ("WARRIOR", True, 39), "阿牧": ("PRIEST", True, None)}
+    assert (fight["killed"], fight["killed_by"], fight["seconds"]) == (["阿戰"], "阿牧", 20)
+    d = client.get(f"/api/v1/characters/c1/pvp/fights/{fight['id']}", headers=READ).json()
+    assert d["me"]["level"] == 36 and d["me"]["max_hp"] == 3000 and d["me"]["low_hp"] == 0
+    assert d["health"]["foes"]["阿戰"] == [[4.0, 900, 3800], [6.0, 0, 3800]]
+    war_ = next(x for x in d["foes"] if x["name"] == "阿戰")
+    assert (war_["max_hp"], war_["low_hp"]) == (3800, 0)
+    kinds = [m["kind"] for m in d["moments"]]
+    assert kinds[0] == "first" and "control_in" in kinds and "buff" in kinds and "kill" in kinds and kinds[-1] == "death"
+    stun = next(m for m in d["moments"] if m["kind"] == "control_in")
+    assert stun["seconds"] == 3.0 and "阿戰" in stun["text"]
+    assert d["skills"]["theirs"][0] == {"who": "阿牧", "spell": "心靈震爆", "hits": 1, "total": 2400, "crits": 0, "misses": 0, "biggest": 2400}
+    assert d["skills"]["mine"][0]["spell"] == "憤怒"
+    assert all(x.get("spell") != "迪菲亞盜賊" for x in d["log"]) and not any(x.get("to") == "迪菲亞盜賊" for x in d["log"])
+    assert d["replay"] is None or d["replay"].startswith("/party/")
+    assert client.get("/api/v1/characters/c1/pvp/fights/123", headers=READ).status_code == 404

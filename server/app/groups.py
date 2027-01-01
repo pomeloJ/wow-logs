@@ -1719,5 +1719,5 @@ def register(app, db, can_read, activity: Callable, maps_dir: str, world=None, s
         return FileResponse(path, media_type="text/html", headers=heads)
 
     # for the narration back office: a session or a part of it, by its link's token (see told_by)
-    return {"sessions": sessions, "brief": brief, "by_token": told_by, "detail": told_detail, "parts": parts_of,
+    return {"sessions": sessions, "every": every, "token": token_for, "brief": brief, "by_token": told_by, "detail": told_detail, "parts": parts_of,
             "page_head": page_head}

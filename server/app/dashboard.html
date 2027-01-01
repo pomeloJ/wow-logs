@@ -187,6 +187,15 @@ canvas { width: 100%; aspect-ratio: 3 / 2; display: block; border: 1px solid var
 @media (max-width: 820px) { .rows, .events { max-height: none !important; } }
 .rows li { display: flex; gap: 10px; align-items: baseline; padding: 6px 0; border-top: 1px solid var(--line); }
 .rows li:first-child { border-top: 0; }
+.pvpfight { cursor: pointer; flex-wrap: wrap; }
+.pvpbox { flex-basis: 100%; cursor: auto; padding: 8px 4px 4px; border-top: 1px dashed var(--line); margin-top: 4px; }
+.pvpbox h4 { margin: 12px 0 4px; font-size: 13px; }
+.pvpsum { margin: 0 0 8px; font-weight: 600; }
+.pvpsides { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
+.pvpside { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+.pvpchart svg { width: 100%; max-width: 720px; height: auto; color: var(--ink); }
+.pvpmoments li, .pvplog li { padding: 3px 0; } .pvpmoments .num, .pvplog .num { margin-left: 0; min-width: 48px; color: var(--muted); }
+.pvplog { max-height: 320px; }
 .rows .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .rows .num { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; font-size: 13px; }
 .trade { display: block !important; padding: 8px 0; }
@@ -3696,7 +3705,8 @@ async function load(quiet) {
       try {
         const v = await get(`/characters/${encodeURIComponent(state.charId)}/pvp?limit=30`);
         const n = x => Math.round(x || 0).toLocaleString();
-        const foe = o => [o.level ? "Lv " + o.level : null, RACE[o.race] || o.race, CLASS[o.class_file] || o.class].filter(Boolean).join(" ");
+        const foe = x => [x.level ? "Lv " + x.level : null, RACE[x.race_file] || x.race,
+          (CLASS[x.class_file] || x.class || "") + (x.class && x.class_guessed ? "（從技能推測）" : "")].filter(Boolean).join(" ");
         const paint = (node, o) => { if (CLASS_COLOR[o.class_file]) node.style.color = CLASS_COLOR[o.class_file]; return node; };
         const head = pvpCard.querySelector(".small");
         if (!v.total.encounters) {
@@ -3705,12 +3715,12 @@ async function load(quiet) {
           return;
         }
         const main = v.against.find(a => a.faction !== v.character.faction) || v.against[0];
-        head.textContent = `對${main.faction_name}：交手 ${main.encounters} 次 · ${main.opponents} 個玩家`;
+        head.textContent = `對${main.faction_name}：交手 ${main.encounters} 場 · ${main.opponents} 個玩家 · 點一場看詳細`;
         const rows = [];
         for (const a of v.against) {
           rows.push(el("h3", { class: "wsec", text: "對" + a.faction_name }));
           rows.push(el("div", { class: "tiles" },
-            tile(a.encounters, "交手次數"), tile(a.opponents, "遇到的玩家"), tile(a.kills, "擊殺"), tile(a.deaths, "被擊殺"),
+            tile(a.encounters, "交手場數"), tile(a.opponents, "遇到的玩家"), tile(a.kills, "擊殺"), tile(a.deaths, "被擊殺"),
             tile(a.kills + a.deaths ? Math.round(a.kills / (a.kills + a.deaths) * 100) + "%" : "—", "勝率（擊殺／擊殺＋被擊殺）"),
             tile(n(a.dealt), "打出的傷害"), tile(n(a.taken), "受到的傷害")));
         }
@@ -3718,25 +3728,100 @@ async function load(quiet) {
           paint(el("span", { class: "wname", text: o.name }), o),
           el("span", { class: "obj", text: [foe(o) || (o.guessed ? "沒看清楚是誰（陣營是推測的）" : o.faction_name), "最後一次 " + new Date(o.last).toLocaleDateString("zh-TW")].join("　") })),
           el("span", { class: "num", text: `${o.encounters} 次　${o.kills} 勝 ${o.deaths} 敗` })));
-        const recent = v.recent.map(e => el("li", null, el("span", { class: "grow" },
-          el("span", null, paint(el("span", { class: "wname", text: e.name }), e), e.won ? el("b", { style: "color:var(--ok)", text: "　擊殺" }) : null,
-            e.lost ? el("b", { style: "color:var(--warn)", text: "　被擊殺" }) : null),
-          el("span", { class: "obj", text: [new Date(e.start).toLocaleString("zh-TW", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }),
-            e.zone, foe(e), e.seconds ? duration(e.seconds) : null].filter(Boolean).join("　") })),
-          el("span", { class: "num", text: `打 ${n(e.dealt)}　被打 ${n(e.taken)}` })));
+        const when = iso => new Date(iso).toLocaleString("zh-TW", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
+        const foeLine = foe;
+        const recent = v.recent.map(f => {
+          const names = el("span");
+          f.foes.forEach((x, i) => { if (i) names.append("、"); names.append(paint(el("span", { class: "wname", text: x.name }), x)); });
+          const box = el("div", { class: "pvpbox", hidden: "" });
+          const li = el("li", { class: "pvpfight", tabindex: "0", role: "button", "aria-expanded": "false" },
+            el("span", { class: "grow" },
+              el("span", null, names, f.foes.length > 1 ? el("span", { class: "small", text: `　1 打 ${f.foes.length}` }) : null,
+                f.killed.length ? el("b", { style: "color:var(--ok)", text: "　擊殺" + (f.foes.length > 1 ? " " + f.killed.join("、") : "") }) : null,
+                f.lost ? el("b", { style: "color:var(--warn)", text: "　被擊殺" }) : null),
+              el("span", { class: "obj", text: [when(f.start), f.zone, f.foes.length === 1 ? foeLine(f.foes[0]) : null, f.seconds ? duration(f.seconds) : null].filter(Boolean).join("　") })),
+            el("span", { class: "num", text: `打 ${n(f.dealt)}　被打 ${n(f.taken)}　▾` }), box);
+          const toggle = async () => {
+            const open = box.hidden;
+            box.hidden = !open; li.setAttribute("aria-expanded", String(open));
+            if (open && !box.dataset.done) {
+              box.dataset.done = "1";
+              box.replaceChildren(el("div", { class: "small", text: "載入中…" }));
+              try { fightDetail(box, await get(`/characters/${encodeURIComponent(state.charId)}/pvp/fights/${f.id}`)); }
+              catch (e) { box.replaceChildren(el("div", { class: "msg", text: "讀取失敗：" + e.message })); delete box.dataset.done; }
+            }
+          };
+          li.addEventListener("click", ev => { if (!box.contains(ev.target)) toggle(); });
+          li.addEventListener("keydown", ev => { if ((ev.key === "Enter" || ev.key === " ") && ev.target === li) { ev.preventDefault(); toggle(); } });
+          return li;
+        });
+        // one fight up close: both sides, health over time, what mattered, the spells, every line
+        const fightDetail = (box, d) => {
+          const sec = t => (t < 0 ? "-" : "") + Math.abs(t).toFixed(1) + "s";
+          const side = (title, rows) => el("div", { class: "pvpside" }, el("b", { text: title }), ...rows.map(r => el("div", { class: "small", text: r })));
+          const lines = [];
+          const foeNames = d.foes.map(x => x.name).join("、");
+          lines.push(el("p", { class: "pvpsum", text: (d.foes.length > 1 ? `1 打 ${d.foes.length}，` : "") + (d.log_total ? `打了 ${duration(Math.max(1, d.seconds))}` : "沒有戰鬥紀錄")
+            + (d.killed.length ? `，擊殺 ${d.killed.join("、")}` : "") + (d.lost ? `，被 ${d.killed_by} 擊殺` : d.killed.length ? "" : "，沒有人倒下")
+            + (d.zone ? `（${d.zone}）` : "") }));
+          lines.push(el("div", { class: "pvpsides" },
+            side("你" + (d.me.level ? ` · Lv ${d.me.level}` : ""), [d.me.max_hp ? `血量上限 ${n(d.me.max_hp)}` + (d.me.low_hp != null ? `，最低剩 ${n(d.me.low_hp)}` : "") : "血量：這場沒有記到",
+              `打出 ${n(d.dealt)}，受到 ${n(d.taken)}`]),
+            ...d.foes.map(x => { const c = side(x.name + (x.level ? ` · Lv ${x.level}` : ""), [foeLine({ ...x, level: null }) || (x.guessed ? x.faction_name + "（推測）" : x.faction_name),
+              x.max_hp ? `血量上限 ${n(x.max_hp)}` + (x.low_hp != null ? `，最低剩 ${n(x.low_hp)}` : "") : "血量：這場沒有記到",
+              `打你 ${n(x.taken)}，被打 ${n(x.dealt)}` + (x.won ? "，被擊殺" : "") + (x.lost ? "，擊殺了你" : "")]); paint(c.firstChild, x); return c; })));
+          // health over time, as a share of each one's cap
+          const series = [["你", d.health.me, "#4a9fe0"], ...d.foes.map(x => [x.name, d.health.foes[x.name] || [], CLASS_COLOR[x.class_file] || "var(--warn)"])].filter(s => s[1].length);
+          if (series.length) {
+            const W = 600, H = 150, T = Math.max(1, d.seconds + 3), X = t => 30 + (Math.max(0, t) / T) * (W - 40), Y = p => 10 + (1 - p) * (H - 30);
+            let svg = `<svg viewBox="0 0 ${W} ${H}" class="pvphp" role="img" aria-label="血量變化">`;
+            for (const p of [0, 0.5, 1]) svg += `<line x1="30" x2="${W - 10}" y1="${Y(p)}" y2="${Y(p)}" stroke="currentColor" stroke-opacity=".15"/><text x="0" y="${Y(p) + 4}" font-size="10" fill="currentColor" opacity=".6">${p * 100}%</text>`;
+            for (let s = 0; s <= T; s += Math.max(5, Math.ceil(T / 6 / 5) * 5)) svg += `<text x="${X(s) - 6}" y="${H - 4}" font-size="10" fill="currentColor" opacity=".6">${s}s</text>`;
+            for (const m of d.moments.filter(m => m.kind === "kill" || m.kind === "death")) svg += `<line x1="${X(m.t)}" x2="${X(m.t)}" y1="10" y2="${H - 20}" stroke="${m.kind === "kill" ? "var(--ok)" : "var(--warn)"}" stroke-dasharray="3 3"/>`;
+            for (const [, pts, color] of series) {
+              const ps = pts.map(([t, hp, max]) => `${X(t).toFixed(1)},${Y(Math.min(1, hp / max)).toFixed(1)}`).join(" ");
+              svg += `<polyline points="${ps}" fill="none" stroke="${color}" stroke-width="2"/>` + pts.map(([t, hp, max]) => `<circle cx="${X(t).toFixed(1)}" cy="${Y(Math.min(1, hp / max)).toFixed(1)}" r="2.5" fill="${color}"/>`).join("");
+            }
+            const chart = el("div", { class: "pvpchart" });
+            chart.innerHTML = svg + "</svg>";
+            const legend = el("div", { class: "small" }, ...series.map(([name, , color]) => { const i = el("span", { text: "● " + name + "　" }); i.style.color = color; return i; }),
+              el("span", { text: "只有技能打中時會記到血量，所以是一段一段的。虛線：綠色是擊殺，紅色是倒下。" }));
+            lines.push(el("h4", { text: "血量變化" }), chart, legend);
+          }
+          if (d.moments.length) lines.push(el("h4", { text: "關鍵時刻" }), el("ul", { class: "rows pvpmoments" }, ...d.moments.map(m => {
+            const li = el("li", null, el("span", { class: "num", text: sec(m.t) }), el("span", { class: "grow", text: m.text }));
+            if (m.kind === "kill") li.style.color = "var(--ok)"; if (m.kind === "death" || m.kind === "control_in") li.style.color = "var(--warn)";
+            return li; })));
+          const skillList = (title, list) => list.length ? [el("h4", { text: title }), el("ul", { class: "rows" }, ...list.slice(0, 10).map(s => el("li", null,
+            el("span", { class: "grow", text: `${s.who}　${s.spell}` }),
+            el("span", { class: "num", text: `${s.hits} 下　${n(s.total)}` + (s.crits ? `　爆擊 ${s.crits}` : "") + (s.misses ? `　落空 ${s.misses}` : "") + (s.hits > 1 ? `　最高 ${n(s.biggest)}` : "") }))))] : [];
+          lines.push(el("div", { class: "pvpsides" }, el("div", null, ...skillList("你這邊的傷害", d.skills.mine)), el("div", null, ...skillList(foeNames + " 的傷害", d.skills.theirs))));
+          const STATE = { APPLIED: "上了", REMOVED: "結束", REFRESH: "刷新", APPLIED_DOSE: "疊加", REMOVED_DOSE: "減一層" };
+          const MISS = { MISS: "未命中", DODGE: "閃躲", PARRY: "招架", BLOCK: "格擋", RESIST: "抵抗", ABSORB: "吸收", IMMUNE: "免疫", EVADE: "閃避" };
+          const logText = x => x.kind === "hit" ? `${x.from} 的${x.spell}打${x.to} ` + (x.miss ? (MISS[x.miss] || x.miss) : n(x.amount) + (x.crit ? "（爆擊）" : ""))
+            : x.kind === "aura" ? `${x.from} → ${x.to}：${x.spell} ${STATE[x.state] || x.state}` : x.kind === "cast" ? `${x.from} 施放${x.spell}` + (x.to ? `（對 ${x.to}）` : "") : `${x.to} 倒下`;
+          const log = el("details", null, el("summary", { text: `完整紀錄（${d.log_total} 筆）` }),
+            el("ul", { class: "rows pvplog" }, ...d.log.map(x => el("li", null, el("span", { class: "num", text: sec(x.t) }), el("span", { class: "grow", text: logText(x) })))));
+          if (d.log_total) lines.push(log);
+          else lines.push(el("div", { class: "detail", text: "這場只有插件記到的擊殺，當時沒有開戰鬥紀錄，所以沒有經過。" }));
+          lines.push(el("div", { class: "small" }, "戰鬥紀錄只有跟你這邊有關的事：對方自己補血、自己上的增益看不到，所以對方的血量有時候會突然變多。",
+            d.replay ? el("a", { href: d.replay, target: "_blank", rel: "noopener", class: "btn sm", style: "margin-left:8px", text: "看這段的紀錄與回放" }) : null));
+          box.replaceChildren(...lines);
+        };
         const zones = v.zones.map(z => el("li", null, el("span", { class: "grow", text: z.zone }), el("span", { class: "num", text: `${z.encounters} 次　${z.kills} 勝 ${z.deaths} 敗` })));
-        const classes = v.classes.map(c => el("li", null, paint(el("span", { class: "grow", text: CLASS[c.class_file] || c.class }), c),
+        const classes = v.classes.map(c => el("li", null, paint(el("span", { class: "grow", text: (CLASS[c.class_file] || c.class) + (c.guessed ? "（從技能推測）" : "") }), c),
           el("span", { class: "num", text: `${c.encounters} 次　${c.kills} 勝 ${c.deaths} 敗` })));
         const part = (title, list, key) => {
           if (!list.length) return [];
           const ul = el("ul", { class: "rows" }, ...list), more = foldList(ul, key, 5);
-          return [el("h3", { class: "wsec", text: title }), ul, more];
+          if (key === "pvpRecent") ul.style.maxHeight = "none";
+          return [el("h3", { class: "wsec", text: title }), ul, more].filter(Boolean);
         };
         pvpCard.append(...rows, ...part("最近的交手", recent, "pvpRecent"), ...part("常遇到的對手", opp, "pvpOpp"),
           ...part("在哪裡遇到", zones, "pvpZones"),
           ...(classes.length ? part("對手的職業", classes, "pvpClass") : [el("h3", { class: "wsec", text: "對手的職業" }),
-            el("div", { class: "detail", text: "插件更新到 0.4.21 之後，選取或滑鼠指到其他陣營的玩家時會記下對方的種族、職業和等級，這裡才會有資料。" })]),
-          el("div", { class: "small", text: "和同一個玩家的攻擊，中間超過一分鐘沒打就算另一次交手。擊殺和被擊殺只算最後一擊。"
+            el("div", { class: "detail", text: "對手沒用過看得出職業的技能。插件更新到 0.4.21 之後，選取或滑鼠指到其他陣營的玩家時會記下對方的種族、職業和等級。" })]),
+          el("div", { class: "small", text: "點一場可以看詳細經過。同時或接連遇到的玩家算同一場，中間超過一分鐘沒打就算另一場。擊殺和被擊殺只算最後一擊。"
             + (v.total.encounters - v.known ? "插件沒看過的玩家，陣營是依你的陣營推測的：如果跟自己陣營的人決鬥，也會算在裡面。" : "") }));
         for (const x of pvpCard.querySelectorAll("h3.wsec")) x.style.margin = "12px 0 6px";
       } catch (e) { pvpCard.querySelector(".small").textContent = "讀取失敗：" + e.message; }

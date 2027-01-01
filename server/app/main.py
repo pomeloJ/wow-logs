@@ -1296,7 +1296,7 @@ def create_app(
                     narration_llm, narration_tts, kept, narration_sfx)
     shots.geo, shots.maps_dir = navigate.register(app, db, world, can_read, maps_dir), maps_dir   # the small map by a picture
     from . import pvp                    # 陣營交戰: fights with players of the other faction
-    pvp.register(app, db, can_read)
+    pvp.register(app, db, can_read, told)
     from . import items
     items.register(app, db, can_read, world)
     from . import threat
