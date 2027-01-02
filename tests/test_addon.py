@@ -1663,3 +1663,34 @@ def test_a_player_of_the_other_faction_is_written_down_once_with_race_and_class(
     assert seen["hostile"] is True and seen["map_id"] == 1439 and ev[1][1]["level"] == 31
     kill = ev[2][1]
     assert (kill["victim_name"], kill["class"], kill["race"], kill["level"], kill["faction"]) == ("兇狠獸人", "盜賊", "獸人", 31, "Horde")
+
+
+def test_pvptest_reads_the_target_of_any_faction_and_writes_nothing():
+    """/adventure pvptest: the other faction's reading tried on the target, one's own faction too; printed only."""
+    g = Game()
+    g.login()
+    n = len(g.events())
+    g.lua.execute("""
+        MOCK.said = {}
+        print = function(s) MOCK.said[#MOCK.said + 1] = s end
+        local guid, name, player = UnitGUID, UnitName, UnitIsPlayer
+        local function it(u) return u == "target" and MOCK.foe or nil end
+        UnitGUID = function(u) local f = it(u) if f then return f.guid end return guid(u) end
+        UnitName = function(u) local f = it(u) if f then return f.name end return name(u) end
+        UnitFactionGroup = function(u) return "Alliance", "聯盟" end
+        UnitIsPlayer = function(u) return it(u) ~= nil or u == "player" end
+        UnitRace = function() return "人類", "Human", 1 end
+        UnitClass = function() return "法師", "MAGE", 8 end
+        UnitLevel = function() return 25 end
+    """)
+    slash = g.lua.eval("SlashCmdList.ADVENTURECOLLECTOR")
+    slash("pvptest")                                                 # no target
+    g.lua.execute('MOCK.foe = { guid = "Player-4-00B22", name = "同盟友" }')
+    g.fire("PLAYER_TARGET_CHANGED")                                  # one's own faction: still not written
+    slash("pvptest")
+    said = [str(s) for s in g.lua.eval("MOCK.said").values()]
+    assert "不是玩家" in said[0]
+    line = next(s for s in said if "同盟友" in s)
+    assert "人類" in line and "法師" in line and "等級 25" in line and "同陣營" in line
+    assert "已記下 0 個" in said[-1]
+    assert len(g.events()) == n

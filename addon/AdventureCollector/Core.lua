@@ -4,7 +4,7 @@ local ADDON_NAME, ns = ...
 ADDON_NAME = ADDON_NAME or "AdventureCollector"
 ns = ns or {}
 
-local VERSION = "0.4.21"
+local VERSION = "0.4.22"
 local DEFAULTS = {
     enabled = true,
     locationEnabled = true,
@@ -1745,16 +1745,19 @@ end
 -- moved), so a fight in the combat log can later say whom it was against. A killing blow on a player
 -- by the character or a group member is ENEMY_PLAYER_KILLED, with what was seen of them.
 ns.pvp = { seen = {}, info = {} }
-function ns.pvp.look(unit)
-    if not charId or plain(safe(UnitIsPlayer, unit)) ~= true then return end
+-- ns.pvp.read(unit, any): who a player unit is, or nil with why not; `any` (for /adventure pvptest)
+-- lets one's own faction through, so the reading can be tried without meeting the other faction.
+function ns.pvp.read(unit, any)
+    if plain(safe(UnitIsPlayer, unit)) ~= true then return nil, "不是玩家" end
     local guid = plain(safe(UnitGUID, unit))
-    if type(guid) ~= "string" or guid == myGuid or not guid:match("^Player%-") then return end
+    if type(guid) ~= "string" or guid == myGuid or not guid:match("^Player%-") then return nil, "是自己或讀不到 GUID" end
     local faction, factionName = safe(UnitFactionGroup, unit)
     faction = plain(faction)
-    if (faction ~= "Alliance" and faction ~= "Horde") or faction == plain(safe(UnitFactionGroup, "player")) then return end
+    if faction ~= "Alliance" and faction ~= "Horde" then return nil, "讀不到陣營" end
+    if faction == plain(safe(UnitFactionGroup, "player")) and not any then return nil, "同陣營" end
     local name, realm = safe(UnitName, unit)
     name, realm = plain(name), plain(realm)
-    if type(name) ~= "string" or name == "" then return end
+    if type(name) ~= "string" or name == "" then return nil, "讀不到名字" end
     local race, raceFile = safe(UnitRace, unit)
     local class, classFile = safe(UnitClass, unit)
     local level = plain(safe(UnitLevel, unit))
@@ -1764,6 +1767,13 @@ function ns.pvp.look(unit)
         class = plain(class), class_file = plain(classFile), sex = SEX[plain(safe(UnitSex, unit))],
         level = (type(level) == "number" and level > 0) and level or nil,   -- -1 is "??": too far above
     }
+    return info
+end
+function ns.pvp.look(unit)
+    if not charId then return end
+    local info = ns.pvp.read(unit)
+    if not info then return end
+    local guid = info.guid
     ns.pvp.info[guid] = info
     local t, last = now(), ns.pvp.seen[guid]
     if last and t - last.t < 1800 and last.level == info.level then return end
@@ -4370,6 +4380,22 @@ SlashCmdList.ADVENTURECOLLECTOR = function(msg)
             say("NPC 與首領台詞紀錄：" .. (db.settings.npcSpeech == false and "關閉" or
                 "開啟（副本裡或組隊時記成台詞；其他時候和對話、任務文字、書本、NPC 頭銜一起記成遊戲內文字）"))
         end
+    elseif msg == "pvptest" then
+        -- The other faction's reading tried on the target, any faction; printed only, nothing written.
+        local info, why = ns.pvp.read("target", true)
+        if not info then
+            say("pvptest：目標" .. (why or "讀不到") .. "（先選一個其他玩家當目標）")
+        else
+            local mine = info.faction == plain(safe(UnitFactionGroup, "player"))
+            local shape = "pvptest：%s%s｜%s｜%s %s｜等級 %s｜%s｜%s — %s"
+            say(shape:format(info.name, info.realm and ("-" .. info.realm) or "",
+                tostring(info.faction_name or info.faction), tostring(info.race), tostring(info.class), tostring(info.level or "??"),
+                tostring(info.sex or "?"), plain(safe(UnitIsEnemy, "player", "target")) == true and "敵對" or "不敵對",
+                mine and "同陣營：實際不會記（只測讀取）" or "敵對陣營：遇到時會記成 ENEMY_PLAYER_SEEN"))
+        end
+        local n = 0
+        for _ in pairs(ns.pvp.seen) do n = n + 1 end
+        say("pvptest：這次登入已記下 " .. n .. " 個敵對陣營玩家")
     elseif msg == "names" then
         nameProbe()
     elseif msg == "threat" then
@@ -4440,7 +4466,8 @@ SlashCmdList.ADVENTURECOLLECTOR = function(msg)
     elseif msg == "help" then
         say("/adventure [status] - 狀態;  /adventure save - 立即存檔;  /adventure mapshot - 截目前地圖當底圖;  /adventure aishot [test|reset] - AI 增強截圖 (預設 F12);  /adventure cleanshot [info] - 隱藏介面的乾淨截圖，畫質記成資料 (info: 列出讀到的畫質設定);  /adventure chat - 聊天紀錄設定;  "
             .. "/adventure combatlog - 確認戰鬥紀錄 (on: 開啟並每次登入自動開, auto: 切換自動開 (預設開), quiet: 不提醒);  "
-            .. "/adventure threat - 仇恨讀取狀態;  /athreat - 即時仇恨面板設定;  /adventure button - 顯示/隱藏存檔按鈕;  /adventure cleanbutton - 顯示/隱藏乾淨截圖按鈕;  "
+            .. "/adventure threat - 仇恨讀取狀態;  "
+            .. "/adventure pvptest - 用目前目標測試敵對陣營玩家的讀取 (只顯示、不記);  /athreat - 即時仇恨面板設定;  /adventure button - 顯示/隱藏存檔按鈕;  /adventure cleanbutton - 顯示/隱藏乾淨截圖按鈕;  "
             .. "/adventure on|off - 啟用/暫停")
     else
         status()
