@@ -25,6 +25,7 @@ copy the server keeps of them (notion_rows), each with its Notion ID (舊 Notion
 import json
 import os
 import re
+import sqlite3
 import threading
 import time
 import urllib.error
@@ -174,6 +175,46 @@ NAMES_GUIDE = [
     "- 投稿被退回後，名字查證好或改好，把投稿的處理狀態改回「待處理」，伺服器下一輪會再收一次。",
 ]
 
+# 遊戲任務: the game data's quests (world.db), on the platform only and read only, one row a quest: who gives it and who
+# takes it back, the quests before and after, what it says (in Chinese where the game data has it, else in English),
+# whether a player here has taken it and how many notes are about it — for a collaborator to find what to write and what
+# ties the world's people together without waiting for someone to copy it out. The server writes it; what is changed
+# there is overwritten the next time the quest's row changes.
+QUESTS = ("quests", "遊戲任務", "📖",
+          "遊戲資料裡的任務，一個任務一列：誰給、誰收、前後是哪個任務、任務說明和目標（有中文就是中文，沒有就是英文）、"
+          "玩家有沒有接過、已經有幾則背景知識寫到它。這張表是唯讀的，伺服器是正本，在這裡改的會被蓋掉。引用時寫 quest:任務ID。")
+QUEST_FIELDS = [
+    {"name": "名稱", "key": "name", "type": "text", "role": "title"},
+    {"name": "英文名", "key": "name_en", "type": "text"},
+    {"name": "任務ID", "key": "quest_id", "type": "number", "precision": 0},
+    {"name": "陣營", "key": "faction", "type": "select", "options": [{"name": n} for n in ("聯盟", "部落", "共用")]},
+    {"name": "等級", "key": "level_n", "type": "number", "precision": 0},
+    {"name": "區域", "key": "zone", "type": "text"},
+    {"name": "給任務的", "key": "starters", "type": "long_text", "description": "名字（NPC ID，頭銜）；物件給的寫「物件」"},
+    {"name": "收任務的", "key": "finishers", "type": "long_text", "description": "名字（NPC ID，頭銜）"},
+    {"name": "前一個任務", "key": "prev", "type": "text"},
+    {"name": "下一個任務", "key": "next", "type": "text"},
+    {"name": "任務說明", "key": "description", "type": "long_text"},
+    {"name": "任務目標", "key": "objectives", "type": "long_text"},
+    {"name": "文字", "key": "lang", "type": "select", "options": [{"name": n} for n in ("中文", "只有英文", "沒有")]},
+    {"name": "玩家接過", "key": "accepted", "type": "checkbox", "description": "這個伺服器的玩家接過這個任務"},
+    {"name": "背景知識", "key": "lore_count", "type": "number", "precision": 0,
+     "description": "寫到這個任務的背景知識有幾則（遊戲ID 有 quest:任務ID，或「關於」有任務名稱）"},
+    {"name": "伺服器ID", "key": "server_id", "type": "text", "description": "quest:任務ID"},
+    {"name": "備註", "key": "notes", "type": "notes"},
+]
+QUEST_ROUND = 1000             # 遊戲任務 rows sent, at most, in one round (the first fill takes a few rounds)
+ALLIANCE, HORDE = 1 | 4 | 8 | 64, 2 | 16 | 32 | 128      # the races' bits (人類、矮人、夜精靈、地精 / 獸人、不死族、牛頭人、食人妖)
+QUESTS_GUIDE = [
+    "## 遊戲任務：任務原文和誰給誰收",
+    "- 「世界知識 → 遊戲任務」是遊戲資料裡的任務，一個任務一列，唯讀。寫任務傳聞或居民卡時，可以在這裡找任務說明、"
+    "誰給任務（給任務的）、誰收任務（收任務的）、前後任務。",
+    "- 「陣營」看的是能接的種族：聯盟、部落，兩邊都能接或沒寫的是「共用」。「文字」是「只有英文」的，遊戲資料沒有中文內文，"
+    "人名地名請照「給任務的」「區域」這些中文欄位寫，欄位也沒中文的就用職務稱呼，不要自己翻譯。",
+    "- 「背景知識」是 0 的就是還沒人寫過；「玩家接過」打勾的是這裡的玩家真的接過的任務。",
+    "- 居民卡的「人際關係」可以用這裡當依據：同一個任務一個人給、另一個人收，或任務說明提到另一個人，依據寫「任務 quest:任務ID」。",
+]
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS mira_sync (
     kind TEXT NOT NULL, local_id TEXT NOT NULL, notion_id TEXT NOT NULL, props_hash TEXT, body_hash TEXT,
@@ -191,6 +232,46 @@ def split_about(text: Any) -> List[str]:
     if isinstance(text, list):
         return [x for x in text if x]
     return [x.strip() for x in re.split(r"[、,，;；\n]", text or "") if x.strip()]
+
+
+def _list(raw: Any) -> set:
+    """A JSON list kept as text (a note's 關於, its game IDs), as a set of strings; nothing where it is not one."""
+    try:
+        got = json.loads(raw or "[]") if isinstance(raw, str) else raw
+    except ValueError:
+        return set()
+    return {str(x) for x in got if x} if isinstance(got, list) else set()
+
+
+def _ids(raw: Any) -> List[int]:
+    """The quest IDs in an NPC's or object's quest_starts / quest_ends (a JSON list)."""
+    try:
+        got = json.loads(raw or "[]") if isinstance(raw, str) else raw
+    except ValueError:
+        return []
+    return [int(x) for x in got if isinstance(x, int) or (isinstance(x, str) and x.isdigit())] if isinstance(got, list) else []
+
+
+def _cjk(text: str) -> bool:
+    return any("\u4e00" <= ch <= "\u9fff" for ch in text or "")
+
+
+def _quest_text(raw: Any) -> Dict[str, str]:
+    """A quest's text as the game data keeps it ({description, objectives}, as JSON text or not) as two plain texts,
+    the game's line breaks ($B) made line breaks."""
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            raw = {"description": raw}
+    if not isinstance(raw, dict):
+        return {}
+
+    def plain(t: Any) -> str:
+        if isinstance(t, list):
+            t = "\n".join(str(x) for x in t if x)
+        return re.sub(r"\n{3,}", "\n\n", re.sub(r"\$[Bb]", "\n", t if isinstance(t, str) else "")).strip()
+    return {"description": plain(raw.get("description")), "objectives": plain(raw.get("objectives"))}
 
 
 def columns(key: str) -> Dict[str, dict]:
@@ -250,7 +331,7 @@ def guide_md() -> str:
         for a, b in words:
             text = text.replace(a, b)
         lines += [{"h": f"## {text}", "b": f"- {text}"}.get(kind, text), ""]
-    for text in MESSAGES_GUIDE + RESIDENT_GUIDE + NAMES_GUIDE:
+    for text in MESSAGES_GUIDE + RESIDENT_GUIDE + NAMES_GUIDE + QUESTS_GUIDE:
         lines += [text, ""]
     return "\n".join(lines).strip() + "\n"
 
@@ -411,6 +492,18 @@ class MiraSync(N.Sync):
         ids[key] = tables[key]
         have = {f["key"]: f for f in self.api("GET", f"/tables/{ids[key]}").get("fields") or []}
         for f in NAME_FIELDS:                          # a column taken away put back
+            if f["key"] not in have:
+                self.api("POST", f"/tables/{ids[key]}/fields", f)
+                have = {f["key"]: f for f in self.api("GET", f"/tables/{ids[key]}").get("fields") or []}
+        self.fields[key] = have
+        key, title, icon, about = QUESTS
+        if key not in tables:
+            tables[key] = self.api("POST", f"/workspaces/{self.ws}/tables", {
+                "name": title, "key": key, "description": about, "page_id": ids["world"], "fields": QUEST_FIELDS,
+                "unique_fields": ["server_id"]})["id"]
+        ids[key] = tables[key]
+        have = {f["key"]: f for f in self.api("GET", f"/tables/{ids[key]}").get("fields") or []}
+        for f in QUEST_FIELDS:                         # a column taken away put back
             if f["key"] not in have:
                 self.api("POST", f"/tables/{ids[key]}/fields", f)
                 have = {f["key"]: f for f in self.api("GET", f"/tables/{ids[key]}").get("fields") or []}
@@ -1060,6 +1153,117 @@ class MiraSync(N.Sync):
         with self.db() as conn:
             report["gametext"]["sent"] = conn.execute("SELECT COUNT(*) FROM notion_sync WHERE kind='gametext'").fetchone()[0]
 
+    # ------------------------------------------------------------------ 遊戲任務, the game data's, read only there
+    def quest_rows(self) -> List[Dict[str, Any]]:
+        """Every quest the game data shows (not its hidden ones) as 遊戲任務's fields by key; none without the game data."""
+        world = (self.ents or {}).get("world")          # the game data's connection (world.conn), None without it
+        if not world:
+            return []
+        with self.db() as conn:
+            taken = set()
+            for r in conn.execute("SELECT payload_json FROM events WHERE event_type=?", ("QUEST_ACCEPTED",)):
+                try:
+                    q = (json.loads(r["payload_json"] or "{}") or {}).get("quest_id")
+                except (ValueError, AttributeError):
+                    continue
+                if isinstance(q, int) or (isinstance(q, str) and q.isdigit()):
+                    taken.add(int(q))
+            notes = [({int(x[6:]) for x in _list(r["game_ids"]) if x.startswith("quest:") and x[6:].isdigit()}, _list(r["about"]))
+                     for r in conn.execute("SELECT about, game_ids FROM lore_notes WHERE status <> 'removed'")]
+        try:
+            with world() as w:
+                zone = {r["area_id"]: r["name_zh"] or r["name"] for r in w.execute("SELECT area_id, name, name_zh FROM world_maps")}
+                who: Dict[Tuple[int, str], List[str]] = {}
+                for r in w.execute("SELECT npc_id, name, name_zh, sub_name, sub_name_zh, quest_starts, quest_ends FROM world_npcs "
+                                   "WHERE quest_starts IS NOT NULL OR quest_ends IS NOT NULL ORDER BY npc_id"):
+                    title = r["sub_name_zh"] or r["sub_name"]
+                    said = f"{r['name_zh'] or r['name']}（NPC {r['npc_id']}" + (f"，{title}" if title else "") + "）"
+                    for col, side in (("quest_starts", "start"), ("quest_ends", "end")):
+                        for q in _ids(r[col]):
+                            who.setdefault((q, side), []).append(said)
+                for r in w.execute("SELECT object_id, name, name_zh, quest_starts, quest_ends FROM world_objects "
+                                   "WHERE quest_starts IS NOT NULL OR quest_ends IS NOT NULL ORDER BY object_id"):
+                    said = f"物件：{r['name_zh'] or r['name']}"
+                    for col, side in (("quest_starts", "start"), ("quest_ends", "end")):
+                        for q in _ids(r[col]):
+                            who.setdefault((q, side), []).append(said)
+                quests = [dict(r) for r in w.execute("SELECT quest_id, name, name_zh, level, area_id, hidden, next_quest, data, text_zh "
+                                                     "FROM world_quests ORDER BY quest_id")]
+        except sqlite3.Error:                           # game data without these tables or columns: nothing to show
+            return []
+        named = {q["quest_id"]: q["name_zh"] or q["name"] for q in quests}
+        by_name: Dict[str, List[int]] = {}
+        for i, n in named.items():
+            if n:
+                by_name.setdefault(n, []).append(i)
+        lore: Dict[int, int] = {}                       # notes about each quest: by its ID or its name in 關於, once a note
+        for ids, about in notes:
+            for i in ids.union(*(by_name.get(n, []) for n in about)):
+                lore[i] = lore.get(i, 0) + 1
+        before: Dict[int, List[int]] = {}
+        for q in quests:
+            if q["next_quest"]:
+                before.setdefault(q["next_quest"], []).append(q["quest_id"])
+
+        def said(ids):
+            return "、".join(f"{named[i]}（quest:{i}）" for i in ids if i in named)
+        out = []
+        for q in quests:
+            if q["hidden"]:
+                continue
+            try:
+                data = json.loads(q["data"] or "{}") or {}
+            except ValueError:
+                data = {}
+            text, lang = _quest_text(q["text_zh"]), "中文"
+            if not _cjk(text.get("description", "") + text.get("objectives", "")):
+                text, lang = _quest_text(data.get("text")), "只有英文"
+            if not (text.get("description") or text.get("objectives")):
+                lang = "沒有"
+            races = data.get("races")
+            races = int(races) & 0xFF if isinstance(races, (int, str)) and str(races).isdigit() else 0
+            side = "聯盟" if races & ALLIANCE and not races & HORDE else "部落" if races & HORDE and not races & ALLIANCE else "共用"
+            i, name = q["quest_id"], q["name_zh"] or q["name"] or ""
+            out.append({"name": name, "name_en": q["name"] or "", "quest_id": i, "faction": side, "level_n": q["level"],
+                        "zone": zone.get(q["area_id"]) or "", "starters": "、".join(who.get((i, "start"), [])),
+                        "finishers": "、".join(who.get((i, "end"), [])), "prev": said(before.get(i, [])),
+                        "next": said([q["next_quest"]] if q["next_quest"] else []), "description": text.get("description", ""),
+                        "objectives": text.get("objectives", ""), "lang": lang, "accepted": i in taken,
+                        "lore_count": lore.get(i, 0), "server_id": f"quest:{i}"})
+        return out
+
+    def sync_quests(self, report: dict) -> None:
+        """遊戲任務: each quest's row sent where it changed, the players' own quests first, QUEST_ROUND a round at most."""
+        rows = self.quest_rows()
+        report["quests"] = {"total": len(rows), "sent": 0}
+        if not rows or "quests" not in self.ids:
+            return
+        stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        with self.db() as conn:
+            kept = {r["local_id"]: r["props_hash"] for r in conn.execute("SELECT local_id, props_hash FROM notion_sync WHERE kind='quest'")}
+        todo = [(v, _hash(v)) for v in rows]
+        todo = [(v, ph) for v, ph in todo if kept.get(v["server_id"]) != ph]
+        todo.sort(key=lambda x: (not x[0]["accepted"], x[0]["quest_id"]))
+        for i in range(0, min(len(todo), QUEST_ROUND), BATCH):
+            part = todo[i:min(i + BATCH, QUEST_ROUND)]
+            body = {"on_conflict": "update", "records": [{"fields": {k: (None if x == "" else x) for k, x in v.items()}} for v, _ in part]}
+            try:
+                res = self.api("POST", f"/tables/{self.ids['quests']}/records/batch", body).get("results") or []
+            except MiraError as x:
+                report["errors"].append(f"遊戲任務：{x}")
+                break
+            with self.db() as conn:
+                for (v, ph), got in zip(part, res):
+                    if not got.get("id"):
+                        report["errors"].append(f"遊戲任務 {v['server_id']}：{got.get('error') or got.get('status')}")
+                        continue
+                    conn.execute(dbconn.upsert("notion_sync", ("kind", "local_id", "notion_id", "props_hash", "body_hash", "synced_at"),
+                                               ("kind", "local_id"), values="'quest',?,?,?,'',?", clear=("check_hash", "check_version", "shared")),
+                                 (v["server_id"], bare(got["id"]), ph, stamp))
+                    report["quests_sent"] += 1
+        with self.db() as conn:
+            report["quests"]["sent"] = conn.execute("SELECT COUNT(*) FROM notion_sync WHERE kind='quest'").fetchone()[0]
+
     # ------------------------------------------------------------------ 譯名查證
     def name_problem(self, about: List[str], title: str) -> Optional[str]:
         """A submission whose 關於 holds a name not known (or one to be said otherwise) is turned back saying which."""
@@ -1136,11 +1340,12 @@ class MiraSync(N.Sync):
                   f"查核後先不用的 {lore['held_back']}）。分類：已分類 {lore['filed']['已分類']}、部分分類 {lore['filed']['部分分類']}、"
                   f"未分類 {lore['filed']['未分類']}\n\n世界的骨架：" + "、".join(f"{t} {ents.get(k, 0)}" for k, t in _ent.NAMES.items())
                   + f"（其中協作者新增 {ents.get('added', 0)}）" + (f"\n\n遊戲內文字：共 {gt.get('total', 0)} 段" if gt else "")
-                  + (f"\n\n譯名查證：待查 {report['names_waiting']} 個名字" if report.get("names_waiting") else ""))
+                  + (f"\n\n譯名查證：待查 {report['names_waiting']} 個名字" if report.get("names_waiting") else "")
+                  + (f"\n\n遊戲任務：共 {report['quests']['total']} 個" if (report.get("quests") or {}).get("total") else ""))
         did = any(report.get(k) for k in ("created", "updated", "removed", "checks", "submissions", "filings", "entities_created",
                                           "entity_changes", "entities_added", "gametext_created", "gametext_updated",
                                           "residents_created", "residents_updated", "resident_checks", "moved",
-                                          "names_read", "names_sent"))
+                                          "names_read", "names_sent", "quests_sent"))
         if self.get("status_hash") == _hash([1, counts]) and not did:
             return
         when = datetime.now(TAIPEI).strftime("%Y-%m-%d %H:%M")
@@ -1164,7 +1369,7 @@ class MiraSync(N.Sync):
                   "entities_created": 0, "entities_updated": 0, "entities_added": 0, "entity_changes": 0, "entities": {},
                   "repaired": 0, "turned_back": 0, "errors": [], "lore": {}, "gametext": {}, "gametext_created": 0,
                   "gametext_updated": 0, "residents_created": 0, "residents_updated": 0, "resident_checks": 0, "moved": 0,
-                  "names_read": 0, "names_sent": 0, "names_waiting": 0}
+                  "names_read": 0, "names_sent": 0, "names_waiting": 0, "quests": {}, "quests_sent": 0}
         self.cursors = {}
         ids = self.structure()
         self.move(report, ("sources", "tasks"))
@@ -1184,6 +1389,7 @@ class MiraSync(N.Sync):
         self.sample_residents(report)
         self.sync_lore(ids["lore"], report)
         self.sync_gametext(ids["gametext"], report)
+        self.sync_quests(report)
         self.send_names(report)
         self.status_page(ids["status"], report)
         for key, cur in self.cursors.items():            # the looks move on only now the round is done

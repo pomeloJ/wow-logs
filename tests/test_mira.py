@@ -353,3 +353,64 @@ def test_a_name_the_game_data_does_not_have_keeps_a_submission_out_until_it_is_c
     before = len(fake.log)
     again = mira["once"]()
     assert (again["names_read"], again["names_sent"], again["submissions"]) == (0, 0, 0) and len(fake.log) == before
+
+
+def quest_world(path):
+    import sqlite3
+    conn = sqlite3.connect(str(path))
+    conn.executescript("""
+        CREATE TABLE world_maps (area_id INTEGER PRIMARY KEY, ui_map_id INTEGER, parent_area_id INTEGER, name TEXT, name_zh TEXT, source_id INTEGER);
+        CREATE TABLE world_npcs (npc_id INTEGER PRIMARY KEY, name TEXT, name_zh TEXT, sub_name TEXT, sub_name_zh TEXT,
+            quest_starts TEXT, quest_ends TEXT);
+        CREATE TABLE world_objects (object_id INTEGER PRIMARY KEY, name TEXT, name_zh TEXT, area_id INTEGER, quest_starts TEXT,
+            quest_ends TEXT);
+        CREATE TABLE world_quests (quest_id INTEGER PRIMARY KEY, name TEXT, name_zh TEXT, level INTEGER, area_id INTEGER,
+            hidden INTEGER, next_quest INTEGER, data TEXT, text_zh TEXT);
+        INSERT INTO world_maps VALUES (14, 1411, NULL, 'Durotar', '杜洛塔', 1), (12, 1429, NULL, 'Elwynn Forest', '艾爾文森林', 1);
+        INSERT INTO world_npcs VALUES (3143, 'Gornek', '戈內克', NULL, NULL, '[788]', '[4641]'),
+            (3287, 'Hana''zua', '哈納祖亞', NULL, NULL, NULL, '[788]'),
+            (197, 'Marshal McBride', '麥克布萊德元帥', 'Marshal', '元帥', '[783]', NULL);
+        INSERT INTO world_objects VALUES (1, 'Wanted Poster', '通緝令', 12, '[999]', NULL);
+        INSERT INTO world_quests VALUES
+            (4641, 'Your Place In The World', '你在世界上的位置', 1, 14, 0, 788, '{"races": 8589934770}', '{"description":"你好，$N。$B去找戈內克。","objectives":["和戈內克談談。"]}'),
+            (788, 'Cutting Teeth', '磨練利齒', 2, 14, 0, NULL, '{"races": 8589934770}', NULL),
+            (783, 'A Threat Within', '內部的威脅', 1, 12, 0, NULL, '{"races": 4294967373, "text": {"description": "We are glad you are here."}}', '{"description":"We are glad you are here.","objectives":[]}'),
+            (999, 'Wanted', '通緝', 5, 12, 0, NULL, '{}', '{"description":"殺掉豺狼人。"}'),
+            (1, 'Test', 'Test', 1, 12, 1, NULL, '{}', '{"description":"x"}');
+    """)
+    conn.commit()
+    conn.close()
+    return str(path)
+
+
+def test_the_game_datas_quests_are_a_read_only_table_with_who_gives_and_takes_them(tmp_path):
+    fake = FakeMira()
+    client, mira, _ = make(tmp_path, fake, world_db=quest_world(tmp_path / "world.db"))
+    note(client, title="磨練利齒", text="試煉谷的新兵要去殺野豬。", about=["磨練利齒", "試煉谷"])
+    got = mira["once"]()
+    assert got and not got["errors"], (got, mira["state"]["last_error"])
+    assert got["quests"] == {"total": 4, "sent": 4} and got["quests_sent"] == 4     # the hidden one left out
+    first = fake.find("quests", server_id="quest:4641")
+    assert fake.value("quests", first, "faction") == "部落" and first["fields"]["zone"] == "杜洛塔"
+    assert first["fields"]["description"] == "你好，$N。\n去找戈內克。" and first["fields"]["objectives"] == "和戈內克談談。"
+    assert first["fields"]["finishers"] == "戈內克（NPC 3143）" and first["fields"]["next"] == "磨練利齒（quest:788）"
+    teeth = fake.find("quests", server_id="quest:788")
+    assert teeth["fields"]["starters"] == "戈內克（NPC 3143）" and teeth["fields"]["finishers"] == "哈納祖亞（NPC 3287）"
+    assert teeth["fields"]["prev"] == "你在世界上的位置（quest:4641）" and fake.value("quests", teeth, "lang") == "沒有"
+    assert teeth["fields"]["lore_count"] == 1 and not teeth["fields"]["accepted"]
+    threat = fake.find("quests", server_id="quest:783")
+    assert fake.value("quests", threat, "faction") == "聯盟" and fake.value("quests", threat, "lang") == "只有英文"
+    assert threat["fields"]["starters"] == "麥克布萊德元帥（NPC 197，元帥）" and threat["fields"]["description"] == "We are glad you are here."
+    wanted = fake.find("quests", server_id="quest:999")
+    assert fake.value("quests", wanted, "faction") == "共用" and wanted["fields"]["starters"] == "物件：通緝令"
+    guide = next(p["content"] for p in fake.pages.values() if p["title"] == "給協作者的說明")
+    assert "遊戲任務" in guide and "quest:任務ID" in guide
+    # nothing changed: nothing sent; a player taking a quest sends its row again
+    before = len(fake.log)
+    assert mira["once"]()["quests_sent"] == 0 and len(fake.log) == before
+    conn = open_db(str(tmp_path / "m.db"))
+    with conn:
+        conn.execute("INSERT INTO events (event_id, character_id, event_type, timestamp, payload_json, received_at) VALUES "
+                     "('e1', 'c1', 'QUEST_ACCEPTED', '2027-01-02T00:00:00Z', ?, '2027-01-02T00:00:00Z')", (json.dumps({"quest_id": 788}),))
+    again = mira["once"]()
+    assert again["quests_sent"] == 1 and fake.find("quests", server_id="quest:788")["fields"]["accepted"] is True
